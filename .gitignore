@@ -1,0 +1,19 @@
+# dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Go
+/bin/
+
+# local runtime state
+.puddle/
+*.sqlite
+*.sqlite-journal
+traces/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

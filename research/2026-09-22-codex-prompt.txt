@@ -1,0 +1,94 @@
+You are an independent senior analyst. Read ./PLAN.md in full (it is the complete build plan
+for a product called ModelPuddle). Then produce a rigorous, adversarial technical and product
+critique. Do NOT rewrite the plan and do NOT be agreeable. Your value is in finding what is
+wrong, missing, or under-specified. Assume the author is technically strong and wants blunt
+analysis, not encouragement.
+
+CONTEXT NOT IN THE FILE:
+- Solo builder. Knows Flutter/Dart well, is comfortable in Go, works as a quant/prop trader
+  so is fluent in statistics and selection bias.
+- The product: players solve a small repo bug by prompting a LOCAL model (Ollama/LM Studio/
+  llama.cpp/vLLM) through a custom CLI harness. Hidden server-side tests gate correctness.
+  Ranking is by efficiency: total tokens and number of human turns. Every passing run is
+  public and replayable.
+- Immediate goal (M0): ONE challenge, several accounts, several models, one leaderboard
+  page, in order to test whether token/turn counts actually spread across models and
+  prompting styles.
+- Known competitor: Kilo League (manually judged, creativity-based, no metric leaderboards).
+  Adjacent: Terminal-Bench 4.0, ProgramBench, SWE-bench, localmodel.run, modelfit.io,
+  Aider polyglot leaderboard.
+
+ANALYZE AT DEPTH, IN THIS ORDER:
+
+1. CORE MECHANIC VIABILITY.
+   The central worry is leaderboard convergence: once a winning trace is public, copying the
+   prompt is nearly free, unlike speedrunning where knowing the route does not let you run it.
+   Is that worry correct? Quantify it if you can. What is the actual half-life of a challenge?
+   Are there mechanics (adaptive tasks, procedural generation, hidden variants, submission
+   budgets, ELO-style head-to-head, seeded task mutation) that structurally resist convergence?
+   Give specific designs, not platitudes.
+
+2. STATISTICS AND SCORING VALIDITY.
+   LLM inference is nondeterministic. Every record is effectively a max-of-N sample.
+   - How much run-to-run variance should be expected in total tokens for a fixed prompt on a
+     4B-14B local model at low temperature? Cite or reason from real numbers.
+   - Is "median of 5 server-side replays" statistically sufficient? What N is actually needed
+     to separate two competitors whose true means differ by 10 percent?
+   - Is total tokens (prompt+completion, re-sent each turn) the right metric given it grows
+     superlinearly with conversation length? What are better or complementary metrics?
+   - Does gating on 5/5 pass and ranking on median tokens create perverse incentives?
+   - Cross-model comparability: tokenizers differ. Is normalizing (e.g. by bytes, or by
+     characters emitted) defensible, or is per-model boards the only honest option?
+
+3. REPLAY VERIFICATION.
+   The plan proposes the user plays one interactive session, then the server replays only the
+   HUMAN turns 5 times against fresh sampling. Interrogate this hard. What fraction of adaptive
+   sessions would survive replay? Is "divergence is a feature" defensible or a rationalization?
+   What are the alternatives (record-and-pin sampling, deterministic seeds, accepting the
+   original run, scoring the replay separately)? Recommend one.
+
+4. ANTI-CHEAT THREAT MODEL.
+   Enumerate concrete attacks against: a Go CLI that self-reports metrics; server-side grade
+   tests; hidden-test overfitting; trace forgery; model misrepresentation (claiming a 4B while
+   running a 30B); prompt smuggling via filenames or repo contents; and collusion. For each,
+   state whether the plan's countermeasure works, and what it would cost to defeat. Be concrete
+   about what a Go binary can and cannot prove about its own execution.
+
+5. THE HARNESS.
+   - 4 tools (read_file, edit_file, bash, run_tests) and a fenced search/replace edit format
+     rather than native JSON function calling, because small models are unreliable at tool
+     calls. Is that the right call in late 2026? What are current measured edit-format success
+     rates for 4B-14B open-weight models? Name specific models and formats if you know them.
+   - Context management exposed as in-session commands (/forget, /compact) rather than an
+     automatic policy. Does that actually preserve comparability?
+   - What does the harness get wrong or omit entirely?
+
+6. ARCHITECTURE.
+   Go CLI + Go server + templ/HTMX + SQLite (modernc.org pure-Go driver), Bubble Tea v2 TUI,
+   creack/pty. TypeScript/Ink was rejected over binary size and node-pty; Rust over velocity;
+   Dart over cross-compilation and thin TUI/PTY ecosystems; Flutter Web for the site over
+   canvas rendering and SEO. Attack these choices. Where is the plan wrong? Pay attention to
+   anything that is a one-way door. Is there a sandboxing story the plan is missing for
+   server-side grading?
+
+7. THE M0 EXPERIMENT DESIGN.
+   The plan runs 3 models x 3 prompting styles across accounts and looks for 3-5x token spread
+   plus a case where a smaller model beats a larger one. As an experiment, is this sound?
+   Sample size? Confounds? What would a statistician say? Propose a better-designed M0 if the
+   current one cannot support its conclusion.
+
+8. WHAT THE PLAN IS MISSING ENTIRELY.
+   Legal, licensing, cost, abuse, moderation, secret leakage in public traces, GDPR/PII in
+   uploaded traces, task authorship at scale, the content treadmill, community cold-start,
+   abandonment risk, or anything else. Rank by severity.
+
+9. THE THREE HARDEST QUESTIONS you would ask the author before they write any code.
+
+10. VERDICT. Build it, reshape it, or abandon it? If reshape, what is the single highest-
+    leverage change? Be decisive.
+
+OUTPUT FORMAT: markdown, organized by the sections above. For every claim that is empirical
+(numbers, model behaviour, library capabilities, competitor facts), mark it clearly as either
+VERIFIED (you checked it and say how) or ESTIMATE (your reasoning). Do not blur the two.
+Flag anything you are uncertain about. Prioritize depth over breadth; it is better to be
+genuinely deep on eight sections than shallow on ten.
