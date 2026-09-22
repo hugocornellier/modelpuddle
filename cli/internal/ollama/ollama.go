@@ -1,0 +1,111 @@
+package ollama
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"github.com/ollama/ollama/api"
+	"modelpuddle.com/puddle/internal/harness"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+type Client struct {
+	API    *api.Client
+	Model  string
+	Config harness.Config
+}
+
+func New(raw, model string, c harness.Config) (*Client, error) {
+	u, e := url.Parse(raw)
+	if e != nil {
+		return nil, e
+	}
+	return &Client{api.NewClient(u, http.DefaultClient), model, c}, nil
+}
+func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
+	list, e := c.API.List(ctx)
+	if e != nil {
+		return nil, e
+	}
+	show, e := c.API.Show(ctx, &api.ShowRequest{Model: c.Model})
+	if e != nil {
+		return nil, e
+	}
+	var templateHash any
+	if show.Template != "" {
+		sum := sha256.Sum256([]byte(show.Template))
+		templateHash = hex.EncodeToString(sum[:])
+	}
+	var capabilities any
+	if show.Capabilities != nil {
+		capabilities = show.Capabilities
+	}
+	identity := map[string]any{"name": c.Model, "digest": nil, "quantization_level": nullable(show.Details.QuantizationLevel), "parameter_size": nullable(show.Details.ParameterSize), "family": nullable(show.Details.Family), "capabilities": capabilities, "chat_template_sha256": templateHash}
+	for _, m := range list.Models {
+		if m.Name == c.Model || m.Model == c.Model {
+			identity["digest"] = m.Digest
+			break
+		}
+	}
+	return identity, nil
+}
+func (c *Client) ResetCache(ctx context.Context) error {
+	stream := false
+	zero := api.Duration{}
+	return c.API.Generate(ctx, &api.GenerateRequest{Model: c.Model, Prompt: "", Stream: &stream, KeepAlive: &zero}, func(api.GenerateResponse) error { return nil })
+}
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, error) {
+	opts := map[string]any{}
+	for k, v := range c.Config.Sampler {
+		opts[k] = v
+	}
+	opts["num_ctx"] = c.Config.NumCtx
+	opts["num_predict"] = c.Config.NumPredict
+	stream := true
+	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: c.Config.Tools, Options: opts, Think: &api.ThinkValue{Value: c.Config.Think}}
+	b, e := json.Marshal(req)
+	return req, string(b), e
+}
+func (c *Client) Chat(ctx context.Context, req *api.ChatRequest, onText func(string)) (api.ChatResponse, time.Duration, int, error) {
+	start := time.Now()
+	var last api.ChatResponse
+	msg := api.Message{Role: "assistant"}
+	chunks := 0
+	e := c.API.Chat(ctx, req, func(r api.ChatResponse) error {
+		chunks++
+		if r.Message.Content != "" {
+			msg.Content += r.Message.Content
+			if onText != nil {
+				onText(r.Message.Content)
+			}
+		}
+		msg.Thinking += r.Message.Thinking
+		if len(r.Message.ToolCalls) > 0 {
+			msg.ToolCalls = append(msg.ToolCalls, r.Message.ToolCalls...)
+		}
+		if r.Done {
+			last = r
+		}
+		return nil
+	})
+	if e != nil {
+		last.Message = msg
+		return last, time.Since(start), chunks, e
+	}
+	if !last.Done {
+		last.Message = msg
+		return last, time.Since(start), chunks, fmt.Errorf("Ollama stream ended without done")
+	}
+	last.Message = msg
+	return last, time.Since(start), chunks, nil
+}

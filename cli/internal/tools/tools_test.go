@@ -1,0 +1,166 @@
+package tools
+
+import (
+	"context"
+	"modelpuddle.com/puddle/internal/challenge"
+	"modelpuddle.com/puddle/internal/harness"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func fixture(t *testing.T) Runner {
+	t.Helper()
+	ws := t.TempDir()
+	if e := os.Mkdir(filepath.Join(ws, "src"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	os.WriteFile(filepath.Join(ws, "src", "a.ts"), []byte("alpha\nbeta\nalpha\n"), 0644)
+	os.WriteFile(filepath.Join(ws, "outside.ts"), []byte("alpha\n"), 0644)
+	os.Symlink(t.TempDir(), filepath.Join(ws, "escape"))
+	c, e := harness.Load("0.1.0-dev")
+	if e != nil {
+		t.Fatal(e)
+	}
+	c.ToolOutputByteCaps["read_file"] = 100
+	return Runner{Workspace: ws, RunDir: t.TempDir(), Config: c, Challenge: challenge.Challenge{Meta: challenge.Meta{AllowedPaths: []string{"src/"}}}}
+}
+func TestPathSafetyAndEdits(t *testing.T) {
+	r := fixture(t)
+	ctx := context.Background()
+	for _, p := range []string{"/etc/passwd", "../a", "src/../outside.ts", "escape/file"} {
+		if _, e := r.Call(ctx, "read_file", map[string]any{"path": p}); e == nil {
+			t.Errorf("accepted %s", p)
+		}
+	}
+	if _, e := r.Call(ctx, "edit_file", map[string]any{"path": "outside.ts", "old_text": "alpha", "new_text": "x"}); e == nil {
+		t.Fatal("outside edit accepted")
+	}
+	if e := os.Symlink(filepath.Join(r.Workspace, "outside.ts"), filepath.Join(r.Workspace, "src", "leak.ts")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := r.Call(ctx, "edit_file", map[string]any{"path": "src/leak.ts", "old_text": "alpha", "new_text": "x"}); e == nil {
+		t.Fatal("symlink edit accepted")
+	}
+	p := filepath.Join(r.Workspace, "src", "a.ts")
+	for _, tc := range []struct{ old, count string }{{"missing", "0"}, {"alpha", "2"}} {
+		_, e := r.Call(ctx, "edit_file", map[string]any{"path": "src/a.ts", "old_text": tc.old, "new_text": "X"})
+		if e == nil || !strings.Contains(e.Error(), tc.count) {
+			t.Fatalf("count %s: %v", tc.count, e)
+		}
+		b, _ := os.ReadFile(p)
+		if string(b) != "alpha\nbeta\nalpha\n" {
+			t.Fatal("changed on failed edit")
+		}
+	}
+	res, e := r.Call(ctx, "edit_file", map[string]any{"path": "src/a.ts", "old_text": "beta", "new_text": "fixed"})
+	if e != nil || !res.Edited {
+		t.Fatalf("edit: %+v %v", res, e)
+	}
+}
+func TestDeterministicAndCaps(t *testing.T) {
+	r := fixture(t)
+	os.Remove(filepath.Join(r.Workspace, "escape"))
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"list_files", map[string]any{}, "outside.ts\nsrc/a.ts"},
+		{"search", map[string]any{"text": "alpha"}, "outside.ts:1: alpha\nsrc/a.ts:1: alpha\nsrc/a.ts:3: alpha"},
+		{"read_file", map[string]any{"path": "src/a.ts"}, "1: alpha\n2: beta\n3: alpha"},
+	}
+	for _, tc := range cases {
+		one, e := r.Call(ctx, tc.name, tc.args)
+		if e != nil {
+			t.Fatal(e)
+		}
+		two, _ := r.Call(ctx, tc.name, tc.args)
+		if one.Output != two.Output || one.Output != tc.want {
+			t.Errorf("%s: %q / %q", tc.name, one.Output, tc.want)
+		}
+	}
+	r.Config.ToolOutputByteCaps["read_file"] = 5
+	res, _ := r.Call(ctx, "read_file", map[string]any{"path": "src/a.ts"})
+	if len(res.Output) != 5 || !res.Truncated {
+		t.Fatalf("cap: %+v", res)
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"list_files", map[string]any{}},
+		{"search", map[string]any{"text": "alpha"}},
+	} {
+		r.Config.ToolOutputByteCaps[tc.name] = 5
+		got, e := r.Call(ctx, tc.name, tc.args)
+		if e != nil || len(got.Output) != 5 || !got.Truncated {
+			t.Fatalf("%s cap: %+v %v", tc.name, got, e)
+		}
+	}
+}
+func TestNormalize(t *testing.T) {
+	b, e := os.ReadFile("testdata/vitest.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := Normalize(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if got := s.String(); got != "2 passed, 1 failed, 3 total\none request: AssertionError: expected one" {
+		t.Fatal(got)
+	}
+}
+func TestNormalizeSuiteError(t *testing.T) {
+	b, e := os.ReadFile("testdata/vitest-suite-error.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := Normalize(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if got := s.String(); got != "0 passed, 0 failed, 0 total, 1 suite error(s)\none-request.test.tsx: Transform failed with 2 errors:" {
+		t.Fatal(got)
+	}
+}
+func TestNormalizeBuggyRepo(t *testing.T) {
+	b, e := os.ReadFile("testdata/vitest-buggy-repo.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := Normalize(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := "2 passed, 1 failed, 3 total\nmakes exactly one request after the page settles: AssertionError: expected \"vi.fn()\" to be called 1 times, but got 3 times"
+	if s.SuiteErrors != 0 || s.String() != want {
+		t.Fatalf("suite errors=%d; summary=%q", s.SuiteErrors, s.String())
+	}
+}
+func TestBuggyRepoPublicToolSummary(t *testing.T) {
+	c, e := challenge.Load("../../../challenges/abc-001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg, e := harness.LoadDefault()
+	if e != nil {
+		t.Fatal(e)
+	}
+	run, ws, e := c.CreateRun(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := Runner{Challenge: c, Workspace: ws, RunDir: run, Config: cfg}
+	result, e := r.Call(context.Background(), "run_tests", map[string]any{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if result.Test == nil || result.Test.SuiteErrors != 0 || result.Test.Passed != 2 || result.Test.Failed != 1 {
+		t.Fatalf("summary: %+v", result.Test)
+	}
+	t.Logf("tool output: %s", result.Output)
+}

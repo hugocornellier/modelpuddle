@@ -17,3 +17,9 @@ traces/
 .DS_Store
 .idea/
 .vscode/
+
+# secrets: never commit OAuth client files or env files
+client_secret*.json
+google-oauth*.json
+*.env
+.env*

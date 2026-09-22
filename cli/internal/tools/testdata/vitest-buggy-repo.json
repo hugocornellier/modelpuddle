@@ -1,0 +1,11 @@
+{
+  "numPassedTests": 2,
+  "numFailedTests": 1,
+  "numTotalTests": 3,
+  "numFailedTestSuites": 1,
+  "testResults": [
+    {"name":"tests/loading-profile.test.tsx","status":"passed","message":"","assertionResults":[{"fullName":"[regression] shows loading, then the user's name and email","status":"passed","failureMessages":[]}]},
+    {"name":"tests/one-request.test.tsx","status":"failed","message":"","assertionResults":[{"fullName":"makes exactly one request after the page settles","status":"failed","failureMessages":["AssertionError: expected \"vi.fn()\" to be called 1 times, but got 3 times\n    at tests/one-request.test.tsx:40:21"]}]},
+    {"name":"tests/right-user.test.tsx","status":"passed","message":"","assertionResults":[{"fullName":"[regression] requests the profile for the supplied user","status":"passed","failureMessages":[]}]}
+  ]
+}

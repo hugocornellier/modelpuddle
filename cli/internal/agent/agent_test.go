@@ -1,0 +1,221 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"modelpuddle.com/puddle/internal/challenge"
+	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/ollama"
+	"modelpuddle.com/puddle/internal/testutil"
+)
+
+func TestFakeOllamaSolvesABC001(t *testing.T) {
+	c, e := challenge.Load("../../../challenges/abc-001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg, e := harness.Load("0.1.0-dev")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/generate":
+			var req map[string]any
+			json.NewDecoder(r.Body).Decode(&req)
+			if req["keep_alive"] != "0s" {
+				t.Errorf("cache reset keep_alive: %v", req["keep_alive"])
+			}
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest","digest":"abc","details":{"family":"fake","parameter_size":"1B","quantization_level":"Q4"}}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"details":{"family":"fake","parameter_size":"1B","quantization_level":"Q4"}}`)
+		case "/api/chat":
+			request, e := testutil.ValidateChatRequest(r.Body)
+			if e != nil {
+				t.Error(e)
+				http.Error(w, e.Error(), http.StatusBadRequest)
+				return
+			}
+			if request["stream"] != true {
+				t.Error("not streaming")
+			}
+			if request["think"] != false {
+				t.Errorf("think: %v", request["think"])
+			}
+			if ts, ok := request["tools"].([]any); !ok || len(ts) != 5 {
+				t.Errorf("tools: %v", request["tools"])
+			}
+			opts := request["options"].(map[string]any)
+			if opts["num_ctx"] != float64(16384) || opts["num_predict"] != float64(2048) || opts["seed"] != float64(42) || opts["temperature"] != float64(0) || opts["top_k"] != float64(1) || opts["top_p"] != float64(1) {
+				t.Errorf("options: %v", opts)
+			}
+			i := calls.Add(1)
+			var msg string
+			switch i {
+			case 1:
+				msg = `{"role":"assistant","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/useProfile.ts"}}}]}`
+			case 2:
+				msg = `{"role":"assistant","tool_calls":[{"function":{"name":"edit_file","arguments":{"path":"src/useProfile.ts","old_text":"[options]","new_text":"[userId]"}}}]}`
+			case 3:
+				msg = `{"role":"assistant","tool_calls":[{"function":{"name":"run_tests","arguments":{}}}]}`
+			default:
+				msg = `{"role":"assistant","content":"Fixed and tested."}`
+			}
+			fmt.Fprintf(w, `{"model":"fake:latest","message":%s,"done":true,"done_reason":"stop","prompt_eval_count":%d,"eval_count":%d}`+"\n", msg, i*10, i)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, e := ollama.New(server.URL, "fake:latest", cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := New(c, cfg, client, t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = a.Turn(context.Background(), "Please fix the repeated requests and test."); e != nil {
+		t.Fatal(e)
+	}
+	patch, e := a.End("done")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if a.LastTest == nil || a.LastTest.Failed != 0 || a.LastTest.Passed != 3 {
+		t.Fatalf("tests: %+v", a.LastTest)
+	}
+	if a.PromptTokens != 100 || a.EvalTokens != 10 || a.Total() != 110 {
+		t.Fatalf("tokens: %d/%d", a.PromptTokens, a.EvalTokens)
+	}
+	if _, e = os.Stat(patch); e != nil {
+		t.Fatal(e)
+	}
+	f, e := os.Open(filepath.Join(a.RunDir, "trace.jsonl"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	var events []string
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		var row struct {
+			Event string `json:"event"`
+		}
+		if e := json.Unmarshal(s.Bytes(), &row); e != nil {
+			t.Fatal(e)
+		}
+		events = append(events, row.Event)
+	}
+	want := []string{"schema", "run.start", "user.msg", "llm.request", "llm.response", "tool.call", "tool.result", "llm.request", "llm.response", "tool.call", "tool.result", "fs.diff", "llm.request", "llm.response", "tool.call", "tool.result", "test.run", "llm.request", "llm.response", "test.run", "run.end"}
+	if strings.Join(events, ",") != strings.Join(want, ",") {
+		t.Fatalf("events: %v", events)
+	}
+	t.Logf("public tests: %s; token total: %d; events: %d", a.LastTest.String(), a.Total(), len(events))
+}
+func TestMalformedCallText(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{`<tool_call>{"name":"run_tests","arguments":{}}</tool_call>`, true},
+		{`<function-call>{"name":"run_tests","arguments":{}}</function-call>`, true},
+		{`<function_call>{"name":"run_tests","arguments":{}}</function_call>`, true},
+		{`{"name":"run_tests","arguments":{}}`, true},
+		{"```json\n{\"name\":\"run_tests\",\"arguments\":{}}\n```", true},
+		{"I would like to call a tool, but have not done so.", false},
+		{`{"name":"run_tests"}`, false},
+	}
+	for _, tc := range cases {
+		if got := malformedCallText(tc.text); got != tc.want {
+			t.Errorf("%q: got %v", tc.text, got)
+		}
+	}
+}
+func TestMalformedFeedbackAndLengthCap(t *testing.T) {
+	c, e := challenge.Load("../../../challenges/abc-001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg, e := harness.LoadDefault()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var chats atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"template":"fake template","capabilities":["tools"]}`)
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/chat":
+			req, e := testutil.ValidateChatRequest(r.Body)
+			if e != nil {
+				t.Error(e)
+				http.Error(w, e.Error(), http.StatusBadRequest)
+				return
+			}
+			i := chats.Add(1)
+			if i == 1 {
+				fmt.Fprint(w, `{"message":{"role":"assistant","content":"<function-call>{\"name\":\"run_tests\",\"arguments\":{}}</function-call>"},"done":true,"done_reason":"length","prompt_eval_count":5,"eval_count":2048}`+"\n")
+				return
+			}
+			found := false
+			for _, raw := range req["messages"].([]any) {
+				m := raw.(map[string]any)
+				if m["role"] == "user" && strings.Contains(fmt.Sprint(m["content"]), "native tool-calling interface") {
+					found = true
+				}
+			}
+			if !found {
+				t.Error("malformed feedback missing from second request")
+			}
+			fmt.Fprint(w, `{"message":{"role":"assistant","content":"done"},"done":true,"done_reason":"stop","prompt_eval_count":6,"eval_count":1}`+"\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, e := ollama.New(server.URL, "fake:latest", cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := New(c, cfg, client, t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	cut := 0
+	a.OnReplyCut = func(n int) { cut = n }
+	if e = a.Turn(context.Background(), "fix"); e != nil {
+		t.Fatal(e)
+	}
+	if cut != 2048 || chats.Load() != 2 {
+		t.Fatalf("cut=%d requests=%d", cut, chats.Load())
+	}
+	_, e = a.End("abandoned")
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(filepath.Join(a.RunDir, "trace.jsonl"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(string(b), `"event":"llm.malformed"`) || !strings.Contains(string(b), `"done_reason":"length"`) {
+		t.Fatalf("trace missing length/malformed: %s", b)
+	}
+}

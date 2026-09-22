@@ -91,7 +91,7 @@ Same code everywhere; only configuration differs.
 |---|---|---|
 | Server | Go with hot reload (`air` + `templ generate --watch`) | Built Go binary under systemd, Caddy in front |
 | Database | Its own SQLite file, deletable any time | Its own SQLite file, backed up nightly |
-| Accounts | Seeded fakes (alice, bob, carol) with fixed dev tokens | Real accounts only, created by an admin command |
+| Accounts | Seeded fakes (alice, bob, carol) plus a dev-only login shortcut | Real accounts only, via Sign in with Google |
 | Challenges | Drafts, overwritable | Publishing **is** the release: immutable, hash-checked |
 | Grader | Runs tests directly (only you submit) | Docker, then gVisor |
 
@@ -133,7 +133,8 @@ Rules:
 5. **The server.** Receives the trace and final patch, grades the patch in a sandbox, stores
    the result.
 6. **The leaderboard.** One per challenge, split by model.
-7. **Accounts.** Hand-issued tokens in M0.
+7. **Accounts.** Sign in with Google on the website; the CLI connects to your account with
+   `puddle login` (browser flow, like Claude Code or GitHub's `gh`).
 
 ```
 you type -> model responds -> tools run -> public tests -> repeat
@@ -307,6 +308,8 @@ impossible. (Measuring an actual solve rate honestly takes ~100 runs; not needed
 - [ ] Create the private remote once the `modelpuddle` GitHub name is claimed
 - [ ] Check existing employment and contract terms for IP-assignment or outside-activity
       clauses
+- [x] Google Cloud: OAuth client for Sign in with Google (2026-09-22; secret on the server,
+      see `ops/SERVER.md` Secrets)
 - [x] Ollama's model folder moved to a large drive (2026-09-22: `~/.ollama/models` symlinks
       to `/Volumes/8TB/ollama/models`). Models not pulled yet; only needed for P1's final
       difficulty check
@@ -346,8 +349,12 @@ freezes `harness@1.0.0`. So nothing in P1 is a one-way door.
       accounting
 - [ ] Line-oriented REPL: streaming output, interrupt, status line, commands
 - [ ] Trace writer (schema v1). Failed and abandoned runs upload too
-- [ ] `puddle login --token`, stored in the OS keychain (macOS Keychain, Windows Credential
-      Manager, Linux Secret Service) **per server**, never a plaintext file
+- [ ] `puddle login`: opens the browser to modelpuddle.com, the signed-in user approves
+      "Connect this CLI", and the code comes back to the CLI via a short-lived local listener
+      (loopback redirect). Fallback for machines without a browser: a device code typed on the
+      website. The CLI receives a long-lived, revocable ModelPuddle token (never a Google token)
+      and stores it in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret
+      Service) **per server**, never a plaintext file
 - [ ] `--server` / `PUDDLE_SERVER` (default `https://modelpuddle.com`), with a visible banner
       when not on production
 
@@ -360,9 +367,15 @@ freezes `harness@1.0.0`. So nothing in P1 is a one-way door.
 - [ ] Run permalink with the full replay as plain HTML. **Escape everything and strip ANSI
       codes**: model output is untrusted
 - [ ] SQLite schema as versioned migrations: users, challenges, runs
-- [ ] Admin commands: create a user (prints a token once, stores it hashed), publish a
-      challenge (hash-checked, refuses changed content under an existing ID)
-- [ ] Dev seed script: fake accounts with fixed dev tokens, draft challenges
+- [ ] Sign in with Google (OpenID Connect, scopes `openid email profile`, state + PKCE),
+      session cookie, account created on first sign-in
+- [ ] CLI authorization page ("Connect this CLI to your account?"), token issuance, a page
+      listing connected CLIs with revoke; tokens stored hashed
+- [ ] Privacy policy page (Google requires one for its sign-in consent screen)
+- [ ] Admin command: publish a challenge (hash-checked, refuses changed content under an
+      existing ID)
+- [ ] Dev seed script: fake accounts, draft challenges, and a dev-only login shortcut that is
+      compiled out of / refused by production
 - [ ] Local dev loop: `air` + `templ generate --watch`, dev grader running tests directly
 - [ ] Deploy: cross-compile `linux/amd64`, copy to the droplet, restart the systemd service;
       Caddy for HTTPS; firewall open on 22/80/443 only; SSH keys only
@@ -383,7 +396,7 @@ freezes `harness@1.0.0`. So nothing in P1 is a one-way door.
 
 ## 11. Out of scope for M0
 
-GitHub OAuth, Postgres, hosted inference and hosted workspaces, the Bubble Tea TUI, brew,
+GitHub sign-in (Google comes first), Postgres, hosted inference and hosted workspaces, the Bubble Tea TUI, brew,
 full profile pages, Mode 2, the system-prompt track, comments and votes, `/compact`, weekly
 contests. The gVisor sandbox is also deferred, but see §12.
 
@@ -402,7 +415,8 @@ contests. The gVisor sandbox is also deferred, but see §12.
 - **Terms:** a licence to publish players' prompts and traces, and licences for challenge
   repos and dependencies.
 - **Site safety:** escaping, Content Security Policy, a way to report abusive content.
-- **Identity:** GitHub OAuth, so accounts aren't free to mass-create.
+- **Identity:** Sign in with Google is built in M0. GitHub as a second provider is a small
+  addition, and developers will want it.
 - **Local safety for copied prompts, on every supported OS:** tests run model-written code
   on the player's own machine. A malicious "record" whose prompt makes the model write code
   that, say, uploads `~/.ssh` during the test run would hit everyone who copies it. The
@@ -493,6 +507,35 @@ references. See §3.
 droplet at `modelpuddle.com`. Two environments (local dev and production) share one codebase,
 with separate databases and accounts. Production is disposable until the first outside player,
 then wiped once; staging is added after that. See §3 "Environments".
+
+**2026-09-22: Determinism is real on this Mac, if the cache is reset per run.** Measured with
+`qwen3:4b` (temperature 0, top_k 1, seed 42, 400-token replies): cold vs cold identical, warm vs
+warm identical, cold vs warm diverge (same byte both times). So greedy decoding is deterministic,
+and only prompt-cache state changes the output. Rule: the harness unloads the model at the start
+of every run, so identical runs replay identically and the copies-tie rule holds. Ollama's
+`prompt_eval_count` does NOT shrink with cache reuse (8,014 both times), so prompt counts are
+stable.
+
+**2026-09-22: Featured-model candidate is `qwen3:4b-instruct`, not `qwen3:4b`.** Plain
+`qwen3:4b` is the thinking-only 2507 model: its template always opens `<think>`, `think:false`
+has no effect, and it spends thousands of tokens reasoning in the reply (6,149 in one reply;
+wrong diagnosis). `qwen3:4b-instruct` answered the same question directly in 263 tokens with
+the right fix. `qwen3:8b` is the older hybrid model and honours `think:false`. Both share the
+Qwen3 tokenizer.
+
+**2026-09-22: Real sign-in from M0, not hand-issued tokens.** Owner's call. The website offers
+Sign in with Google; the CLI connects with `puddle login` (browser loopback flow, device-code
+fallback) and receives a revocable ModelPuddle token stored in the keychain. Google never talks
+to the CLI. Costs roughly a day more than the token shortcut; in return the owner signs in to
+their own leaderboard the real way from the first day. Owner's part: a Google Cloud OAuth
+client (about 15 minutes) and a privacy policy page.
+
+**2026-09-22: First real solve.** With the harness history bug fixed (in a reviewer's
+throwaway build), `qwen3:4b-instruct` solved abc-001 from a one-line prompt: list_files, search,
+read_file, edit_file, run_tests; 9,636 tokens, 17 s, public 3/3 and hidden 6/6 (it chose the
+ideal `[userId]` dependency). Two runs were identical. Also measured: seeded sampling
+(temperature 0.7, top_p 0.8, top_k 20, seed 42) is just as reproducible as greedy, so the
+sampler can be chosen on solve-rate evidence later without giving up the tie rule.
 
 ---
 

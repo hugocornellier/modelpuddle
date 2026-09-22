@@ -1,0 +1,18 @@
+{
+  "numPassedTests": 2,
+  "numFailedTests": 1,
+  "numTotalTests": 3,
+  "testResults": [
+    {
+      "name": "/random/temp/tests/one-request.test.tsx",
+      "assertionResults": [
+        {
+          "fullName": "one request",
+          "status": "failed",
+          "duration": 12.345,
+          "failureMessages": ["AssertionError: expected one\n at /random/temp/tests/one-request.test.tsx:3"]
+        }
+      ]
+    }
+  ]
+}

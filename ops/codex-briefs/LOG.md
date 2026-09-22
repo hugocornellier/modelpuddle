@@ -17,8 +17,16 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 | 2026-09-22 | P1-01-challenge | 01a0ca5e-c009-7933-afc9-8a47628d2bf5 | p1-challenge | Delivered; review found 4 issues (2 blockers): valid cache fix failed, regression check vacuous (0 tests ran), Node pin unenforced, temp dir in package |
 | 2026-09-22 | P1-02-review-fixes | same session (resume) | p1-challenge | 4 findings fixed and independently verified; new blocker: verify.sh depends on ripgrep bundled only in Codex's sandbox (fails everywhere else) |
 | 2026-09-22 | P1-03-portability | same session (resume) | p1-challenge | **Accepted.** 21/21 independent checks pass in a clean env. Noted deviation: unrequested `VERIFY_TEST_ROOT` override (can only cause false failures, never a false pass; accepted) |
+| 2026-09-22 | P2-01-harness-v0 | 01a0ca86-0a82-7840-8115-1b3951e87afb (model now reports gpt-6-sol) | p2-harness | Delivered; review: Ctrl-C mid-reply ends the run (blocker), no cache reset (determinism), no reply cap, thinking-model trap, narrow malformed detection, stale Ollama client |
+| 2026-09-22 | P2-02-review-fixes | same session (resume) | p2-harness | Fixes verified. Reviewer then found why the model loops: assistant turns sent with empty role (dropped by the template); plus suite-error miscount, random tool-call ids |
+| 2026-09-22 | P2-03-history-bug | same session (resume) | p2-harness | **Accepted.** Reviewer's own runs: qwen3:4b-instruct solves abc-001 (public 3/3, hidden 6/6), 9,636 tokens, identical texts and request hashes across runs, suite errors fixed |
 
 ## Lessons (put these in every future brief)
+
+7. **A fake server that ignores its input can't catch history bugs.** Fakes must validate
+   what they receive (roles, call/result pairing), not just replay a script.
+8. **When a small model misbehaves, check what it was actually sent** before blaming the model:
+   dump the exact serialized request. (The "looping model" was an empty `role` field.)
 
 1. **Vitest exits 0 when every test is skipped.** Any filtered run can pass vacuously. Every
    test invocation must assert how many tests actually executed, and zero is always a failure.

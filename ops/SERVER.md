@@ -28,6 +28,23 @@ ssh deploy@146.190.218.146
 | HTTPS | Let's Encrypt certificates for both names, obtained 2026-09-22 (first expiry 2026-12-21); Caddy renews automatically. No ACME email set |
 | Docker | 29.8.1 from the official repo; json-file logs capped at 3 x 10 MB |
 
+## Secrets (locations only, never contents)
+
+| Secret | Location | Permissions |
+|---|---|---|
+| Google OAuth client (Web application `modelpuddle-web`, project `modelpuddle`) | `/etc/modelpuddle/google-oauth.json` | `root:modelpuddle 640`, dir `750`. Readable only by root and the app's service user; not by `deploy` without sudo |
+
+- **Local copy (owner's Mac, for testing Google sign-in at localhost:8080):**
+  `~/.config/modelpuddle/google-oauth.json`, mode `600`, dir `700`. Outside the repo.
+- **Service user:** `modelpuddle` (system account, no login, no home). The app will run as this user.
+- **Registered redirect URIs:** `https://modelpuddle.com/auth/google/callback` and
+  `http://localhost:8080/auth/google/callback`.
+- **Consent screen:** External, **Testing** mode (only listed test users can sign in), scopes
+  `openid`, `userinfo.email`, `userinfo.profile`. Switch to Production before outside players.
+- To rotate: create a new client secret in Google Cloud, pipe the new JSON over SSH exactly as
+  on 2026-09-22 (`ssh ... 'umask 077; sudo sh -c "cat > /etc/modelpuddle/google-oauth.json"' < file`),
+  restart the app, then delete the old secret in Google Cloud.
+
 ## Gotchas (read before changing things)
 
 - **sshd uses the FIRST value it reads.** Drop-ins load in name order, which is why the

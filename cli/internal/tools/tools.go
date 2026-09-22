@@ -1,0 +1,447 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"modelpuddle.com/puddle/internal/challenge"
+	"modelpuddle.com/puddle/internal/harness"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+//go:embed vitest-loader.mjs
+var loaderFS embed.FS
+
+type Result struct {
+	Output    string
+	Summary   string
+	Truncated bool
+	Edited    bool
+	Test      *TestSummary
+}
+type Runner struct {
+	Challenge challenge.Challenge
+	Workspace string
+	RunDir    string
+	Config    harness.Config
+}
+type cappedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	room := b.max - b.buf.Len()
+	if room > 0 {
+		if room > len(p) {
+			room = len(p)
+		}
+		b.buf.Write(p[:room])
+	}
+	return len(p), nil
+}
+func (b *cappedBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.buf.String() }
+
+func (r Runner) resolve(path string, allowEmpty bool) (string, error) {
+	if path == "" && allowEmpty {
+		return r.Workspace, nil
+	}
+	if path == "" || filepath.IsAbs(path) {
+		return "", fmt.Errorf("invalid relative path")
+	}
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if part == ".." {
+			return "", fmt.Errorf("path traversal rejected")
+		}
+	}
+	clean := filepath.Clean(path)
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || clean == "." {
+		return "", fmt.Errorf("path escapes workspace")
+	}
+	full := filepath.Join(r.Workspace, clean)
+	cur := r.Workspace
+	for _, part := range strings.Split(clean, string(os.PathSeparator)) {
+		cur = filepath.Join(cur, part)
+		info, e := os.Lstat(cur)
+		if errors.Is(e, os.ErrNotExist) {
+			break
+		}
+		if e != nil {
+			return "", e
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("symlink path rejected")
+		}
+	}
+	return full, nil
+}
+func (r Runner) cap(name, s string) Result {
+	max := r.Config.ToolOutputByteCaps[name]
+	if max < 1 {
+		max = 1
+	}
+	if len(s) > max {
+		return Result{Output: s[:max], Truncated: true}
+	}
+	return Result{Output: s}
+}
+func (r Runner) ErrorResult(err error) Result {
+	res := r.cap("error", "error: "+err.Error())
+	res.Summary = res.Output
+	return res
+}
+func argString(a map[string]any, k string, required bool) (string, error) {
+	v, ok := a[k]
+	if !ok {
+		if required {
+			return "", fmt.Errorf("missing %s", k)
+		}
+		return "", nil
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", fmt.Errorf("%s must be a string", k)
+	}
+	return s, nil
+}
+func argInt(a map[string]any, k string, def int) (int, error) {
+	v, ok := a[k]
+	if !ok {
+		return def, nil
+	}
+	n, ok := v.(float64)
+	if !ok || n != float64(int(n)) {
+		return 0, fmt.Errorf("%s must be an integer", k)
+	}
+	return int(n), nil
+}
+func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Result, error) {
+	switch name {
+	case "list_files":
+		path, e := argString(args, "path", false)
+		if e != nil {
+			return Result{}, e
+		}
+		root, e := r.resolve(path, true)
+		if e != nil {
+			return Result{}, e
+		}
+		var files []string
+		e = filepath.WalkDir(root, func(p string, d os.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			if d.Name() == "node_modules" {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("symlink path rejected")
+			}
+			if !d.IsDir() {
+				rel, _ := filepath.Rel(r.Workspace, p)
+				files = append(files, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		if e != nil {
+			return Result{}, fmt.Errorf("cannot list path %q", path)
+		}
+		sort.Strings(files)
+		res := r.cap(name, strings.Join(files, "\n"))
+		res.Summary = fmt.Sprintf("%d files", len(files))
+		return res, nil
+	case "search":
+		needle, e := argString(args, "text", true)
+		if e != nil {
+			return Result{}, e
+		}
+		if needle == "" {
+			return Result{}, fmt.Errorf("text must be nonempty")
+		}
+		path, e := argString(args, "path", false)
+		if e != nil {
+			return Result{}, e
+		}
+		root, e := r.resolve(path, true)
+		if e != nil {
+			return Result{}, e
+		}
+		var hits []string
+		e = filepath.WalkDir(root, func(p string, d os.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			if d.Name() == "node_modules" {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("symlink path rejected")
+			}
+			if d.IsDir() {
+				return nil
+			}
+			b, e := os.ReadFile(p)
+			if e != nil {
+				return e
+			}
+			rel, _ := filepath.Rel(r.Workspace, p)
+			for i, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, needle) {
+					hits = append(hits, fmt.Sprintf("%s:%d: %s", filepath.ToSlash(rel), i+1, line))
+				}
+			}
+			return nil
+		})
+		if e != nil {
+			return Result{}, fmt.Errorf("cannot search path %q", path)
+		}
+		res := r.cap(name, strings.Join(hits, "\n"))
+		res.Summary = fmt.Sprintf("%d matches", len(hits))
+		return res, nil
+	case "read_file":
+		path, e := argString(args, "path", true)
+		if e != nil {
+			return Result{}, e
+		}
+		p, e := r.resolve(path, false)
+		if e != nil {
+			return Result{}, e
+		}
+		b, e := os.ReadFile(p)
+		if e != nil {
+			return Result{}, fileError(e)
+		}
+		start, e := argInt(args, "start_line", 1)
+		if e != nil {
+			return Result{}, e
+		}
+		end, e := argInt(args, "end_line", int(^uint(0)>>1))
+		if e != nil {
+			return Result{}, e
+		}
+		if start < 1 || end < start {
+			return Result{}, fmt.Errorf("invalid line range")
+		}
+		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+		var out []string
+		for i := start; i <= end && i <= len(lines); i++ {
+			out = append(out, fmt.Sprintf("%d: %s", i, lines[i-1]))
+		}
+		res := r.cap(name, strings.Join(out, "\n"))
+		res.Summary = fmt.Sprintf("%d lines", len(out))
+		return res, nil
+	case "edit_file":
+		path, e := argString(args, "path", true)
+		if e != nil {
+			return Result{}, e
+		}
+		p, e := r.resolve(path, false)
+		if e != nil {
+			return Result{}, e
+		}
+		rel, _ := filepath.Rel(r.Workspace, p)
+		allowed := false
+		for _, prefix := range r.Challenge.Meta.AllowedPaths {
+			if strings.HasPrefix(filepath.ToSlash(rel), strings.TrimSuffix(prefix, "/")+"/") {
+				allowed = true
+			}
+		}
+		if !allowed {
+			return Result{}, fmt.Errorf("edit outside allowed paths")
+		}
+		old, e := argString(args, "old_text", true)
+		if e != nil {
+			return Result{}, e
+		}
+		newText, e := argString(args, "new_text", true)
+		if e != nil {
+			return Result{}, e
+		}
+		if old == "" {
+			return Result{}, fmt.Errorf("old_text empty")
+		}
+		b, e := os.ReadFile(p)
+		if e != nil {
+			return Result{}, fileError(e)
+		}
+		n := bytes.Count(b, []byte(old))
+		if n != 1 {
+			return Result{}, fmt.Errorf("old_text occurs %d times; expected exactly 1", n)
+		}
+		info, e := os.Stat(p)
+		if e != nil {
+			return Result{}, fileError(e)
+		}
+		updated := bytes.Replace(b, []byte(old), []byte(newText), 1)
+		if e = os.WriteFile(p, updated, info.Mode().Perm()); e != nil {
+			return Result{}, fileError(e)
+		}
+		res := r.cap(name, "1 edit")
+		res.Summary = "1 edit"
+		res.Edited = true
+		return res, nil
+	case "run_tests":
+		sum, e := r.RunTests(ctx)
+		if e != nil {
+			return Result{}, e
+		}
+		res := r.cap(name, sum.String())
+		res.Summary = fmt.Sprintf("%d passed, %d failed", sum.Passed, sum.Failed)
+		if sum.SuiteErrors > 0 {
+			res.Summary += fmt.Sprintf(", %d suite error(s)", sum.SuiteErrors)
+		}
+		res.Test = &sum
+		return res, nil
+	default:
+		return Result{}, fmt.Errorf("unknown tool %q", name)
+	}
+}
+func fileError(e error) error {
+	if errors.Is(e, os.ErrNotExist) {
+		return fmt.Errorf("file not found")
+	}
+	return fmt.Errorf("file access error")
+}
+
+type Failure struct {
+	Title   string
+	Message string
+}
+
+var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+var absPathPattern = regexp.MustCompile(`/[^\s:]+`)
+
+func firstLine(s string) string {
+	line := strings.Split(strings.TrimSpace(s), "\n")[0]
+	line = ansiPattern.ReplaceAllString(line, "")
+	return absPathPattern.ReplaceAllString(line, "<path>")
+}
+
+type TestSummary struct {
+	Passed      int
+	Failed      int
+	Total       int
+	SuiteErrors int
+	Failures    []Failure
+}
+
+func (s TestSummary) String() string {
+	out := fmt.Sprintf("%d passed, %d failed, %d total", s.Passed, s.Failed, s.Total)
+	if s.SuiteErrors > 0 {
+		out += fmt.Sprintf(", %d suite error(s)", s.SuiteErrors)
+	}
+	for _, f := range s.Failures {
+		out += "\n" + f.Title + ": " + f.Message
+	}
+	return out
+}
+func Normalize(b []byte) (TestSummary, error) {
+	var report struct {
+		NumPassedTests int `json:"numPassedTests"`
+		NumFailedTests int `json:"numFailedTests"`
+		NumTotalTests  int `json:"numTotalTests"`
+		TestResults    []struct {
+			Name             string `json:"name"`
+			Message          string `json:"message"`
+			AssertionResults []struct {
+				FullName        string   `json:"fullName"`
+				Title           string   `json:"title"`
+				Status          string   `json:"status"`
+				FailureMessages []string `json:"failureMessages"`
+			} `json:"assertionResults"`
+		} `json:"testResults"`
+	}
+	if e := json.Unmarshal(b, &report); e != nil {
+		return TestSummary{}, e
+	}
+	s := TestSummary{Passed: report.NumPassedTests, Failed: report.NumFailedTests, Total: report.NumTotalTests}
+	for _, file := range report.TestResults {
+		if file.Message != "" && len(file.AssertionResults) == 0 {
+			s.SuiteErrors++
+			s.Failures = append(s.Failures, Failure{filepath.Base(file.Name), firstLine(file.Message)})
+		}
+		for _, a := range file.AssertionResults {
+			if a.Status != "failed" {
+				continue
+			}
+			title := a.FullName
+			if title == "" {
+				title = a.Title
+			}
+			msg := ""
+			if len(a.FailureMessages) > 0 {
+				msg = firstLine(a.FailureMessages[0])
+			}
+			s.Failures = append(s.Failures, Failure{title, msg})
+		}
+	}
+	if s.Total == 0 && s.SuiteErrors == 0 {
+		return s, fmt.Errorf("zero tests in vitest JSON")
+	}
+	sort.Slice(s.Failures, func(i, j int) bool { return s.Failures[i].Title < s.Failures[j].Title })
+	return s, nil
+}
+func (r Runner) RunTests(ctx context.Context) (TestSummary, error) {
+	loader, e := loaderFS.ReadFile("vitest-loader.mjs")
+	if e != nil {
+		return TestSummary{}, e
+	}
+	loaderPath := filepath.Join(r.RunDir, "vitest-loader.mjs")
+	if e = os.WriteFile(loaderPath, loader, 0644); e != nil {
+		return TestSummary{}, e
+	}
+	f, e := os.CreateTemp(r.RunDir, "vitest-*.json")
+	if e != nil {
+		return TestSummary{}, e
+	}
+	path := f.Name()
+	f.Close()
+	defer os.Remove(path)
+	timeout := time.Duration(r.Config.Caps.CommandTimeoutSeconds) * time.Second
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, filepath.Join(r.Challenge.Dir, "scripts", "run-tests.sh"), "public", r.Workspace)
+	cmd.Env = append(os.Environ(), "VITEST_JSON_OUTPUT="+path, "NODE_OPTIONS=--import="+loaderPath)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	outCap := r.Config.ToolOutputByteCaps["run_tests"]
+	stdout, stderr := &cappedBuffer{max: outCap}, &cappedBuffer{max: outCap}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	e = cmd.Run()
+	if runCtx.Err() != nil {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return TestSummary{}, fmt.Errorf("test runner timeout: %w", runCtx.Err())
+	}
+	if e != nil {
+		var ex *exec.ExitError
+		if errors.As(e, &ex) && ex.ExitCode() == 2 {
+			return TestSummary{}, fmt.Errorf("harness environment error: %s", strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
+		}
+	}
+	b, re := os.ReadFile(path)
+	if re != nil {
+		return TestSummary{}, fmt.Errorf("test runner did not produce JSON: %v: %s", e, strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
+	}
+	return Normalize(b)
+}
