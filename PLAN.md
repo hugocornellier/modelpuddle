@@ -316,12 +316,13 @@ impossible. (Measuring an actual solve rate honestly takes ~100 runs; not needed
 P1 produces a **draft**. Nothing is immutable until release, which can't happen before P2
 freezes `harness@1.0.0`. So nothing in P1 is a one-way door.
 
-- [ ] Build the broken repo, single rootless commit
-- [ ] Write public and grade tests
-- [ ] Confirm: buggy repo fails both sets; reference fix passes both; 2-3 alternative valid
-      fixes also pass
-- [ ] Write `challenge.yaml` (pin the Node version, featured model and caps)
-- [ ] A few manual model runs as a difficulty sanity check
+- [x] Build the broken repo (2026-09-22, `challenges/abc-001/`; built by Codex, reviewed over 3 rounds)
+- [x] Write public (3) and grade (6) tests, one test per file
+- [x] Confirm: buggy repo fails both sets; reference fix and 4 alternative valid fixes pass
+      both; 2 plausible wrong fixes fail grade (`scripts/verify.sh`, clean environment)
+- [x] Write `challenge.yaml` (Node 22.20.0 pinned; featured model and caps still TBD)
+- [ ] A few model runs as a difficulty sanity check. **Moved to P2:** a model can't read or edit
+      the repo without the harness, so this needs P2's agent loop
 
 ### P2. The harness (`puddle`)
 - [ ] `SPEC.md`: §5, §6 and §8 of this plan, frozen as `harness@1.0.0`
