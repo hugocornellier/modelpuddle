@@ -23,3 +23,7 @@ client_secret*.json
 google-oauth*.json
 *.env
 .env*
+
+# build output
+server/bin/
+server/.puddle/
