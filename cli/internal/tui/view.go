@@ -221,12 +221,8 @@ func (m *Model) playView() ([]string, string) {
 	}
 	var content []string
 	if m.loading {
-		message := m.notice
-		if message == "" {
-			message = "Preparing run and resetting model cache…"
-		}
 		content = append(content, "")
-		content = append(content, physicalLines("  "+t.accent("◐ "+message), w)...)
+		content = append(content, physicalLines("  "+t.accent("◐ Loading "+m.modelName+" in Ollama… A first load can take a few minutes."), w)...)
 	}
 	for _, item := range m.items {
 		switch item.Kind {

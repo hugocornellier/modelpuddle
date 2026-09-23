@@ -66,6 +66,7 @@ print(f"argv: {argv}\nenv: {env}")
 ok = wait_for(["abc-001"], 30); snap(f"1. launch: challenge list (abc-001 listed: {bool(ok)})")
 send(b"\r"); pump(2); snap("2. enter: challenge page, first-time setup starts")
 send(b"m"); wait_for([MODEL], 30)
+for _ in range(30): send(b"k"); pump(0.05)
 for _ in range(30):
     if selected_model() == MODEL: break
     send(b"j"); pump(0.3)
@@ -83,7 +84,7 @@ typ(open(PROMPT).read().strip().replace("\n", " ")); pump(1); send(b"\r")
 # /done while the first request is still loading ends the run with 0 tokens.
 def working(): return any(c in l for l in screen.display for c in "◐◓◑◒")
 def has_tokens(): return any(re.search(r"(^|[^\d,])[1-9][\d,]* tokens", l) for l in screen.display)
-end, idle_since, shown = time.time() + 420, None, 0
+end, idle_since, shown = time.time() + 900, None, 0
 while time.time() < end:
     pump(1)
     if has_tokens() and not working():

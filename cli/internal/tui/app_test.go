@@ -760,6 +760,246 @@ func TestMessageQueuedDuringGeneration(t *testing.T) {
 	_, _ = m.agent.End("abandoned")
 }
 
+func delayedReadyOllama(t *testing.T) (*httptest.Server, <-chan struct{}, chan struct{}, *atomic.Int32) {
+	t.Helper()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var chats atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			close(started)
+			select {
+			case <-release:
+				fmt.Fprint(w, `{"template":"fake"}`)
+			case <-r.Context().Done():
+			}
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/chat":
+			request, err := testutil.ValidateChatRequest(r.Body)
+			if err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			messages := request["messages"].([]any)
+			if len(messages) != 2 || messages[0].(map[string]any)["role"] != "system" {
+				t.Errorf("unexpected first-turn history: %v", messages)
+			}
+			last := messages[len(messages)-1].(map[string]any)
+			if last["role"] != "user" || last["content"] != "Fix the profile hook" {
+				t.Errorf("wrong first message: %v", last)
+			}
+			chats.Add(1)
+			fmt.Fprint(w, `{"message":{"role":"assistant","content":"Done."},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":2}`+"\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		server.Close()
+	})
+	return server, started, release, &chats
+}
+
+func firstRequestHash(t *testing.T, runDir string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(runDir, "trace.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		var event struct {
+			Event  string `json:"event"`
+			SHA256 string `json:"sha256"`
+		}
+		if json.Unmarshal([]byte(line), &event) == nil && event.Event == "llm.request" {
+			return event.SHA256
+		}
+	}
+	t.Fatal("first llm.request is missing")
+	return ""
+}
+
+func TestConnectingQueuesFirstTurnAndShowsOneLine(t *testing.T) {
+	server, started, release, chats := delayedReadyOllama(t)
+	m := newTestModel(t, server.URL)
+	m.screen = challengeScreen
+	connect := special(m, tea.KeyEnter)
+	finished := make(chan tea.Msg, 1)
+	go func() { finished <- connect() }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fake Ollama did not receive readiness request")
+	}
+	page := ansi.Strip(m.render())
+	if strings.Count(page, "Loading fake:latest in Ollama… A first load can take a few minutes.") != 1 || strings.Contains(page, "Connecting to Ollama") {
+		t.Fatalf("connecting line: %q", page)
+	}
+	m.Update(tea.PasteMsg{Content: "Fix the profile hook"})
+	special(m, tea.KeyEnter)
+	if len(m.queued) != 1 || m.queued[0] != "Fix the profile hook" || m.input != "" || m.notice != "Message queued for the next turn" {
+		t.Fatalf("first turn not queued: %+v", m.queued)
+	}
+	close(release)
+	var ready tea.Msg
+	select {
+	case ready = <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("connection did not finish")
+	}
+	_, turn := m.Update(ready)
+	if turn == nil || m.agent == nil || len(m.queued) != 0 {
+		t.Fatal("queued first turn was not started")
+	}
+	batch := turn().(tea.BatchMsg)
+	done := batch[0]()
+	m.Update(done)
+	if chats.Load() != 1 || m.agent.Turns != 1 || m.busy {
+		t.Fatalf("first turn: chats=%d turns=%d busy=%v", chats.Load(), m.agent.Turns, m.busy)
+	}
+	trace, err := os.ReadFile(filepath.Join(m.agent.RunDir, "trace.jsonl"))
+	if err != nil || !strings.Contains(string(trace), `"event":"user.msg","text":"Fix the profile hook"`) {
+		t.Fatalf("queued first message trace: %v %s", err, trace)
+	}
+	queuedHash := firstRequestHash(t, m.agent.RunDir)
+	_, _ = m.agent.End("abandoned")
+
+	baselineServer, baselineStarted, baselineRelease, baselineChats := delayedReadyOllama(t)
+	baseline := newTestModel(t, baselineServer.URL)
+	baseline.screen = challengeScreen
+	baselineConnect := special(baseline, tea.KeyEnter)
+	baselineFinished := make(chan tea.Msg, 1)
+	go func() { baselineFinished <- baselineConnect() }()
+	select {
+	case <-baselineStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("baseline fake Ollama did not receive readiness request")
+	}
+	close(baselineRelease)
+	select {
+	case ready := <-baselineFinished:
+		baseline.Update(ready)
+	case <-time.After(2 * time.Second):
+		t.Fatal("baseline connection did not finish")
+	}
+	baseline.input = "Fix the profile hook"
+	baselineTurn := special(baseline, tea.KeyEnter)
+	if baselineTurn == nil {
+		t.Fatal("baseline first turn did not start")
+	}
+	baseline.Update(baselineTurn().(tea.BatchMsg)[0]())
+	baselineHash := firstRequestHash(t, baseline.agent.RunDir)
+	if baselineChats.Load() != 1 || queuedHash != baselineHash {
+		t.Fatalf("queued and after-ready requests differ: queued %s, after-ready %s, chats %d", queuedHash, baselineHash, baselineChats.Load())
+	}
+	_, _ = baseline.agent.End("abandoned")
+}
+
+func TestDoneAndEscapeDuringConnection(t *testing.T) {
+	for _, action := range []string{"/done", "/quit", "esc", "ctrl+c"} {
+		t.Run(action, func(t *testing.T) {
+			server, started, _, chats := delayedReadyOllama(t)
+			m := newTestModel(t, server.URL)
+			m.screen = challengeScreen
+			connect := special(m, tea.KeyEnter)
+			finished := make(chan tea.Msg, 1)
+			go func() { finished <- connect() }()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("fake Ollama did not receive readiness request")
+			}
+			if action == "esc" {
+				special(m, tea.KeyEsc)
+			} else if action == "ctrl+c" {
+				m.key("ctrl+c")
+			} else {
+				m.input = action
+				special(m, tea.KeyEnter)
+			}
+			select {
+			case msg := <-finished:
+				m.Update(msg)
+			case <-time.After(time.Second):
+				t.Fatal("connection was not cancelled within one second")
+			}
+			if m.loading || m.busy || chats.Load() != 0 {
+				t.Fatalf("connection still active: loading=%v busy=%v chats=%d", m.loading, m.busy, chats.Load())
+			}
+			switch action {
+			case "/done":
+				if m.screen != challengeScreen || !strings.Contains(m.notice, "No run started") {
+					t.Fatal("/done did not leave an unstarted run")
+				}
+			case "/quit":
+				if m.screen != homeScreen {
+					t.Fatal("/quit did not leave an unstarted run")
+				}
+			case "esc":
+				if m.screen != playScreen || !strings.Contains(ansi.Strip(m.render()), "[interrupted]") {
+					t.Fatal("esc did not return to the play prompt")
+				}
+			case "ctrl+c":
+				_, quit := m.key("ctrl+c")
+				if m.screen != playScreen || !strings.Contains(m.notice, "Press ctrl+c again") || quit == nil {
+					t.Fatal("two ctrl+c presses did not quit")
+				}
+			}
+		})
+	}
+}
+
+func TestDoneQueuedDuringConnectionFinishesAfterFirstTurn(t *testing.T) {
+	server, started, release, chats := delayedReadyOllama(t)
+	m := newTestModel(t, server.URL)
+	m.screen = challengeScreen
+	connect := special(m, tea.KeyEnter)
+	finished := make(chan tea.Msg, 1)
+	go func() { finished <- connect() }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fake Ollama did not receive readiness request")
+	}
+	m.input = "Fix the profile hook"
+	special(m, tea.KeyEnter)
+	m.input = "/done"
+	special(m, tea.KeyEnter)
+	if !m.pendingDone || len(m.queued) != 1 || m.loading == false || chats.Load() != 0 {
+		t.Fatal("/done did not wait behind the queued first turn")
+	}
+	close(release)
+	var ready tea.Msg
+	select {
+	case ready = <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("connection did not finish")
+	}
+	_, turn := m.Update(ready)
+	if turn == nil {
+		t.Fatal("queued first turn was not sent")
+	}
+	done := turn().(tea.BatchMsg)[0]()
+	_, finish := m.Update(done)
+	if finish == nil || chats.Load() != 1 || m.agent.Turns != 1 {
+		t.Fatalf("/done skipped first turn: chats=%d turns=%d", chats.Load(), m.agent.Turns)
+	}
+	m.Update(finish())
+	if m.screen != resultsScreen {
+		t.Fatal("/done did not reach results after the queued turn")
+	}
+}
+
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;:]*[A-Za-z]`)
 
 func TestGoldenScreens(t *testing.T) {

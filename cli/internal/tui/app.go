@@ -82,6 +82,8 @@ type Model struct {
 	busy                 bool
 	loading              bool
 	cancel               context.CancelFunc
+	connectCancel        context.CancelFunc
+	connectID            int
 	lastCtrlC            time.Time
 	notice               string
 	updateNotice         string
@@ -102,6 +104,7 @@ type modelsMsg struct {
 	err    error
 }
 type readyMsg struct {
+	connectID int
 	a         *agent.Agent
 	challenge challenge.Challenge
 	err       error
@@ -354,8 +357,12 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.previousBest = bestFor(m.records, c.Meta.ID, name)
 	m.screen = playScreen
 	m.loading = true
-	m.busy = false
-	m.notice = "Connecting to Ollama…"
+	m.busy = true
+	m.notice = ""
+	m.connectID++
+	connectID := m.connectID
+	ctx, cancel := context.WithCancel(context.Background())
+	m.connectCancel = cancel
 	m.items = nil
 	m.input = ""
 	m.queued = nil
@@ -375,14 +382,14 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.lastTest = "not run"
 	return func() tea.Msg {
 		if remote != nil && c.Dir == "" {
-			ready, err := store.Ensure(context.Background(), *remote, func(message string) { m.deliver(setupProgressMsg(message)) })
+			ready, err := store.Ensure(ctx, *remote, func(message string) { m.deliver(setupProgressMsg(message)) })
 			if err != nil {
-				return readyMsg{err: err}
+				return readyMsg{connectID: connectID, err: err}
 			}
 			c = ready
 		}
 		if err := RememberModel(home, name); err != nil {
-			return readyMsg{err: err}
+			return readyMsg{connectID: connectID, err: err}
 		}
 		var cfg harness.Config
 		var err error
@@ -392,15 +399,28 @@ func (m *Model) preparePlay() tea.Cmd {
 			cfg, err = harness.Load(c.Meta.HarnessVersion)
 		}
 		if err != nil {
-			return readyMsg{err: err}
+			return readyMsg{connectID: connectID, err: err}
 		}
 		client, err := ollama.New(url, name, cfg)
 		if err != nil {
-			return readyMsg{err: err}
+			return readyMsg{connectID: connectID, err: err}
 		}
-		a, err := agent.New(c, cfg, client, home)
-		return readyMsg{a: a, challenge: c, err: err}
+		a, err := agent.NewContext(ctx, c, cfg, client, home)
+		return readyMsg{connectID: connectID, a: a, challenge: c, err: err}
 	}
+}
+
+func (m *Model) stopConnecting() {
+	if m.connectCancel != nil {
+		m.connectCancel()
+	}
+	m.connectCancel = nil
+	m.connectID++
+	m.loading = false
+	m.busy = false
+	m.queued = nil
+	m.pendingDone = false
+	m.pendingQuit = false
 }
 func (m *Model) sendTurn(raw string) tea.Cmd {
 	if m.agent == nil {
@@ -529,7 +549,15 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case readyMsg:
+		if !m.loading || msg.connectID != m.connectID {
+			return m, nil
+		}
 		m.loading = false
+		m.busy = false
+		if m.connectCancel != nil {
+			m.connectCancel()
+		}
+		m.connectCancel = nil
 		if msg.err != nil {
 			friendly := ollama.FriendlyError(msg.err)
 			m.notice = "Could not start: " + friendly.Error()
@@ -546,6 +574,19 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.agent = msg.a
 		m.runStarted = msg.a.Start
 		m.notice = ""
+		if len(m.queued) > 0 {
+			next := m.queued[0]
+			m.queued = m.queued[1:]
+			return m, m.sendTurn(next)
+		}
+		if m.pendingDone {
+			m.pendingDone = false
+			return m, m.finish("done")
+		}
+		if m.pendingQuit {
+			m.pendingQuit = false
+			return m, m.finish("abandoned")
+		}
 		return m, nil
 	case setupProgressMsg:
 		m.notice = string(msg)
@@ -646,7 +687,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.key(msg.String())
 	case tea.PasteMsg:
-		if m.screen == playScreen && (!m.busy || m.cancel != nil) {
+		if m.screen == playScreen {
 			m.input += msg.Content
 		}
 		if m.screen == homeScreen && m.filtering {
@@ -764,25 +805,42 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			}
 		}
 	case playScreen:
-		if m.busy && m.cancel == nil {
-			return m, nil
-		}
 		switch k {
 		case "ctrl+c":
+			if m.loading {
+				m.stopConnecting()
+				m.items = append(m.items, transcriptItem{Kind: "marker", Text: "[interrupted]"})
+				m.lastCtrlC = time.Now()
+				m.notice = "Press ctrl+c again to quit"
+				return m, nil
+			}
 			if m.busy {
-				m.cancel()
+				if m.cancel != nil {
+					m.cancel()
+				}
 				m.notice = "Interrupting…"
 				return m, nil
 			}
 			if time.Since(m.lastCtrlC) < 2*time.Second {
+				if m.agent == nil {
+					return m, tea.Quit
+				}
 				return m, m.finish("abandoned")
 			}
 			m.lastCtrlC = time.Now()
 			m.notice = "Press ctrl+c again to quit"
 			return m, nil
 		case "esc":
+			if m.loading {
+				m.stopConnecting()
+				m.items = append(m.items, transcriptItem{Kind: "marker", Text: "[interrupted]"})
+				m.notice = "Connection interrupted. Enter a message to retry."
+				return m, nil
+			}
 			if m.busy {
-				m.cancel()
+				if m.cancel != nil {
+					m.cancel()
+				}
 				m.notice = "Interrupting…"
 				return m, nil
 			}
@@ -817,13 +875,31 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 				m.input = ""
 				switch raw {
 				case "/done":
+					if m.loading && len(m.queued) == 0 {
+						m.stopConnecting()
+						m.screen = challengeScreen
+						m.notice = "No run started."
+						return m, nil
+					}
 					m.pendingDone = true
-					m.notice = "/done queued · interrupting reply"
-					m.cancel()
+					m.notice = "/done queued"
+					if m.cancel != nil {
+						m.notice += " · interrupting reply"
+						m.cancel()
+					}
 				case "/quit":
+					if m.loading && len(m.queued) == 0 {
+						m.stopConnecting()
+						m.screen = homeScreen
+						m.notice = "No run started."
+						return m, nil
+					}
 					m.pendingQuit = true
-					m.notice = "/quit queued · interrupting reply"
-					m.cancel()
+					m.notice = "/quit queued"
+					if m.cancel != nil {
+						m.notice += " · interrupting reply"
+						m.cancel()
+					}
 				default:
 					m.queued = append(m.queued, raw)
 					m.notice = "Message queued for the next turn"
@@ -832,11 +908,26 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			}
 			if raw == "/done" {
 				m.input = ""
+				if m.agent == nil {
+					m.screen = challengeScreen
+					m.notice = "No run started."
+					return m, nil
+				}
 				return m, m.finish("done")
 			}
 			if raw == "/quit" {
 				m.input = ""
+				if m.agent == nil {
+					m.screen = homeScreen
+					return m, nil
+				}
 				return m, m.finish("abandoned")
+			}
+			if m.agent == nil {
+				cmd := m.preparePlay()
+				m.queued = append(m.queued, raw)
+				m.notice = "Message queued for the next turn"
+				return m, cmd
 			}
 			return m, m.sendTurn(raw)
 		default:

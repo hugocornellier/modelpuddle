@@ -42,6 +42,10 @@ type Agent struct {
 }
 
 func New(c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string) (*Agent, error) {
+	return NewContext(context.Background(), c, cfg, client, home)
+}
+
+func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string) (*Agent, error) {
 	run, ws, e := c.CreateRun(home)
 	if e != nil {
 		return nil, e
@@ -56,12 +60,12 @@ func New(c challenge.Challenge, cfg harness.Config, client *ollama.Client, home 
 	}
 	makePrompt := strings.ReplaceAll(strings.ReplaceAll(cfg.SystemPromptTemplate, "{{description}}", c.Description), "{{file_tree}}", tree)
 	a := &Agent{Challenge: c, Config: cfg, Client: client, Tools: tools.Runner{Challenge: c, Workspace: ws, RunDir: run, Config: cfg}, Trace: tw, RunDir: run, Workspace: ws, Start: time.Now(), Messages: []api.Message{{Role: "system", Content: makePrompt}}}
-	identity, e := client.Identity(context.Background())
+	identity, e := client.Identity(ctx)
 	if e != nil {
 		tw.Close()
 		return nil, e
 	}
-	resetCtx, cancelReset := context.WithTimeout(context.Background(), time.Duration(cfg.Caps.CommandTimeoutSeconds)*time.Second)
+	resetCtx, cancelReset := context.WithTimeout(ctx, time.Duration(cfg.Caps.CommandTimeoutSeconds)*time.Second)
 	e = client.ResetCache(resetCtx)
 	cancelReset()
 	if e != nil {
