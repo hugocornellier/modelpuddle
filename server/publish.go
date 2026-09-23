@@ -19,6 +19,7 @@ import (
 type challengeMeta struct {
 	ID, Title, Difficulty, Description, NodeVersion, FeaturedModel, HarnessVersion string
 	AllowedPaths                                                                   []string
+	GradeTests                                                                     []string
 }
 
 var safeID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
@@ -76,6 +77,14 @@ func readChallenge(dir string) (challengeMeta, error) {
 			m.FeaturedModel = value
 		case "harness_version":
 			m.HarnessVersion = value
+		case "grade_tests":
+			if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+				for _, p := range strings.Split(strings.Trim(value, "[]"), ",") {
+					m.GradeTests = append(m.GradeTests, strings.TrimSpace(p))
+				}
+			} else {
+				m.GradeTests = append(m.GradeTests, value)
+			}
 		case "allowed_paths":
 			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
 				return m, errors.New("invalid allowed_paths")
@@ -93,6 +102,11 @@ func readChallenge(dir string) (challengeMeta, error) {
 	}
 	if m.Description == "" || filepath.Base(m.Description) != m.Description {
 		return m, errors.New("invalid description path")
+	}
+	for _, p := range m.GradeTests {
+		if !safeBundlePath(p) {
+			return m, fmt.Errorf("invalid grade_tests path: %q", p)
+		}
 	}
 	description, e := os.ReadFile(filepath.Join(dir, m.Description))
 	if e != nil {
@@ -238,6 +252,10 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 	if e != nil {
 		return m, e
 	}
+	bundle, bundleHash, e := buildChallengeBundle(source, m)
+	if e != nil {
+		return m, e
+	}
 	var existing string
 	e = db.QueryRow("SELECT content_hash FROM challenges WHERE id=?", m.ID).Scan(&existing)
 	if e == nil {
@@ -250,6 +268,13 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 			storedHash, e := challengeHash(storedDir, storedFiles)
 			if e != nil || storedHash != digest {
 				return m, errors.New("existing challenge content differs from published hash")
+			}
+			if _, e = storeChallengeBundle(c.dataDir, m.ID, bundleHash, bundle); e != nil {
+				return m, e
+			}
+			_, e = db.Exec("UPDATE challenges SET node_version=?,bundle_sha256=?,bundle_size=? WHERE id=?", m.NodeVersion, bundleHash, len(bundle), m.ID)
+			if e != nil {
+				return m, e
 			}
 			return m, nil
 		}
@@ -289,12 +314,15 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 			os.RemoveAll(dst)
 		}
 	}()
+	if _, e = storeChallengeBundle(c.dataDir, m.ID, bundleHash, bundle); e != nil {
+		return m, e
+	}
 	tx, e := db.Begin()
 	if e != nil {
 		return m, e
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at) VALUES(?,?,?,?,?,?,?,?,?)", m.ID, m.Title, m.Difficulty, m.Description, digest, image, m.FeaturedModel, m.HarnessVersion, now())
+	_, e = tx.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at,node_version,bundle_sha256,bundle_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", m.ID, m.Title, m.Difficulty, m.Description, digest, image, m.FeaturedModel, m.HarnessVersion, now(), m.NodeVersion, bundleHash, len(bundle))
 	if e != nil {
 		return m, e
 	}

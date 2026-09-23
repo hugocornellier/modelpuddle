@@ -38,6 +38,10 @@ func (a *app) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/download/"), "/")
+	if len(parts) == 2 && parts[0] == "challenges" {
+		a.downloadChallengeBundle(w, r, parts[1])
+		return
+	}
 	var relative, contentType, cache string
 	switch len(parts) {
 	case 1:

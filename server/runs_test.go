@@ -37,7 +37,7 @@ const rejectPatch = "--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1 @@\n-bug\n+broken\
 func fixtureChallenge(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	files := map[string]string{"challenge.yaml": "id: abc-001\ntitle: Fix it\ndifficulty: easy\ndescription: description.md\nnode_version: 22.20.0\nallowed_paths: [src/]\nfeatured_model: qwen3:4b-instruct\nharness_version: 0.1.0-dev\n", "description.md": "Fix the bug.", "repo/package.json": "{}", "repo/package-lock.json": "{}", "repo/src/a.js": "bug\n", "tests/public/a.test.js": "public", "secret/tests/grade/a.test.js": "hidden"}
+	files := map[string]string{"challenge.yaml": "id: abc-001\ntitle: Fix it\ndifficulty: easy\ndescription: description.md\nnode_version: 22.20.0\nallowed_paths: [src/]\nfeatured_model: qwen3:4b-instruct\nharness_version: 0.1.0-dev\n", "description.md": "Fix the bug.", "repo/package.json": "{}", "repo/package-lock.json": "{}", "repo/src/a.js": "bug\n", "tests/public/a.test.js": "public", "secret/tests/grade/a.test.js": "hidden", "scripts/run-tests.sh": "#!/bin/sh\n"}
 	for name, content := range files {
 		p := filepath.Join(dir, name)
 		if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {

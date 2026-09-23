@@ -52,7 +52,17 @@ Releases are read from `$PUDDLE_DATA_DIR/releases/` without a web server redeplo
 
 ## Publishing challenges
 
-Run the administrative command `modelpuddle-server admin publish <challenge-dir>` as `modelpuddle-grader`. It copies the release into `$PUDDLE_DATA_DIR/challenges/<id>/`, including `secret/`, and builds the grading image. Generated `repo/node_modules` and `.git` directories are omitted; macOS `._*` and `.DS_Store` files cause publication to fail with their names listed. The content hash covers all copied source files. Publishing the same ID with different content fails; publishing identical content is a no-op. The current challenge format supports `allowed_paths: [src/]`, a pinned `node_version`, and `harness_version` in `challenge.yaml`. The legacy model key is optional and ignored by the website.
+Run the administrative command `modelpuddle-server admin publish <challenge-dir>` as `modelpuddle-grader`. It copies the release into `$PUDDLE_DATA_DIR/challenges/<id>/`, including `secret/`, builds the grading image, and writes a public bundle into `$PUDDLE_DATA_DIR/bundles/`. Generated `repo/node_modules` and `.git` directories are omitted; macOS `._*` and `.DS_Store` files cause publication to fail with their names listed. The content hash covers all copied source files. Publishing the same ID with different content fails; publishing identical content is a no-op. The current challenge format supports `allowed_paths: [src/]`, a pinned `node_version`, and `harness_version` in `challenge.yaml`. The legacy model key is optional and ignored by the website.
+
+`GET /api/challenges` returns HTTP 200, `Content-Type: application/json`, and `Cache-Control: no-cache`. It lists published challenges in ID order:
+
+```json
+{"challenges":[{"id":"abc-001","title":"...","difficulty":"easy","node_version":"22.20.0","bundle":"/download/challenges/abc-001-<first 16 hex of sha256>.tar.gz","sha256":"<64 lowercase hex>","size":12345}]}
+```
+
+The SHA-256 and size describe the exact compressed bundle bytes. `GET /download/challenges/<id>-<first 16 hex>.tar.gz` returns those bytes with `Content-Type: application/gzip` and `Cache-Control: public, max-age=31536000, immutable`. Invalid names, encoded paths, unknown challenges, unavailable bundles, and symlinks return a plain 404. If a published challenge has not been backfilled with bundle metadata, the list returns HTTP 503 `bundles_unavailable` until the admin builds bundles.
+
+The deterministic archive contains only `challenge.yaml`, `description.md`, `repo/` without `node_modules/`, `.git/`, or `dist/`, `tests/public/`, and the required regular file `scripts/run-tests.sh`. It omits maintainer notes such as `README.md`, other top-level files, and every other script. It never contains `secret/`, grade-test paths declared by `grade_tests`, symlinks, or special files. Entries are sorted with mode 0755 for directories and `scripts/run-tests.sh`, mode 0644 for other files, and normalized owners and timestamps. These archive modes do not depend on the published files' modes. `admin build-bundles [--yes]` verifies the content hash and builds bundles for all existing published challenges. Without `--yes`, it prints the expected bundle hashes and sizes without changing files or rows; `--yes` stores them and updates the challenge metadata. Run the dry run and apply through `/usr/local/lib/modelpuddle/admin.sh grader build-bundles` after deploying this server version.
 
 ## Submitting runs
 

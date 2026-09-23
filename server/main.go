@@ -147,6 +147,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("POST /cli/connect", a.connectPost)
 	m.HandleFunc("POST /api/cli/token", a.cliToken)
 	m.HandleFunc("GET /api/me", a.me)
+	m.HandleFunc("GET /api/challenges", a.listChallenges)
 	m.HandleFunc("GET /settings/cli", a.settings)
 	m.HandleFunc("GET /settings", a.nameSettings)
 	m.HandleFunc("POST /settings/name", a.nameSettingsPost)
