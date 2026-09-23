@@ -36,14 +36,27 @@ type app struct {
 	mu       sync.Mutex
 	pending  map[string]authPending
 	limits   map[string]bucket
+	commands commandRunner
 }
 
 func main() {
-	c, err := loadConfig()
+	if len(os.Args) < 2 {
+		log.Fatal("usage: modelpuddle-server serve | grader | admin <command>")
+	}
+	role := os.Args[1]
+	var c config
+	var err error
+	if role == "serve" {
+		c, err = loadConfig()
+	} else if role == "grader" || role == "admin" {
+		c, err = loadBaseConfig()
+	} else {
+		log.Fatal("unknown role")
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = os.MkdirAll(c.dataDir, 0700); err != nil {
+	if err = os.MkdirAll(c.dataDir, os.ModeSetgid|0770); err != nil {
 		log.Fatal(err)
 	}
 	db, err := openDB(c.dataDir)
@@ -51,6 +64,18 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	if role == "admin" {
+		if err := adminCommand(context.Background(), c, db, os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if role == "grader" {
+		g := &grader{c: c, db: db, commands: osCommandRunner{}}
+		log.Print("grading worker started")
+		g.loop(context.Background())
+		return
+	}
 	a, err := newApp(context.Background(), c, db, "https://accounts.google.com")
 	if err != nil {
 		log.Fatal(err)
@@ -64,7 +89,7 @@ func newApp(ctx context.Context, c config, db *sql.DB, issuer string) (*app, err
 	if err != nil {
 		return nil, err
 	}
-	return &app{c: c, db: db, oauth: oauth2.Config{ClientID: c.clientID, ClientSecret: c.clientSecret, Endpoint: p.Endpoint(), RedirectURL: c.baseURL + "/auth/google/callback", Scopes: []string{oidc.ScopeOpenID, "email", "profile"}}, verifier: p.Verifier(&oidc.Config{ClientID: c.clientID}), pending: map[string]authPending{}, limits: map[string]bucket{}}, nil
+	return &app{c: c, db: db, oauth: oauth2.Config{ClientID: c.clientID, ClientSecret: c.clientSecret, Endpoint: p.Endpoint(), RedirectURL: c.baseURL + "/auth/google/callback", Scopes: []string{oidc.ScopeOpenID, "email", "profile"}}, verifier: p.Verifier(&oidc.Config{ClientID: c.clientID}), pending: map[string]authPending{}, limits: map[string]bucket{}, commands: osCommandRunner{}}, nil
 }
 
 func random(n int) string {
@@ -113,6 +138,10 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /api/me", a.me)
 	m.HandleFunc("GET /settings/cli", a.settings)
 	m.HandleFunc("POST /settings/cli/revoke", a.revoke)
+	m.HandleFunc("POST /api/runs", a.submitRun)
+	m.HandleFunc("GET /api/runs/{id}", a.getRun)
+	m.HandleFunc("GET /c/{id}", a.challengePage)
+	m.HandleFunc("GET /r/{id}", a.runPage)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -125,6 +154,16 @@ func (a *app) limited(r *http.Request, kind string, max int) bool {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
+	}
+	if a.c.env == "prod" && net.ParseIP(ip) != nil && net.ParseIP(ip).IsLoopback() {
+		forwarded := r.Header.Get("X-Forwarded-For")
+		if forwarded != "" {
+			parts := strings.Split(forwarded, ",")
+			candidate := strings.TrimSpace(parts[len(parts)-1])
+			if parsed := net.ParseIP(candidate); parsed != nil {
+				ip = parsed.String()
+			}
+		}
 	}
 	key := kind + ":" + ip
 	t := time.Now()

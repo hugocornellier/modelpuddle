@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -69,7 +70,32 @@ func openDB(dir string) (*sql.DB, error) {
 			return nil, txErr
 		}
 	}
+	if err = ensureDBModes(dir); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+func ensureDBModes(dir string) error {
+	base := filepath.Join(dir, "modelpuddle.sqlite")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		path := base + suffix
+		info, e := os.Stat(path)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		if info.Mode().Perm()&0060 == 0060 {
+			continue
+		}
+		if e = os.Chmod(path, info.Mode().Perm()|0060); e != nil {
+			return fmt.Errorf("SQLite file %s needs group write permission: %w", path, e)
+		}
+	}
+	return nil
 }
 
 func hash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }

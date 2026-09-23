@@ -1,12 +1,14 @@
 # ModelPuddle server API
 
-Slice 1 is implemented. Slice 2 endpoints below are **planned** and currently unavailable.
+Sign-in, CLI connection, challenge publishing, submissions, grading, and public leaderboards are implemented. The browserless device-code flow remains deferred. The one binary has separate `serve` and `grader` roles; the web role has no Docker access.
 
 ## Configuration and identity
 
-The server reads `PUDDLE_ENV` (`dev` or `prod`), `PUDDLE_ADDR` (default `127.0.0.1:8080`), `PUDDLE_BASE_URL` (origin, no path), `PUDDLE_DATA_DIR` (absolute path), and `PUDDLE_GOOGLE_OAUTH_FILE` (Google Web application client JSON). Production requires HTTPS. The configured Google callback URI must appear in the client file. The server reads this file at startup and never serves it.
+All roles read `PUDDLE_ENV` (`dev` or `prod`), `PUDDLE_ADDR` (default `127.0.0.1:8080`), `PUDDLE_BASE_URL` (origin, no path), `PUDDLE_DATA_DIR` (absolute path), and `PUDDLE_GOOGLE_OAUTH_FILE` (Google Web application client JSON path). Production requires HTTPS. Only `serve` opens the Google client file at startup; its configured callback URI must match the base URL. The file is never served.
 
 Users are keyed by the verified Google `sub`, not email. Browser sessions are HttpOnly, SameSite=Lax cookies, Secure in production, valid for 30 days. CLI tokens are independent of sessions and remain valid until revoked. Session IDs, CLI authorization codes, and CLI tokens are stored as SHA-256 hashes only.
+
+Authentication and token exchange are rate limited in memory. In production, when the TCP peer is loopback Caddy, the limiter uses the last valid client IP in `X-Forwarded-For`; it ignores that header from non-loopback peers.
 
 ## Website sign-in
 
@@ -42,20 +44,48 @@ Success is HTTP 200 with `{"token":"pud_<random>","token_type":"Bearer"}` and `C
 
 The browserless device-code flow is deferred.
 
-## Planned slice 2: submissions
+## Publishing challenges
 
-**Planned, not implemented.** `POST /api/runs` will require a CLI Bearer token and `multipart/form-data` with exactly one `challenge_id` text field, one `trace.jsonl` file, and one `final.patch` file. The challenge ID is an immutable published ID. The trace must be UTF-8 JSON Lines in the pinned trace schema; the patch must be UTF-8 unified diff touching `src/` only. Limits: trace 10 MiB, patch 1 MiB, total request 12 MiB. Exceeding a limit will return HTTP 413 `too_large`; malformed input HTTP 400 `invalid_request`; unknown challenge HTTP 404 `challenge_not_found`; missing/invalid Bearer token HTTP 401 `unauthorized`; grading failure HTTP 422 `grading_failed`; internal failure HTTP 500 `server_error`.
+Run the administrative command `modelpuddle-server admin publish <challenge-dir>` as `modelpuddle-grader`. It copies the release into `$PUDDLE_DATA_DIR/challenges/<id>/`, including `secret/`, and builds the grading image. Generated `repo/node_modules` and `.git` directories are omitted; macOS `._*` and `.DS_Store` files cause publication to fail with their names listed. The content hash covers all copied source files. Publishing the same ID with different content fails; publishing identical content is a no-op. The current challenge format supports `allowed_paths: [src/]`, a pinned `node_version`, `featured_model`, and `harness_version` in `challenge.yaml`.
 
-The planned success response is HTTP 201:
+## Submitting runs
+
+`POST /api/runs` requires `Authorization: Bearer pud_...` and `multipart/form-data` with exactly one of each field:
+
+| Field | Type | Limit |
+|---|---|---:|
+| `challenge_id` | Text, immutable published ID | 64 bytes |
+| `trace.jsonl` | UTF-8 JSON Lines file | 5 MiB |
+| `final.patch` | UTF-8 unified diff file | 256 KiB |
+
+The entire request is limited to 6 MiB. The first trace event must be `{"event":"schema","version":1}`. The second must be `run.start` with the same `challenge_id` and with `harness_version` and `model_identity.name`. The final event must be `run.end` with `reason:"done"`, nonnegative `totals.prompt_tokens`, `totals.completion_tokens`, `totals.total_tokens`, `totals.human_turns`, and `final_patch_sha256` equal to the lowercase SHA-256 hex digest of the exact uploaded patch bytes. Prompt plus completion tokens must equal total tokens. Model quantization and digest come from `model_identity.quantization_level` and `model_identity.digest`.
+
+The patch must touch only `src/` paths, use `a/` and `b/` unified-diff headers, and may not use absolute paths, `..`, symlinks, mode changes, or binary hunks. Validation happens before queueing. Scores and model identity are stored as **self-reported** values.
+
+Successful validation returns HTTP 202:
+
+```json
+{"run_id":"<id>","status":"queued","permalink":"https://modelpuddle.com/r/<id>"}
+```
+
+The web role stores the run durably and leaves it `queued`. A separate `modelpuddle-server grader` process atomically claims one queued row at a time, revalidates its patch and published challenge hash, derives the image tag from the challenge ID and content hash, then grades. A mismatched stored image column rejects the job; that column is never passed to Docker. A fresh Docker container uses `--pull never`, no network, a non-root user, CPU/memory/PID/time limits, and only a read-only input mount. It runs public and hidden tests in separate Vitest invocations, copying each set directly into `tests/` and counting results by invocation. Status becomes `passed` only if every public and hidden test passes; otherwise `failed`. Infrastructure errors or a patch that fails to apply produce `rejected` with an error code. On internal grading errors, the grader writes the first 200 lines of each Vitest invocation's output, cut to 500 bytes per line, to a mode-0600 `grader-output-*.txt` file in the run directory for the admin. Docker unavailability produces `docker_unavailable`, not a server crash. The API reports an in-progress `grading` database row as `queued` until it finishes.
+
+`GET /api/runs/<id>` requires the submitting user's Bearer token. It returns HTTP 200 while queued and after grading:
 
 ```json
 {
-  "run_id": "<id>",
-  "public_result": {"passed": true, "passed_tests": 8, "total_tests": 8},
-  "hidden_result": {"passed": true, "passed_tests": 4, "total_tests": 4},
-  "score": {"tokens_used": 12345, "human_turns": 7},
-  "permalink": "https://modelpuddle.com/runs/<id>"
+  "run_id":"<id>",
+  "status":"failed",
+  "permalink":"https://modelpuddle.com/r/<id>",
+  "public_result":{"passed":3,"total":3},
+  "hidden_result":{"passed":5,"total":6}
 }
 ```
 
-Hidden-test feedback contains counts only, never test names or assertions. A failed run uses the same response shape; it is private by default. Token counts and model identity are self-reported for local runs. The server will validate and grade the final patch before recording a run. This response and its limits are the contract to build against in slice 2; they may be revised together with the CLI before implementation.
+Results are absent while queued. A rejected run also has `"error":{"code":"<machine-code>"}`. Hidden-test feedback includes counts only; no hidden test name, assertion, or log is returned. Unknown or other users' run IDs return HTTP 404 `run_not_found`.
+
+Submission errors use the same `{"error":{"code","message"}}` shape as slice 1: HTTP 401 `unauthorized`, 400 `invalid_request` / `invalid_trace` / `invalid_patch`, 404 `challenge_not_found`, 413 `too_large`, and 500 `server_error`. Invalid submissions do not create a run.
+
+## Public pages
+
+`GET /` lists published challenges with acceptance rate and best passing token score. `GET /c/<id>` shows the challenge and per-model leaderboard; the featured model is the default and `?model=<name>` selects another model. Each player has one row, their best passing run for that model, ordered by total tokens, human turns, then submission time. The First Solve badge links to the challenge's first passing run and appears on that run's page. `GET /r/<id>` shows a passing run's conversation, tool results, tests, and patch. Queued, rejected, and failed run pages are visible only to their owner signed in through the browser. Public pages show account display names, never account email addresses.

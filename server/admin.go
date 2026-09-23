@@ -1,0 +1,109 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+)
+
+var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+
+func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
+	if len(args) < 2 || args[0] != "admin" {
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin selftest <id>")
+	}
+	switch args[1] {
+	case "publish":
+		if len(args) != 3 {
+			return errors.New("usage: admin publish <challenge-dir>")
+		}
+		m, e := publishChallenge(ctx, c, db, args[2], func(ctx context.Context, dir, image, version string) error {
+			return dockerBuild(ctx, dir, image, version, osCommandRunner{})
+		})
+		if e != nil {
+			return e
+		}
+		fmt.Printf("challenge %s ready\n", m.ID)
+		return nil
+	case "selftest":
+		if len(args) != 3 || !safeID.MatchString(args[2]) {
+			return errors.New("usage: admin selftest <id>")
+		}
+		var digest string
+		e := db.QueryRow("SELECT content_hash FROM challenges WHERE id=?", args[2]).Scan(&digest)
+		if e != nil {
+			return e
+		}
+		if len(digest) != 64 {
+			return errors.New("invalid published challenge hash")
+		}
+		image := "modelpuddle-challenge-" + args[2] + ":" + digest[:16]
+		dir := filepath.Join(c.dataDir, "challenges", args[2])
+		good, e := os.ReadFile(filepath.Join(dir, "secret/solution.patch"))
+		if e != nil {
+			return e
+		}
+		bad, e := os.ReadFile(filepath.Join(dir, "secret/invalid-fixes/empty-dependencies.patch"))
+		if e != nil {
+			return e
+		}
+		if e = validatePatch(good, filepath.Join(dir, "repo")); e != nil {
+			return e
+		}
+		if e = validatePatch(bad, filepath.Join(dir, "repo")); e != nil {
+			return e
+		}
+		passing, e := dockerGrade(ctx, dir, image, good, osCommandRunner{}, "")
+		if e != nil {
+			return fmt.Errorf("solution grading: %w", e)
+		}
+		fmt.Printf("solution: public %d/%d hidden %d/%d\n", passing.PublicPassed, passing.PublicTotal, passing.HiddenPassed, passing.HiddenTotal)
+		if !passing.passed() {
+			return fmt.Errorf("solution failed: public %d/%d hidden %d/%d", passing.PublicPassed, passing.PublicTotal, passing.HiddenPassed, passing.HiddenTotal)
+		}
+		invalid, e := dockerGrade(ctx, dir, image, bad, osCommandRunner{}, "")
+		if e != nil {
+			return fmt.Errorf("invalid fix grading: %w", e)
+		}
+		fmt.Printf("invalid fix (empty-dependencies): public %d/%d hidden %d/%d\n", invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
+		if invalid.PublicPassed != invalid.PublicTotal || invalid.HiddenPassed == invalid.HiddenTotal {
+			return fmt.Errorf("invalid fix did not separate public from hidden: public %d/%d hidden %d/%d", invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
+		}
+		fmt.Println("grader self-test passed")
+		return nil
+	case "wal-probe":
+		if len(args) != 4 || !safeProbe.MatchString(args[3]) {
+			return errors.New("usage: admin wal-probe write|verify <nonce>")
+		}
+		var mode string
+		if e := db.QueryRow("PRAGMA journal_mode").Scan(&mode); e != nil || mode != "wal" {
+			return errors.New("SQLite WAL mode unavailable")
+		}
+		if args[2] == "write" {
+			_, e := db.Exec("INSERT INTO wal_probes(nonce,created_at) VALUES(?,?)", args[3], now())
+			return e
+		}
+		if args[2] == "verify" {
+			tx, e := db.Begin()
+			if e != nil {
+				return e
+			}
+			defer tx.Rollback()
+			var nonce string
+			if e = tx.QueryRow("SELECT nonce FROM wal_probes WHERE nonce=?", args[3]).Scan(&nonce); e != nil {
+				return e
+			}
+			if _, e = tx.Exec("DELETE FROM wal_probes WHERE nonce=?", nonce); e != nil {
+				return e
+			}
+			return tx.Commit()
+		}
+		return errors.New("usage: admin wal-probe write|verify <nonce>")
+	default:
+		return errors.New("unknown admin command")
+	}
+}

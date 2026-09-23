@@ -317,3 +317,29 @@ func TestProductionConfig(t *testing.T) {
 		t.Fatal("missing OAuth file accepted")
 	}
 }
+
+func TestRateLimitForwardedIP(t *testing.T) {
+	prod := &app{c: config{env: "prod"}, limits: map[string]bucket{}}
+	request := func(remote, xff string) *http.Request {
+		r := httptest.NewRequest("GET", "/auth/google/start", nil)
+		r.RemoteAddr = remote
+		r.Header.Set("X-Forwarded-For", xff)
+		return r
+	}
+	if !prod.limited(request("127.0.0.1:8080", "198.51.100.1"), "auth", 1) || !prod.limited(request("127.0.0.1:8080", "198.51.100.2"), "auth", 1) {
+		t.Fatal("distinct Caddy clients shared a rate bucket")
+	}
+	if prod.limited(request("127.0.0.1:8080", "198.51.100.1"), "auth", 1) {
+		t.Fatal("same Caddy client escaped rate limit")
+	}
+	if prod.limited(request("127.0.0.1:8080", "203.0.113.99, 198.51.100.1"), "auth", 1) {
+		t.Fatal("spoofed first forwarded address escaped rate limit")
+	}
+	if !prod.limited(request("203.0.113.7:1234", "198.51.100.3"), "auth", 1) || prod.limited(request("203.0.113.7:1234", "198.51.100.4"), "auth", 1) {
+		t.Fatal("untrusted forwarded header accepted")
+	}
+	dev := &app{c: config{env: "dev"}, limits: map[string]bucket{}}
+	if !dev.limited(request("127.0.0.1:8080", "198.51.100.1"), "auth", 1) || dev.limited(request("127.0.0.1:8080", "198.51.100.2"), "auth", 1) {
+		t.Fatal("development trusted forwarded header")
+	}
+}

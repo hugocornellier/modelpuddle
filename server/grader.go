@@ -1,0 +1,385 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type gradingResult struct{ PublicPassed, PublicTotal, HiddenPassed, HiddenTotal int }
+
+func (g gradingResult) passed() bool {
+	return g.PublicTotal > 0 && g.HiddenTotal > 0 && g.PublicPassed == g.PublicTotal && g.HiddenPassed == g.HiddenTotal
+}
+
+type graderFunc func(context.Context, string, string, []byte) (gradingResult, error)
+type gradeError struct {
+	code string
+	err  error
+}
+type cappedBuffer struct {
+	bytes.Buffer
+	limit    int
+	overflow bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	remain := b.limit - b.Len()
+	if remain > 0 {
+		if remain > n {
+			remain = n
+		}
+		b.Buffer.Write(p[:remain])
+	}
+	if n > remain {
+		b.overflow = true
+	}
+	return n, nil
+}
+
+func (e gradeError) Error() string { return e.code + ": " + e.err.Error() }
+func (e gradeError) Unwrap() error { return e.err }
+
+func copyInputs(src, dst string) error {
+	paths, e := releaseFiles(src)
+	if e != nil {
+		return e
+	}
+	if e = copyRelease(src, dst, paths); e != nil {
+		return e
+	}
+	return filepath.Walk(dst, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if info.IsDir() {
+			return os.Chmod(path, 0755)
+		}
+		return os.Chmod(path, 0444)
+	})
+}
+
+const gradingScript = `set -eu
+input=$1
+if [ -s "$input/final.patch" ]; then patch -p1 --fuzz=0 --batch < "$input/final.patch" >/dev/null || exit 42; fi
+run_set() {
+    set_name=$1
+    rm -rf tests
+    mkdir tests
+    cp -R "$input/$set_name/." tests/
+    ./node_modules/.bin/vitest run --maxWorkers=1 --reporter=json --outputFile="$set_name-report.json" >"$set_name-vitest.log" 2>&1 || true
+}
+run_set public
+run_set grade
+printf '{"public":'
+if [ -s public-report.json ]; then cat public-report.json; else printf 'null'; fi
+printf ',"hidden":'
+if [ -s grade-report.json ]; then cat grade-report.json; else printf 'null'; fi
+printf '}\n'
+printf '%s\n' '=== public vitest (first 200 lines) ===' >&2
+sed -n '1,200p' public-vitest.log | cut -b 1-500 >&2
+printf '%s\n' '=== hidden vitest (first 200 lines) ===' >&2
+sed -n '1,200p' grade-vitest.log | cut -b 1-500 >&2`
+
+func writeGradeDiagnostics(dir string, output []byte) error {
+	if dir == "" {
+		return nil
+	}
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	f, e := root.OpenFile("grader-output-"+random(9)+".txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	_, e = f.Write(output)
+	return e
+}
+
+func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, commands commandRunner, diagnosticsDir string) (gradingResult, error) {
+	if e := commands.LookPath("docker"); e != nil {
+		return gradingResult{}, gradeError{"docker_unavailable", errors.New("Docker executable is unavailable")}
+	}
+	input, e := os.MkdirTemp(filepath.Dir(challengeDir), ".grade-")
+	if e != nil {
+		return gradingResult{}, e
+	}
+	defer os.RemoveAll(input)
+	if e = copyInputs(filepath.Join(challengeDir, "tests/public"), filepath.Join(input, "public")); e != nil {
+		return gradingResult{}, e
+	}
+	if e = copyInputs(filepath.Join(challengeDir, "secret/tests/grade"), filepath.Join(input, "grade")); e != nil {
+		return gradingResult{}, e
+	}
+	patchPath := filepath.Join(input, "final.patch")
+	if e = os.WriteFile(patchPath, patch, 0444); e != nil {
+		return gradingResult{}, e
+	}
+	if e = os.Chmod(patchPath, 0444); e != nil {
+		return gradingResult{}, e
+	}
+	if e = os.Chmod(input, 0755); e != nil {
+		return gradingResult{}, e
+	}
+	name := "puddle-grade-" + random(12)
+	args := []string{"run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--user", "10001:10001", "--memory", "768m", "--cpus", "1", "--pids-limit", "128", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount", "type=bind,src=" + input + ",dst=/input,readonly", "--workdir", "/work/repo", image, "sh", "-c", gradingScript, "grader", "/input"}
+	limit, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	stdout, stderr := &cappedBuffer{limit: 2 * 1024 * 1024}, &cappedBuffer{limit: 256 * 1024}
+	e = commands.Run(limit, "docker", args, nil, stdout, stderr)
+	internalError := func(code string, cause error) (gradingResult, error) {
+		if diagnosticsDir != "" {
+			output := stderr.Bytes()
+			if len(output) == 0 {
+				output = []byte(cause.Error() + "\n")
+			}
+			if writeErr := writeGradeDiagnostics(diagnosticsDir, output); writeErr != nil {
+				log.Printf("grader diagnostic write failed: %v", writeErr)
+			}
+		}
+		return gradingResult{}, gradeError{code, cause}
+	}
+	if limit.Err() != nil {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		commands.Run(cleanupCtx, "docker", []string{"rm", "-f", name}, nil, io.Discard, io.Discard)
+		return internalError("grading_timeout", limit.Err())
+	}
+	if stdout.overflow || stderr.overflow {
+		return internalError("output_limit", errors.New("grader output exceeded limit"))
+	}
+	if e != nil {
+		if strings.Contains(stderr.String(), "Cannot connect to the Docker daemon") || strings.Contains(stderr.String(), "permission denied") {
+			return internalError("docker_unavailable", errors.New("Docker daemon unavailable to grader user"))
+		}
+		if exit, ok := e.(interface{ ExitCode() int }); ok && exit.ExitCode() == 42 {
+			return gradingResult{}, gradeError{"patch_apply_failed", errors.New("patch did not apply to pristine repo")}
+		}
+		return internalError("grading_failed", fmt.Errorf("container exited: %w", e))
+	}
+	var reports struct {
+		Public json.RawMessage `json:"public"`
+		Hidden json.RawMessage `json:"hidden"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &reports) != nil {
+		return internalError("invalid_test_report", errors.New("Vitest JSON reports missing or malformed"))
+	}
+	publicPassed, publicTotal, e := countTests(reports.Public)
+	if e != nil {
+		return internalError("invalid_test_report", fmt.Errorf("public report: %w", e))
+	}
+	hiddenPassed, hiddenTotal, e := countTests(reports.Hidden)
+	if e != nil {
+		return internalError("invalid_test_report", fmt.Errorf("hidden report: %w", e))
+	}
+	return gradingResult{publicPassed, publicTotal, hiddenPassed, hiddenTotal}, nil
+}
+
+func countTests(raw json.RawMessage) (int, int, error) {
+	var report struct {
+		TestResults []struct {
+			AssertionResults []struct {
+				Status string `json:"status"`
+			} `json:"assertionResults"`
+		} `json:"testResults"`
+	}
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &report) != nil || len(report.TestResults) == 0 {
+		return 0, 0, errors.New("Vitest JSON report missing or malformed")
+	}
+	passed, total := 0, 0
+	for _, suite := range report.TestResults {
+		if len(suite.AssertionResults) == 0 {
+			return 0, 0, errors.New("test suite loaded no assertions")
+		}
+		for _, test := range suite.AssertionResults {
+			total++
+			if test.Status == "passed" {
+				passed++
+			}
+		}
+	}
+	if total == 0 {
+		return 0, 0, errors.New("zero tests discovered")
+	}
+	return passed, total, nil
+}
+
+type grader struct {
+	c        config
+	db       *sql.DB
+	commands commandRunner
+	grade    graderFunc
+}
+type claimedRun struct {
+	id, challengeID string
+	at              int64
+}
+
+var safeRunID = regexp.MustCompile(`^[A-Za-z0-9_-]{24}$`)
+
+func (g *grader) claimNext() (claimedRun, bool, error) {
+	var job claimedRun
+	job.at = time.Now().UnixNano()
+	e := g.db.QueryRow(`UPDATE runs SET status='grading',claimed_at=? WHERE id=(SELECT id FROM runs WHERE status='queued' ORDER BY submitted_at,id LIMIT 1) AND status='queued' RETURNING id,challenge_id`, job.at).Scan(&job.id, &job.challengeID)
+	if e == sql.ErrNoRows {
+		return claimedRun{}, false, nil
+	}
+	if e != nil {
+		return claimedRun{}, false, e
+	}
+	return job, true, nil
+}
+func noLink(path string, directory bool) error {
+	st, e := os.Lstat(path)
+	if e != nil {
+		return e
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return errors.New("symlink in queued job")
+	}
+	if directory && !st.IsDir() || !directory && !st.Mode().IsRegular() {
+		return errors.New("unexpected queued job file type")
+	}
+	return nil
+}
+func readQueuedPatch(root, id string) ([]byte, error) {
+	if !safeRunID.MatchString(id) {
+		return nil, errors.New("invalid run id")
+	}
+	runs := filepath.Join(root, "runs")
+	dir := filepath.Join(runs, id)
+	file := filepath.Join(dir, "final.patch")
+	for _, p := range []string{runs, dir} {
+		if e := noLink(p, true); e != nil {
+			return nil, e
+		}
+	}
+	if e := noLink(file, false); e != nil {
+		return nil, e
+	}
+	rootHandle, e := os.OpenRoot(root)
+	if e != nil {
+		return nil, e
+	}
+	defer rootHandle.Close()
+	f, e := rootHandle.Open(filepath.Join("runs", id, "final.patch"))
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, maxPatch+1))
+	if e != nil {
+		return nil, e
+	}
+	if len(b) > maxPatch {
+		return nil, errors.New("patch exceeds limit")
+	}
+	return b, nil
+}
+func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult, error) {
+	if !safeID.MatchString(job.challengeID) {
+		return gradingResult{}, gradeError{"invalid_job", errors.New("invalid challenge id")}
+	}
+	var digest, storedImage string
+	e := g.db.QueryRow("SELECT content_hash,image FROM challenges WHERE id=?", job.challengeID).Scan(&digest, &storedImage)
+	if e != nil || len(digest) != 64 {
+		return gradingResult{}, gradeError{"invalid_job", errors.New("missing published challenge hash")}
+	}
+	for _, ch := range digest {
+		if !strings.ContainsRune("0123456789abcdef", ch) {
+			return gradingResult{}, gradeError{"invalid_job", errors.New("invalid published challenge hash")}
+		}
+	}
+	image := "modelpuddle-challenge-" + job.challengeID + ":" + digest[:16]
+	if storedImage != image {
+		return gradingResult{}, gradeError{"image_tampered", errors.New("stored image name differs from published content hash")}
+	}
+	dir := filepath.Join(g.c.dataDir, "challenges", job.challengeID)
+	if e = noLink(filepath.Join(g.c.dataDir, "challenges"), true); e != nil {
+		return gradingResult{}, gradeError{"invalid_job", e}
+	}
+	if e = noLink(dir, true); e != nil {
+		return gradingResult{}, gradeError{"invalid_job", e}
+	}
+	files, e := releaseFiles(dir)
+	if e != nil {
+		return gradingResult{}, gradeError{"invalid_job", e}
+	}
+	actual, e := challengeHash(dir, files)
+	if e != nil || actual != digest {
+		return gradingResult{}, gradeError{"challenge_tampered", errors.New("published challenge content hash mismatch")}
+	}
+	patch, e := readQueuedPatch(g.c.dataDir, job.id)
+	if e != nil {
+		return gradingResult{}, gradeError{"invalid_patch", e}
+	}
+	if e = validatePatch(patch, filepath.Join(dir, "repo")); e != nil {
+		return gradingResult{}, gradeError{"invalid_patch", e}
+	}
+	if g.grade != nil {
+		return g.grade(ctx, dir, image, patch)
+	}
+	return dockerGrade(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id))
+}
+func (g *grader) processNext(ctx context.Context) (bool, error) {
+	job, ok, e := g.claimNext()
+	if e != nil || !ok {
+		return false, e
+	}
+	result, gradeErr := g.gradeClaim(ctx, job)
+	status, code := "failed", ""
+	if gradeErr != nil {
+		status = "rejected"
+		var ge gradeError
+		if errors.As(gradeErr, &ge) {
+			code = ge.code
+		} else {
+			code = "grading_failed"
+		}
+	} else if result.passed() {
+		status = "passed"
+	}
+	var pp, pt, hp, ht any = result.PublicPassed, result.PublicTotal, result.HiddenPassed, result.HiddenTotal
+	if gradeErr != nil {
+		pp, pt, hp, ht = nil, nil, nil, nil
+	}
+	_, e = g.db.Exec("UPDATE runs SET status=?,error_code=?,public_passed=?,public_total=?,hidden_passed=?,hidden_total=?,completed_at=? WHERE id=? AND status='grading' AND claimed_at=?", status, code, pp, pt, hp, ht, time.Now().UnixNano(), job.id, job.at)
+	return true, e
+}
+func (g *grader) loop(ctx context.Context) {
+	if _, e := g.db.Exec("UPDATE runs SET status='queued',claimed_at=NULL WHERE status='grading' AND (claimed_at IS NULL OR claimed_at<?)", time.Now().Add(-5*time.Minute).UnixNano()); e != nil {
+		log.Printf("grader recovery: %v", e)
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		for {
+			done, e := g.processNext(ctx)
+			if e != nil {
+				log.Printf("grader queue: %v", e)
+			}
+			if e != nil || !done {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
