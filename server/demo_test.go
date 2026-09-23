@@ -283,7 +283,7 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if strings.Contains(string(home), `class="tag demo"`) || !strings.Contains(string(home), ">110</td>") {
+	if strings.Contains(string(home), `class="tag demo"`) || !strings.Contains(string(home), ">110<small>·</small></td>") {
 		t.Fatal("home did not return to real best score after purge")
 	}
 }

@@ -26,6 +26,8 @@ const maxMultipart = 6 * 1024 * 1024
 type score struct {
 	In, Out, Total, Turns         int64
 	Model, Quant, Digest, Harness string
+	Inference                     inferenceTiming
+	Hardware                      sql.NullString
 }
 
 func field(raw map[string]json.RawMessage, key string) string {
@@ -51,6 +53,7 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 		return score{}, errors.New("trace too short")
 	}
 	var result score
+	var claimedInference *int64
 	seenStart, seenEnd := false, false
 	for i, line := range lines {
 		if len(line) == 0 {
@@ -84,6 +87,7 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 			result.Model = field(identity, "name")
 			result.Quant = field(identity, "quantization_level")
 			result.Digest = field(identity, "digest")
+			result.Hardware = displayHardware(v["hardware"])
 			if result.Model == "" || result.Harness == "" {
 				return score{}, errors.New("missing model or harness")
 			}
@@ -112,12 +116,27 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 			if result.In+result.Out != result.Total {
 				return score{}, errors.New("inconsistent token totals")
 			}
+			if raw, ok := totals["inference_ms"]; ok {
+				value, present, err := optionalNonnegative(raw)
+				if err != nil || !present {
+					return score{}, errors.New("invalid inference total")
+				}
+				claimedInference = &value
+			}
 		} else if event == "schema" || event == "" {
 			return score{}, errors.New("invalid trace event")
 		}
 	}
 	if !seenStart || !seenEnd {
 		return score{}, errors.New("missing run.start or run.end")
+	}
+	var err error
+	result.Inference, err = timingFromTrace(b)
+	if err != nil {
+		return score{}, err
+	}
+	if claimedInference != nil && (!result.Inference.MS.Valid || result.Inference.Source.String != "measured" || result.Inference.MS.Int64 != *claimedInference) {
+		return score{}, errors.New("inconsistent inference total")
 	}
 	return result, nil
 }
@@ -285,6 +304,8 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 type runResult struct {
 	ID, Status, Mode, ErrorCode                          string
 	PublicPassed, PublicTotal, HiddenPassed, HiddenTotal sql.NullInt64
+	InferenceMS                                          sql.NullInt64
+	InferenceSource                                      sql.NullString
 }
 
 func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
@@ -295,7 +316,7 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var result runResult
-	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal)
+	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total,inference_ms,inference_source FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal, &result.InferenceMS, &result.InferenceSource)
 	if e == sql.ErrNoRows {
 		apiError(w, 404, "run_not_found")
 		return
@@ -308,7 +329,13 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	if status == "grading" {
 		status = "queued"
 	}
-	response := map[string]any{"run_id": id, "status": status, "mode": result.Mode, "permalink": a.c.baseURL + "/r/" + id}
+	response := map[string]any{"run_id": id, "status": status, "mode": result.Mode, "permalink": a.c.baseURL + "/r/" + id, "inference_ms": nil, "inference_source": nil}
+	if result.InferenceMS.Valid {
+		response["inference_ms"] = result.InferenceMS.Int64
+	}
+	if result.InferenceSource.Valid {
+		response["inference_source"] = result.InferenceSource.String
+	}
 	if result.ErrorCode != "" {
 		response["error"] = map[string]string{"code": result.ErrorCode}
 	}

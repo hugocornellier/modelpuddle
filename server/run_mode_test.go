@@ -115,7 +115,7 @@ func TestRunModesEndToEnd(t *testing.T) {
 	if !strings.Contains(get("/r/"+firstBlind), "Mode: Blind") || !strings.Contains(get("/r/"+firstInformed), "Mode: Informed") || !strings.Contains(get("/r/"+firstInformed), "First Solve") {
 		t.Fatal("run mode or per-board First Solve absent")
 	}
-	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">90</td>") || !strings.Contains(blind, "4 of 4 submissions passed") {
+	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">90<small>·</small></td>") || !strings.Contains(blind, "4 of 4 submissions passed") {
 		t.Fatal("home score or all-run acceptance wrong")
 	}
 	var out bytes.Buffer
@@ -183,7 +183,7 @@ func TestRunPresentationFormatting(t *testing.T) {
 	if !strings.Contains(board, "9,636</span><span class=\"token-split mono\">(8,433/1,203)") {
 		t.Fatalf("board token formatting wrong: %s", board)
 	}
-	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">9,636</td>") {
+	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">9,636<small>·</small></td>") {
 		t.Fatal("home token formatting wrong")
 	}
 }

@@ -76,7 +76,7 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, tr
 		return "", fmt.Errorf("begin run transaction: %w", e)
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, time.Now().UnixNano())
+	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, time.Now().UnixNano(), s.Inference.MS, s.Inference.Source, s.Hardware)
 	if e != nil {
 		return "", fmt.Errorf("insert run: %w", e)
 	}
