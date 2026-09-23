@@ -65,6 +65,14 @@ type boardRow struct {
 	In, Out, Total, Turns                      int64
 	InText, OutText, TotalText                 string
 	First                                      bool
+	History                                    []historyRun
+	MoreLabel                                  string
+}
+
+type historyRun struct {
+	ID, Date, Status, InText, OutText, TotalText, TurnUnit string
+	Turns                                                  int64
+	Failed                                                 bool
 }
 
 func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +112,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	var board []boardRow
+	rankedByUser := map[string]int{}
 	for rows.Next() {
 		var x boardRow
 		var uid string
@@ -119,11 +128,47 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 			x.FirstRunID = firstRun
 		}
 		x.Date = time.Unix(0, ts).UTC().Format("2006-01-02")
+		rankedByUser[uid] = len(board)
 		board = append(board, x)
 	}
 	if rows.Err() != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
+	}
+	historyRows, e := a.db.Query("SELECT id,user_id,status,tokens_in,tokens_out,tokens_total,human_turns,submitted_at FROM runs WHERE challenge_id=? AND mode=? AND model_name=? AND status IN ('passed','failed') ORDER BY submitted_at DESC,id DESC", id, mode, model)
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	defer historyRows.Close()
+	for historyRows.Next() {
+		var runID, uid, status string
+		var in, out, total, turns, submitted int64
+		if e = historyRows.Scan(&runID, &uid, &status, &in, &out, &total, &turns, &submitted); e != nil {
+			fail(w, 500, "leaderboard unavailable")
+			return
+		}
+		i, ranked := rankedByUser[uid]
+		if !ranked || runID == board[i].ID {
+			continue
+		}
+		turnUnit := "turns"
+		if turns == 1 {
+			turnUnit = "turn"
+		}
+		board[i].History = append(board[i].History, historyRun{ID: runID, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Status: status, InText: formatCount(in), OutText: formatCount(out), TotalText: formatCount(total), Turns: turns, TurnUnit: turnUnit, Failed: status == "failed"})
+	}
+	if historyRows.Err() != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	for i := range board {
+		if n := len(board[i].History); n > 0 {
+			board[i].MoreLabel = fmt.Sprintf("%d more run", n)
+			if n != 1 {
+				board[i].MoreLabel += "s"
+			}
+		}
 	}
 	models, e := a.db.Query("SELECT DISTINCT model_name FROM runs WHERE challenge_id=? AND mode=? AND status='passed' ORDER BY model_name", id, mode)
 	if e != nil {
@@ -159,7 +204,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		explanation = "Informed: prompts used knowledge of the challenge code or other players' solutions."
 	}
 	boardTabs := []tab{{"Blind", "/c/" + id + "?board=blind&model=" + url.QueryEscape(model), mode == "blind"}, {"Informed", "/c/" + id + "?board=informed&model=" + url.QueryEscape(model), mode == "informed"}}
-	render(w, title, `<h1>{{.Title}}</h1><p>{{.Description}}</p><p>{{.Acceptance}}</p><nav class="tabs">{{range .BoardTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p>{{.Explanation}}</p><nav class="tabs">{{range .Tabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><h2>Leaderboard</h2><table><thead><tr><th>Rank</th><th>Player</th><th>Tokens (in/out)</th><th>Turns</th><th>Model + quant</th><th>Date</th><th>Run</th></tr></thead><tbody>{{range .Board}}<tr><td>{{.Rank}}</td><td>{{.Player}}{{if .First}} <a class="badge" href="/r/{{.FirstRunID}}">First Solve</a>{{end}}</td><td>{{.TotalText}} ({{.InText}}/{{.OutText}})</td><td>{{.Turns}}</td><td>{{.Model}} {{.Quant}}</td><td>{{.Date}}</td><td><a href="/r/{{.ID}}">View</a></td></tr>{{else}}<tr><td colspan="7">No passing runs for this model yet.</td></tr>{{end}}</tbody></table>`, map[string]any{"Title": title, "Description": description, "Acceptance": acceptance, "BoardTabs": boardTabs, "Explanation": explanation, "Tabs": tabs, "Board": board})
+	render(w, title, `<h1>{{.Title}}</h1><p>{{.Description}}</p><p>{{.Acceptance}}</p><nav class="tabs">{{range .BoardTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p>{{.Explanation}}</p><nav class="tabs">{{range .Tabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><h2>Leaderboard</h2><div class="table-scroll" role="region" aria-label="Leaderboard" tabindex="0"><table><thead><tr><th>Rank</th><th>Player</th><th>Tokens (in/out)</th><th>Turns</th><th>Model + quant</th><th>Date</th><th>Run</th></tr></thead><tbody>{{range .Board}}<tr><td>{{.Rank}}</td><td>{{.Player}}{{if .First}} <a class="badge" href="/r/{{.FirstRunID}}">First Solve</a>{{end}}</td><td>{{.TotalText}} ({{.InText}}/{{.OutText}})</td><td>{{.Turns}}</td><td>{{.Model}} {{.Quant}}</td><td>{{.Date}}</td><td><a href="/r/{{.ID}}">View</a></td></tr>{{if .History}}<tr class="run-history-row"><td colspan="7" class="run-history"><details><summary>{{.MoreLabel}}</summary><ul>{{range .History}}<li>{{.TotalText}} ({{.InText}}/{{.OutText}}) tokens · {{.Turns}} {{.TurnUnit}} · {{.Date}} · {{if .Failed}}<strong>failed</strong>{{else}}{{.Status}}{{end}} · <a href="/r/{{.ID}}">View</a></li>{{end}}</ul></details></td></tr>{{end}}{{else}}<tr><td colspan="7">No passing runs for this model yet.</td></tr>{{end}}</tbody></table></div>`, map[string]any{"Title": title, "Description": description, "Acceptance": acceptance, "BoardTabs": boardTabs, "Explanation": explanation, "Tabs": tabs, "Board": board})
 }
 
 type traceBlock struct{ Kind, Text, Detail string }

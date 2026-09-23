@@ -548,6 +548,20 @@ both boards. Honor system, backed by public prompts (anyone can see a "Blind" ru
 names the fix); the admin can relabel a run. Runs submitted before this existed count as
 Informed unless relabelled.
 
+**2026-09-23: boards keep every run (owner's call).** The board still ranks one row per player
+(their best passing run on that board and model), but older runs are no longer hidden: under each
+player's row, a collapsed "N more runs" lists their other runs on the same board and model, newest
+first, so players can compare their own attempts. Failed runs are included, marked failed, and never
+ranked.
+
+**2026-09-23: edit_file forgives the harness's own formatting (owner's call).** Small models copied
+read_file's `N: ` separator space into edit_file's old_text (one extra space on every line), got an
+unexplained 0-match error, and looped until they gave up: the benchmark was measuring a display-format
+trap, not guiding skill. Fix in the harness (harness 0.1.1-dev): exact match first; on 0 matches, retry
+with line-number prefixes or one leading space per line removed, only if that gives exactly one match,
+and say so in the tool result; otherwise an error that explains and shows the closest lines. Not a
+prompt-side workaround, which would reward knowing a harness bug.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

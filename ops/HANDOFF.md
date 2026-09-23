@@ -81,6 +81,14 @@ From `server/`: `go build -o <tmp>/mpserver .`, then with `PUDDLE_ENV=dev`,
 
 ## 4. Next steps, in order
 
+**Finding 2026-09-23 (harness bug, blocks fair scoring):** `read_file` prints lines as `N: <code>`.
+Small models strip `N:` but keep the separator space, so every line of their `edit_file` `old_text`
+has one extra leading space; the exact match finds 0 and the error (`old_text occurs 0 times`) gives
+no hint, so they re-read and retry the same mistake until they give up. Seen in every looping run so
+far (6 of last session's, 33k to 88k tokens; 4bi-b1 blind run: 94,853 tokens, right diagnosis, empty
+patch). Removing one leading space per line makes those edits match exactly once. Last session's
+'informed play is chaotic' evidence was mostly this bug. Fix pending owner go-ahead (harness version bump).
+
 1. **Done:** owner's first submission; Blind/Informed boards (P2-07, P3-08, P3-08b). The `1 turns`
    and ungrouped-number nits are fixed.
 2. **Server follow-ups (before other players):** a patch that breaks module loading is labelled

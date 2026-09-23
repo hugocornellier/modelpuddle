@@ -212,7 +212,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	third := submit(alice, []byte(fixPatch), 90, 4)
 	board = readBoard()
-	if strings.Contains(board, "<a href=\"/r/"+first+"\">View</a>") || !strings.Contains(board, "/r/"+third) || !strings.Contains(board, "/r/"+second) || !strings.Contains(board, "<a class=\"badge\" href=\"/r/"+first+"\">First Solve</a>") {
+	if strings.Contains(board, "<a href=\"/r/"+first+"\">View</a></td></tr>") || !strings.Contains(board, "/r/"+third) || !strings.Contains(board, "/r/"+second) || !strings.Contains(board, "<a class=\"badge\" href=\"/r/"+first+"\">First Solve</a>") {
 		t.Fatal("best-per-player wrong")
 	}
 	fourth := submit(bob, []byte(fixPatch), 80, 5)

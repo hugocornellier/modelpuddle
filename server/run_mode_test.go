@@ -102,7 +102,7 @@ func TestRunModesEndToEnd(t *testing.T) {
 		return string(body)
 	}
 	blind := get("/c/abc-001")
-	if !strings.Contains(blind, "/r/"+bestBlind) || strings.Contains(blind, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(blind, "<a href=\"/r/"+firstBlind+"\">View</a>") || !strings.Contains(blind, "<a class=\"badge\" href=\"/r/"+firstBlind+"\">First Solve</a>") || !strings.Contains(blind, "?board=informed&amp;model=qwen3") {
+	if !strings.Contains(blind, "/r/"+bestBlind) || strings.Contains(blind, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(blind, "<a href=\"/r/"+firstBlind+"\">View</a></td></tr>") || !strings.Contains(blind, "<a class=\"badge\" href=\"/r/"+firstBlind+"\">First Solve</a>") || !strings.Contains(blind, "?board=informed&amp;model=qwen3") {
 		t.Fatal("default Blind board, best per player, tabs or First Solve wrong")
 	}
 	informed := get("/c/abc-001?board=informed")
