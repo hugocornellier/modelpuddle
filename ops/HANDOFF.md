@@ -41,6 +41,7 @@ submitted run is public. The main value is learning from each other's runs.
   generated usernames with rename at `/settings`, profiles `/u/<name>` with heatmap, `Prompts` column, labelled tokens
   in/out, no depth bars, no `N more runs` rows) deployed from 5b35dc7 after a verified backup
   (`/var/backups/modelpuddle/20260923T123311Z-pre-p313`); P3-14 favicon deployed from f2e0d4f. P3-15..15e (header without breadcrumb, avatar dropdown, colour avatars and uploads, inline CSS + CSP hash, preloads, view transitions, footer, privacy list) deployed 15:09 UTC from 09e40b0 after backup `/var/backups/modelpuddle/20260923T150921Z-pre-p315` (migration 008 applied: all 12 users have a colour). Self-test passed each time.
+- **P3-17/17b/17c/17d live (2026-09-23 16:44 UTC, commit 1c56e92)**, deployed by the owner with `ops/ship-p317.sh` (auto mode blocked the manager from production writes in a plain `claude` session): backup `/var/backups/modelpuddle/20260923T164439Z-pre-p317` (integrity ok, 35 runs, 12 users), migration 009, self-test passed, `admin.sh grader build-bundles --yes` built abc-001 `5e7dd29a...` (21,914 bytes, byte-identical to the reviewer's local build). Live: `/api/challenges`, bundle hash matches, 21 entries, runner 0755, no maintainer files, home Get started = install, `puddle login`, `puddle start`. **puddle 0.2.0** (P2-12/12b/12c, commit c456ac0) is prebuilt in `cli/dist/0.2.0`; publish with `sh ops/release.sh 0.2.0` (needs SSH).
 - **Pending, owner runs them (auto mode blocked the manager even after the owner's OK):**
   `admin.sh web assign-generated-names --yes` (renames every account, owner included) and
   `admin.sh web backfill-inference --yes` (fills `~` times for pre-0.1.2 runs). Until then demo players keep their
@@ -179,6 +180,7 @@ accept a single well-formed JSON tool call in the reply text as a tool call.
   realistic data, build the pre-deploy state locally with the deployed server version (git worktree of the
   deployed commit), demo users and real run traces, then upgrade it with the new build (done for P3-13).
 
+- **python.org Python 3.10 on this Mac has no CA certificates:** `urllib` HTTPS fails with CERTIFICATE_VERIFY_FAILED (it broke the live-check step of `ops/ship-p317.sh` after a successful deploy). Use `curl` for HTTPS checks in scripts.
 - **Auto mode and Codex (2026-09-23):** a fresh session's auto mode can refuse to launch or resume `codex2`
   (`Create Unsafe Agents`, because it runs with `approval_policy=never`) and refuses to let Claude add a permission rule
   itself (`Self-Modification`); never work around either. The owner added the allow rule `Bash(codex2 exec *)` to
