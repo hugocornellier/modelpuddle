@@ -48,7 +48,9 @@ submitted run is public. The main value is learning from each other's runs.
   same-origin` (no-referrer made browsers send `Origin: null`, failing CSRF), and the Connect page
   allows its loopback port in CSP `form-action` (Chrome applies it to the redirect to the CLI).
   Verified with a real headless Chrome (`ops/review/browser_login.sh`).
-- **Zero production runs so far.** The owner has not yet logged in the CLI after the fix.
+- **First real submission done (2026-09-23 03:10):** the owner's run `cIZyIcjyr3gDOKLKAt_jbWaY`
+  passed (public 3/3, hidden 6/6), 6,835 tokens, 1 turn, First Solve, rank 1 on `/c/abc-001`.
+  Submissions work under the units' sandboxes since P3-06.
 
 ### CLI
 - `cli/build/puddle` (rebuilt 23:06) has login/logout/whoami/submit, the TUI `s` submit, and
@@ -70,9 +72,8 @@ From `server/`: `go build -o <tmp>/mpserver .`, then with `PUDDLE_ENV=dev`,
 
 ## 4. Next steps, in order
 
-1. **Owner's first submission:** `cd ~/modelpuddle/cli && ./build/puddle login`, then
-   `./build/puddle`; let the model finish before `/done`; press `s`. Then check the run on
-   `https://modelpuddle.com/c/abc-001` and its `/r/<id>` page, and the grader journal.
+1. **Done:** owner's first submission (see section 3). Run page checked: escaped output, no
+   email, no ANSI. Nits: the run page says `1 turns` and prints ungrouped `6835 tokens`.
 2. **Server follow-ups (before other players):** a patch that breaks module loading is labelled
    `rejected` (invalid_test_report) instead of `failed`; pin expected public/hidden test counts
    per challenge at publish so a patch cannot pass by making tests vanish; server-side refusal of
