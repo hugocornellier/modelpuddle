@@ -75,13 +75,16 @@ func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
 			io.WriteString(w, "{\"id\":\"u1\",\"name\":\"Alice\",\"email\":\"alice@example.test\"}")
 		case "/api/runs":
 			posts.Add(1)
+			if err := r.ParseMultipartForm(6 << 20); err != nil || r.FormValue("mode") != "blind" {
+				t.Errorf("wrong submitted mode: %q; parse error: %v", r.FormValue("mode"), err)
+			}
 			if r.Header.Get("Authorization") != "Bearer "+token {
 				t.Error("missing submit token")
 			}
 			w.WriteHeader(http.StatusAccepted)
 			io.WriteString(w, "{\"run_id\":\"remote1\",\"status\":\"queued\"}")
 		case "/api/runs/remote1":
-			io.WriteString(w, "{\"run_id\":\"remote1\",\"status\":\"failed\",\"permalink\":\"https://modelpuddle.com/r/remote1\",\"public_result\":{\"passed\":3,\"total\":3},\"hidden_result\":{\"passed\":4,\"total\":6}}")
+			io.WriteString(w, "{\"run_id\":\"remote1\",\"status\":\"failed\",\"mode\":\"blind\",\"permalink\":\"https://modelpuddle.com/r/remote1\",\"public_result\":{\"passed\":3,\"total\":3},\"hidden_result\":{\"passed\":4,\"total\":6}}")
 		default:
 			http.NotFound(w, r)
 		}
@@ -93,7 +96,10 @@ func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.render()), "Alice") || !strings.Contains(ansi.Strip(m.render()), "DEV") {
 		t.Fatal("signed-in name or DEV tag missing from header")
 	}
-	cmd := press(m, 's')
+	if cmd := press(m, 's'); cmd != nil || !m.choosingMode || !strings.Contains(ansi.Strip(m.render()), "Submit as:  b Blind (no knowledge of the code or other solutions)  i Informed  esc cancel") || posts.Load() != 0 {
+		t.Fatal("s did not open the mode choice before upload")
+	}
+	cmd := press(m, 'b')
 	if cmd == nil || !m.submitBusy || !strings.Contains(ansi.Strip(m.render()), "Submitting and waiting for hidden tests") {
 		t.Fatal("submission did not start in the background")
 	}
@@ -103,7 +109,7 @@ func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
 	}
 	m.Update(batch[0]())
 	view := ansi.Strip(m.render())
-	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: FAILED") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "9,636 tokens") || !strings.Contains(view, "1 turn") || strings.Contains(view, "1 turns") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
+	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: FAILED · Blind") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "9,636 tokens") || !strings.Contains(view, "1 turn") || strings.Contains(view, "1 turns") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
 		t.Fatalf("server verdict missing or wrong, posts=%d:\n%s", posts.Load(), view)
 	}
 	if cmd := press(m, 's'); cmd != nil || posts.Load() != 1 {
@@ -111,8 +117,74 @@ func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
 	}
 	m.width, m.height = 80, 24
 	view = ansi.Strip(m.render())
-	if !strings.Contains(view, "SERVER VERDICT: FAILED") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
+	if !strings.Contains(view, "SERVER VERDICT: FAILED · Blind") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
 		t.Fatalf("80x24 server verdict lost required details:\n%s", view)
+	}
+}
+
+func TestResultsSubmitInformedModeAt80Columns(t *testing.T) {
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/runs":
+			posts.Add(1)
+			if err := r.ParseMultipartForm(6 << 20); err != nil || r.FormValue("mode") != "informed" {
+				t.Errorf("wrong submitted mode: %q; parse error: %v", r.FormValue("mode"), err)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"run_id":"remote2","status":"queued"}`)
+		case "/api/runs/remote2":
+			io.WriteString(w, `{"run_id":"remote2","status":"passed","mode":"informed","permalink":"https://modelpuddle.com/r/remote2","public_result":{"passed":3,"total":3},"hidden_result":{"passed":6,"total":6}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	m := resultsModelForSubmit(t, server.URL, &account.Client{Keychain: &memoryAccountKeychain{token: "token"}, PollInterval: time.Millisecond})
+	m.width, m.height = 80, 24
+	if cmd := press(m, 's'); cmd != nil || !m.choosingMode || posts.Load() != 0 {
+		t.Fatal("s must ask for a mode without uploading")
+	}
+	choiceLines := 0
+	for _, line := range strings.Split(ansi.Strip(m.render()), "\n") {
+		if strings.Contains(line, "Submit as:") {
+			choiceLines++
+			if !strings.Contains(line, "esc cancel") || ansi.StringWidth(line) > 80 {
+				t.Fatalf("80-column choice does not fit: %q", line)
+			}
+		}
+	}
+	if choiceLines != 1 {
+		t.Fatalf("mode choice occupied %d lines", choiceLines)
+	}
+	cmd := press(m, 'i')
+	if cmd == nil || !m.submitBusy {
+		t.Fatal("i did not start informed submission")
+	}
+	batch := cmd().(tea.BatchMsg)
+	m.Update(batch[0]())
+	view := ansi.Strip(m.render())
+	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: PASSED · Informed") || !strings.Contains(view, "Hidden tests: 6 of 6 passed") {
+		t.Fatalf("informed verdict missing, posts=%d:\n%s", posts.Load(), view)
+	}
+}
+
+func TestResultsModeChoiceEscapeCancelsWithoutUpload(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	m := resultsModelForSubmit(t, server.URL, &account.Client{Keychain: &memoryAccountKeychain{token: "token"}})
+	press(m, 's')
+	if !m.choosingMode {
+		t.Fatal("mode choice missing")
+	}
+	special(m, tea.KeyEsc)
+	view := ansi.Strip(m.render())
+	if m.choosingMode || m.submitBusy || requests.Load() != 0 || strings.Contains(view, "Submit as:") || !strings.Contains(view, "s submit") {
+		t.Fatalf("esc did not cancel mode choice, requests=%d:\n%s", requests.Load(), view)
 	}
 }
 

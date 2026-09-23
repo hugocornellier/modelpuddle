@@ -90,6 +90,8 @@ func TestAccountCommandWiringWithFakeServer(t *testing.T) {
 	const token = "secret-test-token"
 	keychain := &testKeychain{tokens: map[string]string{}}
 	var posts atomic.Int32
+	var modeMu sync.Mutex
+	var uploadedModes []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/cli/connect":
@@ -103,13 +105,22 @@ func TestAccountCommandWiringWithFakeServer(t *testing.T) {
 			io.WriteString(w, "{\"id\":\"u1\",\"name\":\"Alice\",\"email\":\"alice@example.test\"}")
 		case "/api/runs":
 			posts.Add(1)
+			if err := r.ParseMultipartForm(6 << 20); err != nil {
+				t.Error(err)
+			}
+			modeMu.Lock()
+			uploadedModes = append(uploadedModes, r.FormValue("mode"))
+			modeMu.Unlock()
 			if r.Header.Get("Authorization") != "Bearer "+token {
 				t.Error("missing token on submit")
 			}
 			w.WriteHeader(http.StatusAccepted)
 			io.WriteString(w, "{\"run_id\":\"remote1\",\"status\":\"queued\"}")
 		case "/api/runs/remote1":
-			io.WriteString(w, "{\"run_id\":\"remote1\",\"status\":\"passed\",\"permalink\":\"https://modelpuddle.com/r/remote1\",\"public_result\":{\"passed\":3,\"total\":3},\"hidden_result\":{\"passed\":4,\"total\":6}}")
+			modeMu.Lock()
+			mode := uploadedModes[len(uploadedModes)-1]
+			modeMu.Unlock()
+			fmt.Fprintf(w, "{\"run_id\":\"remote1\",\"status\":\"passed\",\"mode\":%q,\"permalink\":\"https://modelpuddle.com/r/remote1\",\"public_result\":{\"passed\":3,\"total\":3},\"hidden_result\":{\"passed\":4,\"total\":6}}", mode)
 		default:
 			http.NotFound(w, r)
 		}
@@ -149,24 +160,30 @@ func TestAccountCommandWiringWithFakeServer(t *testing.T) {
 	if err != nil || !strings.Contains(who, "DEV ") || !strings.Contains(who, "Alice (alice@example.test)") {
 		t.Fatalf("whoami: %q %v", who, err)
 	}
-	out, err := captureStdout(t, func() error { return runWithAccount(context.Background(), []string{"submit", "--last"}, calls) })
-	if err != nil || !strings.Contains(out, "Hidden tests: 4 of 6 passed") || !strings.Contains(out, "9,636 tokens (8,433 in / 1,203 out), 1 turn") || !strings.Contains(out, "https://modelpuddle.com/r/remote1") || posts.Load() != 1 {
+	out, err := captureStdout(t, func() error {
+		return runWithAccount(context.Background(), []string{"submit", "--last", "--blind"}, calls)
+	})
+	if err != nil || !strings.Contains(out, "PASSED · Blind") || !strings.Contains(out, "Hidden tests: 4 of 6 passed") || !strings.Contains(out, "9,636 tokens (8,433 in / 1,203 out), 1 turn") || !strings.Contains(out, "https://modelpuddle.com/r/remote1") || posts.Load() != 1 {
 		t.Fatalf("submit: %q %v posts=%d", out, err, posts.Load())
 	}
 	t.Setenv("PUDDLE_SERVER", "https://example.invalid")
-	if _, err := captureStdout(t, func() error {
-		return runWithAccount(context.Background(), []string{"submit", filepath.Base(dir), "--server", server.URL}, calls)
-	}); err != nil {
-		t.Fatal(err)
+	informedOutput, err := captureStdout(t, func() error {
+		return runWithAccount(context.Background(), []string{"submit", filepath.Base(dir), "--informed", "--server", server.URL}, calls)
+	})
+	if err != nil || !strings.Contains(informedOutput, "PASSED · Informed") {
+		t.Fatalf("informed verdict: %q, %v", informedOutput, err)
 	}
 	t.Setenv("PUDDLE_SERVER", server.URL)
-	if posts.Load() != 2 {
-		t.Fatalf("explicit run ID was not submitted: %d", posts.Load())
+	modeMu.Lock()
+	modes := append([]string(nil), uploadedModes...)
+	modeMu.Unlock()
+	if posts.Load() != 2 || len(modes) != 2 || modes[0] != "blind" || modes[1] != "informed" {
+		t.Fatalf("submission modes: %v; posts=%d", modes, posts.Load())
 	}
 	if err := runWithAccount(context.Background(), []string{"logout"}, calls); err != nil {
 		t.Fatal(err)
 	}
-	if err := runWithAccount(context.Background(), []string{"submit", "--last"}, calls); !errors.Is(err, account.ErrNotSignedIn) {
+	if err := runWithAccount(context.Background(), []string{"submit", "--last", "--blind"}, calls); !errors.Is(err, account.ErrNotSignedIn) {
 		t.Fatalf("unsigned submit: %v", err)
 	}
 }
@@ -191,21 +208,42 @@ func TestInterruptedRunRefusedBeforeCLIUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := accountCalls{submit: (&account.Client{Keychain: &testKeychain{tokens: map[string]string{server.URL: "token"}}}).Submit}
-	_, err = captureStdout(t, func() error {
-		return runWithAccount(context.Background(), []string{"submit", "--last", "--server", server.URL}, calls)
-	})
-	if err == nil || !strings.Contains(err.Error(), "token count is incomplete") || requests.Load() != 0 {
-		t.Fatalf("interrupted submit: %v; fake-server requests: %d", err, requests.Load())
+	for _, flags := range [][]string{{"--blind"}, {}} {
+		args := append([]string{"submit", "--last", "--server", server.URL}, flags...)
+		_, err = captureStdout(t, func() error { return runWithAccount(context.Background(), args, calls) })
+		if err == nil || !strings.Contains(err.Error(), "token count is incomplete") || requests.Load() != 0 {
+			t.Fatalf("interrupted submit with %v: %v; fake-server requests: %d", flags, err, requests.Load())
+		}
 	}
 	t.Logf("refused submission: %v; fake-server requests: %d", err, requests.Load())
 }
 
 func TestCommandHelpAndSelectionErrors(t *testing.T) {
 	out, err := captureStdout(t, func() error { return runWithAccount(context.Background(), []string{"--help"}, defaultAccountCalls()) })
-	if err != nil || !strings.Contains(out, "puddle login") || !strings.Contains(out, "PUDDLE_SERVER") {
+	if err != nil || !strings.Contains(out, "puddle login") || !strings.Contains(out, "PUDDLE_SERVER") || !strings.Contains(out, "--blind | --informed") {
 		t.Fatalf("help: %q %v", out, err)
 	}
 	if err := runWithAccount(context.Background(), []string{"submit"}, defaultAccountCalls()); err == nil || !strings.Contains(err.Error(), "--last") {
 		t.Fatalf("missing selector: %v", err)
+	}
+}
+
+func TestSubmitRequiresExactlyOneModeWithoutUpload(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	t.Setenv("PUDDLE_HOME", home)
+	writeCompletedRun(t, home)
+	calls := accountCalls{submit: (&account.Client{Keychain: &testKeychain{tokens: map[string]string{server.URL: "token"}}}).Submit}
+	for _, flags := range [][]string{{}, {"--blind", "--informed"}, {"--blind", "--blind"}} {
+		args := append([]string{"submit", "--last", "--server", server.URL}, flags...)
+		_, err := captureStdout(t, func() error { return runWithAccount(context.Background(), args, calls) })
+		if err == nil || !strings.Contains(err.Error(), "--blind") || !strings.Contains(err.Error(), "--informed") || requests.Load() != 0 {
+			t.Fatalf("flags %v: error %v; fake-server requests %d", flags, err, requests.Load())
+		}
 	}
 }

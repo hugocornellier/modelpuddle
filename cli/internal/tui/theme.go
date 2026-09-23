@@ -141,13 +141,13 @@ func (t theme) banner(pass bool, width int) string {
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(navy)).Background(lipgloss.Color(bg)).Bold(true).Width(width).Render("  " + word)
 }
-func (t theme) verdictBanner(status string, width int) string {
+func (t theme) verdictBanner(status, mode string, width int) string {
 	pass := status == "passed"
 	bg := red
-	word := "✗   SERVER VERDICT: " + strings.ToUpper(status)
+	word := "✗   SERVER VERDICT: " + strings.ToUpper(status) + " · " + mode
 	if pass {
 		bg = green
-		word = "✓   SERVER VERDICT: PASSED"
+		word = "✓   SERVER VERDICT: PASSED · " + mode
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(navy)).Background(lipgloss.Color(bg)).Bold(true).Width(width).Render("  " + word)
 }

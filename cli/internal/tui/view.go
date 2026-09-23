@@ -295,7 +295,13 @@ func (m *Model) resultsView() ([]string, string) {
 	pass := a.LastTest != nil && a.LastTest.Total > 0 && a.LastTest.Failed == 0
 	banner := t.banner(pass, m.width-5)
 	if m.submitVerdict != nil {
-		banner = t.verdictBanner(m.submitVerdict.Status, m.width-5)
+		modeLabel := "Unknown"
+		if m.submitVerdict.Mode == account.ModeBlind {
+			modeLabel = "Blind"
+		} else if m.submitVerdict.Mode == account.ModeInformed {
+			modeLabel = "Informed"
+		}
+		banner = t.verdictBanner(m.submitVerdict.Status, modeLabel, m.width-5)
 	}
 	result := "not run"
 	if a.LastTest != nil {
@@ -328,6 +334,13 @@ func (m *Model) resultsView() ([]string, string) {
 	} else {
 		lines = append(lines, "  "+t.subtle(result))
 	}
+	if m.choosingMode {
+		choice := "Submit as:  b Blind (no knowledge of the code or other solutions)  i Informed  esc cancel"
+		if ansi.StringWidth("  "+choice) > m.width-1 {
+			choice = "Submit as: b Blind (no code or solution knowledge) i Informed esc cancel"
+		}
+		lines = append(lines, "", "  "+t.accent(choice))
+	}
 	if m.submissionIssue != nil {
 		for _, line := range physicalLines(m.submissionIssue.Error(), m.width-4) {
 			lines = append(lines, "  "+t.bad(line))
@@ -355,6 +368,9 @@ func (m *Model) resultsView() ([]string, string) {
 		lines = append(lines, "", t.rule(m.width-1), "  "+t.subtle("Hidden tests run when you submit."))
 	}
 	footer := "  enter challenges    r retry    s submit    q quit"
+	if m.choosingMode {
+		footer = "  b Blind    i Informed    esc cancel"
+	}
 	if m.submissionIssue != nil {
 		footer = "  enter challenges    r retry    q quit"
 	}
@@ -365,7 +381,7 @@ func (m *Model) resultsView() ([]string, string) {
 }
 func (m *Model) helpView() ([]string, string) {
 	t := m.theme
-	return []string{"", "  " + t.accent("KEYBOARD SHORTCUTS"), "", "  Home       ↑↓ / j k move · / filter · enter open · m models · q quit", "  Challenge  enter start · m models · esc back", "  Play       enter send · ctrl+j newline · ↑ recall previous", "             esc / ctrl+c interrupt · pgup / pgdn scroll", "             /done finish · /quit abandon", "  Results    s submit · enter challenges · r retry", "", t.rule(m.width - 1), "  " + t.subtle("puddle · local model challenge harness")}, t.subtle("  esc back")
+	return []string{"", "  " + t.accent("KEYBOARD SHORTCUTS"), "", "  Home       ↑↓ / j k move · / filter · enter open · m models · q quit", "  Challenge  enter start · m models · esc back", "  Play       enter send · ctrl+j newline · ↑ recall previous", "             esc / ctrl+c interrupt · pgup / pgdn scroll", "             /done finish · /quit abandon", "  Results    s choose Blind or Informed · enter challenges · r retry", "", t.rule(m.width - 1), "  " + t.subtle("puddle · local model challenge harness")}, t.subtle("  esc back")
 }
 func short(s string, n int) string {
 	r := []rune(s)

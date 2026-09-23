@@ -60,6 +60,7 @@ type Model struct {
 	accountClient        *account.Client
 	submitBusy           bool
 	submitted            bool
+	choosingMode         bool
 	submitVerdict        *account.Verdict
 	submitErr            string
 	submissionIssue      error
@@ -210,7 +211,7 @@ func (m *Model) loadIdentity() tea.Cmd {
 		return identityMsg{id, err}
 	}
 }
-func (m *Model) submitRun() tea.Cmd {
+func (m *Model) submitRun(mode account.SubmissionMode) tea.Cmd {
 	if m.agent == nil || m.submitBusy || m.submitted {
 		return nil
 	}
@@ -227,15 +228,16 @@ func (m *Model) submitRun() tea.Cmd {
 		var verdict account.Verdict
 		var err error
 		if client != nil {
-			verdict, err = client.Submit(ctx, server, runDir)
+			verdict, err = client.Submit(ctx, server, runDir, mode)
 		} else {
-			verdict, err = account.Submit(ctx, server, runDir)
+			verdict, err = account.Submit(ctx, server, runDir, mode)
 		}
 		return submitMsg{verdict, err}
 	}, m.tick())
 }
 
 func (m *Model) enterResults() {
+	m.choosingMode = false
 	m.submissionIssue = nil
 	if m.agent != nil && m.agent.RunDir != "" {
 		m.submissionIssue = trace.CheckSubmission(m.agent.RunDir)
@@ -296,6 +298,7 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.patch = ""
 	m.submitBusy = false
 	m.submitted = false
+	m.choosingMode = false
 	m.submitVerdict = nil
 	m.submitErr = ""
 	m.submissionIssue = nil
@@ -717,19 +720,34 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case resultsScreen:
+		if m.choosingMode {
+			switch k {
+			case "b":
+				m.choosingMode = false
+				return m, m.submitRun(account.ModeBlind)
+			case "i":
+				m.choosingMode = false
+				return m, m.submitRun(account.ModeInformed)
+			case "esc":
+				m.choosingMode = false
+			}
+			return m, nil
+		}
 		if m.submitBusy && (k == "enter" || k == "r") {
 			return m, nil
 		}
 		switch k {
 		case "s":
-			if m.submitBusy || m.submitted {
+			if m.submitBusy || m.submitted || m.submissionIssue != nil {
 				return m, nil
 			}
 			if errors.Is(m.identityErr, account.ErrNotSignedIn) || errors.Is(m.identityErr, account.ErrRevoked) {
 				m.submitErr = "run: puddle login"
 				return m, nil
 			}
-			return m, m.submitRun()
+			m.submitErr = ""
+			m.choosingMode = true
+			return m, nil
 		case "enter":
 			m.screen = homeScreen
 			m.agent = nil

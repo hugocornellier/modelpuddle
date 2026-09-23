@@ -120,7 +120,7 @@ func TestLoginEndToEndAndSubmit(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if len(r.MultipartForm.Value) != 1 || len(r.MultipartForm.File) != 2 || len(r.MultipartForm.Value["challenge_id"]) != 1 || r.FormValue("challenge_id") != "abc-001" {
+			if len(r.MultipartForm.Value) != 2 || len(r.MultipartForm.File) != 2 || len(r.MultipartForm.Value["challenge_id"]) != 1 || r.FormValue("challenge_id") != "abc-001" || r.FormValue("mode") != string(ModeBlind) {
 				t.Error("invalid multipart fields")
 			}
 			for name, expected := range map[string][]byte{"trace.jsonl": traceExpected, "final.patch": patchExpected} {
@@ -153,7 +153,7 @@ func TestLoginEndToEndAndSubmit(t *testing.T) {
 			if n == 1 {
 				io.WriteString(w, `{"run_id":"remote1","status":"queued"}`)
 			} else {
-				io.WriteString(w, `{"run_id":"remote1","status":"passed","permalink":"https://modelpuddle.com/r/remote1","public_result":{"passed":3,"total":3},"hidden_result":{"passed":6,"total":6}}`)
+				io.WriteString(w, `{"run_id":"remote1","status":"passed","mode":"blind","permalink":"https://modelpuddle.com/r/remote1","public_result":{"passed":3,"total":3},"hidden_result":{"passed":6,"total":6}}`)
 			}
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -199,11 +199,11 @@ func TestLoginEndToEndAndSubmit(t *testing.T) {
 	}
 	dir, trace, patch := testRunIn(t, filepath.Join(home, "runs", "local1"))
 	traceExpected, patchExpected = trace, patch
-	v, err := client.Submit(context.Background(), server.URL, dir)
+	v, err := client.Submit(context.Background(), server.URL, dir, ModeBlind)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Status != "passed" || v.HiddenResult.Passed != 6 || v.Score.TotalTokens != 9636 || !strings.Contains(FormatVerdict(v), "8,433") && !strings.Contains(FormatVerdict(v), "8433 in") {
+	if v.Status != "passed" || v.Mode != ModeBlind || v.HiddenResult.Passed != 6 || v.Score.TotalTokens != 9636 || !strings.Contains(FormatVerdict(v), "PASSED · Blind") || !strings.Contains(FormatVerdict(v), "8,433") && !strings.Contains(FormatVerdict(v), "8433 in") {
 		t.Fatalf("wrong verdict: %+v", v)
 	}
 	stderr.Seek(0, io.SeekStart)
@@ -251,11 +251,11 @@ func TestSubmitFailures(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	if _, err := client.Submit(context.Background(), server.URL, dir); !errors.Is(err, ErrNotSignedIn) {
+	if _, err := client.Submit(context.Background(), server.URL, dir, ModeBlind); !errors.Is(err, ErrNotSignedIn) {
 		t.Fatalf("unsigned: %v", err)
 	}
 	keychain.Set(server.URL, token)
-	if _, err := client.Submit(context.Background(), server.URL, dir); !errors.Is(err, ErrRevoked) {
+	if _, err := client.Submit(context.Background(), server.URL, dir, ModeBlind); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("revoked: %v", err)
 	}
 	tracePath := filepath.Join(dir, "trace.jsonl")
@@ -267,7 +267,7 @@ func TestSubmitFailures(t *testing.T) {
 	if err := os.WriteFile(tracePath, b, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Submit(context.Background(), server.URL, dir); err == nil || !strings.Contains(err.Error(), "not finished") {
+	if _, err := client.Submit(context.Background(), server.URL, dir, ModeBlind); err == nil || !strings.Contains(err.Error(), "not finished") {
 		t.Fatalf("unfinished: %v", err)
 	}
 }
@@ -285,12 +285,12 @@ func TestRejectedAndNetworkFailure(t *testing.T) {
 	}))
 	k.Set(s.URL, "pud_secret")
 	c := &Client{Keychain: k, PollInterval: time.Millisecond}
-	_, err := c.Submit(context.Background(), s.URL, dir)
+	_, err := c.Submit(context.Background(), s.URL, dir, ModeBlind)
 	if err == nil || !strings.Contains(err.Error(), "patch_apply_failed") {
 		t.Fatalf("rejected: %v", err)
 	}
 	s.Close()
-	_, err = c.Submit(context.Background(), s.URL, dir)
+	_, err = c.Submit(context.Background(), s.URL, dir, ModeBlind)
 	if err == nil || !strings.Contains(err.Error(), "network failure") {
 		t.Fatalf("network: %v", err)
 	}

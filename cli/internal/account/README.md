@@ -25,28 +25,29 @@ if err == nil { fmt.Printf("Signed in to %s as %s (%s)\n", server, id.Name, id.E
 // puddle logout [--server <url>]
 err = account.Logout(server) // prints the revocation hint
 
-// puddle submit [--server <url>] [--last | <run-id>]
+// puddle submit [--server <url>] [--last | <run-id>] (--blind | --informed)
 runDir, err := account.SelectRun(home, runID, last)
 if err != nil { return err }
-v, err := account.Submit(ctx, server, runDir)
+if err := trace.CheckSubmission(runDir); err != nil { return err }
+v, err := account.Submit(ctx, server, runDir, account.ModeBlind) // or account.ModeInformed
 if err != nil { return err }
 fmt.Println(account.FormatVerdict(v))
 ```
 
-`home` is the same `$PUDDLE_HOME` resolution already used by `play`. Reject `submit` when neither `--last` nor a run ID is given. A queued submission polls until `passed`, `failed`, or `rejected`, or until `ctx` ends. For `rejected`, `Submit` returns both the verdict and an error with the server's code. `ErrNotSignedIn`, `ErrRevoked`, and `ErrCancelled` are available for tailored command messages. Only aggregate hidden-test counts are exposed. `Verdict.Score` comes from the local `run.end` trace; the grading API does not return score fields.
+`home` is the same `$PUDDLE_HOME` resolution already used by `play`. Reject `submit` when neither `--last` nor a run ID is given, and require exactly one mode flag. `Submit` sends a multipart `mode` field with `blind` or `informed`; the final verdict includes the server's `mode`. A queued submission polls until `passed`, `failed`, or `rejected`, or until `ctx` ends. For `rejected`, `Submit` returns both the verdict and an error with the server's code. `ErrNotSignedIn`, `ErrRevoked`, and `ErrCancelled` are available for tailored command messages. Only aggregate hidden-test counts are exposed. `Verdict.Score` comes from the local `run.end` trace; the grading API does not return score fields.
 
 ## Exact calls for the TUI
 
 Pass `server` through the TUI options. Fetch `account.WhoAmI(ctx, server)` when loading the header and cache the returned `Identity` for the session. Show `id.Name` beside the model badge, or `not signed in · run puddle login` when `errors.Is(err, account.ErrNotSignedIn)` or `errors.Is(err, account.ErrRevoked)`. Use `account.ServerBanner(server)` as a visible header tag for nonproduction servers.
 
-On the results screen, bind `s` to a background call to `account.Submit(ctx, server, agent.RunDir)`. Render `account.FormatVerdict(v)` after it completes, including the pass/fail banner, hidden counts, score, and permalink. Keep the UI responsive while polling. If unsigned, show `Run puddle login to submit`.
+On the results screen, `s` asks for Blind (`b`) or Informed (`i`); Esc cancels. The choice starts a background call to `account.Submit(ctx, server, agent.RunDir, mode)`. Render `account.FormatVerdict(v)` after it completes, including the mode, pass/fail banner, hidden counts, score, and permalink. Keep the UI responsive while polling. If unsigned, show `Run puddle login to submit`.
 
 ## Owner commands after wiring
 
 ```sh
 puddle login
 puddle play ../challenges/abc-001 --model qwen3:4b-instruct
-puddle submit --last
+puddle submit --last --blind
 ```
 
 For a development server, append `--server http://localhost:8080` to each command, or set `PUDDLE_SERVER=http://localhost:8080`. The package uses `/usr/bin/security` on macOS, with generic password service `modelpuddle` and account equal to the server origin. On Linux, the production keychain returns `keychain support on Linux coming later`; tests inject an in-memory implementation through `Client` or `LoginOptions`.

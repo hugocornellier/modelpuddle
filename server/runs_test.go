@@ -61,10 +61,16 @@ func makeTrace(challenge string, patch []byte, total, turns int, model string) [
 	return out.Bytes()
 }
 func postRun(t *testing.T, base, token, id string, trace, patch []byte) (int, map[string]any) {
+	return postRunWithModes(t, base, token, id, trace, patch, nil)
+}
+func postRunWithModes(t *testing.T, base, token, id string, trace, patch []byte, modes []string) (int, map[string]any) {
 	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	mw.WriteField("challenge_id", id)
+	for _, mode := range modes {
+		mw.WriteField("mode", mode)
+	}
 	f, _ := mw.CreateFormFile("trace.jsonl", "trace.jsonl")
 	f.Write(trace)
 	f, _ = mw.CreateFormFile("final.patch", "final.patch")
@@ -186,7 +192,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	second := submit(bob, []byte(fixPatch), 100, 3)
 	readBoard := func() string {
 		t.Helper()
-		res, e := http.Get(srv.URL + "/c/abc-001")
+		res, e := http.Get(srv.URL + "/c/abc-001?board=informed")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -255,7 +261,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("Best: 80 tokens")) {
+	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("Best Blind: no blind solves yet")) {
 		t.Fatal("home challenge list wrong")
 	}
 	var count int

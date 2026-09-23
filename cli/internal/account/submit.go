@@ -32,13 +32,21 @@ type Score struct {
 	HumanTurns       int64
 }
 
+type SubmissionMode string
+
+const (
+	ModeBlind    SubmissionMode = "blind"
+	ModeInformed SubmissionMode = "informed"
+)
+
 // Verdict combines the server's grade with the local trace score.
 type Verdict struct {
-	RunID        string  `json:"run_id"`
-	Status       string  `json:"status"`
-	Permalink    string  `json:"permalink"`
-	PublicResult *Counts `json:"public_result,omitempty"`
-	HiddenResult *Counts `json:"hidden_result,omitempty"`
+	RunID        string         `json:"run_id"`
+	Status       string         `json:"status"`
+	Mode         SubmissionMode `json:"mode"`
+	Permalink    string         `json:"permalink"`
+	PublicResult *Counts        `json:"public_result,omitempty"`
+	HiddenResult *Counts        `json:"hidden_result,omitempty"`
 	Error        *struct {
 		Code    string `json:"code"`
 		Message string `json:"message,omitempty"`
@@ -47,8 +55,8 @@ type Verdict struct {
 }
 
 // Submit uploads a completed local run and waits for a final server verdict.
-func Submit(ctx context.Context, server, runDir string) (Verdict, error) {
-	return (&Client{}).Submit(ctx, server, runDir)
+func Submit(ctx context.Context, server, runDir string, mode SubmissionMode) (Verdict, error) {
+	return (&Client{}).Submit(ctx, server, runDir, mode)
 }
 
 // SelectRun chooses an explicit local run ID, or the newest run when last is true.
@@ -159,7 +167,10 @@ func localRun(runDir string) (string, []byte, []byte, Score, error) {
 	return start.ChallengeID, trace, patch, Score{t.Prompt, t.Completion, t.Total, t.Turns}, nil
 }
 
-func (c *Client) Submit(ctx context.Context, server, runDir string) (Verdict, error) {
+func (c *Client) Submit(ctx context.Context, server, runDir string, mode SubmissionMode) (Verdict, error) {
+	if mode != ModeBlind && mode != ModeInformed {
+		return Verdict{}, errors.New("choose Blind or Informed for this submission")
+	}
 	server, err := ResolveServer(server)
 	if err != nil {
 		return Verdict{}, err
@@ -178,6 +189,9 @@ func (c *Client) Submit(ctx context.Context, server, runDir string) (Verdict, er
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if err := writer.WriteField("challenge_id", id); err != nil {
+		return Verdict{}, err
+	}
+	if err := writer.WriteField("mode", string(mode)); err != nil {
 		return Verdict{}, err
 	}
 	for _, file := range []struct {
@@ -228,6 +242,9 @@ func (c *Client) Submit(ctx context.Context, server, runDir string) (Verdict, er
 		case "queued":
 			continue
 		case "passed", "failed":
+			if next.Mode != mode {
+				return Verdict{}, errors.New("verdict mode does not match submission")
+			}
 			return next, nil
 		case "rejected":
 			if next.Error != nil && next.Error.Code != "" {
@@ -252,7 +269,13 @@ func FormatVerdict(v Verdict) string {
 	if v.Score.HumanTurns == 1 {
 		turnWord = "turn"
 	}
-	return fmt.Sprintf("%s\nPublic tests: %s\nHidden tests: %s\nScore: %s tokens (%s in / %s out), %d %s\n%s", strings.ToUpper(v.Status), counts(v.PublicResult), counts(v.HiddenResult), grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, v.Permalink)
+	modeLabel := "Unknown"
+	if v.Mode == ModeBlind {
+		modeLabel = "Blind"
+	} else if v.Mode == ModeInformed {
+		modeLabel = "Informed"
+	}
+	return fmt.Sprintf("%s · %s\nPublic tests: %s\nHidden tests: %s\nScore: %s tokens (%s in / %s out), %d %s\n%s", strings.ToUpper(v.Status), modeLabel, counts(v.PublicResult), counts(v.HiddenResult), grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, v.Permalink)
 }
 
 func grouped(n int64) string {

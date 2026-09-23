@@ -339,6 +339,7 @@ func TestAllScreensFitTerminalCells(t *testing.T) {
 		busy       bool
 		input      string
 		submitting bool
+		choosing   bool
 		verdict    *account.Verdict
 		submitErr  string
 	}{
@@ -351,9 +352,10 @@ func TestAllScreensFitTerminalCells(t *testing.T) {
 		{name: "play tools", screen: playScreen, items: []transcriptItem{{Kind: "assistant", Text: "Checking files", Complete: true}, {Kind: "tool", Name: "read_file", Path: "src/useProfile.ts", Summary: "38 lines"}, {Kind: "tool", Name: "run_tests", Summary: "3 passed, 0 failed"}}, busy: true, input: "next message"},
 		{name: "play long code", screen: playScreen, items: []transcriptItem{{Kind: "assistant", Text: longCode, Complete: true}}, input: "line one\nline two"},
 		{name: "results", screen: resultsScreen},
+		{name: "results mode choice", screen: resultsScreen, choosing: true},
 		{name: "results submitting", screen: resultsScreen, submitting: true},
 		{name: "results unsigned", screen: resultsScreen, submitErr: "run: puddle login"},
-		{name: "results verdict", screen: resultsScreen, verdict: &account.Verdict{Status: "failed", Permalink: "https://modelpuddle.com/r/remote1", PublicResult: &account.Counts{Passed: 3, Total: 3}, HiddenResult: &account.Counts{Passed: 4, Total: 6}, Score: account.Score{PromptTokens: 8433, CompletionTokens: 1203, TotalTokens: 9636, HumanTurns: 1}}},
+		{name: "results verdict", screen: resultsScreen, verdict: &account.Verdict{Status: "failed", Mode: account.ModeBlind, Permalink: "https://modelpuddle.com/r/remote1", PublicResult: &account.Counts{Passed: 3, Total: 3}, HiddenResult: &account.Counts{Passed: 4, Total: 6}, Score: account.Score{PromptTokens: 8433, CompletionTokens: 1203, TotalTokens: 9636, HumanTurns: 1}}},
 	}
 	m.patch = "/Users/example/" + strings.Repeat("very-long-workspace-name/", 7) + "final.patch"
 	for _, size := range []struct{ w, h int }{{80, 24}, {100, 30}, {160, 50}} {
@@ -361,6 +363,7 @@ func TestAllScreensFitTerminalCells(t *testing.T) {
 		for _, state := range states {
 			m.screen, m.items, m.busy, m.input = state.screen, state.items, state.busy, state.input
 			m.submitBusy, m.submitVerdict, m.submitErr = state.submitting, state.verdict, state.submitErr
+			m.choosingMode = state.choosing
 			if m.busy {
 				m.cancel = func() {}
 			} else {

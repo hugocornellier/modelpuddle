@@ -122,7 +122,8 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 	return result, nil
 }
 
-func readSubmission(r *http.Request) (string, []byte, []byte, error) {
+func readSubmission(r *http.Request, mode *string) (string, []byte, []byte, error) {
+	*mode = "informed"
 	media, params, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if e != nil || media != "multipart/form-data" {
 		return "", nil, nil, errors.New("multipart/form-data required")
@@ -140,7 +141,7 @@ func readSubmission(r *http.Request) (string, []byte, []byte, error) {
 			return "", nil, nil, e
 		}
 		name := part.FormName()
-		if seen[name] || (name != "challenge_id" && name != "trace.jsonl" && name != "final.patch") {
+		if seen[name] || (name != "challenge_id" && name != "trace.jsonl" && name != "final.patch" && name != "mode") {
 			part.Close()
 			return "", nil, nil, errors.New("duplicate or unknown multipart field")
 		}
@@ -163,13 +164,15 @@ func readSubmission(r *http.Request) (string, []byte, []byte, error) {
 		switch name {
 		case "challenge_id":
 			id = string(b)
+		case "mode":
+			*mode = string(b)
 		case "trace.jsonl":
 			trace = b
 		case "final.patch":
 			patch = b
 		}
 	}
-	if len(seen) != 3 || !safeID.MatchString(id) {
+	if !seen["challenge_id"] || !seen["trace.jsonl"] || !seen["final.patch"] || !safeID.MatchString(id) || (*mode != "blind" && *mode != "informed") {
 		return "", nil, nil, errors.New("missing or invalid submission field")
 	}
 	return id, trace, patch, nil
@@ -208,7 +211,8 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxMultipart)
-	id, trace, patch, e := readSubmission(r)
+	var mode string
+	id, trace, patch, e := readSubmission(r, &mode)
 	if e != nil {
 		if strings.Contains(e.Error(), "too_large") || strings.Contains(e.Error(), "request body too large") {
 			apiError(w, 413, "too_large")
@@ -239,17 +243,17 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid_patch")
 		return
 	}
-	runID, e := storeRun(a.c, a.db, id, u.ID, "queued", trace, patch, s)
+	runID, e := storeRun(a.c, a.db, id, u.ID, "queued", mode, trace, patch, s)
 	if e != nil {
 		log.Printf("submit run storage: %v", e)
 		apiError(w, 500, "server_error")
 		return
 	}
-	jsonReply(w, 202, map[string]any{"run_id": runID, "status": "queued", "permalink": a.c.baseURL + "/r/" + runID})
+	jsonReply(w, 202, map[string]any{"run_id": runID, "status": "queued", "mode": mode, "permalink": a.c.baseURL + "/r/" + runID})
 }
 
 type runResult struct {
-	ID, Status, ErrorCode                                string
+	ID, Status, Mode, ErrorCode                          string
 	PublicPassed, PublicTotal, HiddenPassed, HiddenTotal sql.NullInt64
 }
 
@@ -261,7 +265,7 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var result runResult
-	e := a.db.QueryRow("SELECT id,status,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal)
+	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal)
 	if e == sql.ErrNoRows {
 		apiError(w, 404, "run_not_found")
 		return
@@ -274,7 +278,7 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	if status == "grading" {
 		status = "queued"
 	}
-	response := map[string]any{"run_id": id, "status": status, "permalink": a.c.baseURL + "/r/" + id}
+	response := map[string]any{"run_id": id, "status": status, "mode": result.Mode, "permalink": a.c.baseURL + "/r/" + id}
 	if result.ErrorCode != "" {
 		response["error"] = map[string]string{"code": result.ErrorCode}
 	}

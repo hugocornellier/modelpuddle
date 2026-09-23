@@ -15,6 +15,17 @@ type deleteRunInfo struct {
 	tokens, submitted                    int64
 }
 
+func readRunInfo(tx *sql.Tx, id string) (deleteRunInfo, error) {
+	var info deleteRunInfo
+	e := tx.QueryRow(`SELECT r.id,r.challenge_id,u.name,r.status,r.tokens_total,r.model_name,r.submitted_at FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&info.id, &info.challenge, &info.player, &info.status, &info.tokens, &info.model, &info.submitted)
+	return info, e
+}
+
+func printRunInfo(out io.Writer, info deleteRunInfo) error {
+	_, e := fmt.Fprintf(out, "Run ID: %s\nChallenge: %q\nPlayer: %q\nStatus: %q\nTotal tokens: %d\nModel: %q\nSubmitted (UTC): %s\n", info.id, info.challenge, info.player, info.status, info.tokens, info.model, time.Unix(0, info.submitted).UTC().Format(time.RFC3339))
+	return e
+}
+
 func inspectRunDirectory(dataDir, id string) (*os.Root, bool, error) {
 	runs := filepath.Join(dataDir, "runs")
 	if e := noLink(runs, true); errors.Is(e, os.ErrNotExist) {
@@ -59,14 +70,13 @@ func deleteRun(c config, db *sql.DB, id string, yes bool, out io.Writer) error {
 		return e
 	}
 	defer tx.Rollback()
-	var info deleteRunInfo
-	e = tx.QueryRow(`SELECT r.id,r.challenge_id,u.name,r.status,r.tokens_total,r.model_name,r.submitted_at FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&info.id, &info.challenge, &info.player, &info.status, &info.tokens, &info.model, &info.submitted)
+	info, e := readRunInfo(tx, id)
 	if e != nil && e != sql.ErrNoRows {
 		return e
 	}
 	found := e == nil
 	if found {
-		if _, e = fmt.Fprintf(out, "Run ID: %s\nChallenge: %q\nPlayer: %q\nStatus: %q\nTotal tokens: %d\nModel: %q\nSubmitted (UTC): %s\n", info.id, info.challenge, info.player, info.status, info.tokens, info.model, time.Unix(0, info.submitted).UTC().Format(time.RFC3339)); e != nil {
+		if e = printRunInfo(out, info); e != nil {
 			return e
 		}
 	} else if _, e = fmt.Fprintf(out, "Run ID: %s; database row is already gone\n", id); e != nil {

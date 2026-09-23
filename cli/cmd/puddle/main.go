@@ -18,12 +18,13 @@ import (
 )
 
 const cliVersion = "0.1.0-dev"
+const modeSelectionHelp = "choose exactly one: --blind (no knowledge of the code or other solutions) or --informed (used that knowledge)"
 
 type accountCalls struct {
 	login  func(context.Context, account.LoginOptions) (account.Identity, error)
 	logout func(string) error
 	whoami func(context.Context, string) (account.Identity, error)
-	submit func(context.Context, string, string) (account.Verdict, error)
+	submit func(context.Context, string, string, account.SubmissionMode) (account.Verdict, error)
 }
 
 func defaultAccountCalls() accountCalls {
@@ -51,7 +52,7 @@ func usage() string {
 		"  puddle login [--server <url>]\n" +
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
-		"  puddle submit [--last | <run-id>] [--server <url>]\n" +
+		"  puddle submit [--last | <run-id>] (--blind | --informed) [--server <url>]\n" +
 		"  puddle version\n\n" +
 		"Server: --server, then PUDDLE_SERVER, then https://modelpuddle.com.\n" +
 		"Runs: $PUDDLE_HOME/runs (default ~/.puddle).\n" +
@@ -77,6 +78,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	model, script, ollamaURL, challengesDir, serverFlag := "", "", "http://localhost:11434", "", ""
 	dir, runID := "", ""
 	plain, last := false, false
+	blindFlags, informedFlags := 0, 0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--help", "-h":
@@ -86,6 +88,10 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 			plain = true
 		case "--last":
 			last = true
+		case "--blind":
+			blindFlags++
+		case "--informed":
+			informedFlags++
 		case "--model", "--script", "--ollama-url", "--challenges", "--server":
 			if i+1 >= len(args) {
 				return fmt.Errorf("missing value for %s", args[i])
@@ -132,11 +138,14 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	if command != "submit" && last {
 		return fmt.Errorf("--last requires puddle submit")
 	}
+	if command != "submit" && blindFlags+informedFlags > 0 {
+		return fmt.Errorf("--blind and --informed require puddle submit")
+	}
 	if command == "play" && dir == "" {
 		return fmt.Errorf("usage: puddle play <challenge-dir> --model <name>")
 	}
 	if command == "submit" && !last && runID == "" {
-		return fmt.Errorf("usage: puddle submit [--last | <run-id>]")
+		return fmt.Errorf("usage: puddle submit [--last | <run-id>] (--blind | --informed); %s", modeSelectionHelp)
 	}
 	server, err := account.ResolveServer(serverFlag)
 	if err != nil {
@@ -178,7 +187,14 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		if err := trace.CheckSubmission(runDir); err != nil {
 			return err
 		}
-		verdict, err := calls.submit(ctx, server, runDir)
+		if blindFlags+informedFlags != 1 {
+			return fmt.Errorf("%s", modeSelectionHelp)
+		}
+		mode := account.ModeBlind
+		if informedFlags == 1 {
+			mode = account.ModeInformed
+		}
+		verdict, err := calls.submit(ctx, server, runDir, mode)
 		if err != nil {
 			return err
 		}

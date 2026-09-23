@@ -38,7 +38,7 @@ func mkdirSharedTemp(parent, prefix string) (string, error) {
 	return "", errors.New("could not allocate unique shared directory")
 }
 
-func storeRun(c config, db *sql.DB, challengeID, userID, status string, trace, patch []byte, s score) (string, error) {
+func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, trace, patch []byte, s score) (string, error) {
 	runID := random(18)
 	root := filepath.Join(c.dataDir, "runs")
 	if e := os.MkdirAll(root, 0770); e != nil {
@@ -76,7 +76,7 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status string, trace, p
 		return "", fmt.Errorf("begin run transaction: %w", e)
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, time.Now().UnixNano())
+	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, time.Now().UnixNano())
 	if e != nil {
 		return "", fmt.Errorf("insert run: %w", e)
 	}
@@ -109,7 +109,7 @@ func storageProbe(c config, db *sql.DB) (err error) {
 	}()
 	trace := []byte("storage probe trace\n")
 	patch := []byte("storage probe patch\n")
-	runID, err := storeRun(c, db, challengeID, userID, "probe", trace, patch, score{Model: "probe", Harness: "probe"})
+	runID, err := storeRun(c, db, challengeID, userID, "probe", "informed", trace, patch, score{Model: "probe", Harness: "probe"})
 	if err != nil {
 		return err
 	}

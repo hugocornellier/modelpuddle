@@ -9,9 +9,9 @@ Put build/ on PATH, then use the owner's flow:
 
     puddle login
     puddle play ../challenges/abc-001 --model qwen3:4b-instruct
-    puddle submit --last
+    puddle submit --last --blind
 
-Run puddle with no arguments to browse challenges. Run puddle whoami to check the signed-in account, and puddle logout to remove this server's macOS Keychain token. puddle submit <run-id> submits a specific completed run. On the TUI results screen, press s to submit the current run and see the server's public and aggregate hidden-test verdict plus its permalink. A second s after a completed submission does not upload it again. If signed out, the results screen points to puddle login.
+Run puddle with no arguments to browse challenges. Run puddle whoami to check the signed-in account, and puddle logout to remove this server's macOS Keychain token. Every submission must declare a board: use --blind when your prompts used no knowledge of the challenge code or other solutions, or --informed when they did. For a specific completed run, use puddle submit <run-id> --blind or puddle submit <run-id> --informed. On the TUI results screen, press s, then b for Blind or i for Informed; Esc cancels. The verdict shows the chosen mode, the server's public and aggregate hidden-test counts, and the permalink. A second s after a completed submission does not upload it again. If signed out, the results screen points to puddle login.
 
 For a development server, append --server http://localhost:8080 to each command, including play, or set PUDDLE_SERVER=http://localhost:8080. A DEV tag identifies nonproduction sessions. The default server is https://modelpuddle.com. Login stores one token per server origin in the macOS Keychain.
 

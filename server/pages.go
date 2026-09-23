@@ -39,9 +39,9 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ok {
-		render(w, "Home", `<h1>A place to get better at guiding local models.</h1><p>Signed in as {{.Name}}</p><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Sign out</button></form><h2>Challenges</h2>{{range .Cards}}<section><h3><a href="/c/{{.ID}}">{{.Title}}</a></h3><p>{{.Passed}} of {{.Submitted}} submissions passed · Best: {{.Best}}</p></section>{{else}}<p>Challenges and the leaderboard are coming.</p>{{end}}`, map[string]any{"Name": u.Name, "CSRF": a.csrf(w, r), "Cards": cards})
+		render(w, "Home", `<h1>A place to get better at guiding local models.</h1><p>Signed in as {{.Name}}</p><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Sign out</button></form><h2>Challenges</h2>{{range .Cards}}<section><h3><a href="/c/{{.ID}}">{{.Title}}</a></h3><p>{{.Passed}} of {{.Submitted}} submissions passed · Best Blind: {{.Best}}</p></section>{{else}}<p>Challenges and the leaderboard are coming.</p>{{end}}`, map[string]any{"Name": u.Name, "CSRF": a.csrf(w, r), "Cards": cards})
 	} else {
-		render(w, "Home", `<h1>A place to get better at guiding local models.</h1><p><a class="button" href="/auth/google/start">Sign in with Google</a></p><h2>Challenges</h2>{{range .Cards}}<section><h3><a href="/c/{{.ID}}">{{.Title}}</a></h3><p>{{.Passed}} of {{.Submitted}} submissions passed · Best: {{.Best}}</p></section>{{else}}<p>Challenges and the leaderboard are coming.</p>{{end}}`, map[string]any{"Cards": cards})
+		render(w, "Home", `<h1>A place to get better at guiding local models.</h1><p><a class="button" href="/auth/google/start">Sign in with Google</a></p><h2>Challenges</h2>{{range .Cards}}<section><h3><a href="/c/{{.ID}}">{{.Title}}</a></h3><p>{{.Passed}} of {{.Submitted}} submissions passed · Best Blind: {{.Best}}</p></section>{{else}}<p>Challenges and the leaderboard are coming.</p>{{end}}`, map[string]any{"Cards": cards})
 	}
 }
 func (a *app) privacy(w http.ResponseWriter, r *http.Request) {
