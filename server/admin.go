@@ -14,9 +14,14 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin selftest <id> | admin storage-probe")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes]")
 	}
 	switch args[1] {
+	case "delete-run":
+		if len(args) != 3 && (len(args) != 4 || args[3] != "--yes") {
+			return errors.New("usage: admin delete-run <run-id> [--yes]")
+		}
+		return deleteRun(c, db, args[2], len(args) == 4, os.Stdout)
 	case "storage-probe":
 		if len(args) != 2 {
 			return errors.New("usage: admin storage-probe")

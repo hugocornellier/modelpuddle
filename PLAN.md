@@ -537,6 +537,17 @@ ideal `[userId]` dependency). Two runs were identical. Also measured: seeded sam
 (temperature 0.7, top_p 0.8, top_k 20, seed 42) is just as reproducible as greedy, so the
 sampler can be chosen on solve-rate evidence later without giving up the tie rule.
 
+**2026-09-23: Blind and Informed boards (owner's call).** Using knowledge of the code or of
+past solutions is a different game from solving blind: a prompt that names the exact edit
+scored 1,143 to 1,362 tokens against 6,835 to 9,636 for blind one-liners, and informed play
+turned into chaotic prompt golf (one model swung 1,362 to 88,870 tokens on tiny wording
+changes). So every challenge has two boards: **Blind** (the headline: the player's prompts
+used no knowledge of the code or of other solutions) and **Informed** (copy-and-improve
+allowed, as before). The player declares the mode at every submit; retries are allowed on
+both boards. Honor system, backed by public prompts (anyone can see a "Blind" run that
+names the fix); the admin can relabel a run. Runs submitted before this existed count as
+Informed unless relabelled.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

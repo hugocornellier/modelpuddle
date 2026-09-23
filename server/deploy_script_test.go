@@ -26,9 +26,17 @@ func TestGraderSelftestPassesInstalledServiceProperties(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	script := strings.ReplaceAll(string(body), "/etc/systemd/system/", unitDir+"/")
-	scriptPath := filepath.Join(t.TempDir(), "selftest.sh")
-	if e = os.WriteFile(scriptPath, []byte(script), 0700); e != nil {
+	scriptDir := t.TempDir()
+	scriptPath := filepath.Join(scriptDir, "selftest.sh")
+	if e = os.WriteFile(scriptPath, body, 0700); e != nil {
+		t.Fatal(e)
+	}
+	shared, e := os.ReadFile("deploy/unit-run.sh")
+	if e != nil {
+		t.Fatal(e)
+	}
+	shared = []byte(strings.ReplaceAll(string(shared), "/etc/systemd/system/", unitDir+"/"))
+	if e = os.WriteFile(filepath.Join(scriptDir, "unit-run.sh"), shared, 0600); e != nil {
 		t.Fatal(e)
 	}
 	fakeDir := t.TempDir()
@@ -86,7 +94,7 @@ printf 'END\n' >> "$CALL_LOG"
 			if !inService || !strings.Contains(line, "=") || strings.HasPrefix(line, "Type=") || strings.HasPrefix(line, "ExecStart=") || strings.HasPrefix(line, "Restart=") || strings.HasPrefix(line, "RestartSec=") {
 				continue
 			}
-			want = append(want, "-p", line)
+			want = append([]string{"-p", line}, want...)
 		}
 		if len(args) < 5+len(want) {
 			t.Fatalf("action %d omitted service properties: %v", i, args)
@@ -95,5 +103,27 @@ printf 'END\n' >> "$CALL_LOG"
 		if strings.Join(got, "\n") != strings.Join(want, "\n") || args[4+len(want)] != "--" {
 			t.Fatalf("action %d did not copy every installed service property: got %v, want %v", i, got, want)
 		}
+	}
+	adminBody, e := os.ReadFile("deploy/admin.sh")
+	if e != nil {
+		t.Fatal(e)
+	}
+	adminPath := filepath.Join(scriptDir, "admin.sh")
+	if e = os.WriteFile(adminPath, adminBody, 0700); e != nil {
+		t.Fatal(e)
+	}
+	for _, role := range []string{"web", "grader"} {
+		cmd = exec.Command("sh", adminPath, role, "delete-run", "abcdefghijklmnopqrstuvwx", "--yes")
+		cmd.Env = append(os.Environ(), "PATH="+fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"), "CALL_LOG="+callLog)
+		if output, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("admin script %s: %v: %s", role, e, output)
+		}
+	}
+	logged, e = os.ReadFile(callLog)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if strings.Count(string(logged), "BEGIN\n") != 7 || strings.Count(string(logged), "/usr/local/bin/modelpuddle-server\nadmin\ndelete-run\nabcdefghijklmnopqrstuvwx\n--yes\nEND\n") != 2 {
+		t.Fatalf("admin wrapper did not forward command and arguments: %s", logged)
 	}
 }

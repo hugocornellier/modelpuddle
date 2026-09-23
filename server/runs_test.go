@@ -266,6 +266,14 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	if webCommands.calls.Load() != 0 {
 		t.Fatalf("web role attempted %d external commands", webCommands.calls.Load())
 	}
+	var deletion bytes.Buffer
+	if e := deleteRun(c, db, fourth, true, &deletion); e != nil {
+		t.Fatal(e)
+	}
+	board = readBoard()
+	if strings.Contains(board, "/r/"+fourth) || !strings.Contains(board, "/r/"+third) || !strings.Contains(board, "<a class=\"badge\" href=\"/r/"+first+"\">First Solve</a>") {
+		t.Fatal("deleting later passing run did not update leaderboard or First Solve")
+	}
 	t.Log("published immutable fixture; rejected tests/ patch and wrong hash before queue; graded pass and public-only fix; checked tie order, best per player, First Solve, poll API, and escaped pages")
 }
 func TestDockerGrader(t *testing.T) {
