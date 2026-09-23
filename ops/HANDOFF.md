@@ -60,7 +60,7 @@ Branch `p2-harness`, everything committed (latest: P2-06c). No Codex worker runn
 
 ### Local review rig (full pipeline on the Mac, no Docker needed)
 From `server/`: `go build -o <tmp>/mpserver .`, then with `PUDDLE_ENV=dev`,
-`PUDDLE_BASE_URL=http://localhost:8080`, `PUDDLE_DATA_DIR=<abs tmp dir>`,
+`PUDDLE_BASE_URL=http://localhost:8080`, `PUDDLE_DATA_DIR=<abs tmp dir made with mkdir -m 2770>`,
 `PUDDLE_GOOGLE_OAUTH_FILE=~/.config/modelpuddle/google-oauth.json` and nvm Node first on PATH:
 1. `PATH=~/modelpuddle/ops/review/fakedocker:$PATH <tmp>/mpserver admin publish ~/modelpuddle/challenges/abc-001`
 2. `<tmp>/mpserver serve` (no shim on PATH) and `PATH=~/modelpuddle/ops/review/fakedocker:$PATH <tmp>/mpserver grader`

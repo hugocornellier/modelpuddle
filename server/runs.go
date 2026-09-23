@@ -9,13 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -224,6 +224,7 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e != nil {
+		log.Printf("submit run challenge lookup: %v", e)
 		apiError(w, 500, "server_error")
 		return
 	}
@@ -238,56 +239,9 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid_patch")
 		return
 	}
-	runID := random(18)
-	root := filepath.Join(a.c.dataDir, "runs")
-	if e = os.MkdirAll(root, os.ModeSetgid|0770); e != nil {
-		apiError(w, 500, "server_error")
-		return
-	}
-	tmp, e := os.MkdirTemp(root, ".run-")
+	runID, e := storeRun(a.c, a.db, id, u.ID, "queued", trace, patch, s)
 	if e != nil {
-		apiError(w, 500, "server_error")
-		return
-	}
-	defer os.RemoveAll(tmp)
-	if e = os.Chmod(tmp, os.ModeSetgid|0770); e != nil {
-		apiError(w, 500, "server_error")
-		return
-	}
-	if e = writeDurable(filepath.Join(tmp, "trace.jsonl"), trace); e == nil {
-		e = writeDurable(filepath.Join(tmp, "final.patch"), patch)
-	}
-	if e != nil {
-		apiError(w, 500, "server_error")
-		return
-	}
-	if e = syncDir(tmp); e != nil {
-		apiError(w, 500, "server_error")
-		return
-	}
-	final := filepath.Join(root, runID)
-	if e = os.Rename(tmp, final); e != nil {
-		apiError(w, 500, "server_error")
-		return
-	}
-	if e = syncDir(root); e != nil {
-		os.RemoveAll(final)
-		apiError(w, 500, "server_error")
-		return
-	}
-	tx, e := a.db.Begin()
-	if e != nil {
-		os.RemoveAll(final)
-		apiError(w, 500, "server_error")
-		return
-	}
-	defer tx.Rollback()
-	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, id, u.ID, "queued", s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, time.Now().UnixNano())
-	if e == nil {
-		e = tx.Commit()
-	}
-	if e != nil {
-		os.RemoveAll(final)
+		log.Printf("submit run storage: %v", e)
 		apiError(w, 500, "server_error")
 		return
 	}

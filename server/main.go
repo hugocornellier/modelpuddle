@@ -44,20 +44,21 @@ func main() {
 		log.Fatal("usage: modelpuddle-server serve | grader | admin <command>")
 	}
 	role := os.Args[1]
-	var c config
-	var err error
-	if role == "serve" {
-		c, err = loadConfig()
-	} else if role == "grader" || role == "admin" {
-		c, err = loadBaseConfig()
-	} else {
+	if role != "serve" && role != "grader" && role != "admin" {
 		log.Fatal("unknown role")
 	}
+	c, err := loadBaseConfig()
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = os.MkdirAll(c.dataDir, os.ModeSetgid|0770); err != nil {
+	if err = requireDataDir(c.dataDir); err != nil {
 		log.Fatal(err)
+	}
+	if role == "serve" {
+		c, err = loadConfig()
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 	db, err := openDB(c.dataDir)
 	if err != nil {

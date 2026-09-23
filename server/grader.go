@@ -350,6 +350,7 @@ func (g *grader) processNext(ctx context.Context) (bool, error) {
 		} else {
 			code = "grading_failed"
 		}
+		log.Printf("grading run %s: %v", job.id, gradeErr)
 	} else if result.passed() {
 		status = "passed"
 	}

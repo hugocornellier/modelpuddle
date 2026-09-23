@@ -172,7 +172,7 @@ func copyRelease(src, dst string, paths []string) error {
 	for _, rel := range paths {
 		from := filepath.Join(src, rel)
 		to := filepath.Join(dst, rel)
-		if e := os.MkdirAll(filepath.Dir(to), os.ModeSetgid|0770); e != nil {
+		if e := os.MkdirAll(filepath.Dir(to), 0770); e != nil {
 			return e
 		}
 		b, e := os.ReadFile(from)
@@ -259,17 +259,14 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 		return m, e
 	}
 	root := filepath.Join(c.dataDir, "challenges")
-	if e = os.MkdirAll(root, os.ModeSetgid|0770); e != nil {
+	if e = os.MkdirAll(root, 0770); e != nil {
 		return m, e
 	}
-	tmp, e := os.MkdirTemp(root, ".publish-")
+	tmp, e := mkdirSharedTemp(root, ".publish-")
 	if e != nil {
 		return m, e
 	}
 	defer os.RemoveAll(tmp)
-	if e = os.Chmod(tmp, os.ModeSetgid|0770); e != nil {
-		return m, e
-	}
 	if e = copyRelease(source, tmp, paths); e != nil {
 		return m, e
 	}

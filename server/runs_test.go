@@ -177,6 +177,12 @@ func TestSubmissionEndToEnd(t *testing.T) {
 		return id
 	}
 	first := submit(alice, []byte(fixPatch), 100, 3)
+	for name, want := range map[string][]byte{"trace.jsonl": makeTrace("abc-001", []byte(fixPatch), 100, 3, "qwen3:4b-instruct"), "final.patch": []byte(fixPatch)} {
+		stored, readErr := os.ReadFile(filepath.Join(c.dataDir, "runs", first, name))
+		if readErr != nil || !bytes.Equal(stored, want) {
+			t.Fatalf("HTTP submission stored %s incorrectly: %v", name, readErr)
+		}
+	}
 	second := submit(bob, []byte(fixPatch), 100, 3)
 	readBoard := func() string {
 		t.Helper()

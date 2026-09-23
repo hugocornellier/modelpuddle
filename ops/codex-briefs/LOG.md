@@ -32,11 +32,16 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 | 2026-09-22 | P3-04b-selftest-fixture | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Self-test uses `empty-dependencies.patch`; diagnostic lines cut to 500 bytes. Droplet self-test PASSED: solution public 3/3 hidden 6/6; invalid fix public 3/3 hidden 5/6 (~15 s per grade) |
 | 2026-09-22 | P3-05-csrf-origin-null | 01a0cb48 (resume) | p2-harness | **Accepted.** Owner hit `invalid CSRF token` on Connect: `Referrer-Policy: no-referrer` makes browsers send `Origin: null` on form POSTs. Confirmed with real headless Chrome 153 (Origin "null" -> 403). Fix: `same-origin` plus a browser-style test. Real Chrome then showed a second blocker (P3-05b) |
 | 2026-09-22 | P3-05b-form-action-loopback | 01a0cb48 (resume) | p2-harness | **Accepted + deployed (with P3-05).** Connect page alone gets `form-action 'self' http://127.0.0.1:<port>`. Real headless Chrome: Origin sent, 303 followed to the CLI callback, CLI signed in. Production now sends `Referrer-Policy: same-origin` |
+| 2026-09-23 | P3-06-restrict-suid-sgid | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** No special mode bits requested (setgid inherited from the 2770 data dir); startup check for 2770; 500s and grading errors logged; `admin storage-probe` on the submit storage path; `grader-selftest.sh` runs every step under the installed units' own properties via systemd-run. Droplet: all steps pass inside the sandboxes; `runs/` created drwxrws--- modelpuddle |
 | 2026-09-22 | P2-06a-account-package | 01a0cb5f-4ebf-7342-ae8f-bac7c131a603 (cli/internal/account only) | p2-harness | Approved except: token passed to `security` as an argv (visible in ps). Fix via `security -i` stdin (reviewer verified with a dummy entry) |
 | 2026-09-22 | P2-06a2-keychain-stdin | 01a0cb5f (resume) | p2-harness | **Accepted.** Token via `security -i` stdin, never argv; unsafe values rejected |
 
 ## Lessons (put these in every future brief)
 
+16. **Test inside the real service sandbox.** `grader-selftest.sh` ran the binary with `sudo -u`,
+    outside the units' systemd hardening, so `RestrictSUIDSGID=true` (EPERM on setgid mkdir/chmod)
+    was invisible until the owner's first submission. Self-tests must run under the units'
+    own properties (systemd-run parsed from the installed unit files).
 15. **A cold model load from the external 8TB drive can exceed Ollama's 5-minute load limit**
     (`timed out waiting for llama-server to start`; seen 2026-08-16, 08-27, 09-22). The retry
     loads in about a second from the file cache. Warm the model before timing-sensitive checks.
