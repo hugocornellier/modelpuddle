@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -292,13 +291,9 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	}
 	var publicTests sql.NullInt64
 	a.db.QueryRow("SELECT max(public_total) FROM runs WHERE challenge_id=?", id).Scan(&publicTests)
-	patchScope := ""
-	if meta, err := readChallenge(filepath.Join(a.c.dataDir, "challenges", id)); err == nil && meta.ID == id {
-		patchScope = strings.Join(meta.AllowedPaths, ", ")
-	}
 	difficultyClass := strings.ToLower(difficulty)
 	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
 		difficultyClass = "other"
 	}
-	a.renderPage(w, r, title, challengeBody, map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "PatchScope": patchScope, "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records})
+	a.renderPage(w, r, title, challengeBody, map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records})
 }

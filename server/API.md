@@ -44,6 +44,12 @@ Success is HTTP 200 with `{"token":"pud_<random>","token_type":"Bearer"}` and `C
 
 The browserless device-code flow is deferred.
 
+## CLI installation and release downloads
+
+`GET /install.sh` serves the embedded POSIX shell installer as `text/plain; charset=utf-8` with `Cache-Control: no-cache`. Players run `curl -fsSL https://modelpuddle.com/install.sh | sh`. It supports macOS and Linux on arm64 and amd64, validates the release archive's size and SHA-256, installs into `${PUDDLE_INSTALL_DIR:-$HOME/.local/bin}`, and adds that directory to the appropriate shell profile only if it is absent from `PATH`. `PUDDLE_BASE_URL` overrides the download origin for tests.
+
+Releases are read from `$PUDDLE_DATA_DIR/releases/` without a web server redeploy. `GET /download/latest.json` returns `application/json`; `GET /download/latest-<darwin|linux>-<arm64|amd64>.txt` returns `text/plain`. Both use `Cache-Control: no-cache`. `GET /download/<MAJOR.MINOR.PATCH>/puddle-<os>-<arch>.gz` returns `application/gzip` with `Cache-Control: public, max-age=31536000, immutable`. Unknown or unpublished files, invalid names, encoded paths, and symlinks return a plain HTTP 404. `ops/release.sh <version>` verifies local manifests and publishes a newer version to the droplet; the manager runs it separately from server deployment.
+
 ## Publishing challenges
 
 Run the administrative command `modelpuddle-server admin publish <challenge-dir>` as `modelpuddle-grader`. It copies the release into `$PUDDLE_DATA_DIR/challenges/<id>/`, including `secret/`, and builds the grading image. Generated `repo/node_modules` and `.git` directories are omitted; macOS `._*` and `.DS_Store` files cause publication to fail with their names listed. The content hash covers all copied source files. Publishing the same ID with different content fails; publishing identical content is a no-op. The current challenge format supports `allowed_paths: [src/]`, a pinned `node_version`, and `harness_version` in `challenge.yaml`. The legacy model key is optional and ignored by the website.
