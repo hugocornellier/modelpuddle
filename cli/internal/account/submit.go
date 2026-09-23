@@ -248,5 +248,21 @@ func FormatVerdict(v Verdict) string {
 		}
 		return fmt.Sprintf("%d of %d passed", c.Passed, c.Total)
 	}
-	return fmt.Sprintf("%s\nPublic tests: %s\nHidden tests: %s\nScore: %d tokens (%d in / %d out), %d turns\n%s", strings.ToUpper(v.Status), counts(v.PublicResult), counts(v.HiddenResult), v.Score.TotalTokens, v.Score.PromptTokens, v.Score.CompletionTokens, v.Score.HumanTurns, v.Permalink)
+	turnWord := "turns"
+	if v.Score.HumanTurns == 1 {
+		turnWord = "turn"
+	}
+	return fmt.Sprintf("%s\nPublic tests: %s\nHidden tests: %s\nScore: %s tokens (%s in / %s out), %d %s\n%s", strings.ToUpper(v.Status), counts(v.PublicResult), counts(v.HiddenResult), grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, v.Permalink)
+}
+
+func grouped(n int64) string {
+	s := fmt.Sprintf("%d", n)
+	start := 0
+	if n < 0 {
+		start = 1
+	}
+	for i := len(s) - 3; i > start; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }

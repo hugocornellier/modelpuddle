@@ -9,6 +9,10 @@ environment as before.
 **The owner is using `cli/build/puddle`. Never write, rebuild or delete that file.** Build to
 `build/p2-06c/puddle` instead.
 
+**Do not run anything that talks to Ollama** (script mode, `drive_tui.py`, live runs): the owner
+may be playing, and every run unloads the model under them. Use the existing fakes. The
+reviewer will run script mode (must stay 9,636 tokens) and `drive_tui.py` afterwards.
+
 ## 1. Runs with an interrupted reply must not be submitted
 
 Ollama reports no usage for a cancelled reply, so the trace leaves that reply's counts null and
@@ -32,10 +36,9 @@ A reply still streaming renders as plain text at a 2-space indent, wrapped at `w
 completes, `t.markdown(item.Text, m.width-8)` re-renders it at a 4-space indent with a narrower
 wrap, so the whole reply shifts right and re-wraps at the moment it finishes. Render the
 streaming text with the same left margin and wrap width as the completed form, so completion
-changes styling only, not layout. Prove it with `../ops/review/drive_tui.py` (the reviewer
-updated it: pyte ignores CSI S/T, which the renderer uses, and the driver now emulates them):
-capture one frame mid-stream and one after completion, and show that the same paragraph starts
-at the same column in both.
+changes styling only, not layout. Prove it with a test that uses the TUI's fake model: render
+one frame mid-stream and one after completion, and assert that the same paragraph starts at the
+same column and wraps at the same width in both.
 
 ## 3. Wording and number formatting
 
@@ -57,9 +60,8 @@ that fails if any non-test Go source or `README.md` under `cli/` contains U+2014
 No commits, never touch the server, no new dependencies. Evidence for every claim; clean
 environment:
 `env -i HOME="$HOME" PATH="/Users/hugocornellier/.nvm/versions/node/v22.20.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"`.
-Script mode must still give exactly 9,636 tokens.
 
 ## Report
 
-Changes per file; clean-environment `go vet ./...` and `go test ./...` output; the two drive
-frames for item 2; the refused-submission output for item 1.
+Changes per file; clean-environment `go vet ./...` and `go test ./...` output; the two test
+frames for item 2; the refused-submission output for item 1 (from a test with a fake server).

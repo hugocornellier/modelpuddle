@@ -150,7 +150,7 @@ func TestAccountCommandWiringWithFakeServer(t *testing.T) {
 		t.Fatalf("whoami: %q %v", who, err)
 	}
 	out, err := captureStdout(t, func() error { return runWithAccount(context.Background(), []string{"submit", "--last"}, calls) })
-	if err != nil || !strings.Contains(out, "Hidden tests: 4 of 6 passed") || !strings.Contains(out, "9636 tokens") || !strings.Contains(out, "https://modelpuddle.com/r/remote1") || posts.Load() != 1 {
+	if err != nil || !strings.Contains(out, "Hidden tests: 4 of 6 passed") || !strings.Contains(out, "9,636 tokens (8,433 in / 1,203 out), 1 turn") || !strings.Contains(out, "https://modelpuddle.com/r/remote1") || posts.Load() != 1 {
 		t.Fatalf("submit: %q %v posts=%d", out, err, posts.Load())
 	}
 	t.Setenv("PUDDLE_SERVER", "https://example.invalid")
@@ -169,6 +169,35 @@ func TestAccountCommandWiringWithFakeServer(t *testing.T) {
 	if err := runWithAccount(context.Background(), []string{"submit", "--last"}, calls); !errors.Is(err, account.ErrNotSignedIn) {
 		t.Fatalf("unsigned submit: %v", err)
 	}
+}
+
+func TestInterruptedRunRefusedBeforeCLIUpload(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	t.Setenv("PUDDLE_HOME", home)
+	dir := writeCompletedRun(t, home)
+	path := filepath.Join(dir, "trace.jsonl")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), `{"event":"run.end"`, `{"event":"llm.response","prompt_eval_count":null,"eval_count":null,"streamed_chunks":4}`+"\n"+`{"event":"user.interrupt"}`+"\n"+`{"event":"run.end"`, 1))
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls := accountCalls{submit: (&account.Client{Keychain: &testKeychain{tokens: map[string]string{server.URL: "token"}}}).Submit}
+	_, err = captureStdout(t, func() error {
+		return runWithAccount(context.Background(), []string{"submit", "--last", "--server", server.URL}, calls)
+	})
+	if err == nil || !strings.Contains(err.Error(), "token count is incomplete") || requests.Load() != 0 {
+		t.Fatalf("interrupted submit: %v; fake-server requests: %d", err, requests.Load())
+	}
+	t.Logf("refused submission: %v; fake-server requests: %d", err, requests.Load())
 }
 
 func TestCommandHelpAndSelectionErrors(t *testing.T) {

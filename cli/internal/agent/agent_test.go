@@ -12,12 +12,25 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/testutil"
 )
+
+func TestStatusUsesSingularTurn(t *testing.T) {
+	a := &Agent{Turns: 1, PromptTokens: 8433, EvalTokens: 1203, Start: time.Now()}
+	status := a.Status()
+	if !strings.Contains(status, "total 9636 tokens | 1 turn |") || strings.Contains(status, "1 turns") {
+		t.Fatalf("singular status: %q", status)
+	}
+	a.Turns = 2
+	if status = a.Status(); !strings.Contains(status, "| 2 turns |") {
+		t.Fatalf("plural status: %q", status)
+	}
+}
 
 func TestFakeOllamaSolvesABC001(t *testing.T) {
 	c, e := challenge.Load("../../../challenges/abc-001")

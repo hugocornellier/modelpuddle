@@ -91,7 +91,7 @@ func (m *Model) homeView() ([]string, string) {
 	for _, i := range ids {
 		e := m.entries[i]
 		meta := e.Challenge.Meta
-		best := "—"
+		best := "-"
 		if e.Best > 0 {
 			best = grouped(e.Best)
 		}
@@ -201,10 +201,7 @@ func (m *Model) playView() ([]string, string) {
 		case "assistant":
 			content = append(content, "", "  "+t.speaker(m.modelName))
 			if item.Text != "" {
-				out := t.text(item.Text)
-				if item.Complete {
-					out = t.markdown(item.Text, m.width-8)
-				}
+				out := t.markdown(item.Text, m.width-8)
 				for _, line := range strings.Split(out, "\n") {
 					for _, wrapped := range physicalLines(line, w-2) {
 						content = append(content, "  "+wrapped)
@@ -306,7 +303,7 @@ func (m *Model) resultsView() ([]string, string) {
 	}
 	comparison := "First solved run for this challenge + model"
 	if !pass {
-		comparison = "No score — public tests did not pass"
+		comparison = "No score: public tests did not pass"
 	} else if m.previousBest > 0 {
 		diff := a.Total() - m.previousBest
 		if diff < 0 {
@@ -324,16 +321,17 @@ func (m *Model) resultsView() ([]string, string) {
 			if detail == "" {
 				continue
 			}
-			if strings.HasPrefix(detail, "Score:") {
-				score := m.submitVerdict.Score
-				detail = fmt.Sprintf("Score: %s tokens (%s in / %s out), %s turns", grouped(int(score.TotalTokens)), grouped(int(score.PromptTokens)), grouped(int(score.CompletionTokens)), grouped(int(score.HumanTurns)))
-			}
 			for _, line := range physicalLines(detail, m.width-2) {
 				lines = append(lines, "  "+t.subtle(line))
 			}
 		}
 	} else {
 		lines = append(lines, "  "+t.subtle(result))
+	}
+	if m.submissionIssue != nil {
+		for _, line := range physicalLines(m.submissionIssue.Error(), m.width-4) {
+			lines = append(lines, "  "+t.bad(line))
+		}
 	}
 	if m.submitBusy {
 		frames := []string{"◐", "◓", "◑", "◒"}
@@ -353,10 +351,13 @@ func (m *Model) resultsView() ([]string, string) {
 			lines = append(lines, "                  "+p)
 		}
 	}
-	if m.submitVerdict == nil {
+	if m.submitVerdict == nil && m.submissionIssue == nil {
 		lines = append(lines, "", t.rule(m.width-1), "  "+t.subtle("Hidden tests run when you submit."))
 	}
 	footer := "  enter challenges    r retry    s submit    q quit"
+	if m.submissionIssue != nil {
+		footer = "  enter challenges    r retry    q quit"
+	}
 	if m.submitted {
 		footer = "  enter challenges    r retry    submitted    q quit"
 	}

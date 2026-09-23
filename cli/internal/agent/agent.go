@@ -93,7 +93,11 @@ func (a *Agent) Status() string {
 	if a.LastTest != nil {
 		test = a.LastTest.String()
 	}
-	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | %d turns | %s | tests: %s", a.PromptTokens, a.EvalTokens, a.Total(), a.Turns, time.Since(a.Start).Round(time.Second), strings.Split(test, "\n")[0])
+	turnWord := "turns"
+	if a.Turns == 1 {
+		turnWord = "turn"
+	}
+	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | %d %s | %s | tests: %s", a.PromptTokens, a.EvalTokens, a.Total(), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), strings.Split(test, "\n")[0])
 }
 func (a *Agent) Turn(ctx context.Context, input string) error {
 	if a.Turns >= a.Config.Caps.MaxTurns {

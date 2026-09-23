@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -140,6 +141,7 @@ func TestSmallWindowAndIdleCtrlC(t *testing.T) {
 }
 
 func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
+	const paragraph = "The settings page asks for the profile repeatedly because the effect depends on a fresh options object each render. I will inspect the hook and keep its dependency stable before running tests."
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -158,8 +160,8 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 			i := requests.Add(1)
 			switch i {
 			case 1:
-				fmt.Fprint(w, "{\"message\":{\"role\":\"assistant\",\"content\":\"I'll inspect\"},\"done\":false}\n")
-				fmt.Fprint(w, `{"message":{"role":"assistant","content":" the hook.","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/useProfile.ts"}}}]},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n")
+				fmt.Fprintf(w, "{\"message\":{\"role\":\"assistant\",\"content\":%q},\"done\":false}\n", paragraph)
+				fmt.Fprint(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/useProfile.ts"}}}]},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n")
 			case 2:
 				fmt.Fprint(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"edit_file","arguments":{"path":"src/useProfile.ts","old_text":"[options]","new_text":"[userId]"}}}]},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n")
 			case 3:
@@ -189,6 +191,7 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 	done := batch[0]()
 	close(ch)
 	var streamed, tool bool
+	var streamingLines, completedLines []string
 	for msg := range ch {
 		if _, ok := msg.(streamMsg); ok {
 			streamed = true
@@ -197,8 +200,18 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 			tool = true
 		}
 		m.Update(msg)
+		if _, ok := msg.(streamMsg); ok && streamingLines == nil {
+			streamingLines = paragraphLines(m)
+		}
+		if _, ok := msg.(replyMsg); ok && completedLines == nil {
+			completedLines = paragraphLines(m)
+		}
 	}
 	m.Update(done)
+	if len(streamingLines) < 2 || !reflect.DeepEqual(streamingLines, completedLines) || !strings.HasPrefix(streamingLines[0], "    ") {
+		t.Fatalf("reply shifted or rewrapped:\nstreaming: %q\ncomplete: %q", streamingLines, completedLines)
+	}
+	t.Logf("mid-stream frame:\n%s\ncompleted frame:\n%s", strings.Join(streamingLines, "\n"), strings.Join(completedLines, "\n"))
 	if !streamed || !tool || m.agent.Total() != 48 || m.agent.LastTest == nil || m.agent.LastTest.Passed != 3 {
 		t.Fatalf("play: stream %v tool %v tokens %d test %+v", streamed, tool, m.agent.Total(), m.agent.LastTest)
 	}
@@ -226,6 +239,25 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 	if !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "No score") {
 		t.Fatal("failed run should not be compared as a score")
 	}
+}
+
+func paragraphLines(m *Model) []string {
+	body, _ := m.playView()
+	var lines []string
+	for _, styled := range body {
+		line := ansi.Strip(styled)
+		if strings.Contains(line, "The settings page asks for the profile") {
+			lines = append(lines, line)
+			continue
+		}
+		if len(lines) > 0 {
+			if strings.TrimSpace(line) == "" || strings.Contains(line, "Thinking…") {
+				break
+			}
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 func TestEscapeInterruptsGeneration(t *testing.T) {
@@ -472,6 +504,9 @@ func TestDoneTypedDuringGeneration(t *testing.T) {
 	if m.screen != resultsScreen {
 		t.Fatalf("screen=%d, want results", m.screen)
 	}
+	if m.submissionIssue == nil || strings.Contains(ansi.Strip(m.render()), "Hidden tests run when you submit.") || strings.Contains(ansi.Strip(m.render()), "s submit") {
+		t.Fatal("interrupted results must explain refusal without offering submission")
+	}
 	b, err := os.ReadFile(filepath.Join(m.agent.RunDir, "trace.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -574,7 +609,7 @@ func TestGoldenScreens(t *testing.T) {
 	m.entries[0].BestModel = "qwen3:4b-instruct"
 	m.modelName = "qwen3:4b-instruct"
 	c.Meta = m.entries[0].Challenge.Meta
-	for _, name := range []string{"home", "challenge", "models", "play", "results"} {
+	for _, name := range []string{"home", "challenge", "models", "play", "results", "home_empty", "results_failed"} {
 		switch name {
 		case "home":
 			m.screen = homeScreen
@@ -595,9 +630,18 @@ func TestGoldenScreens(t *testing.T) {
 			m.busy = false
 			m.patch = "/runs/example/final.patch"
 			m.previousBest = 10000
+		case "home_empty":
+			m.screen = homeScreen
+			m.entries[0].Status = ""
+			m.entries[0].Best = 0
+		case "results_failed":
+			m.screen = resultsScreen
 		}
-		if name == "play" || name == "results" {
+		if name == "play" || name == "results" || name == "results_failed" {
 			m.agent = (agentForGolden{c: c}).Agent()
+			if name == "results_failed" {
+				m.agent.LastTest = &tools.TestSummary{Passed: 2, Failed: 1, Total: 3}
+			}
 			m.promptTokens = 8433
 			m.evalTokens = 1203
 			m.turns = 1

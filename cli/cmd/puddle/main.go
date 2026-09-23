@@ -13,6 +13,7 @@ import (
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/repl"
+	"modelpuddle.com/puddle/internal/trace"
 	"modelpuddle.com/puddle/internal/tui"
 )
 
@@ -43,7 +44,7 @@ func run(args []string) error {
 }
 
 func usage() string {
-	return "puddle — play local model challenges\n\n" +
+	return "puddle: play local model challenges\n\n" +
 		"Usage:\n" +
 		"  puddle [--challenges <dir>] [--server <url>]\n" +
 		"  puddle play <challenge-dir> --model <name> [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
@@ -172,6 +173,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	if command == "submit" {
 		runDir, err := account.SelectRun(home, runID, last)
 		if err != nil {
+			return err
+		}
+		if err := trace.CheckSubmission(runDir); err != nil {
 			return err
 		}
 		verdict, err := calls.submit(ctx, server, runDir)

@@ -23,6 +23,8 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 | 2026-09-22 | P2-04-tui | 01a0ca86 (resume) | p2-harness | Delivered; live run in a terminal emulator: play screen garbles while streaming, bottom cut off, input dropped while working; results banner broken |
 | 2026-09-22 | P2-05-tui-fixes | 01a0ca86 (resume) | p2-harness | **Accepted.** Reviewer's live pyte run at 100x30: no garble, fits the window, Claude-style input, model label, /done mid-reply works |
 | 2026-09-22 | P2-06b-wire-account | 01a0ca86 (resume) | p2-harness | **Accepted.** Clean-env tests green; script mode 9,636 tokens; drive_tui fits at 100x30 and 80x24. Reviewer E2E against a local dev server (grader via a docker shim): login via curl-as-browser, whoami, `submit --last` PASSED 3/3 + 6/6, TUI `s` verdict + permalink, second `s` did not resubmit, logout clears Keychain. Follow-ups (P2-06c): streaming reply sits at 2 spaces then jumps to 4 on completion; `1 turns` and ungrouped digits in `submit` output; em dashes in help/results text; runs with an interrupted reply submit with that reply's tokens uncounted (should be refused) |
+| 2026-09-22 | P2-06c-cli-polish | 01a0ca86 (resume) | p2-harness | Reviewed live: script mode 9,636; streaming indent fixed; interrupted run refused by `submit` and results screen with no upload; honest run still submits (CLI + TUI, one upload, no resubmit); no em dashes left. Missed: TUI verdict still `1 turns` |
+| 2026-09-22 | P2-06c2-cli-polish-fixes | 01a0ca86 (resume) | p2-harness | **Accepted (P2-06c + c2).** Live: script mode 9,636 with `1 turn`; interrupted run shows only the refusal; honest TUI submit uploads once, `1 turn`; View no longer reads the trace. Owner binary rebuilt |
 | 2026-09-22 | P3-01-server-auth | 01a0cb48-c380-78c2-bf9c-efe457a834c6 (server/) | p2-harness | **Accepted + deployed.** Security review passed; note: rate limiter keys on RemoteAddr (all 127.0.0.1 behind Caddy) |
 | 2026-09-22 | P3-02-submit-grade-leaderboard | 01a0cb48 (resume) | p2-harness | Delivered, not deployed: sandbox + validation good, but grading runs inside the web process, which would need the docker group (root-equivalent). Codex flagged it itself |
 | 2026-09-22 | P3-03-separate-grader | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Two users, website has no docker, grader has no network. Droplet self-test then found grading runs zero tests |
@@ -35,6 +37,9 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 
 ## Lessons (put these in every future brief)
 
+15. **A cold model load from the external 8TB drive can exceed Ollama's 5-minute load limit**
+    (`timed out waiting for llama-server to start`; seen 2026-08-16, 08-27, 09-22). The retry
+    loads in about a second from the file cache. Warm the model before timing-sensitive checks.
 14. **curl is not a browser.** It sends no `Origin` and ignores CSP, so a curl-driven login passed
     while every real browser failed twice (Origin null from `no-referrer`; CSP `form-action`
     blocking the loopback redirect). Browser flows need a real browser: headless Chrome over

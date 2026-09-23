@@ -1,0 +1,30 @@
+ ≋ modelpuddle  /  CHALLENGES                   not signed in · puddle login   ◆ qwen3:4b-instruct 
+                                                                                                   
+  FIND YOUR NEXT CHALLENGE                                                                         
+  Pick a problem, choose a local model, and solve it through chat.                                 
+                                                                                                   
+───────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                   
+  ID         TITLE                                        DIFFICULTY STATUS       BEST             
+                                                                                                   
+❯ abc-001    Stop repeated profile requests               EASY                   -                 
+                                                                                                   
+───────────────────────────────────────────────────────────────────────────────────────────────────
+  1 challenge  ·  local progress                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+  ↑↓ / j k move    enter open    / filter    m models    ? help    q quit                          

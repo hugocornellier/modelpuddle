@@ -15,6 +15,7 @@ import (
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
+	"modelpuddle.com/puddle/internal/trace"
 )
 
 type screen uint8
@@ -61,6 +62,7 @@ type Model struct {
 	submitted            bool
 	submitVerdict        *account.Verdict
 	submitErr            string
+	submissionIssue      error
 	agent                *agent.Agent
 	items                []transcriptItem
 	input                string
@@ -212,6 +214,10 @@ func (m *Model) submitRun() tea.Cmd {
 	if m.agent == nil || m.submitBusy || m.submitted {
 		return nil
 	}
+	if err := trace.CheckSubmission(m.agent.RunDir); err != nil {
+		m.submitErr = ""
+		return nil
+	}
 	m.submitBusy = true
 	m.submitErr = ""
 	server, runDir, client := m.opts.Server, m.agent.RunDir, m.accountClient
@@ -227,6 +233,14 @@ func (m *Model) submitRun() tea.Cmd {
 		}
 		return submitMsg{verdict, err}
 	}, m.tick())
+}
+
+func (m *Model) enterResults() {
+	m.submissionIssue = nil
+	if m.agent != nil && m.agent.RunDir != "" {
+		m.submissionIssue = trace.CheckSubmission(m.agent.RunDir)
+	}
+	m.screen = resultsScreen
 }
 func (m *Model) current() *entry {
 	if len(m.entries) == 0 || m.selected < 0 || m.selected >= len(m.entries) {
@@ -284,6 +298,7 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.submitted = false
 	m.submitVerdict = nil
 	m.submitErr = ""
+	m.submissionIssue = nil
 	m.agent = nil
 	m.promptTokens, m.evalTokens, m.turns = 0, 0, 0
 	m.lastTest = "not run"
@@ -491,7 +506,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refreshHistory()
 		if msg.reason == "done" {
-			m.screen = resultsScreen
+			m.enterResults()
 		} else {
 			m.screen = homeScreen
 			m.agent = nil
