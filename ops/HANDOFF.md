@@ -49,7 +49,7 @@ submitted run is public. The main value is learning from each other's runs.
 - **Blind Fastest demo runs (harness 0.1.2, all passed, same Mac, M4 Max 48 GB):** ripple 7.6 s, wade 9.9 s, eddy 10.3 s,
   kelp 10.5 s, marsh 11.1 s (qwen3-coder:30b), tide 12.1 s, delta 12.2 s (qwen3-coder), brook 12.8 s, reef 15.7 s
   (qwen3-coder); the rest qwen3:4b-instruct. Only qwen3:4b-instruct and qwen3-coder:30b solve blind abc-001 so far.
-- **CLI:** `cli/build/puddle` rebuilt 09:35 from 4debf20 (P2-10: no featured model, "included tests" wording), signed in.
+- **CLI releases (P2-11/P3-16):** players install with `curl -fsSL https://modelpuddle.com/install.sh | sh`; `puddle update`. Release 0.1.0 (commit a8ec7a4) published 2026-09-23 with `sh ops/release.sh 0.1.0` (files in `/var/lib/modelpuddle/releases`). Verified: installer on Linux x86_64 (droplet, temp HOME) and on the owner's Mac, where `puddle` is now `~/.local/bin/puddle` 0.1.0, signed in. To ship a new CLI: bump the version, commit, `sh ops/release.sh X.Y.Z` (never re-use a version). Every release must leave model-facing code (harness, agent, tools, trace) unchanged unless the harness version is bumped. `cli/build/puddle` is now only a dev build.
 
 ### Live on https://modelpuddle.com (droplet `modelpuddle-prod-1`)
 - Google sign-in (consent screen in **Testing** mode; only listed test users can sign in). The
