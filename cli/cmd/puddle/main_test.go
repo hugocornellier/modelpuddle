@@ -47,6 +47,77 @@ func TestScriptModelDefaultsToLastUsedOrListsInstalled(t *testing.T) {
 	}
 }
 
+func TestVersionAndUpdateCheckCommands(t *testing.T) {
+	oldVersion := version
+	version = "1.2.3"
+	defer func() { version = oldVersion }()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/download/latest.json" {
+			t.Errorf("unexpected update request: %s %s", r.Method, r.URL.Path)
+		}
+		io.WriteString(w, `{"version":"1.2.4","builds":{"darwin-arm64":{"file":"1.2.4/puddle-darwin-arm64.gz","sha256":"`+strings.Repeat("0", 64)+`","size":100},"darwin-amd64":{"file":"1.2.4/puddle-darwin-amd64.gz","sha256":"`+strings.Repeat("0", 64)+`","size":100},"linux-arm64":{"file":"1.2.4/puddle-linux-arm64.gz","sha256":"`+strings.Repeat("0", 64)+`","size":100},"linux-amd64":{"file":"1.2.4/puddle-linux-amd64.gz","sha256":"`+strings.Repeat("0", 64)+`","size":100}}}`)
+	}))
+	defer server.Close()
+	for _, args := range [][]string{{"version"}, {"--version"}} {
+		out, err := captureStdout(t, func() error { return runWithAccount(context.Background(), args, defaultAccountCalls()) })
+		if err != nil || out != "puddle 1.2.3 (harness 0.1.2-dev)\n" {
+			t.Fatalf("version %v: %q %v", args, out, err)
+		}
+	}
+	if requests.Load() != 0 {
+		t.Fatal("version contacted the server")
+	}
+	for _, command := range []string{"update", "--update"} {
+		out, err := captureStdout(t, func() error {
+			return runWithAccount(context.Background(), []string{command, "--check", "--server", server.URL}, defaultAccountCalls())
+		})
+		if err != nil || out != "puddle 1.2.4 is available. Run: puddle update\n" {
+			t.Fatalf("update check %s: %q %v", command, out, err)
+		}
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("update checks sent %d requests", requests.Load())
+	}
+	version = "dev"
+	if err := runWithAccount(context.Background(), []string{"update", "--server", server.URL}, defaultAccountCalls()); err == nil || !strings.Contains(err.Error(), "development build") || requests.Load() != 2 {
+		t.Fatalf("development update: %v requests %d", err, requests.Load())
+	}
+}
+
+func TestScriptModeSkipsUpdateNotice(t *testing.T) {
+	oldVersion := version
+	version = "1.2.3"
+	defer func() { version = oldVersion }()
+	var updateRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		updateRequests.Add(1)
+		http.Error(w, "unexpected update check", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			io.WriteString(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"template":"fake"}`)
+		case "/api/generate":
+			io.WriteString(w, `{"done":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ollama.Close()
+	t.Setenv("PUDDLE_HOME", t.TempDir())
+	_, err := captureStdout(t, func() error {
+		return runWithAccount(context.Background(), []string{"play", "../../../challenges/abc-001", "--model", "fake:latest", "--script", filepath.Join(t.TempDir(), "missing.txt"), "--ollama-url", ollama.URL, "--server", server.URL}, defaultAccountCalls())
+	})
+	if err == nil || !errors.Is(err, os.ErrNotExist) || updateRequests.Load() != 0 {
+		t.Fatalf("script startup: %v update requests %d", err, updateRequests.Load())
+	}
+}
+
 type testKeychain struct {
 	mu     sync.Mutex
 	tokens map[string]string

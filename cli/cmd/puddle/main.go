@@ -16,9 +16,11 @@ import (
 	"modelpuddle.com/puddle/internal/repl"
 	"modelpuddle.com/puddle/internal/trace"
 	"modelpuddle.com/puddle/internal/tui"
+	"modelpuddle.com/puddle/internal/update"
 )
 
-const cliVersion = "0.1.0-dev"
+var version = "dev"
+
 const modeSelectionHelp = "choose exactly one: --blind (no knowledge of the code or other solutions) or --informed (used that knowledge)"
 
 type accountCalls struct {
@@ -54,15 +56,21 @@ func usage() string {
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
 		"  puddle submit [--last | <run-id>] (--blind | --informed) [--server <url>]\n" +
-		"  puddle version\n\n" +
+		"  puddle update [--check] [--server <url>]\n" +
+		"  puddle --update [--check] [--server <url>]\n" +
+		"  puddle version | --version\n\n" +
 		"Server: --server, then PUDDLE_SERVER, then https://modelpuddle.com.\n" +
 		"Runs: $PUDDLE_HOME/runs (default ~/.puddle).\n" +
 		"Challenges: --challenges, then PUDDLE_CHALLENGES, then ../challenges.\n"
 }
 
 func runWithAccount(ctx context.Context, args []string, calls accountCalls) error {
-	if len(args) == 1 && args[0] == "version" {
-		fmt.Println("puddle " + cliVersion)
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		cfg, err := harness.LoadDefault()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("puddle %s (harness %s)\n", version, cfg.Version)
 		return nil
 	}
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
@@ -72,13 +80,16 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	command := ""
 	if len(args) > 0 {
 		switch args[0] {
-		case "play", "login", "logout", "whoami", "submit":
+		case "play", "login", "logout", "whoami", "submit", "update", "--update":
 			command, args = args[0], args[1:]
+			if command == "--update" {
+				command = "update"
+			}
 		}
 	}
 	model, script, ollamaURL, challengesDir, serverFlag := "", "", "http://localhost:11434", "", ""
 	dir, runID := "", ""
-	plain, last := false, false
+	plain, last, updateCheck := false, false, false
 	blindFlags, informedFlags := 0, 0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -89,6 +100,8 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 			plain = true
 		case "--last":
 			last = true
+		case "--check":
+			updateCheck = true
 		case "--blind":
 			blindFlags++
 		case "--informed":
@@ -138,6 +151,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	}
 	if command != "submit" && last {
 		return fmt.Errorf("--last requires puddle submit")
+	}
+	if command != "update" && updateCheck {
+		return fmt.Errorf("--check requires puddle update")
 	}
 	if command != "submit" && blindFlags+informedFlags > 0 {
 		return fmt.Errorf("--blind and --informed require puddle submit")
@@ -202,6 +218,15 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		fmt.Println(account.FormatVerdict(verdict))
 		return nil
 	}
+	updater := update.Updater{Version: version, Server: server}
+	if command == "update" {
+		message, err := updater.Run(ctx, updateCheck)
+		if err != nil {
+			return err
+		}
+		fmt.Println(message)
+		return nil
+	}
 	if challengesDir == "" {
 		challengesDir = os.Getenv("PUDDLE_CHALLENGES")
 	}
@@ -222,14 +247,19 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		}
 	}
 	if command == "" {
-		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server})
+		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: updater.Notice(ctx, home)})
 	}
 	c, err := challenge.Load(dir)
 	if err != nil {
 		return err
 	}
 	if !plain && script == "" {
-		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, InitialChallenge: &c})
+		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, InitialChallenge: &c, UpdateNotice: updater.Notice(ctx, home)})
+	}
+	if script == "" {
+		if notice := updater.Notice(ctx, home); notice != "" {
+			fmt.Println(notice)
+		}
 	}
 	if banner := account.ServerBanner(server); banner != "" {
 		fmt.Println(banner)

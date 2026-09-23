@@ -119,6 +119,9 @@ func (m *Model) homeView() ([]string, string) {
 		countWord = "challenge"
 	}
 	lines = append(lines, "", t.rule(w), "  "+t.subtle(fmt.Sprintf("%d %s  ·  local progress", len(m.entries), countWord)))
+	if m.updateNotice != "" {
+		lines = append(lines, "  "+t.warn(m.updateNotice))
+	}
 	if m.notice != "" {
 		lines = append(lines, "  "+t.warn(m.notice))
 	}
@@ -145,6 +148,9 @@ func (m *Model) challengeView() ([]string, string) {
 		lines = append(lines, "  "+line)
 	}
 	lines = append(lines, "", t.rule(m.width-1), "  "+t.warn("MODE 1")+"  "+t.subtle("You see code only when the model shows it."), "", fmt.Sprintf("  Included tests  %d", e.PublicCount), "  Your best       "+best, "", "  "+t.accent("↵  Start challenge")+"    "+t.subtle("m models · esc back"))
+	if m.updateNotice != "" {
+		lines = append(lines, "  "+t.warn(m.updateNotice))
+	}
 	if m.notice != "" {
 		lines = append(lines, "", "  "+t.bad(m.notice))
 	}
@@ -182,6 +188,9 @@ func (m *Model) playView() ([]string, string) {
 		reminder += "  ·  harness " + m.agent.Config.Version
 	}
 	top := []string{ansi.Truncate("  "+t.subtle(reminder), w-1, "…"), t.rule(w - 1)}
+	if m.updateNotice != "" {
+		top = append(top, ansi.Truncate("  "+t.warn(m.updateNotice), w-1, "…"))
+	}
 	var content []string
 	if m.loading {
 		content = append(content, "", "  "+t.accent("◐ Preparing run and resetting model cache…"))

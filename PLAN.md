@@ -604,6 +604,8 @@ belongs on their profile page.
 
 **2026-09-23: header and avatars (owner's calls).** No `/ <section>` breadcrumb in the header (it read "challenge" next to "Challenges"). Signed in, the header shows a round avatar; clicking it opens a dropdown: name, Profile, Settings, Sign out. Connected CLIs moves into Settings. Default avatar: the favicon mark (only the p and ripples) in white on a colour picked at random per account from 12 validated colours, stable across renames. Players may upload a custom picture (PNG or JPEG, re-encoded to 256 px, original never kept). Before outside players: a way to report pictures (admin removal exists from P3-15).
 
+**2026-09-23: install script and self-update (owner's calls).** Players install with `curl -fsSL https://modelpuddle.com/install.sh | sh` (macOS and Linux, arm64 and amd64) into `~/.local/bin` without sudo; the installer adds that directory to the shell profile if it is not on PATH. `puddle update` (also `puddle --update`) fetches the latest release from modelpuddle.com, verifies size and SHA-256, and replaces itself atomically; a notice at most once a day, never auto-install. Releases are published to the data dir separately from site deploys. Challenge facts no longer show Patch scope. Signed releases stay on the before-outside-players list; an update must never change how existing challenges score.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

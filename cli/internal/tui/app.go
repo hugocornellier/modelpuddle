@@ -35,6 +35,7 @@ type Options struct {
 	OllamaURL        string
 	Model            string
 	Server           string
+	UpdateNotice     string
 	InitialChallenge *challenge.Challenge
 }
 type transcriptItem struct {
@@ -78,6 +79,7 @@ type Model struct {
 	cancel               context.CancelFunc
 	lastCtrlC            time.Time
 	notice               string
+	updateNotice         string
 	spinner              int
 	patch                string
 	previousBest         int
@@ -169,7 +171,7 @@ func New(opts Options) (*Model, error) {
 	if model == "" {
 		model = "choose model"
 	}
-	m := &Model{opts: opts, theme: theme{dark: true}, screen: homeScreen, width: 100, height: 30, entries: entries, records: records, modelName: model, deliver: func(tea.Msg) {}}
+	m := &Model{opts: opts, theme: theme{dark: true}, screen: homeScreen, width: 100, height: 30, entries: entries, records: records, modelName: model, updateNotice: opts.UpdateNotice, deliver: func(tea.Msg) {}}
 	if opts.InitialChallenge != nil {
 		for i, e := range entries {
 			if e.Challenge.Meta.ID == opts.InitialChallenge.Meta.ID {

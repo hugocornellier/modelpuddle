@@ -1,5 +1,11 @@
 # puddle CLI (harness v0)
 
+Install a release on macOS or Linux:
+
+    curl -fsSL https://modelpuddle.com/install.sh | sh
+
+Run `puddle update` to install a newer release, or `puddle update --check` to check without changing the binary. `puddle --update` is an alias. Use `puddle version` or `puddle --version` to see both the CLI and harness versions. Development builds cannot update themselves.
+
 Build with Go 1.27 from cli/:
 
     mkdir -p build
@@ -17,7 +23,9 @@ For a development server, append --server http://localhost:8080 to each command,
 
 The challenge list supports arrows or j/k, / filtering, m for the Ollama model picker, and Enter to open a challenge. The play screen streams replies and tool summaries. Enter sends, Ctrl-J inserts a newline, Esc or Ctrl-C interrupts generation, and Page Up/Down scrolls. You can type while the model works: Enter queues the next message, while /done interrupts the reply and finishes the run. /quit abandons the run. While idle, Ctrl-C requires a second press to quit.
 
---plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --model <name> overrides the saved model. Without a saved model, the TUI picks the first installed model alphabetically; script mode asks you to choose one and lists installed models. --ollama-url <url> defaults to http://localhost:11434. --challenges <dir> sets the challenge catalog; its fallback is PUDDLE_CHALLENGES, then ../challenges. puddle --help lists commands and flags; puddle version prints the CLI version. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json.
+--plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --model <name> overrides the saved model. Without a saved model, the TUI picks the first installed model alphabetically; script mode asks you to choose one and lists installed models. --ollama-url <url> defaults to http://localhost:11434. --challenges <dir> sets the challenge catalog; its fallback is PUDDLE_CHALLENGES, then ../challenges. puddle --help lists commands and flags. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json.
+
+Interactive starts check for a newer CLI release at most once per day. The check is silent on errors and does not run in script mode. Set `PUDDLE_SERVER` or use `--server` to point update checks at a development server. Release builders run `scripts/release.sh MAJOR.MINOR.PATCH`; it produces four compressed binaries, a manifest, and installer metadata under the ignored `dist/` directory.
 
 The abc-001 runner requires Node 22.20.0 first on PATH, and its repo/node_modules must already be installed. The workspace links to those dependencies.
 

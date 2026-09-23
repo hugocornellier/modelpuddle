@@ -162,6 +162,19 @@ func TestModelPickerUnavailable(t *testing.T) {
 		t.Fatal("missing connection error")
 	}
 }
+func TestUpdateNoticeVisibleOnInteractiveScreens(t *testing.T) {
+	notice := "puddle 1.2.4 is available. Run: puddle update"
+	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", Model: "fake:latest", UpdateNotice: notice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, screen := range []screen{homeScreen, challengeScreen, playScreen} {
+		m.screen = screen
+		if !strings.Contains(ansi.Strip(m.render()), notice) {
+			t.Fatalf("notice missing on screen %d", screen)
+		}
+	}
+}
 func TestTestToolStylingUsesResultNotWording(t *testing.T) {
 	theme := theme{dark: true}
 	passing := ansi.Strip(theme.tool("run_tests", "", "display wording can change", true, 80))
