@@ -25,7 +25,7 @@ func TestScriptedFrontend(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cfg, e := harness.Load("0.1.0-dev")
+	cfg, e := harness.LoadDefault()
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -49,7 +49,7 @@ func TestScriptedFrontend(t *testing.T) {
 			if i == 1 {
 				msg = `{"role":"assistant","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/useProfile.ts"}}},{"function":{"name":"edit_file","arguments":{"path":"src/useProfile.ts","old_text":"[options]","new_text":"[userId]"}}},{"function":{"name":"run_tests","arguments":{}}}]}`
 			}
-			fmt.Fprintf(w, `{"message":%s,"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n", msg)
+			fmt.Fprintf(w, `{"message":%s,"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2,"prompt_eval_duration":2400000000,"eval_duration":3800000000}`+"\n", msg)
 		default:
 			http.NotFound(w, r)
 		}
@@ -67,8 +67,31 @@ func TestScriptedFrontend(t *testing.T) {
 	if e = os.WriteFile(script, []byte("Fix the repeated request and run tests.\n"), 0644); e != nil {
 		t.Fatal(e)
 	}
-	if e = repl.Run(a, script); e != nil {
+	outputFile, e := os.CreateTemp(t.TempDir(), "script-output")
+	if e != nil {
 		t.Fatal(e)
+	}
+	defer outputFile.Close()
+	oldStdout := os.Stdout
+	os.Stdout = outputFile
+	e = repl.Run(a, script)
+	os.Stdout = oldStdout
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = outputFile.Seek(0, 0); e != nil {
+		t.Fatal(e)
+	}
+	output := make([]byte, 8192)
+	readBytes, e := outputFile.Read(output)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(string(output[:readBytes]), "done | prompt 20 / completion 4 / total 24 tokens | inference 12.4 s") {
+		t.Fatalf("script done line lacks inference time: %s", output[:readBytes])
+	}
+	if a.InferenceMS != 12_400 {
+		t.Fatalf("script inference = %d", a.InferenceMS)
 	}
 	if a.LastTest == nil || a.LastTest.Passed != 3 || a.LastTest.Failed != 0 {
 		t.Fatalf("tests: %+v", a.LastTest)
@@ -172,9 +195,19 @@ func TestInjectedInterruptCancelsStreaming(t *testing.T) {
 			if row["streamed_chunks"].(float64) < 1 || row["eval_count"] != nil {
 				t.Fatalf("partial usage: %v", row)
 			}
+			for _, field := range []string{"prompt_eval_duration_ms", "eval_duration_ms", "load_duration_ms", "total_duration_ms"} {
+				if value, ok := row[field]; !ok || value != nil {
+					t.Fatalf("cancelled %s = %v", field, value)
+				}
+			}
 		}
 		if row["event"] == "llm.response" && row["text"] == "ready" {
 			continued = true
+			for _, field := range []string{"prompt_eval_duration_ms", "eval_duration_ms", "load_duration_ms", "total_duration_ms"} {
+				if value, ok := row[field]; !ok || value != nil {
+					t.Fatalf("absent %s = %v", field, value)
+				}
+			}
 		}
 	}
 	if !interrupt || !partial || !continued {

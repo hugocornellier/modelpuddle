@@ -578,6 +578,12 @@ by the real grader). Every demo name carries a visible `demo` tag, and `admin de
 that purge is on the pre-launch checklist. Also: a second, medium challenge (abc-002) designed to need a few
 prompts back and forth.
 
+**2026-09-23: inference time on every run, plus a Fastest category (owner's call).** Inference time is the sum
+of Ollama's prompt-processing and generation durations over the run's replies: it excludes model load, the
+player's typing and idle time, and tool execution. Recorded from harness 0.1.2-dev; older runs show a `~` wall-clock
+estimate and are not eligible for Fastest. Fastest ranks measured runs within the same board and model and shows
+the player's hardware (chip and RAM), because speed depends on the machine.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

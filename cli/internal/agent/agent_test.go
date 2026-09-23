@@ -23,12 +23,21 @@ import (
 func TestStatusUsesSingularTurn(t *testing.T) {
 	a := &Agent{Turns: 1, PromptTokens: 8433, EvalTokens: 1203, Start: time.Now()}
 	status := a.Status()
-	if !strings.Contains(status, "total 9636 tokens | 1 turn |") || strings.Contains(status, "1 turns") {
+	if !strings.Contains(status, "total 9636 tokens | inference 0.0 s | 1 turn |") || strings.Contains(status, "1 turns") {
 		t.Fatalf("singular status: %q", status)
 	}
 	a.Turns = 2
 	if status = a.Status(); !strings.Contains(status, "| 2 turns |") {
 		t.Fatalf("plural status: %q", status)
+	}
+}
+
+func TestDurationMillisecondsRoundAndMissing(t *testing.T) {
+	if durationMS(0) != nil || durationMS(-time.Millisecond) != nil {
+		t.Fatal("missing duration must be null")
+	}
+	if durationMS(1500*time.Microsecond) != int64(2) || durationMS(1200*time.Microsecond) != int64(1) {
+		t.Fatalf("duration rounding: %v, %v", durationMS(1500*time.Microsecond), durationMS(1200*time.Microsecond))
 	}
 }
 
@@ -87,7 +96,7 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 			default:
 				msg = `{"role":"assistant","content":"Fixed and tested."}`
 			}
-			fmt.Fprintf(w, `{"model":"fake:latest","message":%s,"done":true,"done_reason":"stop","prompt_eval_count":%d,"eval_count":%d}`+"\n", msg, i*10, i)
+			fmt.Fprintf(w, `{"model":"fake:latest","message":%s,"done":true,"done_reason":"stop","prompt_eval_count":%d,"eval_count":%d,"prompt_eval_duration":%d,"eval_duration":%d,"load_duration":60000000000,"total_duration":62000000000}`+"\n", msg, i*10, i, i*10_000_000, i*20_000_000)
 		default:
 			http.NotFound(w, r)
 		}
@@ -101,6 +110,7 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	a.OnTool = func(string, string, string) { time.Sleep(20 * time.Millisecond) }
 	if e = a.Turn(context.Background(), "Please fix the repeated requests and test."); e != nil {
 		t.Fatal(e)
 	}
@@ -114,6 +124,9 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 	if a.PromptTokens != 100 || a.EvalTokens != 10 || a.Total() != 110 {
 		t.Fatalf("tokens: %d/%d", a.PromptTokens, a.EvalTokens)
 	}
+	if a.InferenceMS != 300 {
+		t.Fatalf("inference time includes load or tool time: %d ms", a.InferenceMS)
+	}
 	if _, e = os.Stat(patch); e != nil {
 		t.Fatal(e)
 	}
@@ -123,18 +136,45 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 	}
 	defer f.Close()
 	var events []string
+	var responseCount, durationSum int
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		var row struct {
-			Event          string `json:"event"`
-			HarnessVersion string `json:"harness_version"`
+			Event          string         `json:"event"`
+			HarnessVersion string         `json:"harness_version"`
+			Hardware       map[string]any `json:"hardware"`
+			PromptDuration *int           `json:"prompt_eval_duration_ms"`
+			EvalDuration   *int           `json:"eval_duration_ms"`
+			LoadDuration   *int           `json:"load_duration_ms"`
+			TotalDuration  *int           `json:"total_duration_ms"`
+			Totals         struct {
+				Inference int `json:"inference_ms"`
+			} `json:"totals"`
 		}
 		if e := json.Unmarshal(s.Bytes(), &row); e != nil {
 			t.Fatal(e)
 		}
 		events = append(events, row.Event)
-		if row.Event == "run.start" && row.HarnessVersion != "0.1.1-dev" {
-			t.Fatalf("trace harness version = %q", row.HarnessVersion)
+		if row.Event == "run.start" {
+			if row.HarnessVersion != "0.1.2-dev" || len(row.Hardware) != 2 {
+				t.Fatalf("trace start: version %q, hardware %+v", row.HarnessVersion, row.Hardware)
+			}
+			if _, ok := row.Hardware["chip"]; !ok {
+				t.Fatal("chip field missing")
+			}
+			if _, ok := row.Hardware["memory_gb"]; !ok {
+				t.Fatal("memory field missing")
+			}
+		}
+		if row.Event == "llm.response" {
+			responseCount++
+			if row.PromptDuration == nil || row.EvalDuration == nil || *row.PromptDuration != responseCount*10 || *row.EvalDuration != responseCount*20 || row.LoadDuration == nil || *row.LoadDuration != 60_000 || row.TotalDuration == nil || *row.TotalDuration != 62_000 {
+				t.Fatalf("reply %d durations: %+v", responseCount, row)
+			}
+			durationSum += *row.PromptDuration + *row.EvalDuration
+		}
+		if row.Event == "run.end" && row.Totals.Inference != durationSum {
+			t.Fatalf("run inference = %d, replies = %d", row.Totals.Inference, durationSum)
 		}
 	}
 	want := []string{"schema", "run.start", "user.msg", "llm.request", "llm.response", "tool.call", "tool.result", "llm.request", "llm.response", "tool.call", "tool.result", "fs.diff", "llm.request", "llm.response", "tool.call", "tool.result", "test.run", "llm.request", "llm.response", "test.run", "run.end"}

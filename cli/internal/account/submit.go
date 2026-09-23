@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"modelpuddle.com/puddle/internal/inference"
 )
 
 // Counts contains only aggregate test results; hidden test details never leave the server.
@@ -30,6 +32,8 @@ type Score struct {
 	CompletionTokens int64
 	TotalTokens      int64
 	HumanTurns       int64
+	InferenceMS      int64
+	InferenceKnown   bool
 }
 
 type SubmissionMode string
@@ -141,10 +145,11 @@ func localRun(runDir string) (string, []byte, []byte, Score, error) {
 		Reason    string `json:"reason"`
 		PatchHash string `json:"final_patch_sha256"`
 		Totals    struct {
-			Prompt     int64 `json:"prompt_tokens"`
-			Completion int64 `json:"completion_tokens"`
-			Total      int64 `json:"total_tokens"`
-			Turns      int64 `json:"human_turns"`
+			Prompt     int64  `json:"prompt_tokens"`
+			Completion int64  `json:"completion_tokens"`
+			Total      int64  `json:"total_tokens"`
+			Turns      int64  `json:"human_turns"`
+			Inference  *int64 `json:"inference_ms"`
 		} `json:"totals"`
 	}
 	if json.Unmarshal(lines[0], &schema) != nil || schema.Event != "schema" || schema.Version != 1 {
@@ -161,10 +166,15 @@ func localRun(runDir string) (string, []byte, []byte, Score, error) {
 		return "", nil, nil, Score{}, errors.New("final patch does not match the trace")
 	}
 	t := end.Totals
-	if t.Prompt < 0 || t.Completion < 0 || t.Total < 0 || t.Turns < 0 || t.Prompt > t.Total || t.Completion != t.Total-t.Prompt {
+	if t.Prompt < 0 || t.Completion < 0 || t.Total < 0 || t.Turns < 0 || t.Inference != nil && *t.Inference < 0 || t.Prompt > t.Total || t.Completion != t.Total-t.Prompt {
 		return "", nil, nil, Score{}, errors.New("invalid run token totals")
 	}
-	return start.ChallengeID, trace, patch, Score{t.Prompt, t.Completion, t.Total, t.Turns}, nil
+	score := Score{PromptTokens: t.Prompt, CompletionTokens: t.Completion, TotalTokens: t.Total, HumanTurns: t.Turns}
+	if t.Inference != nil {
+		score.InferenceMS = *t.Inference
+		score.InferenceKnown = true
+	}
+	return start.ChallengeID, trace, patch, score, nil
 }
 
 func (c *Client) Submit(ctx context.Context, server, runDir string, mode SubmissionMode) (Verdict, error) {
@@ -275,7 +285,11 @@ func FormatVerdict(v Verdict) string {
 	} else if v.Mode == ModeInformed {
 		modeLabel = "Informed"
 	}
-	return fmt.Sprintf("%s · %s\nPublic tests: %s\nHidden tests: %s\nScore: %s tokens (%s in / %s out), %d %s\n%s", strings.ToUpper(v.Status), modeLabel, counts(v.PublicResult), counts(v.HiddenResult), grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, v.Permalink)
+	inferenceTime := "inference time unavailable"
+	if v.Score.InferenceKnown {
+		inferenceTime = inference.Format(v.Score.InferenceMS)
+	}
+	return fmt.Sprintf("%s · %s\nPublic tests: %s\nHidden tests: %s\nScore: %s tokens (%s in / %s out), %d %s, %s\n%s", strings.ToUpper(v.Status), modeLabel, counts(v.PublicResult), counts(v.HiddenResult), grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, inferenceTime, v.Permalink)
 }
 
 func grouped(n int64) string {

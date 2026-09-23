@@ -33,6 +33,14 @@ func newTestModel(t *testing.T, url string) *Model {
 	if len(m.entries) == 0 {
 		t.Fatal("missing real challenge")
 	}
+	for _, e := range m.entries {
+		if e.Challenge.Meta.ID == "abc-001" {
+			m.entries = []entry{e}
+			m.selected = 0
+			return m
+		}
+	}
+	t.Fatal("missing abc-001 challenge")
 	return m
 }
 func press(m *Model, k rune) tea.Cmd {
@@ -137,6 +145,75 @@ func TestSmallWindowAndIdleCtrlC(t *testing.T) {
 	_, cmd = m.key("ctrl+c")
 	if cmd == nil {
 		t.Fatal("second ctrl+c must quit")
+	}
+}
+
+func TestPlayInferenceDoesNotGrowWhileTyping(t *testing.T) {
+	m := newTestModel(t, "")
+	m.screen = playScreen
+	m.width, m.height = 100, 30
+	m.agent = &agent.Agent{Config: harness.Config{Version: "0.1.2-dev"}}
+	m.runStarted = time.Now()
+	m.Update(replyMsg{prompt: 10, eval: 2, turns: 1, inferenceMS: 12_400})
+	before := ansi.Strip(m.render())
+	if !strings.Contains(before, "12.4 s inference") {
+		t.Fatalf("initial inference missing: %q", before)
+	}
+	m.width = 80
+	if compact := ansi.Strip(m.render()); !strings.Contains(compact, "12.4 s inference") {
+		t.Fatalf("80-column inference missing: %q", compact)
+	}
+	m.width = 100
+	m.runStarted = m.runStarted.Add(-5 * time.Minute)
+	m.input = "Thinking about the next prompt"
+	m.Update(tickMsg(time.Now()))
+	after := ansi.Strip(m.render())
+	if !strings.Contains(after, "12.4 s inference") || m.inferenceMS != 12_400 {
+		t.Fatalf("inference advanced while typing: %q", after)
+	}
+	m.Update(replyMsg{prompt: 20, eval: 4, turns: 2, inferenceMS: 15_100})
+	if !strings.Contains(ansi.Strip(m.render()), "15.1 s inference") {
+		t.Fatal("completed reply did not update inference")
+	}
+}
+
+func TestPlayFooterKeepsStopHintAcrossWidths(t *testing.T) {
+	for _, tc := range []struct {
+		width        int
+		prompt, eval int
+		inferenceMS  int64
+		turns        int
+		wantSplit    bool
+	}{
+		{80, 8433, 1203, 12_400, 1, false},
+		{100, 8433, 1203, 12_400, 1, false},
+		{120, 8433, 1203, 12_400, 1, true},
+		{80, 116331, 4640, 65_000, 3, false},
+		{100, 116331, 4640, 65_000, 3, false},
+		{120, 116331, 4640, 65_000, 3, true},
+	} {
+		m := newTestModel(t, "")
+		m.screen = playScreen
+		m.width, m.height = tc.width, 30
+		m.agent = &agent.Agent{Config: harness.Config{Version: "0.1.2-dev"}}
+		m.promptTokens, m.evalTokens, m.turns, m.inferenceMS = tc.prompt, tc.eval, tc.turns, tc.inferenceMS
+		m.runStarted = time.Now()
+		m.lastTest = "3/3 public"
+		_, styled := m.playView()
+		footer := ansi.Strip(styled)
+		if !strings.Contains(footer, "esc stop") || ansi.StringWidth(styled) > tc.width-3 {
+			t.Fatalf("%d columns, %d tokens: footer does not fit with stop hint: %q", tc.width, tc.prompt+tc.eval, footer)
+		}
+		hasSplit := strings.Contains(footer, " in / ")
+		if hasSplit != tc.wantSplit {
+			t.Fatalf("%d columns, %d tokens: split=%v, footer=%q", tc.width, tc.prompt+tc.eval, hasSplit, footer)
+		}
+		if tc.width == 100 && tc.prompt == 8433 && !strings.Contains(footer, "^J newline") {
+			t.Fatalf("100-column play footer lost long hint: %q", footer)
+		}
+		if tc.inferenceMS == 65_000 && (!strings.Contains(footer, "1 m 05 s") || !strings.Contains(footer, "3 turns")) {
+			t.Fatalf("long score missing: %q", footer)
+		}
 	}
 }
 
@@ -647,6 +724,7 @@ func TestGoldenScreens(t *testing.T) {
 			}
 			m.promptTokens = 8433
 			m.evalTokens = 1203
+			m.inferenceMS = 12_400
 			m.turns = 1
 			m.lastTest = "3/3 public"
 			m.runStarted = time.Now()
@@ -679,5 +757,5 @@ func TestGoldenScreens(t *testing.T) {
 type agentForGolden struct{ c challenge.Challenge }
 
 func (g agentForGolden) Agent() *agent.Agent {
-	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.1-dev"}, PromptTokens: 8433, EvalTokens: 1203, Turns: 1, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
+	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.2-dev"}, PromptTokens: 8433, EvalTokens: 1203, InferenceMS: 12_400, Turns: 1, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
 }

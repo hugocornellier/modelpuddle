@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/inference"
 )
 
 func (m *Model) View() tea.View { v := tea.NewView(m.render()); v.AltScreen = true; return v }
@@ -269,16 +270,26 @@ func (m *Model) playView() ([]string, string) {
 	}
 	body = append(body, bottom...)
 	status := "0 tokens · 0 turns · tests not run"
+	shortHint := "  ·  ↵ send  esc stop"
 	if m.agent != nil {
 		last := m.lastTest
 		turnsLabel := "turns"
 		if m.turns == 1 {
 			turnsLabel = "turn"
 		}
-		status = fmt.Sprintf("%s tokens (%s in / %s out) · %d %s · %s · %s", grouped(m.promptTokens+m.evalTokens), grouped(m.promptTokens), grouped(m.evalTokens), m.turns, turnsLabel, time.Since(m.runStarted).Round(time.Second), last)
+		elapsed := time.Since(m.runStarted).Round(time.Second)
+		longStatus := fmt.Sprintf("%s tokens (%s in / %s out) · %s inference · %d %s · %s · %s", grouped(m.promptTokens+m.evalTokens), grouped(m.promptTokens), grouped(m.evalTokens), inference.Format(m.inferenceMS), m.turns, turnsLabel, elapsed, last)
+		if ansi.StringWidth("  "+longStatus+shortHint) <= w-1 {
+			status = longStatus
+		} else {
+			if m.width < 100 {
+				last = strings.TrimSuffix(last, " public")
+			}
+			status = fmt.Sprintf("%s tokens · %s inference · %d %s · %s · %s", grouped(m.promptTokens+m.evalTokens), inference.Format(m.inferenceMS), m.turns, turnsLabel, elapsed, last)
+		}
 	}
 	footer := "  " + status
-	for _, hint := range []string{"  ·  ↵ send  ^J newline  esc stop", "  ·  ↵ send  esc stop"} {
+	for _, hint := range []string{"  ·  ↵ send  ^J newline  esc stop", shortHint, "  ·  esc stop"} {
 		if ansi.StringWidth(footer+hint) <= w-1 {
 			footer += hint
 			break
@@ -354,6 +365,7 @@ func (m *Model) resultsView() ([]string, string) {
 	}
 	lines = append(lines, "", t.rule(m.width-1), "", "  "+t.accent("RUN SUMMARY"), "",
 		fmt.Sprintf("  Tokens          %s total  ·  %s in / %s out", grouped(a.Total()), grouped(a.PromptTokens), grouped(a.EvalTokens)),
+		fmt.Sprintf("  Inference       %s", inference.Format(a.InferenceMS)),
 		fmt.Sprintf("  Human turns     %d", a.Turns),
 		fmt.Sprintf("  Time            %s", time.Since(a.Start).Round(time.Second)),
 		"  Compared        "+comparison, "")

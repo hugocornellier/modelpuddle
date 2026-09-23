@@ -9,6 +9,7 @@ import (
 	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/inference"
 	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/tools"
 	"modelpuddle.com/puddle/internal/trace"
@@ -32,6 +33,7 @@ type Agent struct {
 	Messages                                  []api.Message
 	Start                                     time.Time
 	Turns, Requests, PromptTokens, EvalTokens int
+	InferenceMS                               int64
 	LastTest                                  *tools.TestSummary
 	OnText                                    func(string)
 	OnTool                                    func(string, string, string)
@@ -72,7 +74,7 @@ func New(c challenge.Challenge, cfg harness.Config, client *ollama.Client, home 
 		nodeVersion = strings.TrimSpace(string(node))
 	}
 	promptHash := sha256.Sum256([]byte(makePrompt))
-	e = tw.Event("run.start", map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": cfg.Sampler, "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": cfg.Think, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion})
+	e = tw.Event("run.start", map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": cfg.Sampler, "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": cfg.Think, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware()})
 	return a, e
 }
 func (a *Agent) Total() int { return a.PromptTokens + a.EvalTokens }
@@ -88,6 +90,18 @@ func nullableCount(n int) any {
 	}
 	return n
 }
+func durationMS(d time.Duration) any {
+	if d <= 0 {
+		return nil
+	}
+	return int64((d + time.Millisecond/2) / time.Millisecond)
+}
+func countedDurationMS(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return int64((d + time.Millisecond/2) / time.Millisecond)
+}
 func (a *Agent) Status() string {
 	test := "not run"
 	if a.LastTest != nil {
@@ -97,7 +111,7 @@ func (a *Agent) Status() string {
 	if a.Turns == 1 {
 		turnWord = "turn"
 	}
-	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | %d %s | %s | tests: %s", a.PromptTokens, a.EvalTokens, a.Total(), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), strings.Split(test, "\n")[0])
+	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | inference %s | %d %s | %s | tests: %s", a.PromptTokens, a.EvalTokens, a.Total(), inference.Format(a.InferenceMS), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), strings.Split(test, "\n")[0])
 }
 func (a *Agent) Turn(ctx context.Context, input string) error {
 	if a.Turns >= a.Config.Caps.MaxTurns {
@@ -120,7 +134,7 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		resp, latency, chunks, e := a.Client.Chat(ctx, req, a.OnText)
 		if e != nil {
 			if ctx.Err() != nil {
-				a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nil, "eval_count": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "cancelled": true})
+				a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "cancelled": true})
 				a.Trace.Event("user.interrupt", map[string]any{"turn": a.Turns, "streamed_chunks": chunks})
 				return ctx.Err()
 			}
@@ -131,7 +145,8 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		}
 		a.PromptTokens += resp.PromptEvalCount
 		a.EvalTokens += resp.EvalCount
-		a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks})
+		a.InferenceMS += countedDurationMS(resp.PromptEvalDuration) + countedDurationMS(resp.EvalDuration)
+		a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks})
 		a.Messages = append(a.Messages, resp.Message)
 		if resp.DoneReason == "length" && a.OnReplyCut != nil {
 			a.OnReplyCut(a.Config.NumPredict)
@@ -274,7 +289,7 @@ func (a *Agent) End(reason string) (string, error) {
 		return "", e
 	}
 	h := sha256.Sum256([]byte(patch))
-	a.Trace.Event("run.end", map[string]any{"reason": reason, "totals": map[string]any{"prompt_tokens": a.PromptTokens, "completion_tokens": a.EvalTokens, "total_tokens": a.Total(), "human_turns": a.Turns}, "final_patch_sha256": hex.EncodeToString(h[:])})
+	a.Trace.Event("run.end", map[string]any{"reason": reason, "totals": map[string]any{"prompt_tokens": a.PromptTokens, "completion_tokens": a.EvalTokens, "total_tokens": a.Total(), "human_turns": a.Turns, "inference_ms": a.InferenceMS}, "final_patch_sha256": hex.EncodeToString(h[:])})
 	return path, a.Trace.Close()
 }
 func DecodeArgs(raw []byte) (map[string]any, error) {

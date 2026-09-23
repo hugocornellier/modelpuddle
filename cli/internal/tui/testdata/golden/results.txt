@@ -8,6 +8,7 @@
   RUN SUMMARY                                                                                      
                                                                                                    
   Tokens          9,636 total  ·  8,433 in / 1,203 out                                             
+  Inference       12.4 s                                                                           
   Human turns     1                                                                                
   Time            0s                                                                               
   Compared        364 fewer tokens than your previous best                                         
@@ -16,7 +17,6 @@
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
   Hidden tests run when you submit.                                                                
-                                                                                                   
                                                                                                    
                                                                                                    
                                                                                                    

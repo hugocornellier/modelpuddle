@@ -105,6 +105,12 @@ edits apply cleanly; the code is wrong (a `useRef` without import breaks compila
 called without its argument). It solves it when told the exact edit (informed 1,143), so it fails at diagnosis
 with `think: false`, not at editing. Blind, qwen3:4b-instruct is the only model that currently solves abc-001.
 
+**Finding 2026-09-23 (qwen2.5-coder:7b):** it writes tool calls as plain JSON text (`{"name": "edit_file",
+"arguments": {...}}`) instead of Ollama's structured tool calls. The harness logs `llm.malformed`, adds "Malformed
+tool call. Use the native tool-calling interface.", and the model repeats the same JSON until the 25-request cap
+(31k to 38k tokens, no edits). It cannot play on harness 0.1.1-dev. Option (owner's call, harness version bump):
+accept a single well-formed JSON tool call in the reply text as a tool call.
+
 1. **Done:** owner's first submission; Blind/Informed boards (P2-07, P3-08, P3-08b). The `1 turns`
    and ungrouped-number nits are fixed.
 2. **Server follow-ups (before other players):** a patch that breaks module loading is labelled

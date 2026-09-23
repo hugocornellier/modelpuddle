@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -10,7 +11,7 @@ func TestDefaultConfig(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if c.Version != "0.1.1-dev" || c.SystemPromptTemplate == "" || !strings.Contains(c.SystemPromptTemplate, "{{description}}") || !strings.Contains(c.SystemPromptTemplate, "{{file_tree}}") {
+	if c.Version != "0.1.2-dev" || c.SystemPromptTemplate == "" || !strings.Contains(c.SystemPromptTemplate, "{{description}}") || !strings.Contains(c.SystemPromptTemplate, "{{file_tree}}") {
 		t.Fatalf("missing prompt/version: %+v", c)
 	}
 	if len(c.Tools) != 5 {
@@ -48,5 +49,20 @@ func TestPreviousConfigStillLoads(t *testing.T) {
 	old, err := Load("0.1.0-dev")
 	if err != nil || old.Version != "0.1.0-dev" {
 		t.Fatalf("previous harness config: %+v, %v", old, err)
+	}
+}
+
+func TestInferenceHarnessOnlyChangesVersion(t *testing.T) {
+	old, err := Load("0.1.1-dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Version = current.Version
+	if !reflect.DeepEqual(old, current) {
+		t.Fatal("0.1.2-dev changed prompt, tools, sampler or caps")
 	}
 }

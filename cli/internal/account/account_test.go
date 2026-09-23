@@ -295,3 +295,30 @@ func TestRejectedAndNetworkFailure(t *testing.T) {
 		t.Fatalf("network: %v", err)
 	}
 }
+
+func TestVerdictShowsInferenceTime(t *testing.T) {
+	v := Verdict{Status: "passed", Mode: ModeBlind, Score: Score{PromptTokens: 4171, CompletionTokens: 685, TotalTokens: 4856, HumanTurns: 1, InferenceMS: 12_400, InferenceKnown: true}}
+	if got := FormatVerdict(v); !strings.Contains(got, "Score: 4,856 tokens (4,171 in / 685 out), 1 turn, 12.4 s") {
+		t.Fatalf("verdict: %s", got)
+	}
+}
+
+func TestLocalRunReadsInferenceTime(t *testing.T) {
+	dir, trace, _ := testRun(t)
+	trace = bytes.Replace(trace, []byte(`"human_turns":1`), []byte(`"human_turns":1,"inference_ms":12400`), 1)
+	if err := os.WriteFile(filepath.Join(dir, "trace.jsonl"), trace, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, score, err := localRun(dir)
+	if err != nil || score.InferenceMS != 12_400 || !score.InferenceKnown {
+		t.Fatalf("score: %+v, %v", score, err)
+	}
+}
+
+func TestLegacyVerdictDoesNotInventInferenceTime(t *testing.T) {
+	dir, _, _ := testRun(t)
+	_, _, _, score, err := localRun(dir)
+	if err != nil || score.InferenceKnown || !strings.Contains(FormatVerdict(Verdict{Score: score}), "1 turn, inference time unavailable") {
+		t.Fatalf("legacy score: %+v, %v", score, err)
+	}
+}

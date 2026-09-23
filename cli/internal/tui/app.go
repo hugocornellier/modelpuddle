@@ -82,6 +82,7 @@ type Model struct {
 	previousBest         int
 	promptTokens         int
 	evalTokens           int
+	inferenceMS          int64
 	turns                int
 	lastTest             string
 	runStarted           time.Time
@@ -101,7 +102,10 @@ type toolMsg struct {
 	name, path, summary string
 	passed, total       int
 }
-type replyMsg struct{ prompt, eval, turns int }
+type replyMsg struct {
+	prompt, eval, turns int
+	inferenceMS         int64
+}
 type cutMsg int
 type turnDoneMsg struct{ err error }
 type endMsg struct {
@@ -304,6 +308,7 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.submissionIssue = nil
 	m.agent = nil
 	m.promptTokens, m.evalTokens, m.turns = 0, 0, 0
+	m.inferenceMS = 0
 	m.lastTest = "not run"
 	return func() tea.Msg {
 		var cfg harness.Config
@@ -364,7 +369,7 @@ func (m *Model) sendTurn(raw string) tea.Cmd {
 		}
 		m.deliver(msg)
 	}
-	a.OnReply = func() { flush(); m.deliver(replyMsg{a.PromptTokens, a.EvalTokens, a.Turns}) }
+	a.OnReply = func() { flush(); m.deliver(replyMsg{a.PromptTokens, a.EvalTokens, a.Turns, a.InferenceMS}) }
 	a.OnReplyCut = func(n int) { m.deliver(cutMsg(n)) }
 	return tea.Batch(func() tea.Msg { err := a.Turn(ctx, raw); flush(); return turnDoneMsg{err} }, m.tick())
 }
@@ -456,7 +461,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case replyMsg:
 		if msg.prompt+msg.eval >= m.promptTokens+m.evalTokens {
-			m.promptTokens, m.evalTokens, m.turns = msg.prompt, msg.eval, msg.turns
+			m.promptTokens, m.evalTokens, m.turns, m.inferenceMS = msg.prompt, msg.eval, msg.turns, msg.inferenceMS
 		}
 		for i := len(m.items) - 1; i >= 0; i-- {
 			if m.items[i].Kind == "assistant" && !m.items[i].Complete {
@@ -474,6 +479,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if m.agent != nil {
 			m.promptTokens = m.agent.PromptTokens
 			m.evalTokens = m.agent.EvalTokens
+			m.inferenceMS = m.agent.InferenceMS
 			m.turns = m.agent.Turns
 			if m.agent.LastTest != nil {
 				m.lastTest = fmt.Sprintf("%d/%d public", m.agent.LastTest.Passed, m.agent.LastTest.Total)
