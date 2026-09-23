@@ -40,7 +40,7 @@ submitted run is public. The main value is learning from each other's runs.
 - **Live:** P3-12 (inference time, Fastest board), P3-13/13b/13c (All models default, no featured model, one test result,
   generated usernames with rename at `/settings`, profiles `/u/<name>` with heatmap, `Prompts` column, labelled tokens
   in/out, no depth bars, no `N more runs` rows) deployed from 5b35dc7 after a verified backup
-  (`/var/backups/modelpuddle/20260923T123311Z-pre-p313`); P3-14 favicon deployed from f2e0d4f. Self-test passed.
+  (`/var/backups/modelpuddle/20260923T123311Z-pre-p313`); P3-14 favicon deployed from f2e0d4f. P3-15..15e (header without breadcrumb, avatar dropdown, colour avatars and uploads, inline CSS + CSP hash, preloads, view transitions, footer, privacy list) deployed 15:09 UTC from 09e40b0 after backup `/var/backups/modelpuddle/20260923T150921Z-pre-p315` (migration 008 applied: all 12 users have a colour). Self-test passed each time.
 - **Pending, owner runs them (auto mode blocked the manager even after the owner's OK):**
   `admin.sh web assign-generated-names --yes` (renames every account, owner included) and
   `admin.sh web backfill-inference --yes` (fills `~` times for pre-0.1.2 runs). Until then demo players keep their
