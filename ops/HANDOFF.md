@@ -111,6 +111,8 @@ tool call. Use the native tool-calling interface.", and the model repeats the sa
 (31k to 38k tokens, no edits). It cannot play on harness 0.1.1-dev. Option (owner's call, harness version bump):
 accept a single well-formed JSON tool call in the reply text as a tool call.
 
+**Finding 2026-09-23 (devstral:24b):** 4 of 5 runs end with an empty patch. After a tool result, its next reply reports generated tokens (e.g. `eval_count` 47) but Ollama returns `text: null` and `tool_calls: null`, so the harness sees an empty final reply and the run ends. The model is not giving up: its output is dropped, most likely a Mistral tool-call format Ollama does not parse in follow-up replies (same class as qwen2.5-coder). It passes when the first reply is the edit (informed i1: 2,590 tokens, 10.8 s). Treat as a harness/Ollama compatibility gap, not a model score. Evidence: blind/homes/f-dev-*/ traces in the b4e02301 scratchpad.
+
 1. **Done:** owner's first submission; Blind/Informed boards (P2-07, P3-08, P3-08b). The `1 turns`
    and ungrouped-number nits are fixed.
 2. **Server follow-ups (before other players):** a patch that breaks module loading is labelled
@@ -151,6 +153,12 @@ accept a single well-formed JSON tool call in the reply text as a tool call.
 - The startup disk is tight (about 13 GB free). Keep big files on the external drives.
 - `ripgrep` (`rg`) exists only inside Codex's sandbox and as a shell function in Claude's shell;
   scripts must not use it.
+- **Local rig data dir under /private/tmp:** `mkdir -m 2770` silently drops the setgid bit there (the dir
+  inherits group `wheel`, which you are not in), and the server refuses to start. Use
+  `mkdir D && chgrp staff D && chmod 2770 D`. `admin demo-submit` only accepts run dirs under `<data>/import/`.
+- **Auto mode blocks copying production data to the Mac** (the DB holds account emails). To test a migration on
+  realistic data, build the pre-deploy state locally with the deployed server version (git worktree of the
+  deployed commit), demo users and real run traces, then upgrade it with the new build (done for P3-13).
 
 ## 7. The owner
 

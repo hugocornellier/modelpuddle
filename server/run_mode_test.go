@@ -102,11 +102,11 @@ func TestRunModesEndToEnd(t *testing.T) {
 		return string(body)
 	}
 	blind := get("/c/abc-001")
-	if !strings.Contains(blind, "/r/"+bestBlind) || strings.Contains(blind, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(blind, "<a href=\"/r/"+firstBlind+"\">View</a></td></tr>") || !strings.Contains(blind, "<a class=\"badge\" href=\"/r/"+firstBlind+"\">First Solve</a>") || !strings.Contains(blind, "?board=informed&amp;model=qwen3") {
+	if !strings.Contains(blind, "/r/"+bestBlind) || strings.Contains(blind, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(blind, "<a href=\"/r/"+firstBlind+"\">View</a></td></tr>") || !strings.Contains(blind, "<a class=\"badge\" href=\"/r/"+firstBlind+"\">First Solve</a>") || !strings.Contains(blind, "?board=informed&amp;sort=tokens") {
 		t.Fatal("default Blind board, best per player, tabs or First Solve wrong")
 	}
 	informed := get("/c/abc-001?board=informed")
-	if !strings.Contains(informed, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+bestBlind+"\">View</a>") || !strings.Contains(informed, "<a class=\"badge\" href=\"/r/"+firstInformed+"\">First Solve</a>") || !strings.Contains(informed, "?board=informed&amp;model=other-model") {
+	if !strings.Contains(informed, "<a href=\"/r/"+otherModel+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+bestBlind+"\">View</a>") || !strings.Contains(informed, "<a class=\"badge\" href=\"/r/"+firstInformed+"\">First Solve</a>") || !strings.Contains(informed, "?board=informed&amp;sort=tokens&amp;model=other-model") {
 		t.Fatal("Informed board or model tabs wrong")
 	}
 	if !strings.Contains(get("/c/abc-001?board=informed&model=other-model"), "<a href=\"/r/"+otherModel+"\">View</a>") {
@@ -176,12 +176,15 @@ func TestRunPresentationFormatting(t *testing.T) {
 		return string(body)
 	}
 	page := get("/r/" + id)
-	if !strings.Contains(page, "Mode: Blind") || !strings.Contains(page, "9,636 tokens") || !strings.Contains(page, "8,433 in / 1,203 out") || !strings.Contains(page, "1 turn") || strings.Contains(page, "1 turns") {
+	if !strings.Contains(page, "Mode: Blind") || !strings.Contains(page, "9,636 tokens") || !strings.Contains(page, "8,433 tokens in · 1,203 tokens out") || !strings.Contains(page, "<dt>Prompts</dt><dd class=\"big\">1</dd>") || strings.Contains(page, "Human turns") {
 		t.Fatalf("run formatting wrong: %s", page)
 	}
 	board := get("/c/abc-001")
-	if !strings.Contains(board, "9,636</span><span class=\"token-split mono\">(8,433/1,203)") {
+	if !strings.Contains(board, "<th>Prompts</th>") || !strings.Contains(board, "9,636</span><span class=\"token-split mono\">8,433 tokens in</span><span class=\"token-split mono\">1,203 tokens out</span>") || strings.Contains(board, "(8,433/1,203)") {
 		t.Fatalf("board token formatting wrong: %s", board)
+	}
+	if !strings.Contains(board, `<td class="model-name"><span>model</span> <span>Q4</span></td>`) {
+		t.Fatal("model and quant need separate wrapping points")
 	}
 	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">9,636<small>·</small></td>") {
 		t.Fatal("home token formatting wrong")

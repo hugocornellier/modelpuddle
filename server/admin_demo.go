@@ -10,25 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
-func validDisplayName(name string) bool {
-	if name == "" || len(name) > 100 || strings.TrimSpace(name) != name || !utf8.ValidString(name) {
-		return false
-	}
-	for _, r := range name {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
-}
-
 func demoUserCreate(db *sql.DB, name string, out io.Writer) error {
-	if !validDisplayName(name) {
-		return errors.New("invalid display name: use 1 to 100 UTF-8 bytes without surrounding whitespace or controls")
+	if name == "" {
+		var err error
+		name, err = generateUniqueName(db, cryptoPick, nil)
+		if err != nil {
+			return err
+		}
+	} else if err := validUsername(name); err != nil {
+		return err
 	}
 	tx, err := db.Begin()
 	if err != nil {

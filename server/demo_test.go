@@ -63,24 +63,24 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	if _, err = publishChallenge(context.Background(), c, db, fixtureChallenge(t), func(context.Context, string, string, string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES('real','google-real','real@example.test','Real Player',1)"); err != nil {
+	if _, err = db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES('real','google-real','real@example.test','RealPlayer',1)"); err != nil {
 		t.Fatal(err)
 	}
 	var created bytes.Buffer
-	if err = demoUserCreate(db, "Demo Player", &created); err != nil {
+	if err = demoUserCreate(db, "DemoPlayer", &created); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(created.String(), "Demo Player") || !strings.Contains(created.String(), "Demo user ID:") {
+	if !strings.Contains(created.String(), "DemoPlayer") || !strings.Contains(created.String(), "Demo user ID:") {
 		t.Fatal("create output missing user")
 	}
-	for _, name := range []string{"Demo Player", "Real Player", " ", "Bad\nName"} {
+	for _, name := range []string{"DemoPlayer", "RealPlayer", " ", "Bad\nName"} {
 		if err = demoUserCreate(db, name, io.Discard); err == nil {
 			t.Fatalf("accepted duplicate or invalid name %q", name)
 		}
 	}
 	var uid, sub, email string
 	var demo int
-	if err = db.QueryRow("SELECT id,google_sub,email,demo FROM users WHERE name='Demo Player'").Scan(&uid, &sub, &email, &demo); err != nil {
+	if err = db.QueryRow("SELECT id,google_sub,email,demo FROM users WHERE name='DemoPlayer'").Scan(&uid, &sub, &email, &demo); err != nil {
 		t.Fatal(err)
 	}
 	if demo != 1 || !strings.HasPrefix(sub, "demo:") || !strings.HasSuffix(email, ".invalid") {
@@ -100,29 +100,29 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 		}
 	}
 	writeImport(fixPatch, 80)
-	if err = demoSubmit(c, db, "Real Player", "blind", importDir, io.Discard); err == nil {
+	if err = demoSubmit(c, db, "RealPlayer", "blind", importDir, io.Discard); err == nil {
 		t.Fatal("real user accepted")
 	}
-	if err = demoSubmit(c, db, "Demo Player", "other", importDir, io.Discard); err == nil {
+	if err = demoSubmit(c, db, "DemoPlayer", "other", importDir, io.Discard); err == nil {
 		t.Fatal("invalid mode accepted")
 	}
-	if err = demoSubmit(c, db, "Demo Player", "blind", filepath.Dir(importDir), io.Discard); err == nil {
+	if err = demoSubmit(c, db, "DemoPlayer", "blind", filepath.Dir(importDir), io.Discard); err == nil {
 		t.Fatal("import root accepted as run directory")
 	}
 	if err = os.WriteFile(filepath.Join(importDir, "trace.jsonl"), makeTrace("abc-001", []byte(almostPatch), 80, 1, "qwen3:4b-instruct"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = demoSubmit(c, db, "Demo Player", "blind", importDir, io.Discard); err == nil || !strings.Contains(err.Error(), "invalid_trace") {
+	if err = demoSubmit(c, db, "DemoPlayer", "blind", importDir, io.Discard); err == nil || !strings.Contains(err.Error(), "invalid_trace") {
 		t.Fatalf("mismatched patch hash accepted: %v", err)
 	}
 	badPathPatch := "--- a/tests/a.test.js\n+++ b/tests/a.test.js\n@@ -1 +1 @@\n-old\n+new\n"
 	writeImport(badPathPatch, 80)
-	if err = demoSubmit(c, db, "Demo Player", "blind", importDir, io.Discard); err == nil || !strings.Contains(err.Error(), "invalid_patch") {
+	if err = demoSubmit(c, db, "DemoPlayer", "blind", importDir, io.Discard); err == nil || !strings.Contains(err.Error(), "invalid_patch") {
 		t.Fatalf("disallowed patch accepted: %v", err)
 	}
 	writeImport(fixPatch, 80)
 	var out bytes.Buffer
-	if err = demoSubmit(c, db, "Demo Player", "blind", importDir, &out); err != nil {
+	if err = demoSubmit(c, db, "DemoPlayer", "blind", importDir, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), c.baseURL+"/r/") {
@@ -143,7 +143,7 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 		t.Fatalf("grade first: %v %v", done, err)
 	}
 	writeImport(almostPatch, 90)
-	if err = demoSubmit(c, db, "Demo Player", "blind", importDir, io.Discard); err != nil {
+	if err = demoSubmit(c, db, "DemoPlayer", "blind", importDir, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if done, err := g.processNext(context.Background()); err != nil || !done {
@@ -166,9 +166,9 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	defer srv.Close()
 	for path, wants := range map[string][]string{
 		"/":            {"<th>Best Blind</th>", `80 <span class="tag demo">demo</span>`},
-		"/c/abc-001":   {"Demo Player", `class="tag demo"`, "First Solve", "Record history", "2 of 3 submissions passed"},
-		"/r/" + first:  {`Run by Demo Player <span class="tag demo">demo</span>`, "First Solve"},
-		"/r/" + second: {`Run by Demo Player <span class="tag demo">demo</span>`, "FAILED"},
+		"/c/abc-001":   {"DemoPlayer", `class="tag demo"`, "First Solve", "Record history", "2 of 3 submissions passed"},
+		"/r/" + first:  {`Run by <a href="/u/DemoPlayer">DemoPlayer</a> <span class="tag demo">demo</span>`, "First Solve"},
+		"/r/" + second: {`Run by <a href="/u/DemoPlayer">DemoPlayer</a> <span class="tag demo">demo</span>`, "FAILED"},
 	} {
 		res, getErr := http.Get(srv.URL + path)
 		if getErr != nil {
@@ -195,8 +195,8 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	boardBytes, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	board := string(boardBytes)
-	if strings.Count(board, `class="tag demo"`) < 3 {
-		t.Fatal("demo tag absent from board, history or record history")
+	if strings.Count(board, `class="tag demo"`) < 2 {
+		t.Fatal("demo tag absent from board or record history")
 	}
 	var list bytes.Buffer
 	if err = demoList(db, &list); err != nil {

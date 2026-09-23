@@ -88,7 +88,7 @@ func readChallenge(dir string) (challengeMeta, error) {
 			}
 		}
 	}
-	if !safeID.MatchString(m.ID) || !nodePin.MatchString(m.NodeVersion) || m.Title == "" || m.FeaturedModel == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != "src/" {
+	if !safeID.MatchString(m.ID) || !nodePin.MatchString(m.NodeVersion) || m.Title == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != "src/" {
 		return m, errors.New("invalid or unsupported challenge metadata")
 	}
 	if m.Description == "" || filepath.Base(m.Description) != m.Description {

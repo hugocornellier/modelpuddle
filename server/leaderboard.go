@@ -49,14 +49,14 @@ func normalizeDescription(description string) string {
 }
 
 type challengeCard struct {
-	ID, Title, Difficulty, DifficultyClass, Featured, Acceptance, BestShort, BestTime, Fastest string
-	Passed, Submitted                                                                          int
-	Best                                                                                       string
-	BestDemo, BestEstimate, FastestDemo                                                        bool
+	ID, Title, Difficulty, DifficultyClass, Acceptance, BestShort, BestTime, Fastest string
+	Passed, Submitted                                                                int
+	Best                                                                             string
+	BestDemo, BestEstimate, FastestDemo                                              bool
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
-	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,c.featured_model,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' ORDER BY tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND inference_source='measured' AND inference_ms IS NOT NULL ORDER BY inference_ms,tokens_total,submitted_at,id LIMIT 1) LEFT JOIN users fu ON fu.id=fast.user_id ORDER BY c.created_at,c.id`)
+	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' ORDER BY tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND inference_source='measured' AND inference_ms IS NOT NULL ORDER BY inference_ms,tokens_total,submitted_at,id LIMIT 1) LEFT JOIN users fu ON fu.id=fast.user_id ORDER BY c.created_at,c.id`)
 	if e != nil {
 		return nil, e
 	}
@@ -66,7 +66,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 		var x challengeCard
 		var best, bestMS, fastestMS sql.NullInt64
 		var bestSource sql.NullString
-		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Featured, &x.Passed, &x.Submitted, &best, &bestMS, &bestSource, &x.BestDemo, &fastestMS, &x.FastestDemo); e != nil {
+		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Passed, &x.Submitted, &best, &bestMS, &bestSource, &x.BestDemo, &fastestMS, &x.FastestDemo); e != nil {
 			return nil, e
 		}
 		x.DifficultyClass = strings.ToLower(x.Difficulty)
@@ -94,23 +94,12 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 type boardRow struct {
 	Rank                                       int
 	ID, Player, Model, Quant, Date, FirstRunID string
-	In, Out, Total, Turns, InferenceMS         int64
+	In, Out, Total, Turns                      int64
 	InText, OutText, TotalText                 string
-	DepthClass                                 string
 	First                                      bool
 	Demo                                       bool
-	History                                    []historyRun
-	MoreLabel                                  string
 	TimeText, Hardware                         string
 	TimeEstimate                               bool
-}
-
-type historyRun struct {
-	ID, Date, Status, InText, OutText, TotalText, TurnUnit, Player string
-	Turns                                                          int64
-	Failed, Demo                                                   bool
-	TimeText                                                       string
-	TimeEstimate                                                   bool
 }
 
 type recordEntry struct {
@@ -124,10 +113,15 @@ func (a *app) recordHistory(id, mode, model string) ([]recordEntry, error) {
 }
 func (a *app) recordHistorySorted(id, mode, model, order string) ([]recordEntry, error) {
 	filter := ""
-	if order == "time" {
-		filter = " AND r.inference_source='measured' AND r.inference_ms IS NOT NULL"
+	args := []any{id, mode}
+	if model != "" {
+		filter = " AND r.model_name=?"
+		args = append(args, model)
 	}
-	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.model_name=? AND r.status='passed'`+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, id, mode, model)
+	if order == "time" {
+		filter += " AND r.inference_source='measured' AND r.inference_ms IS NOT NULL"
+	}
+	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'`+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,8 +161,8 @@ func (a *app) recordHistorySorted(id, mode, model, order string) ([]recordEntry,
 
 func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var title, description, featured, difficulty, harness string
-	e := a.db.QueryRow("SELECT title,description,featured_model,difficulty,harness_version FROM challenges WHERE id=?", id).Scan(&title, &description, &featured, &difficulty, &harness)
+	var title, description, difficulty, harness string
+	e := a.db.QueryRow("SELECT title,description,difficulty,harness_version FROM challenges WHERE id=?", id).Scan(&title, &description, &difficulty, &harness)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -196,9 +190,6 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	model := r.URL.Query().Get("model")
-	if model == "" {
-		model = featured
-	}
 	if len(model) > 200 {
 		fail(w, 400, "invalid model")
 		return
@@ -211,15 +202,19 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		filter = " AND r.inference_source='measured' AND r.inference_ms IS NOT NULL"
 		userOrder, boardOrder = "r.inference_ms,r.tokens_total,r.submitted_at,r.id", "inference_ms,tokens_total,submitted_at,id"
 	}
-	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed' AND r.model_name=?` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
-	rows, e := a.db.Query(boardQuery, id, mode, model)
+	args := []any{id, mode}
+	if model != "" {
+		filter += " AND r.model_name=?"
+		args = append(args, model)
+	}
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
+	rows, e := a.db.Query(boardQuery, args...)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
 	defer rows.Close()
 	var board []boardRow
-	rankedByUser := map[string]int{}
 	for rows.Next() {
 		var x boardRow
 		var uid string
@@ -238,88 +233,22 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		}
 		x.Date = time.Unix(0, ts).UTC().Format("2006-01-02")
 		x.TimeText, x.TimeEstimate = formatInference(ms, source)
-		if ms.Valid {
-			x.InferenceMS = ms.Int64
-		}
 		if hardware.Valid {
 			x.Hardware = hardware.String
 		} else {
 			x.Hardware = "·"
 		}
-		rankedByUser[uid] = len(board)
 		board = append(board, x)
 	}
 	if rows.Err() != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	var largest int64
-	for _, row := range board {
-		value := row.Total
-		if order == "time" {
-			value = row.InferenceMS
-		}
-		if value > largest {
-			largest = value
-		}
+	modelFilter := ""
+	if order == "time" {
+		modelFilter = " AND r.inference_source='measured' AND r.inference_ms IS NOT NULL"
 	}
-	for i := range board {
-		depth := 0
-		value := board[i].Total
-		if order == "time" {
-			value = board[i].InferenceMS
-		}
-		if largest > 0 {
-			depth = int(value * 18 / largest)
-		}
-		if depth < 0 {
-			depth = 0
-		}
-		if depth > 18 {
-			depth = 18
-		}
-		board[i].DepthClass = fmt.Sprintf("depth-bar-%d", depth)
-	}
-	historyRows, e := a.db.Query("SELECT r.id,r.user_id,u.name,u.demo,r.status,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.model_name=? AND r.status IN ('passed','failed')"+filter+" ORDER BY r.submitted_at DESC,r.id DESC", id, mode, model)
-	if e != nil {
-		fail(w, 500, "leaderboard unavailable")
-		return
-	}
-	defer historyRows.Close()
-	for historyRows.Next() {
-		var runID, uid, player, status string
-		var demo bool
-		var in, out, total, turns, submitted int64
-		var ms sql.NullInt64
-		var source sql.NullString
-		if e = historyRows.Scan(&runID, &uid, &player, &demo, &status, &in, &out, &total, &turns, &submitted, &ms, &source); e != nil {
-			fail(w, 500, "leaderboard unavailable")
-			return
-		}
-		i, ranked := rankedByUser[uid]
-		if !ranked || runID == board[i].ID {
-			continue
-		}
-		turnUnit := "turns"
-		if turns == 1 {
-			turnUnit = "turn"
-		}
-		timeText, estimate := formatInference(ms, source)
-		board[i].History = append(board[i].History, historyRun{ID: runID, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Status: status, InText: formatCount(in), OutText: formatCount(out), TotalText: formatCount(total), Turns: turns, TurnUnit: turnUnit, Failed: status == "failed", Player: player, Demo: demo, TimeText: timeText, TimeEstimate: estimate})
-	}
-	if historyRows.Err() != nil {
-		fail(w, 500, "leaderboard unavailable")
-		return
-	}
-	for i := range board {
-		if n := len(board[i].History); n > 0 {
-			board[i].MoreLabel = fmt.Sprintf("%d more run", n)
-			if n != 1 {
-				board[i].MoreLabel += "s"
-			}
-		}
-	}
-	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'"+filter+" ORDER BY r.model_name", id, mode)
+	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'"+modelFilter+" ORDER BY r.model_name", id, mode)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -328,17 +257,18 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	type tab struct {
 		Name, URL string
 		Selected  bool
-		Featured  bool
 	}
-	tabs := []tab{{featured, "/c/" + id + "?board=" + mode + "&model=" + url.QueryEscape(featured) + "&sort=" + order, model == featured, true}}
+	modelParam := ""
+	if model != "" {
+		modelParam = "&model=" + url.QueryEscape(model)
+	}
+	tabs := []tab{{"All models", "/c/" + id + "?board=" + mode + "&sort=" + order, model == ""}}
 	for models.Next() {
 		var name string
 		if models.Scan(&name) != nil {
 			continue
 		}
-		if name != featured {
-			tabs = append(tabs, tab{name, "/c/" + id + "?board=" + mode + "&model=" + url.QueryEscape(name) + "&sort=" + order, model == name, false})
-		}
+		tabs = append(tabs, tab{name, "/c/" + id + "?board=" + mode + "&sort=" + order + "&model=" + url.QueryEscape(name), model == name})
 	}
 	var passed, submitted int
 	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN status='passed' THEN 1 ELSE 0 END),0) FROM runs WHERE challenge_id=?", id).Scan(&submitted, &passed); e != nil {
@@ -353,8 +283,8 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if mode == "informed" {
 		explanation = "Informed: prompts used knowledge of the challenge code or other players' solutions."
 	}
-	boardTabs := []tab{{"Blind", "/c/" + id + "?board=blind&model=" + url.QueryEscape(model) + "&sort=" + order, mode == "blind", false}, {"Informed", "/c/" + id + "?board=informed&model=" + url.QueryEscape(model) + "&sort=" + order, mode == "informed", false}}
-	sortTabs := []tab{{"Fewest tokens", "/c/" + id + "?board=" + mode + "&sort=tokens&model=" + url.QueryEscape(model), order == "tokens", false}, {"Fastest", "/c/" + id + "?board=" + mode + "&sort=time&model=" + url.QueryEscape(model), order == "time", false}}
+	boardTabs := []tab{{"Blind", "/c/" + id + "?board=blind&sort=" + order + modelParam, mode == "blind"}, {"Informed", "/c/" + id + "?board=informed&sort=" + order + modelParam, mode == "informed"}}
+	sortTabs := []tab{{"Fewest tokens", "/c/" + id + "?board=" + mode + "&sort=tokens" + modelParam, order == "tokens"}, {"Fastest", "/c/" + id + "?board=" + mode + "&sort=time" + modelParam, order == "time"}}
 	records, e := a.recordHistorySorted(id, mode, model, order)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -370,5 +300,5 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
 		difficultyClass = "other"
 	}
-	a.renderPage(w, r, title, challengeBody, map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Featured": featured, "Harness": harness, "ShowHarness": showHarness, "PublicTests": publicTests.Int64, "PatchScope": patchScope, "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records})
+	a.renderPage(w, r, title, challengeBody, map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "PatchScope": patchScope, "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records})
 }

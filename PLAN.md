@@ -123,8 +123,8 @@ Rules:
 
 1. **The challenge.** An immutable package: repo snapshot (single commit, no git history),
    problem description, public tests (visible, run by the agent), grade tests (server only),
-   reference fix (private), pinned harness config, pinned Node version and lockfile, and a
-   featured model.
+   reference fix (private), pinned harness config, pinned Node version and lockfile.
+   Challenges are model-agnostic (no featured model since 2026-09-23; see section 15).
 2. **The CLI (`puddle`).** The chat loop: you type, the model responds and calls tools, the
    CLI executes them, repeat.
 3. **The model.** Any OpenAI-compatible local runtime. Ollama is supported first.
@@ -208,9 +208,10 @@ the trace records them.**
 ## 7. Leaderboard
 
 - One board per challenge, **filtered by model** (different models count tokens differently).
-- **Featured model:** each challenge names one model and quant as its headline board. Other
-  models sit under tabs. This keeps the main board full instead of splitting into many
-  near-empty tables.
+- **No featured model** (owner's call, 2026-09-23): challenges are model-agnostic and nothing
+  suggests a preferred model. The board defaults to **All models** (each player's best run
+  across models, with the model on each row) and can be filtered to one model. The
+  `featured_model` key stays in the frozen challenge format but is ignored.
 - **One row per player:** their best run. All their other runs stay viewable on their profile.
 - Sort: tokens used, then human turns, then submission time.
 - Each row: player, model + quant + digest (self-reported), tokens (with breakdown), turns,
@@ -583,6 +584,21 @@ of Ollama's prompt-processing and generation durations over the run's replies: i
 player's typing and idle time, and tool execution. Recorded from harness 0.1.2-dev; older runs show a `~` wall-clock
 estimate and are not eligible for Fastest. Fastest ranks measured runs within the same board and model and shows
 the player's hardware (chip and RAM), because speed depends on the machine.
+
+**2026-09-23: model-agnostic challenges, one test result, generated usernames, profile pages (owner's calls).**
+No featured or recommended model anywhere ("every challenge needs to be model agnostic"); boards default to All
+models, filterable by model. Players see one test result, never "public" or "hidden": `All tests passed` or
+`N of M tests passed`, counted from the server suite, which by convention contains every public test (challenge
+authors must keep it that way; true for abc-001 and abc-002). Every account gets a generated `VerbNoun123` name
+(e.g. `JuggleOtter512`) at sign-up and may change it; the Google name is never stored or shown. Profile pages at
+`/u/<name>` with a GitHub-style year heatmap of runs. Fastest counts model time only (prompt processing and
+generation); tool runs such as tests do not count (owner: "okay great").
+
+**2026-09-23: leaderboard rows stay minimal (owner's calls).** The board column is `Prompts`, not `Turns` (the
+run page says `Prompts` too). No depth bars; under the token total the board shows `N tokens in · M tokens out`,
+labelled so it is clear what the two numbers are. Boards show exactly one row per player with nothing between
+rows: the `N more runs` history rows are removed, not moved ("it doesnt belong there"). A player's full activity
+belongs on their profile page.
 
 ---
 

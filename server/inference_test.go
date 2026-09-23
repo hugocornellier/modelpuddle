@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -177,47 +176,28 @@ func TestFastestBoardAndRunDisplay(t *testing.T) {
 		return string(body)
 	}
 	page := get("/c/abc-001?board=blind&sort=time")
-	rowDepth := func(page, player string) string {
-		t.Helper()
-		start := strings.Index(page, "<td>"+player)
-		if start < 0 {
-			t.Fatalf("missing player %s", player)
-		}
-		end := strings.Index(page[start:], "</tr>")
-		if end < 0 {
-			t.Fatalf("missing row end for %s", player)
-		}
-		row := page[start : start+end]
-		for bucket := 0; bucket <= 18; bucket++ {
-			class := fmt.Sprintf("depth-bar-%d\"", bucket)
-			if strings.Contains(row, class) {
-				return class
-			}
-		}
-		t.Fatalf("missing depth bar for %s", player)
-		return ""
-	}
-	if rowDepth(page, "Player Name") != `depth-bar-18"` || rowDepth(page, "CAROL") != `depth-bar-16"` {
-		t.Fatal("Fastest depth bars do not follow inference time")
-	}
 	tokenPage := get("/c/abc-001?board=blind&sort=tokens")
-	if rowDepth(tokenPage, "Player Name") != `depth-bar-16"` || rowDepth(tokenPage, "CAROL") != `depth-bar-8"` {
-		t.Fatal("Fewest tokens depth bars do not follow tokens")
+	if strings.Contains(page, "depth-bar-") || strings.Contains(page, "depth-track") || strings.Contains(tokenPage, "depth-bar-") || strings.Contains(tokenPage, "depth-track") {
+		t.Fatal("board still renders depth bars")
 	}
-	if strings.Count(page, "<td>BOB") != 1 || !strings.Contains(page, "Hardware</th>") || !strings.Contains(page, "Inference time depends on the hardware") || !strings.Contains(page, "class=\"tag demo\"") {
+	css, err := assets.ReadFile("static/style.css")
+	if err != nil || strings.Contains(string(css), "depth-bar-") || strings.Contains(string(css), ".depth-track") {
+		t.Fatal("depth bar CSS remains", err)
+	}
+	if strings.Count(page, `<td><a href="/u/BOB">BOB</a>`) != 1 || !strings.Contains(page, "Hardware</th>") || !strings.Contains(page, "Inference time depends on the hardware") || !strings.Contains(page, "class=\"tag demo\"") {
 		t.Fatal("fastest board missing ranking or demo marker")
 	}
 	if strings.Index(page, "/r/"+bob) > strings.Index(page, "/r/"+eve) || strings.Index(page, "/r/"+eve) > strings.Index(page, "/r/"+carol) || strings.Index(page, "/r/"+carol) > strings.Index(page, "/r/"+first) {
 		t.Fatal("fastest tie/order wrong")
 	}
-	if strings.Contains(page, "/r/"+wall) || !strings.Contains(page, "/r/"+bobWorse) {
-		t.Fatal("wall run included or measured history absent")
+	if strings.Contains(page, "/r/"+wall) || strings.Contains(page, "/r/"+bobWorse) {
+		t.Fatal("wall or unranked run included")
 	}
 	records, err := a.recordHistorySorted("abc-001", "blind", "model", "time")
 	if err != nil || len(records) != 2 || records[0].TimeText != "10.0 s" || records[1].TimeText != "9.0 s" || records[1].Improvement != "1.0 s" {
 		t.Fatalf("fastest record history: %v %+v", err, records)
 	}
-	if !strings.Contains(page, "?board=blind&amp;sort=tokens&amp;model=model") || !strings.Contains(page, "9.0 s") {
+	if !strings.Contains(page, "?board=blind&amp;sort=tokens") || !strings.Contains(page, "9.0 s") {
 		t.Fatal("sort link or time missing")
 	}
 	home := get("/")

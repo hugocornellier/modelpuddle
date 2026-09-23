@@ -3,13 +3,14 @@
 _Last updated: 22 September 2026_
 
 ModelPuddle ("we") runs modelpuddle.com and the `puddle` command-line tool. This page explains
-what we collect, why, and what is public.
+what we collect, why, and what appears on the site.
 
 ## What we collect
 
-- **Your Google account basics**, when you sign in with Google: your Google account ID, name and
-  email address. We use these only to create and identify your ModelPuddle account. We never see
-  or store your Google password, and we do not access anything else in your Google account.
+- **Your Google account basics**, when you sign in with Google: your Google account ID and
+  email address. We use these only to create and identify your ModelPuddle account. We never
+  request or store your Google name or password, and we do not access anything else in your
+  Google account. Your visible name is randomly generated when you join, and you can change it.
 - **Runs you choose to submit.** When you submit a run, we receive its record: the messages you
   typed, the model's replies, the tool calls, the final code change, token counts, timings, and
   basic technical details (model name and version, operating system and CPU architecture).
@@ -20,12 +21,12 @@ what we collect, why, and what is public.
 
 Runs you play but do not submit stay on your own computer. We never receive them.
 
-## What is public
+## What appears on the site
 
 ModelPuddle is built around learning from each other's solutions. **Everything you submit is
-public:** your display name, your submitted runs (including everything you typed and everything
+visible to everyone:** your generated or chosen name, your submitted runs (including everything you typed and everything
 the model replied), your scores and your place on the leaderboards. Do not type anything into a
-run that you would not want published. Your email address is never shown publicly.
+run that you would not want published. Your email address is never shown on the site.
 
 ## What we do not do
 

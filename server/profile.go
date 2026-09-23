@@ -1,0 +1,226 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+type activityDay struct {
+	Title, Date  string
+	Count, Level int
+	Future       bool
+}
+type activityWeek struct {
+	Month string
+	Days  []activityDay
+}
+type profileBest struct {
+	Challenge, Title, Mode, Model, Tokens, Time, RunID string
+	Estimate                                           bool
+}
+type profileRun struct {
+	Date, Challenge, Mode, Result, ResultDetail, Tokens, Time, RunID string
+	Estimate                                                         bool
+}
+type profileData struct {
+	Name, Joined                                string
+	Demo, Own                                   bool
+	Runs, Passed, Solved, FirstSolves, YearRuns int
+	Weeks                                       []activityWeek
+	ActiveDays                                  []activityDay
+	Best                                        []profileBest
+	Recent                                      []profileRun
+}
+
+func activityLevel(count int) int {
+	switch {
+	case count == 0:
+		return 0
+	case count == 1:
+		return 1
+	case count <= 3:
+		return 2
+	case count <= 6:
+		return 3
+	default:
+		return 4
+	}
+}
+func activityWindow(today time.Time, counts map[string]int) ([]activityWeek, []activityDay, int) {
+	today = time.Date(today.UTC().Year(), today.UTC().Month(), today.UTC().Day(), 0, 0, 0, 0, time.UTC)
+	start := today.AddDate(0, 0, -int(today.Weekday())-52*7)
+	weeks := make([]activityWeek, 53)
+	var active []activityDay
+	total := 0
+	for w := 0; w < 53; w++ {
+		week := activityWeek{Days: make([]activityDay, 7)}
+		for d := 0; d < 7; d++ {
+			date := start.AddDate(0, 0, w*7+d)
+			if w == 0 || date.Day() == 1 {
+				week.Month = date.Format("Jan")
+			}
+			future := date.After(today)
+			count := 0
+			if !future {
+				count = counts[date.Format("2006-01-02")]
+			}
+			day := activityDay{Date: date.Format("2006-01-02"), Count: count, Level: activityLevel(count), Future: future}
+			label := date.Format("Mon 2 Jan 2006")
+			switch count {
+			case 0:
+				day.Title = "No runs on " + label
+			case 1:
+				day.Title = "1 run on " + label
+			default:
+				day.Title = fmt.Sprintf("%d runs on %s", count, label)
+			}
+			if future {
+				day.Title = ""
+			}
+			week.Days[d] = day
+			if count > 0 {
+				active = append(active, day)
+				total += count
+			}
+		}
+		weeks[w] = week
+	}
+	for w := range weeks {
+		if weeks[w].Month == "" {
+			continue
+		}
+		for next := w + 1; next < len(weeks) && next < w+3; next++ {
+			if weeks[next].Month != "" {
+				weeks[w].Month = ""
+				break
+			}
+		}
+	}
+	for i, j := 0, len(active)-1; i < j; i, j = i+1, j-1 {
+		active[i], active[j] = active[j], active[i]
+	}
+	return weeks, active, total
+}
+
+func (a *app) profile(w http.ResponseWriter, r *http.Request) {
+	requested := r.PathValue("name")
+	var id, name string
+	var demo bool
+	var joined int64
+	err := a.db.QueryRow("SELECT id,name,demo,created_at FROM users WHERE name=? COLLATE NOCASE", requested).Scan(&id, &name, &demo, &joined)
+	if err == sql.ErrNoRows {
+		a.notFound(w, r)
+		return
+	}
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	if requested != name {
+		http.Redirect(w, r, "/u/"+url.PathEscape(name), http.StatusFound)
+		return
+	}
+	data := profileData{Name: name, Demo: demo, Joined: time.Unix(joined, 0).UTC().Format("Jan 2006")}
+	viewer, ok := a.session(r)
+	data.Own = ok && viewer.ID == id
+	err = a.db.QueryRow(`SELECT COUNT(*),COUNT(CASE WHEN status='passed' THEN 1 END),COUNT(DISTINCT CASE WHEN status='passed' THEN challenge_id END) FROM runs WHERE user_id=?`, id).Scan(&data.Runs, &data.Passed, &data.Solved)
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	err = a.db.QueryRow(`SELECT COUNT(*) FROM runs r WHERE r.user_id=? AND r.status='passed' AND r.id=(SELECT x.id FROM runs x WHERE x.challenge_id=r.challenge_id AND x.mode=r.mode AND x.status='passed' ORDER BY x.completed_at,x.submitted_at,x.id LIMIT 1)`, id).Scan(&data.FirstSolves)
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	today := time.Now().UTC()
+	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	start := today.AddDate(0, 0, -int(today.Weekday())-52*7)
+	rows, err := a.db.Query("SELECT submitted_at FROM runs WHERE user_id=? AND submitted_at>=? AND submitted_at<?", id, start.UnixNano(), today.AddDate(0, 0, 1).UnixNano())
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	counts := map[string]int{}
+	for rows.Next() {
+		var stamp int64
+		if err = rows.Scan(&stamp); err != nil {
+			break
+		}
+		counts[time.Unix(0, stamp).UTC().Format("2006-01-02")]++
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	data.Weeks, data.ActiveDays, data.YearRuns = activityWindow(today, counts)
+	bestRows, err := a.db.Query(`WITH ranked AS (SELECT r.id,r.challenge_id,c.title,r.mode,r.model_name,r.tokens_total,r.inference_ms,r.inference_source,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,r.mode ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS n FROM runs r JOIN challenges c ON c.id=r.challenge_id WHERE r.user_id=? AND r.status='passed') SELECT id,challenge_id,title,mode,model_name,tokens_total,inference_ms,inference_source FROM ranked WHERE n=1 ORDER BY challenge_id,mode`, id)
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	for bestRows.Next() {
+		var x profileBest
+		var tokens int64
+		var ms sql.NullInt64
+		var source sql.NullString
+		err = bestRows.Scan(&x.RunID, &x.Challenge, &x.Title, &x.Mode, &x.Model, &tokens, &ms, &source)
+		if err != nil {
+			break
+		}
+		x.Tokens = formatCount(tokens)
+		x.Time, x.Estimate = formatInference(ms, source)
+		data.Best = append(data.Best, x)
+	}
+	if err == nil {
+		err = bestRows.Err()
+	}
+	bestRows.Close()
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	visibility := " AND status IN ('passed','failed')"
+	if data.Own {
+		visibility = ""
+	}
+	recentRows, err := a.db.Query(`SELECT id,challenge_id,mode,status,tokens_total,submitted_at,inference_ms,inference_source,public_passed,public_total,hidden_passed,hidden_total FROM runs WHERE user_id=?`+visibility+` ORDER BY submitted_at DESC,id DESC`, id)
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	for recentRows.Next() {
+		var x profileRun
+		var status string
+		var tokens, stamp int64
+		var ms, pp, pt, hp, ht sql.NullInt64
+		var source sql.NullString
+		err = recentRows.Scan(&x.RunID, &x.Challenge, &x.Mode, &status, &tokens, &stamp, &ms, &source, &pp, &pt, &hp, &ht)
+		if err != nil {
+			break
+		}
+		x.Result, x.ResultDetail = displayResult(status, pp, pt, hp, ht)
+		x.Tokens = formatCount(tokens)
+		x.Time, x.Estimate = formatInference(ms, source)
+		x.Date = time.Unix(0, stamp).UTC().Format("2006-01-02")
+		data.Recent = append(data.Recent, x)
+	}
+	if err == nil {
+		err = recentRows.Err()
+	}
+	recentRows.Close()
+	if err != nil {
+		fail(w, 500, "profile unavailable")
+		return
+	}
+	a.renderPage(w, r, name, profileBody, data)
+}
+
+const profileBody = `<div class="profile-page"><div class="profile-head"><div><p class="eyebrow">player profile</p><h1>{{.Name}}{{if .Demo}} <span class="tag demo">demo</span>{{end}}</h1><p class="muted">Joined {{.Joined}}</p></div>{{if .Own}}<a class="button" href="/settings">Change name</a>{{end}}</div><div class="profile-stats"><div><strong>{{.Runs}}</strong><span>Runs</span></div><div><strong>{{.Passed}}</strong><span>Passed</span></div><div><strong>{{.Solved}}</strong><span>Challenges solved</span></div><div><strong>{{.FirstSolves}}</strong><span>First Solves</span></div></div><section><h2 class="section-label">Activity</h2><p class="muted">{{.YearRuns}} {{if eq .YearRuns 1}}run{{else}}runs{{end}} in the last year</p><div class="activity-scroll" tabindex="0" role="region" aria-label="Activity chart"><div class="activity-inner"><div class="activity-months">{{range .Weeks}}<span>{{.Month}}</span>{{end}}</div><div class="activity-chart"><div class="activity-days"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div><div class="activity-weeks">{{range .Weeks}}<div class="activity-week">{{range .Days}}{{if .Future}}<span class="activity-placeholder" aria-hidden="true"></span>{{else}}<span class="activity-cell level-{{.Level}}" title="{{.Title}}" aria-label="{{.Title}}"></span>{{end}}{{end}}</div>{{end}}</div></div></div></div><div class="activity-legend"><span>Less</span><span class="activity-cell level-0"></span><span class="activity-cell level-1"></span><span class="activity-cell level-2"></span><span class="activity-cell level-3"></span><span class="activity-cell level-4"></span><span>More</span></div><details class="activity-list"><summary>Activity by day</summary>{{if .ActiveDays}}<ul>{{range .ActiveDays}}<li>{{.Date}} · {{.Count}} {{if eq .Count 1}}run{{else}}runs{{end}}</li>{{end}}</ul>{{else}}<p>No runs in this period.</p>{{end}}</details></section><section><h2 class="section-label">Best results</h2><div class="table-scroll" role="region" aria-label="Best results" tabindex="0"><table><thead><tr><th>Challenge</th><th>Board</th><th>Tokens</th><th>Inference</th><th>Model</th><th>Run</th></tr></thead><tbody>{{range .Best}}<tr><td><a href="/c/{{.Challenge}}">{{.Title}}</a></td><td>{{.Mode}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.Time}}</span>{{else}}{{.Time}}{{end}}</td><td>{{.Model}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="6">No passing runs yet.</td></tr>{{end}}</tbody></table></div></section><section><h2 class="section-label">Recent runs</h2><div class="table-scroll" role="region" aria-label="Recent runs" tabindex="0"><table><thead><tr><th>Date</th><th>Challenge</th><th>Board</th><th>Result</th><th>Tokens</th><th>Inference</th><th>Run</th></tr></thead><tbody>{{range .Recent}}<tr><td class="mono">{{.Date}}</td><td><a href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td>{{.Mode}}</td><td>{{.Result}}{{if .ResultDetail}}<small>{{.ResultDetail}}</small>{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.Time}}</span>{{else}}{{.Time}}{{end}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="7">No runs yet.</td></tr>{{end}}</tbody></table></div></section></div>`

@@ -57,14 +57,14 @@ func traceBlocks(b []byte) []traceBlock {
 				blocks = append(blocks, traceBlock{Kind: "TOOL RESULT", Tool: name, Detail: field(v, "output"), ToolCall: true})
 			}
 		case "test.run":
-			blocks = append(blocks, traceBlock{Kind: "TEST RESULT", Text: field(v, "summary"), Test: true})
+			blocks = append(blocks, traceBlock{Kind: "TEST RESULT", Text: "Included tests ran", Test: true})
 		}
 	}
 	return blocks
 }
 
-func (a *app) runRank(challengeID, mode, model, runID string) (int, error) {
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS player_rank FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.model_name=? AND r.status='passed') SELECT id FROM best WHERE player_rank=1 ORDER BY tokens_total,human_turns,submitted_at,id`, challengeID, mode, model)
+func (a *app) runRank(challengeID, mode, runID string) (int, error) {
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS player_rank FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed') SELECT id FROM best WHERE player_rank=1 ORDER BY tokens_total,human_turns,submitted_at,id`, challengeID, mode)
 	if e != nil {
 		return 0, e
 	}
@@ -120,27 +120,21 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	}
 	rank := 0
 	if status == "passed" {
-		rank, e = a.runRank(challengeID, mode, model, id)
+		rank, e = a.runRank(challengeID, mode, id)
 		if e != nil {
 			fail(w, 500, "run unavailable")
 			return
 		}
 	}
 	modeTitle := strings.ToUpper(mode[:1]) + mode[1:]
-	turnUnit := "turns"
-	if turns == 1 {
-		turnUnit = "turn"
-	}
 	inferenceText, estimate := formatInference(inferenceMS, inferenceSource)
-	verdict := strings.ToUpper(status)
-	if pt.Valid {
-		verdict = fmt.Sprintf("%s · public %d/%d · hidden %d/%d", verdict, pp.Int64, pt.Int64, hp.Int64, ht.Int64)
-	}
+	result, resultDetail := displayResult(status, pp, pt, hp, ht)
+	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
 	verdictClass := "wait"
 	if status == "passed" {
 		verdictClass = "pass"
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "TurnUnit": turnUnit, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "First": id == firstRun, "Blocks": traceBlocks(trace), "Patch": string(patch)})
+	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "First": id == firstRun, "Blocks": traceBlocks(trace), "Patch": string(patch)})
 }

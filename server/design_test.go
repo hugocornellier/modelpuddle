@@ -54,7 +54,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 	signedBody, _ := io.ReadAll(signed.Body)
 	signed.Body.Close()
-	if !strings.Contains(string(signedBody), ">alice</span>") || !strings.Contains(string(signedBody), "Connected CLIs") || !strings.Contains(string(signedBody), "action=\"/signout\"") || strings.Contains(string(signedBody), "alice@localhost") {
+	if !strings.Contains(string(signedBody), ">Settings</a>") || !strings.Contains(string(signedBody), "Connected CLIs") || !strings.Contains(string(signedBody), "action=\"/signout\"") || strings.Contains(string(signedBody), "alice@localhost") {
 		t.Fatal("signed-in shell missing account or exposed email")
 	}
 	csrf := regexp.MustCompile(`action="/signout"><input type="hidden" name="csrf" value="([^"]+)"`).FindSubmatch(signedBody)
@@ -180,7 +180,7 @@ func TestDesignEscapesPublicNames(t *testing.T) {
 		if !strings.Contains(s, "&lt;b&gt;title") && path != "/r/"+id {
 			t.Fatalf("escaped title missing on %s", path)
 		}
-		if !strings.Contains(s, "&lt;i&gt;model&lt;/i&gt;") {
+		if path != "/" && !strings.Contains(s, "&lt;i&gt;model&lt;/i&gt;") {
 			t.Fatalf("escaped model missing on %s", path)
 		}
 		if path != "/" && !strings.Contains(s, "&lt;script&gt;name&lt;/script&gt;") {
@@ -237,7 +237,7 @@ func TestFailedRunPageIsPublic(t *testing.T) {
 	}
 	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if res.StatusCode != 200 || !strings.Contains(string(body), "public 3/3 · hidden 5/6") || strings.Contains(string(body), "private@example.test") {
+	if res.StatusCode != 200 || !strings.Contains(string(body), "FAILED · 5 of 6 tests passed") || strings.Contains(string(body), "private@example.test") {
 		t.Fatalf("public failed run: %d %s", res.StatusCode, body)
 	}
 }
@@ -290,8 +290,8 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 		t.Fatal("mobile intro, board, details order missing")
 	}
 	if !strings.Contains(string(css), "td:nth-child(6),.challenge-layout") ||
-		!strings.Contains(string(css), ".run-history .history-metric,.run-history li a{white-space:nowrap") {
-		t.Fatal("leaderboard compact fields can wrap")
+		!strings.Contains(string(css), ".facts dt{color:var(--muted);white-space:nowrap;flex-shrink:0}") {
+		t.Fatal("leaderboard compact fields or challenge facts labels can wrap")
 	}
 	if _, err := db.Exec("UPDATE challenges SET harness_version='' WHERE id='abc-001'"); err != nil {
 		t.Fatal(err)

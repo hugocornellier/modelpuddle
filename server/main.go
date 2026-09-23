@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -92,7 +90,7 @@ func newApp(ctx context.Context, c config, db *sql.DB, issuer string) (*app, err
 	if err != nil {
 		return nil, err
 	}
-	return &app{c: c, db: db, oauth: oauth2.Config{ClientID: c.clientID, ClientSecret: c.clientSecret, Endpoint: p.Endpoint(), RedirectURL: c.baseURL + "/auth/google/callback", Scopes: []string{oidc.ScopeOpenID, "email", "profile"}}, verifier: p.Verifier(&oidc.Config{ClientID: c.clientID}), pending: map[string]authPending{}, limits: map[string]bucket{}, commands: osCommandRunner{}}, nil
+	return &app{c: c, db: db, oauth: oauth2.Config{ClientID: c.clientID, ClientSecret: c.clientSecret, Endpoint: p.Endpoint(), RedirectURL: c.baseURL + "/auth/google/callback", Scopes: []string{oidc.ScopeOpenID, "email"}}, verifier: p.Verifier(&oidc.Config{ClientID: c.clientID}), pending: map[string]authPending{}, limits: map[string]bucket{}, commands: osCommandRunner{}}, nil
 }
 
 func random(n int) string {
@@ -103,24 +101,6 @@ func random(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
-func normalizeGoogleName(name string) string {
-	name = strings.TrimSpace(name)
-	var b strings.Builder
-	for _, r := range name {
-		if unicode.IsControl(r) {
-			continue
-		}
-		if b.Len()+utf8.RuneLen(r) > 100 {
-			break
-		}
-		b.WriteRune(r)
-	}
-	name = strings.TrimSpace(b.String())
-	if name == "" {
-		return "Player"
-	}
-	return name
-}
 func validNext(s string) bool {
 	if s == "" {
 		return true
@@ -161,11 +141,14 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("POST /api/cli/token", a.cliToken)
 	m.HandleFunc("GET /api/me", a.me)
 	m.HandleFunc("GET /settings/cli", a.settings)
+	m.HandleFunc("GET /settings", a.nameSettings)
+	m.HandleFunc("POST /settings/name", a.nameSettingsPost)
 	m.HandleFunc("POST /settings/cli/revoke", a.revoke)
 	m.HandleFunc("POST /api/runs", a.submitRun)
 	m.HandleFunc("GET /api/runs/{id}", a.getRun)
 	m.HandleFunc("GET /c/{id}", a.challengePage)
 	m.HandleFunc("GET /r/{id}", a.runPage)
+	m.HandleFunc("GET /u/{name}", a.profile)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -328,16 +311,13 @@ func (a *app) authCallback(w http.ResponseWriter, r *http.Request) {
 	var claims struct {
 		Sub           string `json:"sub"`
 		Email         string `json:"email"`
-		Name          string `json:"name"`
 		EmailVerified bool   `json:"email_verified"`
 	}
 	if id.Claims(&claims) != nil || claims.Sub == "" || claims.Email == "" || !claims.EmailVerified {
 		fail(w, 400, "invalid profile")
 		return
 	}
-	claims.Name = normalizeGoogleName(claims.Name)
-	uid := hash("google:" + claims.Sub)
-	_, err = a.db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES(?,?,?,?,?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email,name=excluded.name", uid, claims.Sub, claims.Email, claims.Name, now())
+	uid, err := registerAccount(a.db, hash("google:"+claims.Sub), claims.Sub, claims.Email)
 	if err != nil || a.newSession(w, uid) != nil {
 		fail(w, 500, "sign-in failed")
 		return
@@ -363,8 +343,7 @@ func (a *app) devLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "unknown dev user")
 		return
 	}
-	uid := hash("dev:" + as)
-	_, err = a.db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES(?,?,?,?,?) ON CONFLICT(google_sub) DO NOTHING", uid, "dev:"+as, as+"@localhost", as, now())
+	uid, err := registerAccount(a.db, hash("dev:"+as), "dev:"+as, as+"@localhost")
 	if err != nil || a.newSession(w, uid) != nil {
 		fail(w, 500, "login failed")
 		return

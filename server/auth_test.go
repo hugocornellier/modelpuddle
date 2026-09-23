@@ -57,7 +57,7 @@ func TestOIDCEndToEnd(t *testing.T) {
 		case "/authorize":
 			authCount++
 			q := r.URL.Query()
-			if q.Get("client_id") != "client-test" || q.Get("redirect_uri") != callback || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("scope") != "openid email profile" || q.Get("state") == "" || q.Get("nonce") == "" {
+			if q.Get("client_id") != "client-test" || q.Get("redirect_uri") != callback || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("scope") != "openid email" || q.Get("state") == "" || q.Get("nonce") == "" {
 				t.Errorf("invalid authorization request: %v", q)
 				http.Error(w, "bad authorization", 400)
 				return
@@ -447,16 +447,18 @@ func TestRateLimitForwardedIP(t *testing.T) {
 	}
 }
 
+var generatedNamePattern = regexp.MustCompile(`^[A-Z][a-z]{2,6}[A-Z][a-z]{2,6}[1-9][0-9]{2,3}$`)
+
 func TestGoogleNamesNeverBlockSignIn(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []struct{ label, name, want string }{
-		{"trim", "  Hugo  ", "Hugo"},
-		{"empty", "", "Player"},
-		{"multibyte", strings.Repeat("é", 75), strings.Repeat("é", 50)},
-		{"control", "A\x00B\nC", "ABC"},
+	cases := []struct{ label, name string }{
+		{"trim", "  Hugo  "},
+		{"empty", ""},
+		{"multibyte", strings.Repeat("é", 75)},
+		{"control", "A\x00B\nC"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
@@ -471,7 +473,7 @@ func TestGoogleNamesNeverBlockSignIn(t *testing.T) {
 				case "/authorize":
 					authCount++
 					q := r.URL.Query()
-					if q.Get("client_id") != "client-test" || q.Get("redirect_uri") != callback || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("scope") != "openid email profile" || q.Get("state") == "" || q.Get("nonce") == "" {
+					if q.Get("client_id") != "client-test" || q.Get("redirect_uri") != callback || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("scope") != "openid email" || q.Get("state") == "" || q.Get("nonce") == "" {
 						t.Errorf("invalid authorization request: %v", q)
 						http.Error(w, "bad authorization", 400)
 						return
@@ -533,11 +535,22 @@ func TestGoogleNamesNeverBlockSignIn(t *testing.T) {
 			if err = db.QueryRow("SELECT name,email FROM users WHERE google_sub='google-sub-1'").Scan(&got, &email); err != nil {
 				t.Fatal(err)
 			}
-			if got != tc.want || len(got) > 100 || got == email || !utf8.ValidString(got) {
-				t.Fatalf("stored name %q, want %q, email %q", got, tc.want, email)
+			if !generatedNamePattern.MatchString(got) || got == email || got == tc.name || !utf8.ValidString(got) {
+				t.Fatalf("stored name %q, Google claim %q, email %q", got, tc.name, email)
 			}
-			if !strings.Contains(string(page), "Signed in as "+tc.want) || strings.Contains(string(page), email) {
-				t.Fatalf("public display name wrong: %s", page)
+			if !strings.Contains(string(page), ">"+got+"</a>") || strings.Contains(string(page), email) || (tc.name != "" && strings.Contains(string(page), tc.name)) {
+				t.Fatalf("generated display name wrong: %s", page)
+			}
+			if _, err = db.Exec("UPDATE users SET name='ChosenName' WHERE google_sub='google-sub-1'"); err != nil {
+				t.Fatal(err)
+			}
+			res, err = client.Get(srv.URL + "/auth/google/start")
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if err = db.QueryRow("SELECT name FROM users WHERE google_sub='google-sub-1'").Scan(&got); err != nil || got != "ChosenName" {
+				t.Fatalf("second sign-in changed name: %q %v", got, err)
 			}
 		})
 	}
