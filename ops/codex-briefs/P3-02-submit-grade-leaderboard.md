@@ -71,3 +71,11 @@ First Solve. Grading tests that need Docker must SKIP with a clear message when 
 3. The updated API.md for `/api/runs` and `/api/runs/<id>`.
 4. Exactly what the reviewer must run on the droplet: publish abc-001, build the grading image,
    run the grader self-test.
+
+## Also fix (from the slice-1 review)
+
+- Behind Caddy every request's `RemoteAddr` is `127.0.0.1`, so the rate limiter treats all
+  visitors as one client. In prod, key rate limits on the client IP from `X-Forwarded-For` as set
+  by Caddy (trust it only when `RemoteAddr` is loopback), and test it.
+- Slice 1 is LIVE at https://modelpuddle.com. Keep every slice-1 behaviour and the DB schema
+  compatible: add new migrations, never edit `001_auth.sql`.

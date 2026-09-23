@@ -20,8 +20,32 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 | 2026-09-22 | P2-01-harness-v0 | 01a0ca86-0a82-7840-8115-1b3951e87afb (model now reports gpt-6-sol) | p2-harness | Delivered; review: Ctrl-C mid-reply ends the run (blocker), no cache reset (determinism), no reply cap, thinking-model trap, narrow malformed detection, stale Ollama client |
 | 2026-09-22 | P2-02-review-fixes | same session (resume) | p2-harness | Fixes verified. Reviewer then found why the model loops: assistant turns sent with empty role (dropped by the template); plus suite-error miscount, random tool-call ids |
 | 2026-09-22 | P2-03-history-bug | same session (resume) | p2-harness | **Accepted.** Reviewer's own runs: qwen3:4b-instruct solves abc-001 (public 3/3, hidden 6/6), 9,636 tokens, identical texts and request hashes across runs, suite errors fixed |
+| 2026-09-22 | P2-04-tui | 01a0ca86 (resume) | p2-harness | Delivered; live run in a terminal emulator: play screen garbles while streaming, bottom cut off, input dropped while working; results banner broken |
+| 2026-09-22 | P2-05-tui-fixes | 01a0ca86 (resume) | p2-harness | **Accepted.** Reviewer's live pyte run at 100x30: no garble, fits the window, Claude-style input, model label, /done mid-reply works |
+| 2026-09-22 | P2-06b-wire-account | 01a0ca86 (resume) | p2-harness | **Accepted.** Clean-env tests green; script mode 9,636 tokens; drive_tui fits at 100x30 and 80x24. Reviewer E2E against a local dev server (grader via a docker shim): login via curl-as-browser, whoami, `submit --last` PASSED 3/3 + 6/6, TUI `s` verdict + permalink, second `s` did not resubmit, logout clears Keychain. Follow-ups (P2-06c): streaming reply sits at 2 spaces then jumps to 4 on completion; `1 turns` and ungrouped digits in `submit` output; em dashes in help/results text; runs with an interrupted reply submit with that reply's tokens uncounted (should be refused) |
+| 2026-09-22 | P3-01-server-auth | 01a0cb48-c380-78c2-bf9c-efe457a834c6 (server/) | p2-harness | **Accepted + deployed.** Security review passed; note: rate limiter keys on RemoteAddr (all 127.0.0.1 behind Caddy) |
+| 2026-09-22 | P3-02-submit-grade-leaderboard | 01a0cb48 (resume) | p2-harness | Delivered, not deployed: sandbox + validation good, but grading runs inside the web process, which would need the docker group (root-equivalent). Codex flagged it itself |
+| 2026-09-22 | P3-03-separate-grader | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Two users, website has no docker, grader has no network. Droplet self-test then found grading runs zero tests |
+| 2026-09-22 | P3-04-grader-layout | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Reviewer ran the real script with real vitest: buggy 2/3 + 3/6, solution and 4 alt fixes 3/3 + 6/6, both invalid fixes 3/3 + 5/6. Droplet self-test: solution passes, but fixture `ref-guard.patch` does not apply with GNU patch (hunk header miscounted). Follow-ups: a patch that breaks module loading is labelled `rejected`/invalid_test_report instead of `failed` (never passes; label only); pin expected test counts per challenge before strangers |
+| 2026-09-22 | P3-04b-selftest-fixture | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Self-test uses `empty-dependencies.patch`; diagnostic lines cut to 500 bytes. Droplet self-test PASSED: solution public 3/3 hidden 6/6; invalid fix public 3/3 hidden 5/6 (~15 s per grade) |
+| 2026-09-22 | P2-06a-account-package | 01a0cb5f-4ebf-7342-ae8f-bac7c131a603 (cli/internal/account only) | p2-harness | Approved except: token passed to `security` as an argv (visible in ps). Fix via `security -i` stdin (reviewer verified with a dummy entry) |
+| 2026-09-22 | P2-06a2-keychain-stdin | 01a0cb5f (resume) | p2-harness | **Accepted.** Token via `security -i` stdin, never argv; unsafe values rejected |
 
 ## Lessons (put these in every future brief)
+
+13. **pyte 0.8.2 ignores CSI S/T (scroll up/down)**, which the TUI renderer uses for partial
+    redraws, so frames looked garbled in the driver but were fine in real terminals.
+    `drive_tui.py` now emulates them. Before calling a pyte frame a bug, check the raw bytes.
+12. **macOS BSD patch is more lenient than GNU patch.** A hand-written hunk with a miscounted
+    header applied on the Mac and failed in the Linux grader. Check patch fixtures with GNU
+    patch (`--fuzz=0`) in the real image, never only with macOS `patch`.
+10. **A fake Docker proves the arguments, not the outcome.** Anything that runs in a container
+    needs a real run on the real host (the droplet self-test caught the test-layout bug).
+11. **macOS tar adds `._*` AppleDouble junk.** Always `COPYFILE_DISABLE=1 tar --no-mac-metadata
+    --no-xattrs` when shipping files from the Mac.
+
+9. **Golden snapshots of View() can't catch terminal redraw bugs.** Test TUIs in a real
+   terminal emulator (`ops/review/drive_tui.py`, pyte) at several sizes.
 
 7. **A fake server that ignores its input can't catch history bugs.** Fakes must validate
    what they receive (roles, call/result pairing), not just replay a script.
