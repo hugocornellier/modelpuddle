@@ -204,6 +204,43 @@ func syncDir(path string) error {
 	defer d.Close()
 	return d.Sync()
 }
+
+type submissionError struct {
+	code, stage string
+	err         error
+}
+
+func (e submissionError) Error() string { return e.code + ": " + e.err.Error() }
+
+func submitValidated(c config, db *sql.DB, userID, id, mode string, trace, patch []byte) (string, error) {
+	if !safeID.MatchString(id) || (mode != "blind" && mode != "informed") {
+		return "", submissionError{code: "invalid_request", err: errors.New("invalid challenge or mode")}
+	}
+	if len(trace) > maxTrace || len(patch) > maxPatch {
+		return "", submissionError{code: "too_large", err: errors.New("submission file exceeds size limit")}
+	}
+	var image string
+	if err := db.QueryRow("SELECT image FROM challenges WHERE id=?", id).Scan(&image); err != nil {
+		if err == sql.ErrNoRows {
+			return "", submissionError{code: "challenge_not_found", err: err}
+		}
+		return "", submissionError{code: "server_error", stage: "challenge lookup", err: err}
+	}
+	h := sha256.Sum256(patch)
+	s, err := parseTrace(trace, id, hex.EncodeToString(h[:]))
+	if err != nil {
+		return "", submissionError{code: "invalid_trace", err: err}
+	}
+	if err = validatePatch(patch, filepath.Join(c.dataDir, "challenges", id, "repo")); err != nil {
+		return "", submissionError{code: "invalid_patch", err: err}
+	}
+	runID, err := storeRun(c, db, id, userID, "queued", mode, trace, patch, s)
+	if err != nil {
+		return "", submissionError{code: "server_error", stage: "storage", err: err}
+	}
+	return runID, nil
+}
+
 func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 	u, ok := a.bearer(r)
 	if !ok {
@@ -221,32 +258,25 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	var image string
-	e = a.db.QueryRow("SELECT image FROM challenges WHERE id=?", id).Scan(&image)
-	if e == sql.ErrNoRows {
-		apiError(w, 404, "challenge_not_found")
-		return
-	}
+	runID, e := submitValidated(a.c, a.db, u.ID, id, mode, trace, patch)
 	if e != nil {
-		log.Printf("submit run challenge lookup: %v", e)
-		apiError(w, 500, "server_error")
-		return
-	}
-	h := sha256.Sum256(patch)
-	patchHash := hex.EncodeToString(h[:])
-	s, e := parseTrace(trace, id, patchHash)
-	if e != nil {
-		apiError(w, 400, "invalid_trace")
-		return
-	}
-	if e = validatePatch(patch, filepath.Join(a.c.dataDir, "challenges", id, "repo")); e != nil {
-		apiError(w, 400, "invalid_patch")
-		return
-	}
-	runID, e := storeRun(a.c, a.db, id, u.ID, "queued", mode, trace, patch, s)
-	if e != nil {
-		log.Printf("submit run storage: %v", e)
-		apiError(w, 500, "server_error")
+		var se submissionError
+		if !errors.As(e, &se) {
+			log.Printf("submit run: %v", e)
+			apiError(w, 500, "server_error")
+			return
+		}
+		switch se.code {
+		case "challenge_not_found":
+			apiError(w, 404, se.code)
+		case "too_large":
+			apiError(w, 413, se.code)
+		case "server_error":
+			log.Printf("submit run %s: %v", se.stage, se.err)
+			apiError(w, 500, se.code)
+		default:
+			apiError(w, 400, se.code)
+		}
 		return
 	}
 	jsonReply(w, 202, map[string]any{"run_id": runID, "status": "queued", "mode": mode, "permalink": a.c.baseURL + "/r/" + runID})

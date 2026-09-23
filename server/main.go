@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -101,6 +103,24 @@ func random(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+func normalizeGoogleName(name string) string {
+	name = strings.TrimSpace(name)
+	var b strings.Builder
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			continue
+		}
+		if b.Len()+utf8.RuneLen(r) > 100 {
+			break
+		}
+		b.WriteRune(r)
+	}
+	name = strings.TrimSpace(b.String())
+	if name == "" {
+		return "Player"
+	}
+	return name
+}
 func validNext(s string) bool {
 	if s == "" {
 		return true
@@ -315,6 +335,7 @@ func (a *app) authCallback(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid profile")
 		return
 	}
+	claims.Name = normalizeGoogleName(claims.Name)
 	uid := hash("google:" + claims.Sub)
 	_, err = a.db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES(?,?,?,?,?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email,name=excluded.name", uid, claims.Sub, claims.Email, claims.Name, now())
 	if err != nil || a.newSession(w, uid) != nil {

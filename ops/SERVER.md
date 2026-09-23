@@ -63,6 +63,7 @@ ssh deploy@146.190.218.146
 
 ## Still to do
 
+- [ ] Pre-launch: Run `admin demo-purge --yes`.
 - [ ] Automated backups (DigitalOcean panel)
 - [ ] Reserved IP (optional; if assigned, point DNS at it instead of the droplet IP)
 - [ ] DigitalOcean Cloud Firewall: inbound 22/80/443

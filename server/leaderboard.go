@@ -52,10 +52,11 @@ type challengeCard struct {
 	ID, Title, Difficulty, DifficultyClass, Featured, Acceptance, BestShort string
 	Passed, Submitted                                                       int
 	Best                                                                    string
+	BestDemo                                                                bool
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
-	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,c.featured_model,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),(SELECT min(tokens_total) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND r.mode='blind') FROM challenges c ORDER BY c.created_at,c.id`)
+	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,c.featured_model,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),(SELECT min(tokens_total) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND r.mode='blind'),COALESCE((SELECT u.demo FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=c.id AND r.status='passed' AND r.mode='blind' ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id LIMIT 1),0) FROM challenges c ORDER BY c.created_at,c.id`)
 	if e != nil {
 		return nil, e
 	}
@@ -64,7 +65,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 	for rows.Next() {
 		var x challengeCard
 		var best sql.NullInt64
-		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Featured, &x.Passed, &x.Submitted, &best); e != nil {
+		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Featured, &x.Passed, &x.Submitted, &best, &x.BestDemo); e != nil {
 			return nil, e
 		}
 		x.DifficultyClass = strings.ToLower(x.Difficulty)
@@ -94,23 +95,24 @@ type boardRow struct {
 	InText, OutText, TotalText                 string
 	DepthClass                                 string
 	First                                      bool
+	Demo                                       bool
 	History                                    []historyRun
 	MoreLabel                                  string
 }
 
 type historyRun struct {
-	ID, Date, Status, InText, OutText, TotalText, TurnUnit string
-	Turns                                                  int64
-	Failed                                                 bool
+	ID, Date, Status, InText, OutText, TotalText, TurnUnit, Player string
+	Turns                                                          int64
+	Failed, Demo                                                   bool
 }
 
 type recordEntry struct {
 	Date, Player, Tokens, Improvement string
-	First                             bool
+	First, Demo                       bool
 }
 
 func (a *app) recordHistory(id, mode, model string) ([]recordEntry, error) {
-	rows, err := a.db.Query(`SELECT u.name,r.tokens_total,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.model_name=? AND r.status='passed' ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, id, mode, model)
+	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.model_name=? AND r.status='passed' ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, id, mode, model)
 	if err != nil {
 		return nil, err
 	}
@@ -119,14 +121,15 @@ func (a *app) recordHistory(id, mode, model string) ([]recordEntry, error) {
 	var best int64
 	for rows.Next() {
 		var name string
+		var demo bool
 		var tokens, submitted int64
-		if err := rows.Scan(&name, &tokens, &submitted); err != nil {
+		if err := rows.Scan(&name, &demo, &tokens, &submitted); err != nil {
 			return nil, err
 		}
 		if len(records) > 0 && tokens >= best {
 			continue
 		}
-		record := recordEntry{Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), First: len(records) == 0}
+		record := recordEntry{Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), First: len(records) == 0, Demo: demo}
 		if len(records) > 0 {
 			record.Improvement = formatCount(best - tokens)
 		}
@@ -168,7 +171,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	}
 	var firstUser, firstRun string
 	a.db.QueryRow("SELECT user_id,id FROM runs WHERE challenge_id=? AND mode=? AND status='passed' ORDER BY completed_at,submitted_at,id LIMIT 1", id, mode).Scan(&firstUser, &firstRun)
-	rows, e := a.db.Query(`WITH ranked AS (SELECT r.id,r.user_id,u.name,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed' AND r.model_name=?) SELECT id,user_id,name,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at FROM ranked WHERE user_rank=1 ORDER BY tokens_total,human_turns,submitted_at,id`, id, mode, model)
+	rows, e := a.db.Query(`WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed' AND r.model_name=?) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at FROM ranked WHERE user_rank=1 ORDER BY tokens_total,human_turns,submitted_at,id`, id, mode, model)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -180,7 +183,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		var x boardRow
 		var uid string
 		var ts int64
-		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts); e != nil {
+		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts); e != nil {
 			fail(w, 500, "leaderboard unavailable")
 			return
 		}
@@ -217,16 +220,17 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		}
 		board[i].DepthClass = fmt.Sprintf("depth-bar-%d", depth)
 	}
-	historyRows, e := a.db.Query("SELECT id,user_id,status,tokens_in,tokens_out,tokens_total,human_turns,submitted_at FROM runs WHERE challenge_id=? AND mode=? AND model_name=? AND status IN ('passed','failed') ORDER BY submitted_at DESC,id DESC", id, mode, model)
+	historyRows, e := a.db.Query("SELECT r.id,r.user_id,u.name,u.demo,r.status,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.model_name=? AND r.status IN ('passed','failed') ORDER BY r.submitted_at DESC,r.id DESC", id, mode, model)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
 	defer historyRows.Close()
 	for historyRows.Next() {
-		var runID, uid, status string
+		var runID, uid, player, status string
+		var demo bool
 		var in, out, total, turns, submitted int64
-		if e = historyRows.Scan(&runID, &uid, &status, &in, &out, &total, &turns, &submitted); e != nil {
+		if e = historyRows.Scan(&runID, &uid, &player, &demo, &status, &in, &out, &total, &turns, &submitted); e != nil {
 			fail(w, 500, "leaderboard unavailable")
 			return
 		}
@@ -238,7 +242,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		if turns == 1 {
 			turnUnit = "turn"
 		}
-		board[i].History = append(board[i].History, historyRun{ID: runID, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Status: status, InText: formatCount(in), OutText: formatCount(out), TotalText: formatCount(total), Turns: turns, TurnUnit: turnUnit, Failed: status == "failed"})
+		board[i].History = append(board[i].History, historyRun{ID: runID, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Status: status, InText: formatCount(in), OutText: formatCount(out), TotalText: formatCount(total), Turns: turns, TurnUnit: turnUnit, Failed: status == "failed", Player: player, Demo: demo})
 	}
 	if historyRows.Err() != nil {
 		fail(w, 500, "leaderboard unavailable")

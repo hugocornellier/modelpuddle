@@ -82,9 +82,10 @@ func (a *app) runRank(challengeID, mode, model, runID string) (int, error) {
 func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var name, owner, challengeID, model, quant, status, mode, harness string
+	var demo bool
 	var in, out, total, turns, submitted int64
 	var pp, pt, hp, ht sql.NullInt64
-	e := a.db.QueryRow(`SELECT u.name,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht)
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -135,5 +136,5 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "TurnUnit": turnUnit, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "First": id == firstRun, "Blocks": traceBlocks(trace), "Patch": string(patch)})
+	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "TurnUnit": turnUnit, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "First": id == firstRun, "Blocks": traceBlocks(trace), "Patch": string(patch)})
 }

@@ -23,12 +23,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func jwt(t *testing.T, key *rsa.PrivateKey, issuer, nonce string) string {
+	return jwtWithName(t, key, issuer, nonce, "Alice")
+}
+func jwtWithName(t *testing.T, key *rsa.PrivateKey, issuer, nonce, name string) string {
 	t.Helper()
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"test","typ":"JWT"}`))
-	b, _ := json.Marshal(map[string]any{"iss": issuer, "aud": "client-test", "sub": "google-sub-1", "email": "alice@example.com", "email_verified": true, "name": "Alice", "nonce": nonce, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
+	b, _ := json.Marshal(map[string]any{"iss": issuer, "aud": "client-test", "sub": "google-sub-1", "email": "alice@example.com", "email_verified": true, "name": name, "nonce": nonce, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
 	msg := header + "." + base64.RawURLEncoding.EncodeToString(b)
 	digest := sha256.Sum256([]byte(msg))
 	sig, e := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
@@ -440,5 +444,101 @@ func TestRateLimitForwardedIP(t *testing.T) {
 	dev := &app{c: config{env: "dev"}, limits: map[string]bucket{}}
 	if !dev.limited(request("127.0.0.1:8080", "198.51.100.1"), "auth", 1) || dev.limited(request("127.0.0.1:8080", "198.51.100.2"), "auth", 1) {
 		t.Fatal("development trusted forwarded header")
+	}
+}
+
+func TestGoogleNamesNeverBlockSignIn(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ label, name, want string }{
+		{"trim", "  Hugo  ", "Hugo"},
+		{"empty", "", "Player"},
+		{"multibyte", strings.Repeat("é", 75), strings.Repeat("é", 50)},
+		{"control", "A\x00B\nC", "ABC"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			var issuer, callback, challenge, nonce string
+			authCount, tokenCount := 0, 0
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/.well-known/openid-configuration":
+					json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/jwks"})
+				case "/jwks":
+					json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())}}})
+				case "/authorize":
+					authCount++
+					q := r.URL.Query()
+					if q.Get("client_id") != "client-test" || q.Get("redirect_uri") != callback || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("scope") != "openid email profile" || q.Get("state") == "" || q.Get("nonce") == "" {
+						t.Errorf("invalid authorization request: %v", q)
+						http.Error(w, "bad authorization", 400)
+						return
+					}
+					challenge, nonce = q.Get("code_challenge"), q.Get("nonce")
+					http.Redirect(w, r, callback+"?code=fake-code&state="+url.QueryEscape(q.Get("state")), 302)
+				case "/token":
+					tokenCount++
+					if err := r.ParseForm(); err != nil {
+						t.Error(err)
+						http.Error(w, "bad form", 400)
+						return
+					}
+					verifier := r.Form.Get("code_verifier")
+					h := sha256.Sum256([]byte(verifier))
+					clientID, secret, _ := r.BasicAuth()
+					if r.Form.Get("code") != "fake-code" || r.Form.Get("grant_type") != "authorization_code" || r.Form.Get("redirect_uri") != callback || base64.RawURLEncoding.EncodeToString(h[:]) != challenge || (clientID != "client-test" && r.Form.Get("client_id") != "client-test") || (secret != "secret-test" && r.Form.Get("client_secret") != "secret-test") {
+						t.Error("invalid token request fields")
+						http.Error(w, "bad token request", 400)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					json.NewEncoder(w).Encode(map[string]any{"access_token": "fake-access", "token_type": "Bearer", "expires_in": 3600, "id_token": jwtWithName(t, key, issuer, nonce, tc.name)})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer provider.Close()
+			issuer = provider.URL
+			var a *app
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.routes().ServeHTTP(w, r) }))
+			defer srv.Close()
+			c := config{env: "dev", baseURL: srv.URL, dataDir: t.TempDir(), clientID: "client-test", clientSecret: "secret-test"}
+			callback = srv.URL + "/auth/google/callback"
+			db, err := openDB(c.dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			a, err = newApp(context.Background(), c, db, issuer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			jar, _ := cookiejar.New(nil)
+			client := &http.Client{Jar: jar}
+			res, err := client.Get(srv.URL + "/auth/google/start")
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != 200 || authCount != 1 || tokenCount != 1 {
+				t.Fatalf("sign-in failed: status %d, auth %d, token %d, body %s", res.StatusCode, authCount, tokenCount, page)
+			}
+			var got, email string
+			if err = db.QueryRow("SELECT name,email FROM users WHERE google_sub='google-sub-1'").Scan(&got, &email); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want || len(got) > 100 || got == email || !utf8.ValidString(got) {
+				t.Fatalf("stored name %q, want %q, email %q", got, tc.want, email)
+			}
+			if !strings.Contains(string(page), "Signed in as "+tc.want) || strings.Contains(string(page), email) {
+				t.Fatalf("public display name wrong: %s", page)
+			}
+		})
 	}
 }

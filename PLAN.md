@@ -572,6 +572,12 @@ earlier public run's is a copy. The LLM judges the fuzzy cases; both flag for ad
 `set-run-mode` to Informed) rather than removing runs automatically. Ties into the disputes policy
 already required before outside players.
 
+**2026-09-23: demo players to fill the boards for now (owner's call).** Until real players arrive, the admin
+seeds the boards with demo players: synthetic accounts, but real runs (real local models, real traces, graded
+by the real grader). Every demo name carries a visible `demo` tag, and `admin demo-purge --yes` removes them all;
+that purge is on the pre-launch checklist. Also: a second, medium challenge (abc-002) designed to need a few
+prompts back and forth.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)
