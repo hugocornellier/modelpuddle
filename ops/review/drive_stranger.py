@@ -8,7 +8,7 @@ one prompt, /done, and show the results screen. Release rule (LOG.md lesson 15):
 Usage: drive_stranger.py <puddle-binary> <fresh-home> <server-url> <model> <prompt-file> [plain|start] [cols] [rows]
 Needs pyte:  python3 -m venv /tmp/tuivenv && /tmp/tuivenv/bin/pip install pyte
 """
-import os, pty, sys, time, select, fcntl, termios, struct, pyte
+import os, pty, re, sys, time, select, fcntl, termios, struct, pyte
 BIN, HOME, SERVER, MODEL, PROMPT = sys.argv[1:6]
 MODE = sys.argv[6] if len(sys.argv) > 6 else "plain"
 COLS = int(sys.argv[7]) if len(sys.argv) > 7 else 100
@@ -78,8 +78,22 @@ while time.time() < deadline:
     if time.time() - last > 30:
         snap("5. setup in progress"); last = time.time()
 snap(f"6. play screen (reached: {visible('Mode 1')})")
-typ(open(PROMPT).read().strip().replace("\n", " ")); pump(1); send(b"\r"); pump(8)
-snap("7. model working")
+typ(open(PROMPT).read().strip().replace("\n", " ")); pump(1); send(b"\r")
+# Wait until the reply is finished before /done: a cold model load from the external drive can take minutes, and
+# /done while the first request is still loading ends the run with 0 tokens.
+def working(): return any(c in l for l in screen.display for c in "◐◓◑◒")
+def has_tokens(): return any(re.search(r"(^|[^\d,])[1-9][\d,]* tokens", l) for l in screen.display)
+end, idle_since, shown = time.time() + 420, None, 0
+while time.time() < end:
+    pump(1)
+    if has_tokens() and not working():
+        idle_since = idle_since or time.time()
+        if time.time() - idle_since >= 3: break
+    else:
+        idle_since = None
+    if time.time() - shown > 30:
+        snap("7. model working"); shown = time.time()
+snap("7. model reply finished")
 typ("/done"); pump(1); send(b"\r")
 res = wait_for(["INCLUDED TESTS PASSED", "DID NOT PASS", "PASSED", "FAILED"], 600)
 pump(3); snap(f"8. results (matched: {res})")
