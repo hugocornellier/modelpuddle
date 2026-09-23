@@ -36,6 +36,21 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### Update 2026-09-23 ~09:45 local (fourth managing session): read this first
+- **Live:** P3-12 (inference time, Fastest board), P3-13/13b/13c (All models default, no featured model, one test result,
+  generated usernames with rename at `/settings`, profiles `/u/<name>` with heatmap, `Prompts` column, labelled tokens
+  in/out, no depth bars, no `N more runs` rows) deployed from 5b35dc7 after a verified backup
+  (`/var/backups/modelpuddle/20260923T123311Z-pre-p313`); P3-14 favicon deployed from f2e0d4f. Self-test passed.
+- **Pending, owner runs them (auto mode blocked the manager even after the owner's OK):**
+  `admin.sh web assign-generated-names --yes` (renames every account, owner included) and
+  `admin.sh web backfill-inference --yes` (fills `~` times for pre-0.1.2 runs). Until then demo players keep their
+  old names (brook, kelp, ...), which `demo_submit.sh` uses; after the rename, use the new names.
+- **Blind only** (owner, PLAN section 15): experiments, comparisons, demo runs and reports are blind only.
+- **Blind Fastest demo runs (harness 0.1.2, all passed, same Mac, M4 Max 48 GB):** ripple 7.6 s, wade 9.9 s, eddy 10.3 s,
+  kelp 10.5 s, marsh 11.1 s (qwen3-coder:30b), tide 12.1 s, delta 12.2 s (qwen3-coder), brook 12.8 s, reef 15.7 s
+  (qwen3-coder); the rest qwen3:4b-instruct. Only qwen3:4b-instruct and qwen3-coder:30b solve blind abc-001 so far.
+- **CLI:** `cli/build/puddle` rebuilt 09:35 from 4debf20 (P2-10: no featured model, "included tests" wording), signed in.
+
 ### Live on https://modelpuddle.com (droplet `modelpuddle-prod-1`)
 - Google sign-in (consent screen in **Testing** mode; only listed test users can sign in). The
   owner is user #1, "Hugo Cornellier".
