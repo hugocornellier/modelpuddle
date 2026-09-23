@@ -38,7 +38,7 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 14. **curl is not a browser.** It sends no `Origin` and ignores CSP, so a curl-driven login passed
     while every real browser failed twice (Origin null from `no-referrer`; CSP `form-action`
     blocking the loopback redirect). Browser flows need a real browser: headless Chrome over
-    CDP with a throwaway profile (the reviewer's `cdp_connect.mjs` approach).
+    CDP with a throwaway profile (`ops/review/browser_login.sh`).
 13. **pyte 0.8.2 ignores CSI S/T (scroll up/down)**, which the TUI renderer uses for partial
     redraws, so frames looked garbled in the driver but were fine in real terminals.
     `drive_tui.py` now emulates them. Before calling a pyte frame a bug, check the raw bytes.
