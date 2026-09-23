@@ -1,84 +1,227 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+
+	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/agent"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/repl"
-	"os"
-	"path/filepath"
+	"modelpuddle.com/puddle/internal/tui"
 )
 
 const cliVersion = "0.1.0-dev"
 
+type accountCalls struct {
+	login  func(context.Context, account.LoginOptions) (account.Identity, error)
+	logout func(string) error
+	whoami func(context.Context, string) (account.Identity, error)
+	submit func(context.Context, string, string) (account.Verdict, error)
+}
+
+func defaultAccountCalls() accountCalls {
+	return accountCalls{account.Login, account.Logout, account.WhoAmI, account.Submit}
+}
+
 func main() {
-	if e := run(os.Args[1:]); e != nil {
-		fmt.Fprintln(os.Stderr, e)
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
+
 func run(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return runWithAccount(ctx, args, defaultAccountCalls())
+}
+
+func usage() string {
+	return "puddle — play local model challenges\n\n" +
+		"Usage:\n" +
+		"  puddle [--challenges <dir>] [--server <url>]\n" +
+		"  puddle play <challenge-dir> --model <name> [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
+		"  puddle login [--server <url>]\n" +
+		"  puddle logout [--server <url>]\n" +
+		"  puddle whoami [--server <url>]\n" +
+		"  puddle submit [--last | <run-id>] [--server <url>]\n" +
+		"  puddle version\n\n" +
+		"Server: --server, then PUDDLE_SERVER, then https://modelpuddle.com.\n" +
+		"Runs: $PUDDLE_HOME/runs (default ~/.puddle).\n" +
+		"Challenges: --challenges, then PUDDLE_CHALLENGES, then ../challenges.\n"
+}
+
+func runWithAccount(ctx context.Context, args []string, calls accountCalls) error {
 	if len(args) == 1 && args[0] == "version" {
 		fmt.Println("puddle " + cliVersion)
 		return nil
 	}
-	if len(args) < 2 || args[0] != "play" {
-		return fmt.Errorf("usage: puddle play <challenge-dir> --model <name> [--script <file>] [--ollama-url URL] | puddle version")
+	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		fmt.Print(usage())
+		return nil
 	}
-	dir := args[1]
-	model, script, url := "", "", "http://localhost:11434"
-	for i := 2; i < len(args); i++ {
-		if i+1 >= len(args) {
-			return fmt.Errorf("missing value for %s", args[i])
+	command := ""
+	if len(args) > 0 {
+		switch args[0] {
+		case "play", "login", "logout", "whoami", "submit":
+			command, args = args[0], args[1:]
 		}
+	}
+	model, script, ollamaURL, challengesDir, serverFlag := "", "", "http://localhost:11434", "", ""
+	dir, runID := "", ""
+	plain, last := false, false
+	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--model":
-			model = args[i+1]
-		case "--script":
-			script = args[i+1]
-		case "--ollama-url":
-			url = args[i+1]
+		case "--help", "-h":
+			fmt.Print(usage())
+			return nil
+		case "--plain":
+			plain = true
+		case "--last":
+			last = true
+		case "--model", "--script", "--ollama-url", "--challenges", "--server":
+			if i+1 >= len(args) {
+				return fmt.Errorf("missing value for %s", args[i])
+			}
+			i++
+			switch args[i-1] {
+			case "--model":
+				model = args[i]
+			case "--script":
+				script = args[i]
+			case "--ollama-url":
+				ollamaURL = args[i]
+			case "--challenges":
+				challengesDir = args[i]
+			case "--server":
+				serverFlag = args[i]
+			}
 		default:
-			return fmt.Errorf("unknown flag %s", args[i])
+			if len(args[i]) > 0 && args[i][0] == '-' {
+				return fmt.Errorf("unknown flag %s", args[i])
+			}
+			switch command {
+			case "play":
+				if dir != "" {
+					return fmt.Errorf("play takes one challenge directory")
+				}
+				dir = args[i]
+			case "submit":
+				if runID != "" {
+					return fmt.Errorf("submit takes one run ID")
+				}
+				runID = args[i]
+			default:
+				return fmt.Errorf("unexpected argument %q", args[i])
+			}
 		}
-		i++
 	}
-	if model == "" {
+	if command != "play" && (plain || script != "" || model != "" || ollamaURL != "http://localhost:11434") {
+		return fmt.Errorf("play flags require puddle play")
+	}
+	if command != "" && command != "play" && challengesDir != "" {
+		return fmt.Errorf("--challenges is for the challenge browser")
+	}
+	if command != "submit" && last {
+		return fmt.Errorf("--last requires puddle submit")
+	}
+	if command == "play" && dir == "" {
+		return fmt.Errorf("usage: puddle play <challenge-dir> --model <name>")
+	}
+	if command == "submit" && !last && runID == "" {
+		return fmt.Errorf("usage: puddle submit [--last | <run-id>]")
+	}
+	server, err := account.ResolveServer(serverFlag)
+	if err != nil {
+		return err
+	}
+	if command == "login" {
+		_, err := calls.login(ctx, account.LoginOptions{Server: server}) // Login prints its own DEV banner.
+		return err
+	}
+	if command == "logout" || command == "whoami" || command == "submit" {
+		if banner := account.ServerBanner(server); banner != "" {
+			fmt.Println(banner)
+		}
+	}
+	switch command {
+	case "logout":
+		return calls.logout(server)
+	case "whoami":
+		id, err := calls.whoami(ctx, server)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Signed in to %s as %s (%s)\n", server, id.Name, id.Email)
+		return nil
+	}
+	home := os.Getenv("PUDDLE_HOME")
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		home = filepath.Join(userHome, ".puddle")
+	}
+	if command == "submit" {
+		runDir, err := account.SelectRun(home, runID, last)
+		if err != nil {
+			return err
+		}
+		verdict, err := calls.submit(ctx, server, runDir)
+		if err != nil {
+			return err
+		}
+		fmt.Println(account.FormatVerdict(verdict))
+		return nil
+	}
+	if challengesDir == "" {
+		challengesDir = os.Getenv("PUDDLE_CHALLENGES")
+	}
+	if challengesDir == "" {
+		challengesDir = "../challenges"
+	}
+	if command == "play" && model == "" && (plain || script != "") {
 		return fmt.Errorf("--model is required")
 	}
-	c, e := challenge.Load(dir)
-	if e != nil {
-		return e
+	if command == "" {
+		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server})
+	}
+	c, err := challenge.Load(dir)
+	if err != nil {
+		return err
+	}
+	if !plain && script == "" {
+		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, InitialChallenge: &c})
+	}
+	if banner := account.ServerBanner(server); banner != "" {
+		fmt.Println(banner)
 	}
 	var cfg harness.Config
 	if c.Meta.HarnessVersion == "TBD" {
-		cfg, e = harness.LoadDefault()
+		cfg, err = harness.LoadDefault()
 	} else {
-		cfg, e = harness.Load(c.Meta.HarnessVersion)
+		cfg, err = harness.Load(c.Meta.HarnessVersion)
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return err
 	}
 	if c.Meta.HarnessVersion == "TBD" {
 		fmt.Println("Notice: unfrozen harness " + cfg.Version)
 	}
-	home := os.Getenv("PUDDLE_HOME")
-	if home == "" {
-		userHome, e := os.UserHomeDir()
-		if e != nil {
-			return e
-		}
-		home = filepath.Join(userHome, ".puddle")
+	client, err := ollama.New(ollamaURL, model, cfg)
+	if err != nil {
+		return err
 	}
-	client, e := ollama.New(url, model, cfg)
-	if e != nil {
-		return e
-	}
-	a, e := agent.New(c, cfg, client, home)
-	if e != nil {
-		return e
+	a, err := agent.New(c, cfg, client, home)
+	if err != nil {
+		return err
 	}
 	return repl.Run(a, script)
 }

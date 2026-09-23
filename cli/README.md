@@ -1,24 +1,26 @@
 # puddle CLI (harness v0)
 
-Build with Go 1.27:
+Build with Go 1.27 from cli/:
 
-```sh
-mkdir -p build
-go build -o build/puddle ./cmd/puddle
-```
+    mkdir -p build
+    go build -o build/puddle ./cmd/puddle
 
-From `cli/`, start an interactive run with a local Ollama model:
+Put build/ on PATH, then use the owner's flow:
 
-```sh
-PATH="$PWD/build:$PATH" puddle play ../challenges/abc-001 --model qwen3:4b-instruct
-```
+    puddle login
+    puddle play ../challenges/abc-001 --model qwen3:4b-instruct
+    puddle submit --last
 
-Type a message to steer the agent. `/done` reruns the public tests, writes `final.patch`, and closes the trace. `/quit`, Ctrl-D, or Ctrl-C at the prompt abandons the run. Ctrl-C during generation cancels that reply and returns to the prompt.
+Run puddle with no arguments to browse challenges. Run puddle whoami to check the signed-in account, and puddle logout to remove this server's macOS Keychain token. puddle submit <run-id> submits a specific completed run. On the TUI results screen, press s to submit the current run and see the server's public and aggregate hidden-test verdict plus its permalink. A second s after a completed submission does not upload it again. If signed out, the results screen points to puddle login.
 
-`puddle play <challenge-dir> --model <name>` also accepts `--script <file>` (each nonempty line is one human turn, then automatic `/done`) and `--ollama-url <url>` (default `http://localhost:11434`). `puddle version` prints the CLI version. Runs go under `$PUDDLE_HOME/runs/` (default `~/.puddle`), each with `workspace/`, `trace.jsonl`, and `final.patch`.
+For a development server, append --server http://localhost:8080 to each command, including play, or set PUDDLE_SERVER=http://localhost:8080. A DEV tag identifies nonproduction sessions. The default server is https://modelpuddle.com. Login stores one token per server origin in the macOS Keychain.
 
-The abc-001 runner requires Node 22.20.0 first on `PATH`, and its `repo/node_modules` must already be installed. The workspace links to those dependencies. Use `qwen3:4b-instruct` for local testing; plain `qwen3:4b` emits lengthy thinking text even with `think:false`.
+The challenge list supports arrows or j/k, / filtering, m for the Ollama model picker, and Enter to open a challenge. The play screen streams replies and tool summaries. Enter sends, Ctrl-J inserts a newline, Esc or Ctrl-C interrupts generation, and Page Up/Down scrolls. You can type while the model works: Enter queues the next message, while /done interrupts the reply and finishes the run. /quit abandons the run. While idle, Ctrl-C requires a second press to quit.
+
+--plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --ollama-url <url> defaults to http://localhost:11434. --challenges <dir> sets the challenge catalog; its fallback is PUDDLE_CHALLENGES, then ../challenges. puddle --help lists commands and flags; puddle version prints the CLI version. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json.
+
+The abc-001 runner requires Node 22.20.0 first on PATH, and its repo/node_modules must already be installed. The workspace links to those dependencies. Use qwen3:4b-instruct for local testing; plain qwen3:4b emits lengthy thinking text even with think:false.
 
 Each run unloads the selected model before its first chat request to reset Ollama's prompt cache. The embedded harness caps each model reply at 2,048 generated tokens and marks replies stopped by that cap.
 
-Known limits: public tests execute model-edited code without an OS sandbox; this is suitable only while the owner is the sole player. There is no login, server, or submit command. Ollama does not report token usage for a cancelled in-flight response, so the trace records its streamed chunk count and leaves its token counts null. Interrupted replies are not ready for scored submission. The harness config is currently unfrozen (`0.1.0-dev`).
+Known limits: public tests execute model-edited code without an OS sandbox; this is suitable only while the owner is the sole player. Ollama does not report token usage for a cancelled in-flight response, so the trace records its streamed chunk count and leaves its token counts null. Interrupted replies are not ready for scored submission. The harness config is currently unfrozen (0.1.0-dev). Linux Keychain support is pending.

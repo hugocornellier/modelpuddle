@@ -1,0 +1,137 @@
+package tui
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/agent"
+	"modelpuddle.com/puddle/internal/tools"
+)
+
+type memoryAccountKeychain struct{ token string }
+
+func (k *memoryAccountKeychain) Get(string) (string, error) {
+	if k.token == "" {
+		return "", account.ErrNotSignedIn
+	}
+	return k.token, nil
+}
+func (k *memoryAccountKeychain) Set(_, token string) error { k.token = token; return nil }
+func (k *memoryAccountKeychain) Delete(string) error       { k.token = ""; return nil }
+
+func completedRunForSubmit(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	patch := []byte("--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1 @@\n-old\n+new\n")
+	hash := sha256.Sum256(patch)
+	trace := fmt.Sprintf("{\"event\":\"schema\",\"version\":1}\n{\"event\":\"run.start\",\"challenge_id\":\"abc-001\",\"harness_version\":\"0.1.0-dev\",\"model_identity\":{\"name\":\"fake\"}}\n{\"event\":\"run.end\",\"reason\":\"done\",\"totals\":{\"prompt_tokens\":8433,\"completion_tokens\":1203,\"total_tokens\":9636,\"human_turns\":1},\"final_patch_sha256\":\"%s\"}\n", hex.EncodeToString(hash[:]))
+	if err := os.WriteFile(filepath.Join(dir, "trace.jsonl"), []byte(trace), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "final.patch"), patch, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func resultsModelForSubmit(t *testing.T, server string, client *account.Client) *Model {
+	t.Helper()
+	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", Server: server, Model: "fake:latest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.accountClient = client
+	m.screen = resultsScreen
+	m.width, m.height = 100, 30
+	m.agent = &agent.Agent{RunDir: completedRunForSubmit(t), LastTest: &tools.TestSummary{Passed: 3, Total: 3}, PromptTokens: 8433, EvalTokens: 1203, Turns: 1, Start: time.Now()}
+	m.patch = filepath.Join(m.agent.RunDir, "final.patch")
+	return m
+}
+
+func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
+	const token = "test-token"
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/me":
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				t.Error("missing identity token")
+			}
+			io.WriteString(w, "{\"id\":\"u1\",\"name\":\"Alice\",\"email\":\"alice@example.test\"}")
+		case "/api/runs":
+			posts.Add(1)
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				t.Error("missing submit token")
+			}
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, "{\"run_id\":\"remote1\",\"status\":\"queued\"}")
+		case "/api/runs/remote1":
+			io.WriteString(w, "{\"run_id\":\"remote1\",\"status\":\"failed\",\"permalink\":\"https://modelpuddle.com/r/remote1\",\"public_result\":{\"passed\":3,\"total\":3},\"hidden_result\":{\"passed\":4,\"total\":6}}")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := &account.Client{Keychain: &memoryAccountKeychain{token: token}, PollInterval: time.Millisecond}
+	m := resultsModelForSubmit(t, server.URL, client)
+	m.Update(m.loadIdentity()())
+	if !strings.Contains(ansi.Strip(m.render()), "Alice") || !strings.Contains(ansi.Strip(m.render()), "DEV") {
+		t.Fatal("signed-in name or DEV tag missing from header")
+	}
+	cmd := press(m, 's')
+	if cmd == nil || !m.submitBusy || !strings.Contains(ansi.Strip(m.render()), "Submitting and waiting for hidden tests") {
+		t.Fatal("submission did not start in the background")
+	}
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("submit command is not a batch")
+	}
+	m.Update(batch[0]())
+	view := ansi.Strip(m.render())
+	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: FAILED") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "9,636 tokens") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
+		t.Fatalf("server verdict missing or wrong, posts=%d:\n%s", posts.Load(), view)
+	}
+	if cmd := press(m, 's'); cmd != nil || posts.Load() != 1 {
+		t.Fatalf("second submit was not blocked, posts=%d", posts.Load())
+	}
+	m.width, m.height = 80, 24
+	view = ansi.Strip(m.render())
+	if !strings.Contains(view, "SERVER VERDICT: FAILED") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
+		t.Fatalf("80x24 server verdict lost required details:\n%s", view)
+	}
+}
+
+func TestResultsSubmitUnsigned(t *testing.T) {
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	m := resultsModelForSubmit(t, server.URL, &account.Client{Keychain: &memoryAccountKeychain{}})
+	m.Update(m.loadIdentity()())
+	if !strings.Contains(ansi.Strip(m.render()), "not signed in · puddle login") {
+		t.Fatal("unsigned header missing")
+	}
+	if cmd := press(m, 's'); cmd != nil || !strings.Contains(ansi.Strip(m.render()), "run: puddle login") || posts.Load() != 0 {
+		t.Fatalf("unsigned submission: cmd=%v posts=%d", cmd, posts.Load())
+	}
+	m.width, m.height = 80, 24
+	view := ansi.Strip(m.render())
+	if !strings.Contains(view, "DEV") || !strings.Contains(view, "not signed in · puddle login") || !strings.Contains(view, "abc-001") {
+		t.Fatalf("narrow unsigned header lost context:\n%s", view)
+	}
+}

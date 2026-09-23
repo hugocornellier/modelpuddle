@@ -1,0 +1,252 @@
+package account
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Counts contains only aggregate test results; hidden test details never leave the server.
+type Counts struct {
+	Passed int `json:"passed"`
+	Total  int `json:"total"`
+}
+
+// Score is read from the local run.end event and is self-reported by the model runner.
+type Score struct {
+	PromptTokens     int64
+	CompletionTokens int64
+	TotalTokens      int64
+	HumanTurns       int64
+}
+
+// Verdict combines the server's grade with the local trace score.
+type Verdict struct {
+	RunID        string  `json:"run_id"`
+	Status       string  `json:"status"`
+	Permalink    string  `json:"permalink"`
+	PublicResult *Counts `json:"public_result,omitempty"`
+	HiddenResult *Counts `json:"hidden_result,omitempty"`
+	Error        *struct {
+		Code    string `json:"code"`
+		Message string `json:"message,omitempty"`
+	} `json:"error,omitempty"`
+	Score Score `json:"-"`
+}
+
+// Submit uploads a completed local run and waits for a final server verdict.
+func Submit(ctx context.Context, server, runDir string) (Verdict, error) {
+	return (&Client{}).Submit(ctx, server, runDir)
+}
+
+// SelectRun chooses an explicit local run ID, or the newest run when last is true.
+func SelectRun(home, runID string, last bool) (string, error) {
+	root := filepath.Join(home, "runs")
+	if !last {
+		if runID == "" || runID == "." || runID == ".." || filepath.Base(runID) != runID || strings.ContainsAny(runID, `/\`) {
+			return "", errors.New("invalid run ID")
+		}
+		path := filepath.Join(root, runID)
+		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+			return "", fmt.Errorf("run %q not found", runID)
+		}
+		return path, nil
+	}
+	if runID != "" {
+		return "", errors.New("choose --last or a run ID")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", fmt.Errorf("read runs: %w", err)
+	}
+	type candidate struct {
+		name string
+		time time.Time
+	}
+	var runs []candidate
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil {
+			runs = append(runs, candidate{entry.Name(), info.ModTime()})
+		}
+	}
+	if len(runs) == 0 {
+		return "", errors.New("no runs found")
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		if runs[i].time.Equal(runs[j].time) {
+			return runs[i].name > runs[j].name
+		}
+		return runs[i].time.After(runs[j].time)
+	})
+	return filepath.Join(root, runs[0].name), nil
+}
+
+func localRun(runDir string) (string, []byte, []byte, Score, error) {
+	trace, err := os.ReadFile(filepath.Join(runDir, "trace.jsonl"))
+	if err != nil {
+		return "", nil, nil, Score{}, fmt.Errorf("read trace: %w", err)
+	}
+	if len(trace) == 0 || len(trace) > 5<<20 || !utf8.Valid(trace) {
+		return "", nil, nil, Score{}, errors.New("invalid trace size or encoding")
+	}
+	patch, err := os.ReadFile(filepath.Join(runDir, "final.patch"))
+	if err != nil {
+		return "", nil, nil, Score{}, fmt.Errorf("read final patch: %w", err)
+	}
+	if len(patch) > 256<<10 || !utf8.Valid(patch) {
+		return "", nil, nil, Score{}, errors.New("invalid patch size or encoding")
+	}
+	lines := bytes.Split(bytes.TrimSuffix(trace, []byte("\n")), []byte("\n"))
+	if len(lines) < 3 {
+		return "", nil, nil, Score{}, errors.New("run trace is incomplete")
+	}
+	var schema struct {
+		Event   string `json:"event"`
+		Version int    `json:"version"`
+	}
+	var start struct {
+		Event          string `json:"event"`
+		ChallengeID    string `json:"challenge_id"`
+		HarnessVersion string `json:"harness_version"`
+		ModelIdentity  struct {
+			Name string `json:"name"`
+		} `json:"model_identity"`
+	}
+	var end struct {
+		Event     string `json:"event"`
+		Reason    string `json:"reason"`
+		PatchHash string `json:"final_patch_sha256"`
+		Totals    struct {
+			Prompt     int64 `json:"prompt_tokens"`
+			Completion int64 `json:"completion_tokens"`
+			Total      int64 `json:"total_tokens"`
+			Turns      int64 `json:"human_turns"`
+		} `json:"totals"`
+	}
+	if json.Unmarshal(lines[0], &schema) != nil || schema.Event != "schema" || schema.Version != 1 {
+		return "", nil, nil, Score{}, errors.New("invalid trace schema")
+	}
+	if json.Unmarshal(lines[1], &start) != nil || start.Event != "run.start" || start.ChallengeID == "" || len(start.ChallengeID) > 64 || start.HarnessVersion == "" || start.ModelIdentity.Name == "" {
+		return "", nil, nil, Score{}, errors.New("invalid run.start event")
+	}
+	if json.Unmarshal(lines[len(lines)-1], &end) != nil || end.Event != "run.end" || end.Reason != "done" {
+		return "", nil, nil, Score{}, errors.New("run is not finished (reason must be done)")
+	}
+	hash := sha256.Sum256(patch)
+	if end.PatchHash != hex.EncodeToString(hash[:]) {
+		return "", nil, nil, Score{}, errors.New("final patch does not match the trace")
+	}
+	t := end.Totals
+	if t.Prompt < 0 || t.Completion < 0 || t.Total < 0 || t.Turns < 0 || t.Prompt > t.Total || t.Completion != t.Total-t.Prompt {
+		return "", nil, nil, Score{}, errors.New("invalid run token totals")
+	}
+	return start.ChallengeID, trace, patch, Score{t.Prompt, t.Completion, t.Total, t.Turns}, nil
+}
+
+func (c *Client) Submit(ctx context.Context, server, runDir string) (Verdict, error) {
+	server, err := ResolveServer(server)
+	if err != nil {
+		return Verdict{}, err
+	}
+	token, err := c.keychain().Get(server)
+	if err != nil {
+		return Verdict{}, err
+	}
+	if token == "" {
+		return Verdict{}, ErrNotSignedIn
+	}
+	id, trace, patch, score, err := localRun(runDir)
+	if err != nil {
+		return Verdict{}, err
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("challenge_id", id); err != nil {
+		return Verdict{}, err
+	}
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{{"trace.jsonl", trace}, {"final.patch", patch}} {
+		part, err := writer.CreateFormFile(file.name, file.name)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if _, err := part.Write(file.data); err != nil {
+			return Verdict{}, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return Verdict{}, err
+	}
+	if body.Len() > 6<<20 {
+		return Verdict{}, errors.New("submission exceeds 6 MiB")
+	}
+	var verdict Verdict
+	if err := c.request(ctx, server, http.MethodPost, "/api/runs", token, writer.FormDataContentType(), &body, &verdict); err != nil {
+		return Verdict{}, err
+	}
+	if verdict.RunID == "" || verdict.Status != "queued" {
+		return Verdict{}, errors.New("invalid submission response")
+	}
+	verdict.Score = score
+	interval := c.PollInterval
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return Verdict{}, ctx.Err()
+		case <-time.After(interval):
+		}
+		var next Verdict
+		if err := c.request(ctx, server, http.MethodGet, "/api/runs/"+verdict.RunID, token, "", nil, &next); err != nil {
+			return Verdict{}, err
+		}
+		if next.RunID != verdict.RunID {
+			return Verdict{}, errors.New("invalid verdict response")
+		}
+		next.Score = score
+		switch next.Status {
+		case "queued":
+			continue
+		case "passed", "failed":
+			return next, nil
+		case "rejected":
+			if next.Error != nil && next.Error.Code != "" {
+				return next, fmt.Errorf("run rejected: %s", next.Error.Code)
+			}
+			return next, errors.New("run rejected")
+		default:
+			return Verdict{}, errors.New("invalid verdict status")
+		}
+	}
+}
+
+// FormatVerdict prints only aggregate test counts, the self-reported score, and permalink.
+func FormatVerdict(v Verdict) string {
+	counts := func(c *Counts) string {
+		if c == nil {
+			return "unavailable"
+		}
+		return fmt.Sprintf("%d of %d passed", c.Passed, c.Total)
+	}
+	return fmt.Sprintf("%s\nPublic tests: %s\nHidden tests: %s\nScore: %d tokens (%d in / %d out), %d turns\n%s", strings.ToUpper(v.Status), counts(v.PublicResult), counts(v.HiddenResult), v.Score.TotalTokens, v.Score.PromptTokens, v.Score.CompletionTokens, v.Score.HumanTurns, v.Permalink)
+}

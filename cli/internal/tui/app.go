@@ -1,0 +1,732 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/ollama/ollama/api"
+	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/agent"
+	"modelpuddle.com/puddle/internal/challenge"
+	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/ollama"
+)
+
+type screen uint8
+
+const (
+	homeScreen screen = iota
+	challengeScreen
+	modelScreen
+	playScreen
+	resultsScreen
+	helpScreen
+)
+
+type Options struct {
+	Home             string
+	ChallengesDir    string
+	OllamaURL        string
+	Model            string
+	Server           string
+	InitialChallenge *challenge.Challenge
+}
+type transcriptItem struct {
+	Kind, Text, Name, Path, Summary string
+	Complete                        bool
+}
+type Model struct {
+	opts                 Options
+	theme                theme
+	screen, returnScreen screen
+	width, height        int
+	entries              []entry
+	records              []runRecord
+	selected             int
+	filter, filterDraft  string
+	filtering            bool
+	models               []api.ListModelResponse
+	modelIndex           int
+	modelError           string
+	modelName            string
+	identity             *account.Identity
+	identityErr          error
+	accountClient        *account.Client
+	submitBusy           bool
+	submitted            bool
+	submitVerdict        *account.Verdict
+	submitErr            string
+	agent                *agent.Agent
+	items                []transcriptItem
+	input                string
+	queued               []string
+	pendingDone          bool
+	pendingQuit          bool
+	previousInput        string
+	scroll               int
+	busy                 bool
+	loading              bool
+	cancel               context.CancelFunc
+	lastCtrlC            time.Time
+	notice               string
+	spinner              int
+	patch                string
+	previousBest         int
+	promptTokens         int
+	evalTokens           int
+	turns                int
+	lastTest             string
+	runStarted           time.Time
+	deliver              func(tea.Msg)
+}
+
+type modelsMsg struct {
+	models []api.ListModelResponse
+	err    error
+}
+type readyMsg struct {
+	a   *agent.Agent
+	err error
+}
+type streamMsg string
+type toolMsg struct {
+	name, path, summary string
+	passed, total       int
+}
+type replyMsg struct{ prompt, eval, turns int }
+type cutMsg int
+type turnDoneMsg struct{ err error }
+type endMsg struct {
+	patch  string
+	err    error
+	reason string
+}
+type tickMsg time.Time
+type identityMsg struct {
+	id  account.Identity
+	err error
+}
+type submitMsg struct {
+	verdict account.Verdict
+	err     error
+}
+
+func New(opts Options) (*Model, error) {
+	server, err := account.ResolveServer(opts.Server)
+	if err != nil {
+		return nil, err
+	}
+	opts.Server = server
+	if opts.OllamaURL == "" {
+		opts.OllamaURL = "http://localhost:11434"
+	}
+	if opts.Home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		opts.Home = h + "/.puddle"
+	}
+	if opts.ChallengesDir == "" {
+		opts.ChallengesDir = "../challenges"
+	}
+	entries, err := scanChallenges(opts.ChallengesDir)
+	if err != nil && opts.InitialChallenge == nil {
+		return nil, err
+	}
+	if opts.InitialChallenge != nil {
+		found := false
+		for _, e := range entries {
+			if e.Challenge.Meta.ID == opts.InitialChallenge.Meta.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			entries = append(entries, entry{Challenge: *opts.InitialChallenge, PublicCount: countPublicTests(*opts.InitialChallenge)})
+		}
+	}
+	records := scanHistory(opts.Home)
+	applyHistory(entries, records)
+	model := opts.Model
+	if model == "" {
+		model = loadSettings(opts.Home).Model
+	}
+	if model == "" && len(entries) > 0 {
+		model = entries[0].Challenge.Meta.FeaturedModel
+	}
+	if model == "" {
+		model = "choose model"
+	}
+	m := &Model{opts: opts, theme: theme{dark: true}, screen: homeScreen, width: 100, height: 30, entries: entries, records: records, modelName: model, deliver: func(tea.Msg) {}}
+	if opts.InitialChallenge != nil {
+		for i, e := range entries {
+			if e.Challenge.Meta.ID == opts.InitialChallenge.Meta.ID {
+				m.selected = i
+				break
+			}
+		}
+		m.screen = playScreen
+		m.loading = true
+	}
+	return m, nil
+}
+func Run(opts Options) error {
+	m, err := New(opts)
+	if err != nil {
+		return err
+	}
+	p := tea.NewProgram(m)
+	m.deliver = p.Send
+	_, err = p.Run()
+	return err
+}
+func (m *Model) Init() tea.Cmd {
+	if m.loading {
+		return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.preparePlay())
+	}
+	return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity())
+}
+func (m *Model) loadIdentity() tea.Cmd {
+	server := m.opts.Server
+	client := m.accountClient
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		var id account.Identity
+		var err error
+		if client != nil {
+			id, err = client.WhoAmI(ctx, server)
+		} else {
+			id, err = account.WhoAmI(ctx, server)
+		}
+		return identityMsg{id, err}
+	}
+}
+func (m *Model) submitRun() tea.Cmd {
+	if m.agent == nil || m.submitBusy || m.submitted {
+		return nil
+	}
+	m.submitBusy = true
+	m.submitErr = ""
+	server, runDir, client := m.opts.Server, m.agent.RunDir, m.accountClient
+	return tea.Batch(func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		var verdict account.Verdict
+		var err error
+		if client != nil {
+			verdict, err = client.Submit(ctx, server, runDir)
+		} else {
+			verdict, err = account.Submit(ctx, server, runDir)
+		}
+		return submitMsg{verdict, err}
+	}, m.tick())
+}
+func (m *Model) current() *entry {
+	if len(m.entries) == 0 || m.selected < 0 || m.selected >= len(m.entries) {
+		return nil
+	}
+	return &m.entries[m.selected]
+}
+func (m *Model) matches() []int {
+	var ids []int
+	for i, e := range m.entries {
+		s := strings.ToLower(e.Challenge.Meta.ID + " " + e.Challenge.Meta.Title + " " + e.Challenge.Meta.Difficulty)
+		if strings.Contains(s, strings.ToLower(m.filter)) {
+			ids = append(ids, i)
+		}
+	}
+	return ids
+}
+func (m *Model) refreshHistory() {
+	m.records = scanHistory(m.opts.Home)
+	for i := range m.entries {
+		m.entries[i].Status = ""
+		m.entries[i].Best = 0
+		m.entries[i].BestModel = ""
+	}
+	applyHistory(m.entries, m.records)
+}
+func (m *Model) openModels() tea.Cmd {
+	m.returnScreen = m.screen
+	m.screen = modelScreen
+	m.modelError = ""
+	return func() tea.Msg { models, err := fetchModels(m.opts.OllamaURL); return modelsMsg{models, err} }
+}
+func (m *Model) preparePlay() tea.Cmd {
+	cur := m.current()
+	if cur == nil {
+		return nil
+	}
+	c := cur.Challenge
+	name := m.modelName
+	home := m.opts.Home
+	url := m.opts.OllamaURL
+	m.previousBest = bestFor(m.records, c.Meta.ID, name)
+	m.screen = playScreen
+	m.loading = true
+	m.busy = false
+	m.notice = "Connecting to Ollama…"
+	m.items = nil
+	m.input = ""
+	m.queued = nil
+	m.pendingDone = false
+	m.pendingQuit = false
+	m.scroll = 0
+	m.patch = ""
+	m.submitBusy = false
+	m.submitted = false
+	m.submitVerdict = nil
+	m.submitErr = ""
+	m.agent = nil
+	m.promptTokens, m.evalTokens, m.turns = 0, 0, 0
+	m.lastTest = "not run"
+	return func() tea.Msg {
+		var cfg harness.Config
+		var err error
+		if c.Meta.HarnessVersion == "TBD" {
+			cfg, err = harness.LoadDefault()
+		} else {
+			cfg, err = harness.Load(c.Meta.HarnessVersion)
+		}
+		if err != nil {
+			return readyMsg{err: err}
+		}
+		client, err := ollama.New(url, name, cfg)
+		if err != nil {
+			return readyMsg{err: err}
+		}
+		a, err := agent.New(c, cfg, client, home)
+		return readyMsg{a, err}
+	}
+}
+func (m *Model) sendTurn(raw string) tea.Cmd {
+	if m.agent == nil {
+		return nil
+	}
+	m.previousInput = raw
+	m.turns++
+	m.input = ""
+	m.lastCtrlC = time.Time{}
+	m.notice = ""
+	m.scroll = 0
+	m.items = append(m.items, transcriptItem{Kind: "user", Text: raw}, transcriptItem{Kind: "assistant"})
+	m.busy = true
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	a := m.agent
+	var pending strings.Builder
+	lastEmit := time.Time{}
+	flush := func() {
+		if pending.Len() == 0 {
+			return
+		}
+		m.deliver(streamMsg(pending.String()))
+		pending.Reset()
+		lastEmit = time.Now()
+	}
+	a.OnText = func(s string) {
+		pending.WriteString(s)
+		if time.Since(lastEmit) >= 150*time.Millisecond {
+			flush()
+		}
+	}
+	a.OnTool = func(n, p, s string) {
+		flush()
+		msg := toolMsg{name: n, path: p, summary: s}
+		if n == "run_tests" && a.LastTest != nil {
+			msg.passed = a.LastTest.Passed
+			msg.total = a.LastTest.Total
+		}
+		m.deliver(msg)
+	}
+	a.OnReply = func() { flush(); m.deliver(replyMsg{a.PromptTokens, a.EvalTokens, a.Turns}) }
+	a.OnReplyCut = func(n int) { m.deliver(cutMsg(n)) }
+	return tea.Batch(func() tea.Msg { err := a.Turn(ctx, raw); flush(); return turnDoneMsg{err} }, m.tick())
+}
+func (m *Model) tick() tea.Cmd {
+	return tea.Tick(650*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+func (m *Model) finish(reason string) tea.Cmd {
+	if m.agent == nil {
+		return nil
+	}
+	m.busy = true
+	m.notice = "Running public tests…"
+	a := m.agent
+	return func() tea.Msg { p, err := a.End(reason); return endMsg{p, err, reason} }
+}
+func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := message.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		return m, nil
+	case tea.BackgroundColorMsg:
+		m.theme.dark = msg.IsDark()
+		return m, nil
+	case identityMsg:
+		m.identityErr = msg.err
+		if msg.err == nil {
+			m.identity = &msg.id
+		} else {
+			m.identity = nil
+		}
+		return m, nil
+	case submitMsg:
+		m.submitBusy = false
+		if msg.verdict.Status != "" {
+			m.submitVerdict = &msg.verdict
+		}
+		if msg.err != nil {
+			if errors.Is(msg.err, account.ErrNotSignedIn) || errors.Is(msg.err, account.ErrRevoked) {
+				m.submitErr = "run: puddle login"
+				m.identity = nil
+				m.identityErr = msg.err
+			} else {
+				m.submitErr = msg.err.Error()
+			}
+		} else {
+			m.submitted = true
+			m.submitErr = ""
+		}
+		return m, nil
+	case modelsMsg:
+		if msg.err != nil {
+			m.modelError = "Ollama unavailable: " + msg.err.Error()
+			m.models = nil
+		} else {
+			m.models = msg.models
+			m.modelIndex = 0
+			for i, model := range m.models {
+				if model.Name == m.modelName {
+					m.modelIndex = i
+					break
+				}
+			}
+		}
+		return m, nil
+	case readyMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.notice = "Could not start: " + msg.err.Error()
+			m.screen = challengeScreen
+			return m, nil
+		}
+		m.agent = msg.a
+		m.runStarted = msg.a.Start
+		m.notice = ""
+		return m, nil
+	case streamMsg:
+		if len(m.items) > 0 && m.items[len(m.items)-1].Kind == "assistant" {
+			m.items[len(m.items)-1].Text += string(msg)
+		} else {
+			m.items = append(m.items, transcriptItem{Kind: "assistant", Text: string(msg)})
+		}
+		return m, nil
+	case toolMsg:
+		m.items = append(m.items, transcriptItem{Kind: "tool", Name: msg.name, Path: msg.path, Summary: msg.summary})
+		if msg.name == "run_tests" {
+			m.lastTest = fmt.Sprintf("%d/%d public", msg.passed, msg.total)
+		}
+		return m, nil
+	case replyMsg:
+		if msg.prompt+msg.eval >= m.promptTokens+m.evalTokens {
+			m.promptTokens, m.evalTokens, m.turns = msg.prompt, msg.eval, msg.turns
+		}
+		for i := len(m.items) - 1; i >= 0; i-- {
+			if m.items[i].Kind == "assistant" && !m.items[i].Complete {
+				m.items[i].Complete = true
+				break
+			}
+		}
+		return m, tea.ClearScreen
+	case cutMsg:
+		m.items = append(m.items, transcriptItem{Kind: "marker", Text: fmt.Sprintf("[reply cut at %d tokens]", int(msg))})
+		return m, nil
+	case turnDoneMsg:
+		m.busy = false
+		m.cancel = nil
+		if m.agent != nil {
+			m.promptTokens = m.agent.PromptTokens
+			m.evalTokens = m.agent.EvalTokens
+			m.turns = m.agent.Turns
+			if m.agent.LastTest != nil {
+				m.lastTest = fmt.Sprintf("%d/%d public", m.agent.LastTest.Passed, m.agent.LastTest.Total)
+			}
+		}
+		if errors.Is(msg.err, context.Canceled) {
+			m.items = append(m.items, transcriptItem{Kind: "marker", Text: "[interrupted]"})
+		} else if msg.err != nil {
+			m.items = append(m.items, transcriptItem{Kind: "error", Text: msg.err.Error()})
+		}
+		if m.pendingDone {
+			m.pendingDone = false
+			m.queued = nil
+			return m, m.finish("done")
+		}
+		if m.pendingQuit {
+			m.pendingQuit = false
+			m.queued = nil
+			return m, m.finish("abandoned")
+		}
+		if len(m.queued) > 0 {
+			next := m.queued[0]
+			m.queued = m.queued[1:]
+			return m, m.sendTurn(next)
+		}
+		return m, nil
+	case endMsg:
+		m.busy = false
+		m.patch = msg.patch
+		if msg.err != nil {
+			m.notice = msg.err.Error()
+			return m, nil
+		}
+		m.refreshHistory()
+		if msg.reason == "done" {
+			m.screen = resultsScreen
+		} else {
+			m.screen = homeScreen
+			m.agent = nil
+		}
+		return m, nil
+	case tickMsg:
+		if m.busy || m.submitBusy {
+			m.spinner++
+			return m, m.tick()
+		}
+		return m, nil
+	case tea.KeyPressMsg:
+		return m.key(msg.String())
+	case tea.PasteMsg:
+		if m.screen == playScreen && (!m.busy || m.cancel != nil) {
+			m.input += msg.Content
+		}
+		if m.screen == homeScreen && m.filtering {
+			m.filterDraft += msg.Content
+		}
+		return m, nil
+	}
+	return m, nil
+}
+func (m *Model) key(k string) (tea.Model, tea.Cmd) {
+	if k == "space" {
+		k = " "
+	}
+	if m.width < 80 || m.height < 24 {
+		if k == "ctrl+c" || k == "q" {
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+	switch m.screen {
+	case homeScreen:
+		if m.filtering {
+			switch k {
+			case "enter":
+				m.filter = m.filterDraft
+				m.filtering = false
+				ids := m.matches()
+				if len(ids) > 0 {
+					m.selected = ids[0]
+				}
+				return m, nil
+			case "esc":
+				m.filtering = false
+				return m, nil
+			case "backspace":
+				if len(m.filterDraft) > 0 {
+					m.filterDraft = m.filterDraft[:len(m.filterDraft)-1]
+				}
+				return m, nil
+			default:
+				if len(k) == 1 {
+					m.filterDraft += k
+				}
+				return m, nil
+			}
+		}
+		switch k {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case "?":
+			m.returnScreen = m.screen
+			m.screen = helpScreen
+		case "/":
+			m.filtering = true
+			m.filterDraft = m.filter
+		case "m":
+			return m, m.openModels()
+		case "down", "j", "up", "k":
+			ids := m.matches()
+			at := 0
+			for i, id := range ids {
+				if id == m.selected {
+					at = i
+					break
+				}
+			}
+			if k == "down" || k == "j" {
+				at++
+			} else {
+				at--
+			}
+			if at >= 0 && at < len(ids) {
+				m.selected = ids[at]
+			}
+		case "enter":
+			if m.current() != nil {
+				m.screen = challengeScreen
+			}
+		}
+	case challengeScreen:
+		switch k {
+		case "esc":
+			m.screen = homeScreen
+		case "m":
+			return m, m.openModels()
+		case "enter":
+			return m, m.preparePlay()
+		case "?":
+			m.returnScreen = m.screen
+			m.screen = helpScreen
+		}
+	case modelScreen:
+		switch k {
+		case "esc":
+			m.screen = m.returnScreen
+		case "down", "j":
+			if m.modelIndex+1 < len(m.models) {
+				m.modelIndex++
+			}
+		case "up", "k":
+			if m.modelIndex > 0 {
+				m.modelIndex--
+			}
+		case "enter":
+			if len(m.models) > 0 {
+				m.modelName = m.models[m.modelIndex].Name
+				if err := saveSettings(m.opts.Home, settings{Model: m.modelName}); err != nil {
+					m.notice = err.Error()
+				}
+				m.screen = m.returnScreen
+			}
+		}
+	case playScreen:
+		if m.busy && m.cancel == nil {
+			return m, nil
+		}
+		switch k {
+		case "ctrl+c":
+			if m.busy {
+				m.cancel()
+				m.notice = "Interrupting…"
+				return m, nil
+			}
+			if time.Since(m.lastCtrlC) < 2*time.Second {
+				return m, m.finish("abandoned")
+			}
+			m.lastCtrlC = time.Now()
+			m.notice = "Press ctrl+c again to quit"
+			return m, nil
+		case "esc":
+			if m.busy {
+				m.cancel()
+				m.notice = "Interrupting…"
+				return m, nil
+			}
+			m.notice = "Type /done to finish or /quit to leave"
+			return m, nil
+		case "pgup":
+			m.scroll += max(1, m.height/2)
+			return m, nil
+		case "pgdown":
+			m.scroll = max(0, m.scroll-max(1, m.height/2))
+			return m, nil
+		case "up":
+			if m.input == "" {
+				m.input = m.previousInput
+			}
+			return m, nil
+		case "ctrl+j":
+			m.input += "\n"
+			return m, nil
+		case "backspace":
+			if len(m.input) > 0 {
+				r := []rune(m.input)
+				m.input = string(r[:len(r)-1])
+			}
+			return m, nil
+		case "enter":
+			raw := strings.TrimSpace(m.input)
+			if raw == "" {
+				return m, nil
+			}
+			if m.busy {
+				m.input = ""
+				switch raw {
+				case "/done":
+					m.pendingDone = true
+					m.notice = "/done queued · interrupting reply"
+					m.cancel()
+				case "/quit":
+					m.pendingQuit = true
+					m.notice = "/quit queued · interrupting reply"
+					m.cancel()
+				default:
+					m.queued = append(m.queued, raw)
+					m.notice = "Message queued for the next turn"
+				}
+				return m, nil
+			}
+			if raw == "/done" {
+				m.input = ""
+				return m, m.finish("done")
+			}
+			if raw == "/quit" {
+				m.input = ""
+				return m, m.finish("abandoned")
+			}
+			return m, m.sendTurn(raw)
+		default:
+			if len([]rune(k)) == 1 {
+				m.input += k
+			}
+			return m, nil
+		}
+	case resultsScreen:
+		if m.submitBusy && (k == "enter" || k == "r") {
+			return m, nil
+		}
+		switch k {
+		case "s":
+			if m.submitBusy || m.submitted {
+				return m, nil
+			}
+			if errors.Is(m.identityErr, account.ErrNotSignedIn) || errors.Is(m.identityErr, account.ErrRevoked) {
+				m.submitErr = "run: puddle login"
+				return m, nil
+			}
+			return m, m.submitRun()
+		case "enter":
+			m.screen = homeScreen
+			m.agent = nil
+		case "r":
+			return m, m.preparePlay()
+		case "q":
+			return m, tea.Quit
+		}
+	case helpScreen:
+		if k == "esc" || k == "?" || k == "enter" {
+			m.screen = m.returnScreen
+		}
+	}
+	return m, nil
+}

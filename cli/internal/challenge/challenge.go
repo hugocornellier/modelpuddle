@@ -16,7 +16,12 @@ import (
 
 type Meta struct {
 	ID             string   `yaml:"id"`
+	Title          string   `yaml:"title"`
+	Difficulty     string   `yaml:"difficulty"`
 	Description    string   `yaml:"description"`
+	PublicTests    string   `yaml:"public_tests"`
+	GradeTests     string   `yaml:"grade_tests"`
+	FeaturedModel  string   `yaml:"featured_model"`
 	NodeVersion    string   `yaml:"node_version"`
 	AllowedPaths   []string `yaml:"allowed_paths"`
 	HarnessVersion string   `yaml:"harness_version"`
@@ -32,6 +37,11 @@ func Load(dir string) (Challenge, error) {
 	if e != nil {
 		return Challenge{}, e
 	}
+	if info, err := os.Lstat(filepath.Join(abs, "challenge.yaml")); err != nil {
+		return Challenge{}, err
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		return Challenge{}, fmt.Errorf("challenge metadata symlink rejected")
+	}
 	b, e := os.ReadFile(filepath.Join(abs, "challenge.yaml"))
 	if e != nil {
 		return Challenge{}, e
@@ -40,10 +50,15 @@ func Load(dir string) (Challenge, error) {
 	if e = yaml.Unmarshal(b, &m); e != nil {
 		return Challenge{}, e
 	}
-	if m.ID == "" || m.Description == "" || len(m.AllowedPaths) == 0 {
+	if m.ID == "" || m.Description != "description.md" || len(m.AllowedPaths) == 0 {
 		return Challenge{}, fmt.Errorf("incomplete challenge metadata")
 	}
-	d, e := os.ReadFile(filepath.Join(abs, m.Description))
+	if info, err := os.Lstat(filepath.Join(abs, "description.md")); err != nil {
+		return Challenge{}, err
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		return Challenge{}, fmt.Errorf("challenge description symlink rejected")
+	}
+	d, e := os.ReadFile(filepath.Join(abs, "description.md"))
 	if e != nil {
 		return Challenge{}, e
 	}

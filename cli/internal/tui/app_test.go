@@ -1,0 +1,636 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/agent"
+	"modelpuddle.com/puddle/internal/challenge"
+	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/testutil"
+	"modelpuddle.com/puddle/internal/tools"
+)
+
+func newTestModel(t *testing.T, url string) *Model {
+	t.Helper()
+	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", OllamaURL: url, Model: "fake:latest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.entries) == 0 {
+		t.Fatal("missing real challenge")
+	}
+	return m
+}
+func press(m *Model, k rune) tea.Cmd {
+	_, cmd := m.Update(tea.KeyPressMsg{Code: k, Text: string(k)})
+	return cmd
+}
+func special(m *Model, k rune) tea.Cmd { _, cmd := m.Update(tea.KeyPressMsg{Code: k}); return cmd }
+
+func TestListNavigationFilterAndOpen(t *testing.T) {
+	m := newTestModel(t, "")
+	copyEntry := m.entries[0]
+	copyEntry.Challenge.Meta.ID = "xyz-002"
+	copyEntry.Challenge.Meta.Title = "Another puzzle"
+	m.entries = append(m.entries, copyEntry)
+	press(m, 'j')
+	if m.selected != 1 {
+		t.Fatal("j did not move")
+	}
+	press(m, 'k')
+	if m.selected != 0 {
+		t.Fatal("k did not move")
+	}
+	press(m, '/')
+	for _, r := range "xyz" {
+		press(m, r)
+	}
+	special(m, tea.KeyEnter)
+	if m.filter != "xyz" || m.selected != 1 || len(m.matches()) != 1 {
+		t.Fatalf("filter: %q selected %d", m.filter, m.selected)
+	}
+	special(m, tea.KeyEnter)
+	if m.screen != challengeScreen {
+		t.Fatal("challenge did not open")
+	}
+	if !strings.Contains(m.render(), "Mode 1") && !strings.Contains(m.render(), "MODE 1") {
+		t.Fatal("challenge reminder missing")
+	}
+}
+func TestModelPickerPersistsAndHeader(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"models":[{"name":"fake:latest","size":1000000000,"details":{"parameter_size":"1B","quantization_level":"Q4"},"capabilities":["completion","tools"]},{"name":"small:latest","size":2000000000,"details":{"parameter_size":"2B","quantization_level":"Q8"},"capabilities":["completion"]}]}`)
+	}))
+	defer server.Close()
+	m := newTestModel(t, server.URL)
+	cmd := press(m, 'm')
+	if cmd == nil {
+		t.Fatal("no model fetch")
+	}
+	_, _ = m.Update(cmd())
+	if m.screen != modelScreen || len(m.models) != 2 {
+		t.Fatalf("picker: %v %d", m.screen, len(m.models))
+	}
+	press(m, 'j')
+	special(m, tea.KeyEnter)
+	if m.modelName != "small:latest" || m.screen != homeScreen {
+		t.Fatalf("selection: %s", m.modelName)
+	}
+	if loadSettings(m.opts.Home).Model != "small:latest" {
+		t.Fatal("selection not persisted")
+	}
+	if !strings.Contains(m.render(), "small:latest") {
+		t.Fatal("header badge missing")
+	}
+}
+func TestModelPickerUnavailable(t *testing.T) {
+	m := newTestModel(t, "http://127.0.0.1:1")
+	cmd := press(m, 'm')
+	_, _ = m.Update(cmd())
+	if m.screen != modelScreen || !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "Ollama unavailable") {
+		t.Fatal("missing connection error")
+	}
+}
+func TestSmallWindowAndIdleCtrlC(t *testing.T) {
+	m := newTestModel(t, "")
+	m.width = 79
+	m.height = 23
+	if !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "Make the window bigger") {
+		t.Fatal("small-window message missing")
+	}
+	m.width = 100
+	m.height = 30
+	m.screen = playScreen
+	m.agent = &agent.Agent{}
+	press(m, 'a')
+	press(m, ' ')
+	press(m, 'b')
+	if m.input != "a b" {
+		t.Fatalf("space was lost from input: %q", m.input)
+	}
+	m.key("ctrl+j")
+	if m.input != "a b\n" {
+		t.Fatalf("newline was lost: %q", m.input)
+	}
+	_, cmd := m.key("ctrl+c")
+	if cmd != nil || !strings.Contains(m.notice, "again") {
+		t.Fatal("first ctrl+c must only warn")
+	}
+	_, cmd = m.key("ctrl+c")
+	if cmd == nil {
+		t.Fatal("second ctrl+c must quit")
+	}
+}
+
+func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"template":"fake","capabilities":["tools"]}`)
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/chat":
+			if _, err := testutil.ValidateChatRequest(r.Body); err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			i := requests.Add(1)
+			switch i {
+			case 1:
+				fmt.Fprint(w, "{\"message\":{\"role\":\"assistant\",\"content\":\"I'll inspect\"},\"done\":false}\n")
+				fmt.Fprint(w, `{"message":{"role":"assistant","content":" the hook.","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/useProfile.ts"}}}]},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n")
+			case 2:
+				fmt.Fprint(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"edit_file","arguments":{"path":"src/useProfile.ts","old_text":"[options]","new_text":"[userId]"}}}]},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n")
+			case 3:
+				fmt.Fprint(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"run_tests","arguments":{}}}]},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n")
+			default:
+				fmt.Fprint(w, `{"message":{"role":"assistant","content":"Fixed and tested."},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}`+"\n")
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	m := newTestModel(t, server.URL)
+	m.screen = challengeScreen
+	cmd := special(m, tea.KeyEnter)
+	_, _ = m.Update(cmd())
+	if m.screen != playScreen || m.agent == nil {
+		t.Fatal("play did not start")
+	}
+	ch := make(chan tea.Msg, 50)
+	m.deliver = func(msg tea.Msg) { ch <- msg }
+	turn := m.sendTurn("Fix it")
+	batch, ok := turn().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("expected batch")
+	}
+	done := batch[0]()
+	close(ch)
+	var streamed, tool bool
+	for msg := range ch {
+		if _, ok := msg.(streamMsg); ok {
+			streamed = true
+		}
+		if x, ok := msg.(toolMsg); ok && x.name == "run_tests" {
+			tool = true
+		}
+		m.Update(msg)
+	}
+	m.Update(done)
+	if !streamed || !tool || m.agent.Total() != 48 || m.agent.LastTest == nil || m.agent.LastTest.Passed != 3 {
+		t.Fatalf("play: stream %v tool %v tokens %d test %+v", streamed, tool, m.agent.Total(), m.agent.LastTest)
+	}
+	view := ansiPattern.ReplaceAllString(m.render(), "")
+	if !strings.Contains(view, "Fixed and tested.") || !strings.Contains(view, "run_tests") || !strings.Contains(view, "48 tokens") {
+		t.Fatalf("play view missing content/status:\n%s", view)
+	}
+	m.input = "/done"
+	end := special(m, tea.KeyEnter)
+	_, _ = m.Update(end())
+	if m.screen != resultsScreen || m.agent.LastTest.Failed != 0 || !strings.Contains(m.render(), "PUBLIC TESTS PASSED") {
+		t.Fatal("results screen wrong")
+	}
+	if m.entries[0].Status != "Solved" || m.entries[0].Best != 48 {
+		t.Fatalf("history: %+v", m.entries[0])
+	}
+	if requests.Load() != 4 {
+		t.Fatalf("requests %d", requests.Load())
+	}
+	m.agent.LastTest.Failed = 1
+	m.agent.LastTest.Passed = 2
+	if !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "PUBLIC TESTS FAILED") {
+		t.Fatal("failure banner missing")
+	}
+	if !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "No score") {
+		t.Fatal("failed run should not be compared as a score")
+	}
+}
+
+func TestEscapeInterruptsGeneration(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"template":"fake"}`)
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/chat":
+			if _, err := testutil.ValidateChatRequest(r.Body); err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			fmt.Fprint(w, `{"message":{"role":"assistant","content":"working"},"done":false}`+"\n")
+			w.(http.Flusher).Flush()
+			close(started)
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	m := newTestModel(t, server.URL)
+	m.screen = challengeScreen
+	cmd := special(m, tea.KeyEnter)
+	_, _ = m.Update(cmd())
+	ch := make(chan tea.Msg, 20)
+	m.deliver = func(msg tea.Msg) { ch <- msg }
+	turn := m.sendTurn("Slow reply")
+	batch := turn().(tea.BatchMsg)
+	finished := make(chan tea.Msg, 1)
+	go func() { finished <- batch[0]() }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream did not start")
+	}
+	start := time.Now()
+	special(m, tea.KeyEsc)
+	select {
+	case msg := <-finished:
+		m.Update(msg)
+	case <-time.After(time.Second):
+		t.Fatal("esc did not cancel within one second")
+	}
+	for len(ch) > 0 {
+		m.Update(<-ch)
+	}
+	if m.busy || time.Since(start) >= time.Second {
+		t.Fatal("still generating")
+	}
+	b, err := os.ReadFile(filepath.Join(m.agent.RunDir, "trace.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"event":"user.interrupt"`) {
+		t.Fatal("interrupt not traced")
+	}
+	_, _ = m.agent.End("abandoned")
+}
+
+func TestAllScreensFitTerminalCells(t *testing.T) {
+	m := newTestModel(t, "")
+	m.modelName = "qwen3:4b-instruct"
+	m.agent = (agentForGolden{c: m.entries[0].Challenge}).Agent()
+	m.promptTokens, m.evalTokens, m.turns = 8433, 1203, 1
+	m.lastTest = "3/3 public"
+	m.runStarted = time.Now()
+	longCode := "Here is the code:\n```typescript\n" + strings.Repeat("const profile🙂\t= fetchProfile(userId); // long source line ", 5) + "\n```"
+	states := []struct {
+		name       string
+		screen     screen
+		items      []transcriptItem
+		busy       bool
+		input      string
+		submitting bool
+		verdict    *account.Verdict
+		submitErr  string
+	}{
+		{name: "home", screen: homeScreen},
+		{name: "challenge", screen: challengeScreen},
+		{name: "models", screen: modelScreen},
+		{name: "help", screen: helpScreen},
+		{name: "play idle", screen: playScreen},
+		{name: "play streaming", screen: playScreen, items: []transcriptItem{{Kind: "user", Text: "Fix it"}, {Kind: "assistant", Text: strings.Repeat("The profile🙂\trequest is repeated because options changes. ", 8)}}, busy: true, input: "/done"},
+		{name: "play tools", screen: playScreen, items: []transcriptItem{{Kind: "assistant", Text: "Checking files", Complete: true}, {Kind: "tool", Name: "read_file", Path: "src/useProfile.ts", Summary: "38 lines"}, {Kind: "tool", Name: "run_tests", Summary: "3 passed, 0 failed"}}, busy: true, input: "next message"},
+		{name: "play long code", screen: playScreen, items: []transcriptItem{{Kind: "assistant", Text: longCode, Complete: true}}, input: "line one\nline two"},
+		{name: "results", screen: resultsScreen},
+		{name: "results submitting", screen: resultsScreen, submitting: true},
+		{name: "results unsigned", screen: resultsScreen, submitErr: "run: puddle login"},
+		{name: "results verdict", screen: resultsScreen, verdict: &account.Verdict{Status: "failed", Permalink: "https://modelpuddle.com/r/remote1", PublicResult: &account.Counts{Passed: 3, Total: 3}, HiddenResult: &account.Counts{Passed: 4, Total: 6}, Score: account.Score{PromptTokens: 8433, CompletionTokens: 1203, TotalTokens: 9636, HumanTurns: 1}}},
+	}
+	m.patch = "/Users/example/" + strings.Repeat("very-long-workspace-name/", 7) + "final.patch"
+	for _, size := range []struct{ w, h int }{{80, 24}, {100, 30}, {160, 50}} {
+		m.width, m.height = size.w, size.h
+		for _, state := range states {
+			m.screen, m.items, m.busy, m.input = state.screen, state.items, state.busy, state.input
+			m.submitBusy, m.submitVerdict, m.submitErr = state.submitting, state.verdict, state.submitErr
+			if m.busy {
+				m.cancel = func() {}
+			} else {
+				m.cancel = nil
+			}
+			got := m.render()
+			lines := strings.Split(got, "\n")
+			if len(lines) != size.h {
+				t.Fatalf("%s %dx%d: %d lines, want %d", state.name, size.w, size.h, len(lines), size.h)
+			}
+			for i, line := range lines {
+				if strings.Contains(line, "\t") || ansi.StringWidth(line) > size.w {
+					t.Fatalf("%s %dx%d line %d: %d cells: %q", state.name, size.w, size.h, i+1, ansi.StringWidth(line), ansi.Strip(line))
+				}
+			}
+			if state.screen == playScreen {
+				if !strings.Contains(ansi.Strip(lines[size.h-2]), "─") || !strings.Contains(ansi.Strip(lines[size.h-1]), "tokens") {
+					t.Fatalf("%s %dx%d lost input bottom rule or status", state.name, size.w, size.h)
+				}
+			}
+		}
+	}
+}
+
+func TestPlayRowsHaveDistinctInvisibleMarkers(t *testing.T) {
+	m := newTestModel(t, "")
+	m.screen = playScreen
+	for _, size := range []struct{ w, h int }{{80, 24}, {100, 30}, {160, 50}} {
+		m.width, m.height = size.w, size.h
+		lines := strings.Split(ansi.Strip(m.render()), "\n")
+		seen := map[string]bool{}
+		for row := 1; row < size.h-1; row++ {
+			runes := []rune(lines[row])
+			if len(runes) < 2 {
+				t.Fatalf("%dx%d row %d has no marker", size.w, size.h, row)
+			}
+			marker := string(runes[len(runes)-2:])
+			if seen[marker] || ansi.StringWidth(marker) != 2 || strings.TrimSpace(marker) != "" {
+				t.Fatalf("%dx%d row %d bad marker %q", size.w, size.h, row, marker)
+			}
+			seen[marker] = true
+		}
+	}
+}
+
+func TestStreamingReplyKeepsIndentAfterWrap(t *testing.T) {
+	m := newTestModel(t, "")
+	m.screen = playScreen
+	m.width, m.height = 80, 24
+	m.items = []transcriptItem{{Kind: "assistant", Text: strings.Repeat("profile request repeats because options changes; ", 9)}}
+	lines, _ := m.playView()
+	wrapped := 0
+	for _, line := range lines {
+		plain := ansi.Strip(line)
+		if strings.Contains(plain, "profile request") || strings.Contains(plain, "options changes") {
+			wrapped++
+			if !strings.HasPrefix(plain, "  ") {
+				t.Fatalf("streaming continuation lost indent: %q", plain)
+			}
+		}
+	}
+	if wrapped < 2 {
+		t.Fatalf("expected multiple streamed lines, got %d", wrapped)
+	}
+}
+
+func TestHeaderKeepsModelBadgeWithLongName(t *testing.T) {
+	m := newTestModel(t, "")
+	m.width, m.height = 80, 24
+	m.modelName = "qwen3:4b-instruct"
+	m.identity = &account.Identity{Name: strings.Repeat("Alice", 20)}
+	header := strings.Split(ansi.Strip(m.render()), "\n")[0]
+	if !strings.Contains(header, "◆ qwen3:4b-instruct") || ansi.StringWidth(header) > 80 {
+		t.Fatalf("long account name displaced model badge: %q", header)
+	}
+}
+
+func TestDoneTypedDuringGeneration(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"template":"fake"}`)
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/chat":
+			if _, err := testutil.ValidateChatRequest(r.Body); err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			fmt.Fprint(w, `{"message":{"role":"assistant","content":"Working on it"},"done":false}`+"\n")
+			w.(http.Flusher).Flush()
+			close(started)
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	m := newTestModel(t, server.URL)
+	m.screen = challengeScreen
+	cmd := special(m, tea.KeyEnter)
+	_, _ = m.Update(cmd())
+	ch := make(chan tea.Msg, 20)
+	m.deliver = func(msg tea.Msg) { ch <- msg }
+	turn := m.sendTurn("Fix it")
+	batch := turn().(tea.BatchMsg)
+	finished := make(chan tea.Msg, 1)
+	go func() { finished <- batch[0]() }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream did not start")
+	}
+	for _, r := range "/done" {
+		press(m, r)
+	}
+	if !strings.Contains(ansi.Strip(m.render()), "/done") {
+		t.Fatal("typed /done is not visible while working")
+	}
+	special(m, tea.KeyEnter)
+	if !m.pendingDone || !strings.Contains(ansi.Strip(m.render()), "queued: /done") {
+		t.Fatal("/done was not queued")
+	}
+	select {
+	case done := <-finished:
+		for len(ch) > 0 {
+			m.Update(<-ch)
+		}
+		_, end := m.Update(done)
+		if end == nil {
+			t.Fatal("no finish command")
+		}
+		_, _ = m.Update(end())
+	case <-time.After(4 * time.Second):
+		t.Fatal("/done did not cancel and finish")
+	}
+	if m.screen != resultsScreen {
+		t.Fatalf("screen=%d, want results", m.screen)
+	}
+	b, err := os.ReadFile(filepath.Join(m.agent.RunDir, "trace.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"event":"user.interrupt"`) || !strings.Contains(string(b), `"event":"run.end"`) {
+		t.Fatal("interrupt or run.end missing")
+	}
+}
+
+func TestMessageQueuedDuringGeneration(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var chats atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"template":"fake"}`)
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/chat":
+			if _, err := testutil.ValidateChatRequest(r.Body); err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			if chats.Add(1) == 1 {
+				fmt.Fprint(w, `{"message":{"role":"assistant","content":"working"},"done":false}`+"\n")
+				w.(http.Flusher).Flush()
+				close(started)
+				<-release
+				fmt.Fprint(w, `{"message":{"role":"assistant","content":" done"},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":2}`+"\n")
+				return
+			}
+			fmt.Fprint(w, `{"message":{"role":"assistant","content":"second turn"},"done":true,"done_reason":"stop","prompt_eval_count":6,"eval_count":3}`+"\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	m := newTestModel(t, server.URL)
+	m.screen = challengeScreen
+	cmd := special(m, tea.KeyEnter)
+	_, _ = m.Update(cmd())
+	ch := make(chan tea.Msg, 20)
+	m.deliver = func(msg tea.Msg) { ch <- msg }
+	first := m.sendTurn("first")
+	firstBatch := first().(tea.BatchMsg)
+	firstDone := make(chan tea.Msg, 1)
+	go func() { firstDone <- firstBatch[0]() }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first stream did not start")
+	}
+	m.input = "second"
+	special(m, tea.KeyEnter)
+	if len(m.queued) != 1 || m.queued[0] != "second" || !strings.Contains(ansi.Strip(m.render()), "queued: second") {
+		t.Fatal("message not shown as queued")
+	}
+	close(release)
+	select {
+	case done := <-firstDone:
+		for len(ch) > 0 {
+			m.Update(<-ch)
+		}
+		_, cmd = m.Update(done)
+	case <-time.After(2 * time.Second):
+		t.Fatal("first turn did not finish")
+	}
+	if cmd == nil || m.turns != 2 {
+		t.Fatal("queued turn did not start")
+	}
+	secondBatch := cmd().(tea.BatchMsg)
+	secondDone := secondBatch[0]()
+	for len(ch) > 0 {
+		m.Update(<-ch)
+	}
+	m.Update(secondDone)
+	if chats.Load() != 2 || m.agent.Turns != 2 || m.busy {
+		t.Fatalf("queued turn: chats=%d turns=%d busy=%v", chats.Load(), m.agent.Turns, m.busy)
+	}
+	_, _ = m.agent.End("abandoned")
+}
+
+var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;:]*[A-Za-z]`)
+
+func TestGoldenScreens(t *testing.T) {
+	c, err := challenge.Load("../../../challenges/abc-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTestModel(t, "")
+	m.width = 100
+	m.height = 30
+	m.theme.dark = true
+	m.entries[0].Status = "Solved"
+	m.entries[0].Best = 9636
+	m.entries[0].BestModel = "qwen3:4b-instruct"
+	m.modelName = "qwen3:4b-instruct"
+	c.Meta = m.entries[0].Challenge.Meta
+	for _, name := range []string{"home", "challenge", "models", "play", "results"} {
+		switch name {
+		case "home":
+			m.screen = homeScreen
+		case "challenge":
+			m.screen = challengeScreen
+		case "models":
+			m.screen = modelScreen
+			if err := json.Unmarshal([]byte(`[{"name":"qwen3:4b-instruct","size":2497293803,"details":{"parameter_size":"4.0B","quantization_level":"Q4_K_M"},"capabilities":["completion","tools"]},{"name":"qwen3:8b","size":5225388164,"details":{"parameter_size":"8.2B","quantization_level":"Q4_K_M"},"capabilities":["completion","tools","thinking"]}]`), &m.models); err != nil {
+				t.Fatal(err)
+			}
+		case "play":
+			m.screen = playScreen
+			m.items = []transcriptItem{{Kind: "user", Text: "Please fix the repeated profile requests."}, {Kind: "assistant", Text: "The effect depends on a new options object each render. I'll use userId as the dependency.", Complete: true}, {Kind: "tool", Name: "read_file", Path: "src/useProfile.ts", Summary: "38 lines"}, {Kind: "tool", Name: "edit_file", Path: "src/useProfile.ts", Summary: "1 edit"}, {Kind: "tool", Name: "run_tests", Summary: "3 passed, 0 failed"}}
+			m.input = "/done"
+			m.busy = true
+		case "results":
+			m.screen = resultsScreen
+			m.busy = false
+			m.patch = "/runs/example/final.patch"
+			m.previousBest = 10000
+		}
+		if name == "play" || name == "results" {
+			m.agent = (agentForGolden{c: c}).Agent()
+			m.promptTokens = 8433
+			m.evalTokens = 1203
+			m.turns = 1
+			m.lastTest = "3/3 public"
+			m.runStarted = time.Now()
+		}
+		got := m.render()
+		plain := ansiPattern.ReplaceAllString(got, "")
+		for ext, data := range map[string]string{"ansi": got, "txt": plain} {
+			path := filepath.Join("testdata", "golden", name+"."+ext)
+			if os.Getenv("UPDATE_GOLDEN") == "1" {
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(want) != data {
+				t.Fatalf("golden mismatch %s", path)
+			}
+		}
+	}
+}
+
+// Keep golden run data fixed so snapshots do not depend on clock time or Ollama.
+type agentForGolden struct{ c challenge.Challenge }
+
+func (g agentForGolden) Agent() *agent.Agent {
+	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.0-dev"}, PromptTokens: 8433, EvalTokens: 1203, Turns: 1, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
+}
