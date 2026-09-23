@@ -28,11 +28,17 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 | 2026-09-22 | P3-03-separate-grader | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Two users, website has no docker, grader has no network. Droplet self-test then found grading runs zero tests |
 | 2026-09-22 | P3-04-grader-layout | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Reviewer ran the real script with real vitest: buggy 2/3 + 3/6, solution and 4 alt fixes 3/3 + 6/6, both invalid fixes 3/3 + 5/6. Droplet self-test: solution passes, but fixture `ref-guard.patch` does not apply with GNU patch (hunk header miscounted). Follow-ups: a patch that breaks module loading is labelled `rejected`/invalid_test_report instead of `failed` (never passes; label only); pin expected test counts per challenge before strangers |
 | 2026-09-22 | P3-04b-selftest-fixture | 01a0cb48 (resume) | p2-harness | **Accepted + deployed.** Self-test uses `empty-dependencies.patch`; diagnostic lines cut to 500 bytes. Droplet self-test PASSED: solution public 3/3 hidden 6/6; invalid fix public 3/3 hidden 5/6 (~15 s per grade) |
+| 2026-09-22 | P3-05-csrf-origin-null | 01a0cb48 (resume) | p2-harness | **Accepted.** Owner hit `invalid CSRF token` on Connect: `Referrer-Policy: no-referrer` makes browsers send `Origin: null` on form POSTs. Confirmed with real headless Chrome 153 (Origin "null" -> 403). Fix: `same-origin` plus a browser-style test. Real Chrome then showed a second blocker (P3-05b) |
+| 2026-09-22 | P3-05b-form-action-loopback | 01a0cb48 (resume) | p2-harness | **Accepted + deployed (with P3-05).** Connect page alone gets `form-action 'self' http://127.0.0.1:<port>`. Real headless Chrome: Origin sent, 303 followed to the CLI callback, CLI signed in. Production now sends `Referrer-Policy: same-origin` |
 | 2026-09-22 | P2-06a-account-package | 01a0cb5f-4ebf-7342-ae8f-bac7c131a603 (cli/internal/account only) | p2-harness | Approved except: token passed to `security` as an argv (visible in ps). Fix via `security -i` stdin (reviewer verified with a dummy entry) |
 | 2026-09-22 | P2-06a2-keychain-stdin | 01a0cb5f (resume) | p2-harness | **Accepted.** Token via `security -i` stdin, never argv; unsafe values rejected |
 
 ## Lessons (put these in every future brief)
 
+14. **curl is not a browser.** It sends no `Origin` and ignores CSP, so a curl-driven login passed
+    while every real browser failed twice (Origin null from `no-referrer`; CSP `form-action`
+    blocking the loopback redirect). Browser flows need a real browser: headless Chrome over
+    CDP with a throwaway profile (the reviewer's `cdp_connect.mjs` approach).
 13. **pyte 0.8.2 ignores CSI S/T (scroll up/down)**, which the TUI renderer uses for partial
     redraws, so frames looked garbled in the driver but were fine in real terminals.
     `drive_tui.py` now emulates them. Before calling a pyte frame a bug, check the raw bytes.

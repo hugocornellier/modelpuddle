@@ -52,6 +52,7 @@ func (a *app) connectPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/auth/google/start?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 		return
 	}
+	w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "form-action 'self';", "form-action 'self' http://127.0.0.1:"+strconv.Itoa(c.port)+";", 1))
 	render(w, "Connect CLI", `<h1>Connect CLI</h1><p>Connect this CLI to {{.Email}}?</p><p>Device: {{.Label}}</p><form method="post" action="/cli/connect"><input type="hidden" name="port" value="{{.Port}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="code_challenge" value="{{.Challenge}}"><input type="hidden" name="label" value="{{.Label}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="decision" value="connect">Connect</button><button name="decision" value="cancel">Cancel</button></form>`, map[string]any{"Email": u.Email, "Label": c.label, "Port": c.port, "State": c.state, "Challenge": c.challenge, "CSRF": a.csrf(w, r)})
 }
 func (a *app) connectPost(w http.ResponseWriter, r *http.Request) {

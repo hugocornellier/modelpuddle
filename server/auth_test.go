@@ -233,6 +233,105 @@ func TestOIDCEndToEnd(t *testing.T) {
 	t.Log("validated OIDC authorization and token requests; signed in; connected through loopback; rejected wrong PKCE and reused code; checked /api/me, DB hash, settings label, and revocation")
 }
 
+func TestBrowserConnectCSRFOrigin(t *testing.T) {
+	c := config{env: "dev", dataDir: t.TempDir()}
+	db, e := openDB(c.dataDir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	a.c.baseURL = srv.URL
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	login, e := client.Get(srv.URL + "/dev/login?as=alice")
+	if e != nil {
+		t.Fatal(e)
+	}
+	login.Body.Close()
+	if login.StatusCode != http.StatusSeeOther {
+		t.Fatalf("dev sign-in: %d", login.StatusCode)
+	}
+	state := random(32)
+	verifier := random(32)
+	h := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(h[:])
+	form := url.Values{"port": {"65001"}, "state": {state}, "code_challenge": {challenge}, "label": {"Laptop"}, "decision": {"cancel"}}
+	page, e := client.Get(srv.URL + "/cli/connect?" + form.Encode())
+	if e != nil {
+		t.Fatal(e)
+	}
+	body, e := io.ReadAll(page.Body)
+	page.Body.Close()
+	if e != nil || page.StatusCode != http.StatusOK {
+		t.Fatalf("connect page: %d %v", page.StatusCode, e)
+	}
+	settings, e := client.Get(srv.URL + "/settings/cli")
+	if e != nil {
+		t.Fatal(e)
+	}
+	settings.Body.Close()
+	globalCSP := settings.Header.Get("Content-Security-Policy")
+	if settings.StatusCode != http.StatusOK || strings.Count(globalCSP, "form-action 'self';") != 1 || strings.Contains(globalCSP, "127.0.0.1:") {
+		t.Fatalf("settings CSP changed: %d %q", settings.StatusCode, globalCSP)
+	}
+	wantCSP := strings.Replace(globalCSP, "form-action 'self';", "form-action 'self' http://127.0.0.1:65001;", 1)
+	if got := page.Header.Get("Content-Security-Policy"); got != wantCSP {
+		t.Fatalf("connect CSP = %q, want %q", got, wantCSP)
+	}
+	badForm := url.Values{"port": {"0"}, "state": {state}, "code_challenge": {challenge}, "label": {"Laptop"}}
+	invalid, e := client.Get(srv.URL + "/cli/connect?" + badForm.Encode())
+	if e != nil {
+		t.Fatal(e)
+	}
+	invalid.Body.Close()
+	if invalid.StatusCode != http.StatusBadRequest || invalid.Header.Get("Content-Security-Policy") != globalCSP {
+		t.Fatalf("invalid port gained loopback CSP source: %d %q", invalid.StatusCode, invalid.Header.Get("Content-Security-Policy"))
+	}
+	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindSubmatch(body)
+	if len(csrf) != 2 {
+		t.Fatal("connect form lacks CSRF token")
+	}
+	form.Set("csrf", string(csrf[1]))
+	policy := page.Header.Get("Referrer-Policy")
+	var browserOrigin string
+	switch policy {
+	case "no-referrer":
+		browserOrigin = "null"
+	case "same-origin":
+		browserOrigin = srv.URL
+	default:
+		t.Fatalf("unexpected Referrer-Policy %q", policy)
+	}
+	post := func(origin string) *http.Response {
+		t.Helper()
+		req, e := http.NewRequest(http.MethodPost, srv.URL+"/cli/connect", strings.NewReader(form.Encode()))
+		if e != nil {
+			t.Fatal(e)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", origin)
+		res, e := client.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		res.Body.Close()
+		return res
+	}
+	if res := post(browserOrigin); res.StatusCode != http.StatusSeeOther || !strings.Contains(res.Header.Get("Location"), "error=access_denied") {
+		t.Fatalf("browser-derived Origin %q under %q rejected: %d %q", browserOrigin, policy, res.StatusCode, res.Header.Get("Location"))
+	}
+	if res := post("null"); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("Origin: null accepted: %d", res.StatusCode)
+	}
+	t.Log("Connect CSP permits only its validated loopback port; other pages and invalid requests retain the global CSP; browser Origin succeeds and null remains forbidden")
+}
+
 func TestSecurityCases(t *testing.T) {
 	if validNext("//evil.example") || validNext("/%2fexample.com") || validNext("/\\evil.example") || !validNext("/settings/cli?x=1") {
 		t.Fatal("next validation")
