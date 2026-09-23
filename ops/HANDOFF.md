@@ -51,6 +51,12 @@ submitted run is public. The main value is learning from each other's runs.
 - **First real submission done (2026-09-23 03:10):** the owner's run `cIZyIcjyr3gDOKLKAt_jbWaY`
   passed (public 3/3, hidden 6/6), 6,835 tokens, 1 turn, First Solve, rank 1 on `/c/abc-001`.
   Submissions work under the units' sandboxes since P3-06.
+- **New site design live (P3-10/10c, 2026-09-23 ~09:40 UTC):** the owner's v0 design ported into the Go
+  templates, real data only, self-hosted IBM Plex (`font-src 'self'`), failed run pages public, record history,
+  per-response token ledger on run pages, run history under each player (P3-09). Review tools:
+  `ops/review/phone_shot.mjs` (CDP phone emulation; plain `--window-size` screenshots lie below ~500px).
+- **Harness 0.1.1-dev (P2-08..08d)** fixes the edit_file loop; `cli/build/puddle` rebuilt from commit 0b63011.
+  Owner's best blind run: 4,856 tokens (qwen3:4b-instruct), rank 1 on Blind; blind experiments are in LOG.md.
 - **Blind and Informed boards live (P3-08, 2026-09-23 07:23 UTC).** `/c/<id>` defaults to Blind;
   `?board=informed` for the other. First Solve is per board. The owner's 6,835 run was relabelled Blind
   (owner confirmed it was blind). Relabel: `sudo /usr/local/lib/modelpuddle/admin.sh web set-run-mode <id> blind|informed [--yes]`.
