@@ -1,7 +1,7 @@
 # ModelPuddle handoff
 
-**Written:** 2026-09-22, about 20:45 local (Halifax), by the Claude session that has managed the
-project so far. **Read this whole file before doing anything.** Then read, in order:
+**Written:** 2026-09-22, about 20:45 local (Halifax); **updated 23:10** by the second managing
+Claude session. **Read this whole file before doing anything.** Then read, in order:
 `PLAN.md` (v2; its section 15 "Decisions log" holds every owner decision), `ops/SERVER.md`,
 `ops/codex-briefs/LOG.md` (every brief, its session and outcome, plus the **Lessons** list),
 `server/API.md`, `cli/README.md`.
@@ -38,59 +38,48 @@ submitted run is public. The main value is learning from each other's runs.
 
 ### Live on https://modelpuddle.com (droplet `modelpuddle-prod-1`)
 - Google sign-in (consent screen in **Testing** mode; only listed test users can sign in). The
-  owner signed in successfully: user #1, "Hugo Cornellier".
-- CLI connection endpoints (`/cli/connect`, `/api/cli/token`, `/api/me`, `/settings/cli`).
-- Submissions API, leaderboard page `/c/abc-001`, run pages `/r/<id>`, privacy page (owner
-  approved; contact hugo.cornellier@gmail.com).
-- Two services: `modelpuddle` (website, user `modelpuddle`, NO docker access) and
-  `modelpuddle-grader` (user `modelpuddle-grader`, in `docker` + `modelpuddle`, no network).
-- Challenge `abc-001` is PUBLISHED (with hidden tests) and its grading image is built.
-- **Known bug: grading currently runs ZERO tests.** Cause found: the grader copies tests into
-  `tests/public/` and `tests/grade/`, but the tests import `../src/...`, which only resolves from
-  directly inside `tests/`. Fix in progress (P3-04 below). Zero runs have been submitted.
+  owner is user #1, "Hugo Cornellier".
+- CLI connection, submissions API, leaderboard `/c/abc-001`, run pages `/r/<id>`, privacy page.
+- Two services: `modelpuddle` (website, NO docker access) and `modelpuddle-grader` (docker, no
+  network). Challenge `abc-001` is published with hidden tests; grading image built.
+- **Grading works** (P3-04/P3-04b): droplet self-test passes, solution public 3/3 hidden 6/6,
+  invalid fix public 3/3 hidden 5/6, about 15 s per grade.
+- **Browser Connect works** (P3-05/P3-05b, deployed 2026-09-22 ~21:40): `Referrer-Policy:
+  same-origin` (no-referrer made browsers send `Origin: null`, failing CSRF), and the Connect page
+  allows its loopback port in CSP `form-action` (Chrome applies it to the redirect to the CLI).
+  Verified with a real headless Chrome (`ops/review/browser_login.sh`).
+- **Zero production runs so far.** The owner has not yet logged in the CLI after the fix.
 
-### In progress: two Codex workers may still be running
-Check with `pgrep -fl "codex exec"`.
-1. **P2-06b wiring** (session `01a0ca86-0a82-7840-8115-1b3951e87afb`, in `cli/`): adds
-   `puddle login|logout|whoami|submit`, the signed-in name in the TUI header, and `s` on the
-   results screen to submit. Uses the already-reviewed `cli/internal/account/` package.
-2. **P3-04 grader layout fix** (session `01a0cb48-c380-78c2-bf9c-efe457a834c6`, in `server/`).
-
-Their stdout logs (may be cleaned up; the sessions themselves persist in `~/.codex2`):
-`/private/tmp/claude-501/-Users-hugocornellier/07ac954a-a312-41ae-b236-69a4529aa262/scratchpad/p26b_log.txt`
-and `.../scratchpad/p3d_log.txt`. A file `p26b_done.txt` / `p3d_done.txt` appears there when
-each finishes.
+### CLI
+- `cli/build/puddle` (rebuilt 23:06) has login/logout/whoami/submit, the TUI `s` submit, and
+  refuses runs cut off mid-reply (their totals would omit that request). Script mode still gives
+  exactly **9,636 tokens**.
 
 ### Git
-Branch `p2-harness`. Commits: `654be2b` initial, `4b20ca0` P1 challenge (also on `main`),
-`c724ab8` P2 harness, `fe7f117` P3-01 server (deployed). **Uncommitted but accepted:** the TUI
-(P2-04/P2-05), `cli/internal/account/`, server slices P3-02 + P3-03 (**deployed but not
-committed**), challenge.yaml fields, ops notes. Do not commit `cli/` or `server/` while a worker
-is editing them; commit each area once its worker is reviewed. Never add Co-Authored-By.
+Branch `p2-harness`, everything committed (latest: P2-06c). No Codex worker running.
+
+### Local review rig (full pipeline on the Mac, no Docker needed)
+From `server/`: `go build -o <tmp>/mpserver .`, then with `PUDDLE_ENV=dev`,
+`PUDDLE_BASE_URL=http://localhost:8080`, `PUDDLE_DATA_DIR=<abs tmp dir>`,
+`PUDDLE_GOOGLE_OAUTH_FILE=~/.config/modelpuddle/google-oauth.json` and nvm Node first on PATH:
+1. `PATH=~/modelpuddle/ops/review/fakedocker:$PATH <tmp>/mpserver admin publish ~/modelpuddle/challenges/abc-001`
+2. `<tmp>/mpserver serve` (no shim on PATH) and `PATH=~/modelpuddle/ops/review/fakedocker:$PATH <tmp>/mpserver grader`
+3. Log in with a real browser: `E2E=<tmp dir> ops/review/browser_login.sh <puddle binary>`
+4. `puddle submit --last --server http://localhost:8080`; afterwards
+   `puddle logout --server http://localhost:8080` so no dev token stays in the Keychain.
 
 ## 4. Next steps, in order
 
-1. **When P2-06b finishes: review it**, then get the owner connected (they are WAITING for this):
-   - clean-env `go vet` + `go test ./...` in `cli/`; script mode must still give exactly
-     **9,636 tokens**: `puddle play ../challenges/abc-001 --model qwen3:4b-instruct --script <file>`
-     with the one line `The settings page keeps re-requesting the profile. Please fix it and run the tests.`
-   - `drive_tui.py` at 100x30 and 80x24.
-   - End-to-end login against a LOCAL dev server: in `server/`, run with `PUDDLE_ENV=dev`,
-     `PUDDLE_BASE_URL=http://localhost:8080`, `PUDDLE_DATA_DIR=<tmp>`,
-     `PUDDLE_GOOGLE_OAUTH_FILE=~/.config/modelpuddle/google-oauth.json`; get a session via
-     `/dev/login?as=alice` (curl cookie jar), then drive `puddle login --server http://localhost:8080`
-     with curl playing the browser (GET the connect URL, POST the form with its CSRF token,
-     follow the redirect to the loopback callback).
-   - Rebuild the owner's binary: `cd cli && go build -o build/puddle ./cmd/puddle`.
-   - Tell the owner: `cd ~/modelpuddle/cli && ./build/puddle login` (browser opens, click
-     Connect), then `./build/puddle` to play.
-2. **When P3-04 finishes: review it**, then `cd server && sh deploy/deploy.sh`, then on the
-   droplet `sudo /usr/local/lib/modelpuddle/grader-selftest.sh /var/lib/modelpuddle/import/abc-001`.
-   Expect: the reference solution passes public 3/3 and hidden 6/6; the invalid fix passes public
-   and FAILS hidden. Only then tell the owner to submit.
-3. **Owner's first submission:** play in the TUI, `/done`, press `s`. Check the run on
-   `https://modelpuddle.com/c/abc-001`. Their first passing run gets the permanent First Solve.
-4. Commit the accepted work (selectively, per area).
+1. **Owner's first submission:** `cd ~/modelpuddle/cli && ./build/puddle login`, then
+   `./build/puddle`; let the model finish before `/done`; press `s`. Then check the run on
+   `https://modelpuddle.com/c/abc-001` and its `/r/<id>` page, and the grader journal.
+2. **Server follow-ups (before other players):** a patch that breaks module loading is labelled
+   `rejected` (invalid_test_report) instead of `failed`; pin expected public/hidden test counts
+   per challenge at publish so a patch cannot pass by making tests vanish; server-side refusal of
+   traces with unknown reply usage (the CLI already refuses); fix `secret/invalid-fixes/
+   ref-guard.patch` (hunk header miscounted, GNU patch rejects it) in the next challenge revision.
+3. Proper interrupt accounting (count tokens generated before a cancel, PLAN section 6) so that
+   interrupted runs can be submitted again.
 
 ## 5. Server access and secrets
 
@@ -114,6 +103,11 @@ is editing them; commit each area once its worker is reviewed. Never add Co-Auth
 - Ollama models live on the 8TB drive via a symlink (`~/.ollama/models -> /Volumes/8TB/ollama/models`).
   Use **`qwen3:4b-instruct`** (featured). Plain `qwen3:4b` is thinking-only and rambles.
   `qwen3:8b` also works. First load from the 8TB can take about 80 seconds.
+- A cold model load from the 8TB USB drive can exceed Ollama's 5-minute limit (`timed out waiting
+  for llama-server to start`); the retry loads in about a second. Ollama runs as a Homebrew
+  service; its log is `/opt/homebrew/var/log/ollama.log`.
+- pyte ignores CSI S/T; `ops/review/drive_tui.py` emulates them. curl is not a browser: use
+  `ops/review/browser_login.sh` (headless Chrome) for anything a browser does.
 - The startup disk is tight (about 13 GB free). Keep big files on the external drives.
 - `ripgrep` (`rg`) exists only inside Codex's sandbox and as a shell function in Claude's shell;
   scripts must not use it.
@@ -126,7 +120,7 @@ is editing them; commit each area once its worker is reviewed. Never add Co-Auth
 - Is a prop trader, technical, quick; makes product calls fast. Decisions already made are in
   PLAN.md section 15: do not re-litigate them (e.g. open solutions with copy-and-improve,
   immutable challenges, Mode 1 "Agentic", real Google sign-in from day one).
-- Is currently WAITING for `puddle login` so they can connect and submit a run.
+- Was told (2026-09-22 ~21:45) that login is fixed; their first submission is the next milestone.
 
 ## 8. Open items for later (not blocking the first submission)
 
