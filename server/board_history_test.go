@@ -62,7 +62,7 @@ func TestBoardRunHistory(t *testing.T) {
 	if strings.Count(board, "<td>Player Name") != 1 || strings.Count(board, "<td>Bob") != 1 || strings.Contains(board, "Carol") || strings.Count(board, "<details>") != 1 {
 		t.Fatal("ranking, failed-only player, or one-run player changed")
 	}
-	if !strings.Contains(board, "2 more runs") || !strings.Contains(board, "9,636 (8,433/1,203) tokens · 2 turns") || !strings.Contains(board, "9,120 (8,000/1,120) tokens · 1 turn") || strings.Contains(board, "1 turns") || !strings.Contains(board, "<strong>failed</strong>") {
+	if !strings.Contains(board, "2 more runs") || !strings.Contains(board, `<span class="history-metric">9,636 (8,433/1,203) tokens</span> · <span class="history-metric">2 turns</span>`) || !strings.Contains(board, `<span class="history-metric">9,120 (8,000/1,120) tokens</span> · <span class="history-metric">1 turn</span>`) || strings.Contains(board, "1 turns") || !strings.Contains(board, "<strong>failed</strong>") {
 		t.Fatal("history summary, grouped tokens, or failed status missing")
 	}
 	if strings.Index(board, "/r/"+failed) > strings.Index(board, "/r/"+worse) || strings.Contains(board, "<a href=\"/r/"+best+"\">View</a></li>") {

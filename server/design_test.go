@@ -267,15 +267,31 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 	if strings.Contains(page, "<dt>Harness</dt>") || !strings.Contains(page, "It should request it once per user.\n\nSecond paragraph.") {
 		t.Fatalf("TBD harness or description wrapping: %s", page)
 	}
-	if !strings.Contains(page, "class=\"board-panel\"") {
-		t.Fatal("board panel class missing")
+	intro := strings.Index(page, `class="challenge-intro"`)
+	details := strings.Index(page, `class="challenge-details"`)
+	board := strings.Index(page, `class="board-panel"`)
+	if intro < 0 || details < intro || board < details ||
+		!strings.Contains(page[intro:details], `<h1>Title</h1>`) ||
+		!strings.Contains(page[intro:details], `It should request it once per user.`) ||
+		!strings.Contains(page[details:board], `Challenge facts`) ||
+		!strings.Contains(page[details:board], `Play it`) ||
+		!strings.Contains(page[details:board], `This challenge never changes.`) ||
+		!strings.Contains(page[board:], `aria-label="Boards"`) {
+		t.Fatal("challenge intro, board or details markup missing")
 	}
 	css, err := assets.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(css), ".challenge-layout>.board-panel{order:1}") || !strings.Contains(string(css), ".challenge-layout>aside{order:2}") {
-		t.Fatal("mobile board ordering missing")
+	if !strings.Contains(string(css), ".challenge-layout>aside{display:contents}") ||
+		!strings.Contains(string(css), ".challenge-intro{order:1}") ||
+		!strings.Contains(string(css), ".challenge-layout>.board-panel{order:2}") ||
+		!strings.Contains(string(css), ".challenge-details{order:3}") {
+		t.Fatal("mobile intro, board, details order missing")
+	}
+	if !strings.Contains(string(css), "td:nth-child(6),.challenge-layout") ||
+		!strings.Contains(string(css), ".run-history .history-metric,.run-history li a{white-space:nowrap") {
+		t.Fatal("leaderboard compact fields can wrap")
 	}
 	if _, err := db.Exec("UPDATE challenges SET harness_version='' WHERE id='abc-001'"); err != nil {
 		t.Fatal(err)
