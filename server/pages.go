@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"html/template"
 	"net/http"
 	"strings"
@@ -10,26 +12,26 @@ import (
 //go:embed static/* content/privacy.md
 var assets embed.FS
 
-const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/static/style.css"></head><body><header class="status-bar"><div class="status-left"><div class="breadcrumb"><a class="brand" href="/">≋ modelpuddle</a><span class="crumb-separator">/</span><span>{{.Crumb}}</span></div><nav aria-label="Primary"><a href="/">Challenges</a>{{if .Signed}}<a href="/settings/cli">Connected CLIs</a>{{end}}</nav></div><div class="account">{{if .Signed}}<a href="/u/{{.Name}}">{{.Name}}</a><a href="/settings">Settings</a><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link-button" type="submit">Sign out</button></form>{{else}}<a href="/auth/google/start">Sign in</a>{{end}}</div></header><main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
+var styleBytes, styleHash = embeddedStyle()
+
+func embeddedStyle() ([]byte, string) {
+	b, err := assets.ReadFile("static/style.css")
+	if err != nil {
+		panic(err)
+	}
+	return b, styleDigest(b)
+}
+
+func styleDigest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><style>{{.InlineCSS}}</style></head><body>
+<header class="status-bar"><a class="brand" href="/">≋ modelpuddle</a><nav aria-label="Primary"><a href="/" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a></nav><div class="account">{{if .Signed}}<details class="account-menu"><summary aria-label="Account menu"><span class="avatar avatar-small {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span></summary><div class="account-dropdown"><strong>{{.Name}}</strong><a href="/u/{{.Name}}" {{if .ProfileCurrent}}aria-current="page"{{end}}>Profile</a><a href="/settings" {{if .SettingsCurrent}}aria-current="page"{{end}}>Settings</a><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div></details>{{else}}<a href="/auth/google/start">Sign in</a>{{end}}</div></header>
+<main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
-	crumb := "challenges"
-	switch {
-	case strings.HasPrefix(r.URL.Path, "/c/"):
-		crumb = "challenge"
-	case strings.HasPrefix(r.URL.Path, "/r/"):
-		crumb = "run"
-	case strings.HasPrefix(r.URL.Path, "/cli/"):
-		crumb = "connect"
-	case r.URL.Path == "/settings":
-		crumb = "settings"
-	case strings.HasPrefix(r.URL.Path, "/u/"):
-		crumb = "player"
-	case strings.HasPrefix(r.URL.Path, "/settings/"):
-		crumb = "settings / cli"
-	case r.URL.Path == "/privacy":
-		crumb = "privacy"
-	}
 	u, signed := a.session(r)
 	csrf := ""
 	if signed {
@@ -42,7 +44,8 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 	}
 	t := template.Must(template.New("page").Parse(shell + `{{define "body"}}` + body + `{{end}}`))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	t.Execute(w, map[string]any{"Title": title, "Crumb": crumb, "Signed": signed, "Name": u.Name, "CSRF": csrf, "Data": data})
+	path := r.URL.Path
+	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "ChallengesCurrent": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/"), "ProfileCurrent": strings.HasPrefix(path, "/u/"), "SettingsCurrent": strings.HasPrefix(path, "/settings")})
 }
 
 func (a *app) notFound(w http.ResponseWriter, r *http.Request) {
@@ -79,9 +82,9 @@ func serveIcon(w http.ResponseWriter, path, contentType string) {
 	w.Write(b)
 }
 func (a *app) style(w http.ResponseWriter, r *http.Request) {
-	b, _ := assets.ReadFile("static/style.css")
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(b)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Write(styleBytes)
 }
 func (a *app) font(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -119,45 +122,90 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, r, "Home", homeBody, map[string]any{"Signed": signed, "Name": u.Name, "Cards": cards})
 }
 
-type privacyBlock struct{ Kind, Text string }
+type privacyPart struct {
+	Text string
+	Bold bool
+}
+
+type privacyItem struct {
+	Text  string
+	Parts []privacyPart
+}
+
+type privacyBlock struct {
+	Kind, Text string
+	Parts      []privacyPart
+	Items      []privacyItem
+}
+
+func privacyParts(text string) []privacyPart {
+	text = strings.Trim(strings.ReplaceAll(text, "`", ""), "_")
+	var parts []privacyPart
+	for text != "" {
+		start := strings.Index(text, "**")
+		if start < 0 {
+			parts = append(parts, privacyPart{Text: text})
+			break
+		}
+		end := strings.Index(text[start+2:], "**")
+		if end < 0 {
+			parts = append(parts, privacyPart{Text: text})
+			break
+		}
+		if start > 0 {
+			parts = append(parts, privacyPart{Text: text[:start]})
+		}
+		parts = append(parts, privacyPart{Text: text[start+2 : start+2+end], Bold: true})
+		text = text[start+2+end+2:]
+	}
+	return parts
+}
 
 func (a *app) privacy(w http.ResponseWriter, r *http.Request) {
 	b, _ := assets.ReadFile("content/privacy.md")
 	var blocks []privacyBlock
 	var paragraph []string
-	clean := func(s string) string {
-		s = strings.ReplaceAll(s, "**", "")
-		s = strings.ReplaceAll(s, "`", "")
-		return strings.Trim(s, "_")
-	}
 	flush := func() {
 		if len(paragraph) > 0 {
-			blocks = append(blocks, privacyBlock{"text", clean(strings.Join(paragraph, " "))})
+			blocks = append(blocks, privacyBlock{Kind: "text", Text: strings.Join(paragraph, " ")})
 			paragraph = nil
 		}
 	}
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
+	for _, raw := range strings.Split(string(b), "\n") {
+		line := strings.TrimSpace(raw)
 		if line == "" {
 			flush()
 			continue
 		}
-		kind := ""
+		if strings.HasPrefix(raw, "  ") && len(paragraph) == 0 && len(blocks) > 0 && blocks[len(blocks)-1].Kind == "list" {
+			items := blocks[len(blocks)-1].Items
+			items[len(items)-1].Text += " " + line
+			blocks[len(blocks)-1].Items = items
+			continue
+		}
 		switch {
 		case strings.HasPrefix(line, "## "):
-			kind, line = "heading", strings.TrimPrefix(line, "## ")
-		case strings.HasPrefix(line, "# "):
-			kind, line = "title", strings.TrimPrefix(line, "# ")
-		case strings.HasPrefix(line, "- "):
-			kind, line = "list", strings.TrimPrefix(line, "- ")
-		}
-		if kind != "" {
 			flush()
-			blocks = append(blocks, privacyBlock{kind, clean(line)})
-		} else {
+			blocks = append(blocks, privacyBlock{Kind: "heading", Text: strings.TrimPrefix(line, "## ")})
+		case strings.HasPrefix(line, "# "):
+			flush()
+			blocks = append(blocks, privacyBlock{Kind: "title", Text: strings.TrimPrefix(line, "# ")})
+		case strings.HasPrefix(line, "- "):
+			flush()
+			if len(blocks) == 0 || blocks[len(blocks)-1].Kind != "list" {
+				blocks = append(blocks, privacyBlock{Kind: "list"})
+			}
+			blocks[len(blocks)-1].Items = append(blocks[len(blocks)-1].Items, privacyItem{Text: strings.TrimPrefix(line, "- ")})
+		default:
 			paragraph = append(paragraph, line)
 		}
 	}
 	flush()
-	a.renderPage(w, r, "Privacy", `<article class="privacy-page narrow"><p class="eyebrow">privacy</p>{{range .}}{{if eq .Kind "title"}}<h1>{{.Text}}</h1>{{else if eq .Kind "heading"}}<h2>{{.Text}}</h2>{{else if eq .Kind "list"}}<p class="policy-list">{{.Text}}</p>{{else}}<p>{{.Text}}</p>{{end}}{{end}}</article>`, blocks)
+	for i := range blocks {
+		blocks[i].Parts = privacyParts(blocks[i].Text)
+		for j := range blocks[i].Items {
+			blocks[i].Items[j].Parts = privacyParts(blocks[i].Items[j].Text)
+		}
+	}
+	a.renderPage(w, r, "Privacy", `<article class="privacy-page narrow"><p class="eyebrow">privacy</p>{{range .}}{{if eq .Kind "title"}}<h1>{{range .Parts}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</h1>{{else if eq .Kind "heading"}}<h2>{{range .Parts}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</h2>{{else if eq .Kind "list"}}<ul class="policy-list">{{range .Items}}<li>{{range .Parts}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</li>{{end}}</ul>{{else}}<p>{{range .Parts}}{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}{{end}}</article>`, blocks)
 }

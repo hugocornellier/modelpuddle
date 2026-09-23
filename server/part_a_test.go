@@ -54,8 +54,11 @@ func TestPlayerPagesAvoidInternalTestNames(t *testing.T) {
 		if res.StatusCode != 200 {
 			t.Fatalf("%s: %d", path, res.StatusCode)
 		}
-		lower := strings.ToLower(string(body))
+		lower := strings.ToLower(pageWithoutStyle(string(body)))
 		for _, internal := range []string{"featured", "public", "hidden"} {
+			if path == "/privacy" && internal == "public" {
+				continue
+			}
 			if strings.Contains(lower, internal) {
 				t.Fatalf("%s exposes %q", path, internal)
 			}

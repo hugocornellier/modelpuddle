@@ -88,7 +88,11 @@ func registerAccount(db *sql.DB, id, sub, email string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		_, err = db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES(?,?,?,?,?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email", id, sub, email, name, now())
+		color, err := newAvatarColor()
+		if err != nil {
+			return "", err
+		}
+		_, err = db.Exec("INSERT INTO users(id,google_sub,email,name,created_at,avatar_color) VALUES(?,?,?,?,?,?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email", id, sub, email, name, now(), color)
 		if err == nil {
 			return id, nil
 		}

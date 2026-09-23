@@ -14,9 +14,14 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin assign-generated-names [--yes]")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin assign-generated-names [--yes] | admin remove-avatar <name> [--yes]")
 	}
 	switch args[1] {
+	case "remove-avatar":
+		if len(args) != 3 && (len(args) != 4 || args[3] != "--yes") {
+			return errors.New("usage: admin remove-avatar <name> [--yes]")
+		}
+		return removeAvatar(db, args[2], len(args) == 4, os.Stdout)
 	case "assign-generated-names":
 		if len(args) != 2 && (len(args) != 3 || args[2] != "--yes") {
 			return errors.New("usage: admin assign-generated-names [--yes]")

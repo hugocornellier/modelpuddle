@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 22 September 2026_
+_Last updated: 23 September 2026_
 
 ModelPuddle ("we") runs modelpuddle.com and the `puddle` command-line tool. This page explains
 what we collect, why, and what appears on the site.
@@ -18,6 +18,8 @@ what we collect, why, and what appears on the site.
   (a label such as your device name, and when it was created and last used) so you can see and
   revoke it.
 - **A session cookie**, to keep you signed in. We do not use advertising or tracking cookies.
+- **A profile picture**, if you upload one. We keep only a resized PNG copy, never the original
+  file or its EXIF metadata.
 
 Runs you play but do not submit stay on your own computer. We never receive them.
 
@@ -26,7 +28,8 @@ Runs you play but do not submit stay on your own computer. We never receive them
 ModelPuddle is built around learning from each other's solutions. **Everything you submit is
 visible to everyone:** your generated or chosen name, your submitted runs (including everything you typed and everything
 the model replied), your scores and your place on the leaderboards. Do not type anything into a
-run that you would not want published. Your email address is never shown on the site.
+run that you would not want published. A profile picture you upload is public. Your email
+address is never shown on the site.
 
 ## What we do not do
 

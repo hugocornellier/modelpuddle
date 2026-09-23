@@ -55,7 +55,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 	signedBody, _ := io.ReadAll(signed.Body)
 	signed.Body.Close()
-	if !strings.Contains(string(signedBody), ">Settings</a>") || !strings.Contains(string(signedBody), "Connected CLIs") || !strings.Contains(string(signedBody), "action=\"/signout\"") || strings.Contains(string(signedBody), "alice@localhost") {
+	if !strings.Contains(string(signedBody), `aria-label="Account menu"`) || !strings.Contains(string(signedBody), ">Settings</a>") || !strings.Contains(string(signedBody), ">Profile</a>") || strings.Contains(string(signedBody), "Connected CLIs") || !strings.Contains(string(signedBody), "action=\"/signout\"") || strings.Contains(string(signedBody), "alice@localhost") {
 		t.Fatal("signed-in shell missing account or exposed email")
 	}
 	csrf := regexp.MustCompile(`action="/signout"><input type="hidden" name="csrf" value="([^"]+)"`).FindSubmatch(signedBody)
@@ -319,6 +319,7 @@ func TestFaviconRoutesAndMarkup(t *testing.T) {
 	for _, tc := range []struct{ route, file, contentType string }{
 		{"/favicon.ico", "static/favicon.ico", "image/x-icon"},
 		{"/static/icon.svg", "static/icon.svg", "image/svg+xml"},
+		{"/static/avatar-mark.svg", "static/avatar-mark.svg", "image/svg+xml"},
 		{"/apple-touch-icon.png", "static/apple-touch-icon.png", "image/png"},
 	} {
 		want, err := assets.ReadFile(tc.file)

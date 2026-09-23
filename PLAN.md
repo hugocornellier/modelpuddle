@@ -602,6 +602,8 @@ belongs on their profile page.
 
 **2026-09-23: blind runs are the point of the site (owner's call).** "i dont want to think about informed runs at all in any way, the main point of the site is the blind runs and the models that can do that are the ones i care about and wanna compare." All experiments, model comparisons, demo runs and reports are blind only. Do not run, submit or report informed runs.
 
+**2026-09-23: header and avatars (owner's calls).** No `/ <section>` breadcrumb in the header (it read "challenge" next to "Challenges"). Signed in, the header shows a round avatar; clicking it opens a dropdown: name, Profile, Settings, Sign out. Connected CLIs moves into Settings. Default avatar: the favicon mark (only the p and ripples) in white on a colour picked at random per account from 12 validated colours, stable across renames. Players may upload a custom picture (PNG or JPEG, re-encoded to 256 px, original never kept). Before outside players: a way to report pictures (admin removal exists from P3-15).
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

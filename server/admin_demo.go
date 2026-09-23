@@ -36,7 +36,11 @@ func demoUserCreate(db *sql.DB, name string, out io.Writer) error {
 	}
 	sub := "demo:" + random(24)
 	id := hash(sub)
-	_, err = tx.Exec("INSERT INTO users(id,google_sub,email,name,created_at,demo) VALUES(?,?,?,?,?,1)", id, sub, id+"@demo.invalid", name, now())
+	color, err := newAvatarColor()
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT INTO users(id,google_sub,email,name,created_at,demo,avatar_color) VALUES(?,?,?,?,?,1,?)", id, sub, id+"@demo.invalid", name, now(), color)
 	if err != nil {
 		return err
 	}

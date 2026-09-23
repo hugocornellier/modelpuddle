@@ -255,7 +255,7 @@ func TestProfileAndNameSettings(t *testing.T) {
 	}
 	ownW := httptest.NewRecorder()
 	a.routes().ServeHTTP(ownW, ownReq)
-	if !strings.Contains(ownW.Body.String(), "Change name") || !strings.Contains(ownW.Body.String(), ">NewName</a>") {
+	if !strings.Contains(ownW.Body.String(), "Change name") || !strings.Contains(ownW.Body.String(), "<h1>NewName") {
 		t.Fatal("own profile does not link settings and name")
 	}
 }

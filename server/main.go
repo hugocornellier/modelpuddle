@@ -19,7 +19,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
-type user struct{ ID, Email, Name string }
+type user struct {
+	ID, Email, Name string
+	Avatar          avatarView
+}
 type authPending struct {
 	verifier, nonce, next string
 	expires               time.Time
@@ -128,8 +131,10 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /", a.home)
 	m.HandleFunc("GET /static/logo.svg", a.logo)
 	m.HandleFunc("GET /static/icon.svg", a.icon)
+	m.HandleFunc("GET /static/avatar-mark.svg", a.avatarMark)
 	m.HandleFunc("GET /favicon.ico", a.favicon)
 	m.HandleFunc("GET /apple-touch-icon.png", a.appleTouchIcon)
+	m.HandleFunc("GET /avatars/{file}", a.avatarImage)
 	m.HandleFunc("GET /static/style.css", a.style)
 	m.HandleFunc("GET /static/{name}", a.font)
 	m.HandleFunc("GET /privacy", a.privacy)
@@ -144,6 +149,8 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /settings/cli", a.settings)
 	m.HandleFunc("GET /settings", a.nameSettings)
 	m.HandleFunc("POST /settings/name", a.nameSettingsPost)
+	m.HandleFunc("POST /settings/avatar", a.avatarUpload)
+	m.HandleFunc("POST /settings/avatar/remove", a.avatarRemove)
 	m.HandleFunc("POST /settings/cli/revoke", a.revoke)
 	m.HandleFunc("POST /api/runs", a.submitRun)
 	m.HandleFunc("GET /api/runs/{id}", a.getRun)
@@ -151,7 +158,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /r/{id}", a.runPage)
 	m.HandleFunc("GET /u/{name}", a.profile)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'sha256-"+styleHash+"'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		m.ServeHTTP(w, r)
@@ -173,7 +180,10 @@ func (a *app) limited(r *http.Request, kind string, max int) bool {
 			}
 		}
 	}
-	key := kind + ":" + ip
+	return a.limitedKey(kind+":"+ip, max, time.Minute)
+}
+
+func (a *app) limitedKey(key string, max int, window time.Duration) bool {
 	t := time.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -189,7 +199,7 @@ func (a *app) limited(r *http.Request, kind string, max int) bool {
 		}
 	}
 	if t.After(b.reset) {
-		b = bucket{reset: t.Add(time.Minute)}
+		b = bucket{reset: t.Add(window)}
 	}
 	b.count++
 	a.limits[key] = b
@@ -209,7 +219,12 @@ func (a *app) session(r *http.Request) (user, bool) {
 		return user{}, false
 	}
 	var u user
-	err = a.db.QueryRow("SELECT users.id,users.email,users.name FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.id_hash=? AND sessions.expires_at>?", hash(c.Value), now()).Scan(&u.ID, &u.Email, &u.Name)
+	var color int
+	var digest string
+	err = a.db.QueryRow("SELECT users.id,users.email,users.name,users.avatar_color,COALESCE(avatars.sha256,'') FROM sessions JOIN users ON users.id=sessions.user_id LEFT JOIN avatars ON avatars.user_id=users.id WHERE sessions.id_hash=? AND sessions.expires_at>?", hash(c.Value), now()).Scan(&u.ID, &u.Email, &u.Name, &color, &digest)
+	if err == nil {
+		u.Avatar = avatarDisplay(color, digest)
+	}
 	return u, err == nil
 }
 func (a *app) newSession(w http.ResponseWriter, uid string) error {
