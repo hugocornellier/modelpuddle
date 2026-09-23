@@ -10,7 +10,7 @@ func TestDefaultConfig(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if c.Version != "0.1.0-dev" || c.SystemPromptTemplate == "" || !strings.Contains(c.SystemPromptTemplate, "{{description}}") || !strings.Contains(c.SystemPromptTemplate, "{{file_tree}}") {
+	if c.Version != "0.1.1-dev" || c.SystemPromptTemplate == "" || !strings.Contains(c.SystemPromptTemplate, "{{description}}") || !strings.Contains(c.SystemPromptTemplate, "{{file_tree}}") {
 		t.Fatalf("missing prompt/version: %+v", c)
 	}
 	if len(c.Tools) != 5 {
@@ -22,6 +22,12 @@ func TestDefaultConfig(t *testing.T) {
 			t.Fatalf("incomplete tool: %+v", tool)
 		}
 		names[tool.Function.Name] = true
+		if tool.Function.Name == "edit_file" {
+			oldText, ok := tool.Function.Parameters.Properties.Get("old_text")
+			if !ok || !strings.Contains(oldText.Description, "without the \"N: \" line numbers") {
+				t.Fatalf("edit_file old_text description: %+v", oldText)
+			}
+		}
 	}
 	for _, name := range []string{"list_files", "search", "read_file", "edit_file", "run_tests"} {
 		if !names[name] || c.ToolOutputByteCaps[name] <= 0 {
@@ -35,5 +41,12 @@ func TestDefaultConfig(t *testing.T) {
 		if _, ok := c.Sampler[key]; !ok {
 			t.Fatalf("missing sampler %s", key)
 		}
+	}
+}
+
+func TestPreviousConfigStillLoads(t *testing.T) {
+	old, err := Load("0.1.0-dev")
+	if err != nil || old.Version != "0.1.0-dev" {
+		t.Fatalf("previous harness config: %+v, %v", old, err)
 	}
 }

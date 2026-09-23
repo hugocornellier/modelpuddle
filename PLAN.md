@@ -562,6 +562,16 @@ with line-number prefixes or one leading space per line removed, only if that gi
 and say so in the tool result; otherwise an error that explains and shows the closest lines. Not a
 prompt-side workaround, which would reward knowing a harness bug.
 
+**2026-09-23: direction on depth and trust (owner's call; not yet specced).** (1) Expand to
+complicated multi-prompt challenges, so diagnosis and steering over several turns matter, not only
+one-shot prompt tricks. (2) Blind integrity: a Report button on runs, plus local LLMs that review
+runs for rule breaches. Reviewer's notes for the spec: a deterministic first check needs no LLM: a
+Blind prompt that names repo identifiers (files, functions, exact code) before any tool result in
+its own trace revealed them shows outside knowledge; a prompt identical or near-identical to an
+earlier public run's is a copy. The LLM judges the fuzzy cases; both flag for admin review (then
+`set-run-mode` to Informed) rather than removing runs automatically. Ties into the disputes policy
+already required before outside players.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

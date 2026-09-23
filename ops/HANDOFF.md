@@ -87,7 +87,17 @@ has one extra leading space; the exact match finds 0 and the error (`old_text oc
 no hint, so they re-read and retry the same mistake until they give up. Seen in every looping run so
 far (6 of last session's, 33k to 88k tokens; 4bi-b1 blind run: 94,853 tokens, right diagnosis, empty
 patch). Removing one leading space per line makes those edits match exactly once. Last session's
-'informed play is chaotic' evidence was mostly this bug. Fix pending owner go-ahead (harness version bump).
+'informed play is chaotic' evidence was mostly this bug. Owner approved the fix: P2-08, harness 0.1.1-dev.
+
+**Finding 2026-09-23 (qwen3:4b):** the thinking-only `qwen3:4b` never calls a tool under this harness
+(`think: false`): blind prompts get about 2,500 tokens of reasoning as plain text in 1 request, then it
+stops with no edit. Either drop it from suggested models or decide how the harness should run
+thinking-only models.
+
+**Finding 2026-09-23 (qwen3:8b, blind):** 0 of 17 blind runs pass (7 on harness 0.1.0, 10 on 0.1.1). On 0.1.1 its
+edits apply cleanly; the code is wrong (a `useRef` without import breaks compilation, a duplicated effect, a hook
+called without its argument). It solves it when told the exact edit (informed 1,143), so it fails at diagnosis
+with `think: false`, not at editing. Blind, qwen3:4b-instruct is the only model that currently solves abc-001.
 
 1. **Done:** owner's first submission; Blind/Informed boards (P2-07, P3-08, P3-08b). The `1 turns`
    and ungrouped-number nits are fixed.
@@ -147,3 +157,8 @@ Cloudflare proxy (Full strict first), gVisor for the grader, trace redaction wit
 local test sandbox for copied prompts, release signing, disputes policy, GitHub sign-in,
 device-code login flow. Also: the harness sampler choice (greedy vs seeded sampling, both
 deterministic) should be decided on solve-rate evidence.
+
+**Website design (2026-09-23):** a v0 prompt for a full site redesign is at `ops/drafts/v0-design-prompt.md`
+(attach `brand/modelpuddle-logo.svg` and `ops/drafts/v0-refs/tui-*.png`). It asks v0 for a no-JS, no-inline-style
+mockup so it ports to the Go templates under the current CSP. When porting: self-hosted fonts need `font-src 'self'`
+added to the CSP (today `default-src 'none'` blocks them), and the dark theme needs a light-on-dark logo variant.

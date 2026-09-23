@@ -19,7 +19,7 @@ func fixture(t *testing.T) Runner {
 	os.WriteFile(filepath.Join(ws, "src", "a.ts"), []byte("alpha\nbeta\nalpha\n"), 0644)
 	os.WriteFile(filepath.Join(ws, "outside.ts"), []byte("alpha\n"), 0644)
 	os.Symlink(t.TempDir(), filepath.Join(ws, "escape"))
-	c, e := harness.Load("0.1.0-dev")
+	c, e := harness.LoadDefault()
 	if e != nil {
 		t.Fatal(e)
 	}

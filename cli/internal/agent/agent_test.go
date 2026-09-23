@@ -37,7 +37,7 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cfg, e := harness.Load("0.1.0-dev")
+	cfg, e := harness.LoadDefault()
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -126,12 +126,16 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		var row struct {
-			Event string `json:"event"`
+			Event          string `json:"event"`
+			HarnessVersion string `json:"harness_version"`
 		}
 		if e := json.Unmarshal(s.Bytes(), &row); e != nil {
 			t.Fatal(e)
 		}
 		events = append(events, row.Event)
+		if row.Event == "run.start" && row.HarnessVersion != "0.1.1-dev" {
+			t.Fatalf("trace harness version = %q", row.HarnessVersion)
+		}
 	}
 	want := []string{"schema", "run.start", "user.msg", "llm.request", "llm.response", "tool.call", "tool.result", "llm.request", "llm.response", "tool.call", "tool.result", "fs.diff", "llm.request", "llm.response", "tool.call", "tool.result", "test.run", "llm.request", "llm.response", "test.run", "run.end"}
 	if strings.Join(events, ",") != strings.Join(want, ",") {

@@ -1,5 +1,5 @@
  ≋ modelpuddle  /  abc-001 · Stop repeated pr…  not signed in · puddle login   ◆ qwen3:4b-instruct 
-  Mode 1 · code only when model writes it  ·  harness 0.1.0-dev                                    
+  Mode 1 · code only when model writes it  ·  harness 0.1.1-dev                                    
 ─────────────────────────────────────────────────────────────────────────────────────────────────  
                                                                                                    
    YOU                                                                                             

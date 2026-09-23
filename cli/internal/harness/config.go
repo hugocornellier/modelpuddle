@@ -29,7 +29,7 @@ type Config struct {
 	ToolOutputByteCaps   map[string]int `json:"tool_output_byte_caps"`
 }
 
-func LoadDefault() (Config, error) { return Load("0.1.0-dev") }
+func LoadDefault() (Config, error) { return Load("0.1.1-dev") }
 
 func Load(version string) (Config, error) {
 	b, e := configs.ReadFile("configs/" + version + ".json")

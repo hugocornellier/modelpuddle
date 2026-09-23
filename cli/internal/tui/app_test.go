@@ -679,5 +679,5 @@ func TestGoldenScreens(t *testing.T) {
 type agentForGolden struct{ c challenge.Challenge }
 
 func (g agentForGolden) Agent() *agent.Agent {
-	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.0-dev"}, PromptTokens: 8433, EvalTokens: 1203, Turns: 1, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
+	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.1-dev"}, PromptTokens: 8433, EvalTokens: 1203, Turns: 1, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
 }

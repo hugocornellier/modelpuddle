@@ -284,20 +284,19 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 		if e != nil {
 			return Result{}, fileError(e)
 		}
-		n := bytes.Count(b, []byte(old))
-		if n != 1 {
-			return Result{}, fmt.Errorf("old_text occurs %d times; expected exactly 1", n)
+		updated, resultText, e := editMatch(b, old, newText)
+		if e != nil {
+			return Result{}, e
 		}
 		info, e := os.Stat(p)
 		if e != nil {
 			return Result{}, fileError(e)
 		}
-		updated := bytes.Replace(b, []byte(old), []byte(newText), 1)
 		if e = os.WriteFile(p, updated, info.Mode().Perm()); e != nil {
 			return Result{}, fileError(e)
 		}
-		res := r.cap(name, "1 edit")
-		res.Summary = "1 edit"
+		res := r.cap(name, resultText)
+		res.Summary = resultText
 		res.Edited = true
 		return res, nil
 	case "run_tests":
