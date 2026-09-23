@@ -1,7 +1,7 @@
 # ModelPuddle handoff
 
 **Written:** 2026-09-22, about 20:45 local (Halifax); **updated 23:10** by the second managing
-Claude session. **Read this whole file before doing anything.** Then read, in order:
+Claude session. **Updated 2026-09-23 ~04:30 local** by the third (Blind/Informed boards shipped). **Read this whole file before doing anything.** Then read, in order:
 `PLAN.md` (v2; its section 15 "Decisions log" holds every owner decision), `ops/SERVER.md`,
 `ops/codex-briefs/LOG.md` (every brief, its session and outcome, plus the **Lessons** list),
 `server/API.md`, `cli/README.md`.
@@ -51,14 +51,23 @@ submitted run is public. The main value is learning from each other's runs.
 - **First real submission done (2026-09-23 03:10):** the owner's run `cIZyIcjyr3gDOKLKAt_jbWaY`
   passed (public 3/3, hidden 6/6), 6,835 tokens, 1 turn, First Solve, rank 1 on `/c/abc-001`.
   Submissions work under the units' sandboxes since P3-06.
+- **Blind and Informed boards live (P3-08, 2026-09-23 07:23 UTC).** `/c/<id>` defaults to Blind;
+  `?board=informed` for the other. First Solve is per board. The owner's 6,835 run was relabelled Blind
+  (owner confirmed it was blind). Relabel: `sudo /usr/local/lib/modelpuddle/admin.sh web set-run-mode <id> blind|informed [--yes]`.
+  **deploy.sh does not back up the DB and the droplet has no sqlite3:** before a migration, stop both
+  services and copy `modelpuddle.sqlite*` (the data lives in the WAL file) to `/var/backups/modelpuddle/<date>/`;
+  verify with `python3 -c 'import sqlite3...'` on a temp copy. Run deploy as `sh deploy/deploy.sh` (not executable).
+  Self-test: `sudo /usr/local/lib/modelpuddle/grader-selftest.sh /var/lib/modelpuddle/import/abc-001`.
 
 ### CLI
-- `cli/build/puddle` (rebuilt 23:06) has login/logout/whoami/submit, the TUI `s` submit, and
+- `cli/build/puddle` (rebuilt 2026-09-23 04:25 local, after the P3-08 deploy) has login/logout/whoami/submit;
+  every submit declares a board (`puddle submit --last --blind|--informed`; TUI `s` then `b`/`i`, esc cancels). It
+  errors if a verdict lacks `mode`, so never point it at a pre-P3-08 server. It
   refuses runs cut off mid-reply (their totals would omit that request). Script mode still gives
   exactly **9,636 tokens**.
 
 ### Git
-Branch `p2-harness`, everything committed (latest: P2-06c). No Codex worker running.
+Branch `p2-harness`, everything committed (latest: P2-07 + P3-08). No Codex worker running.
 
 ### Local review rig (full pipeline on the Mac, no Docker needed)
 From `server/`: `go build -o <tmp>/mpserver .`, then with `PUDDLE_ENV=dev`,
@@ -72,8 +81,8 @@ From `server/`: `go build -o <tmp>/mpserver .`, then with `PUDDLE_ENV=dev`,
 
 ## 4. Next steps, in order
 
-1. **Done:** owner's first submission (see section 3). Run page checked: escaped output, no
-   email, no ANSI. Nits: the run page says `1 turns` and prints ungrouped `6835 tokens`.
+1. **Done:** owner's first submission; Blind/Informed boards (P2-07, P3-08, P3-08b). The `1 turns`
+   and ungrouped-number nits are fixed.
 2. **Server follow-ups (before other players):** a patch that breaks module loading is labelled
    `rejected` (invalid_test_report) instead of `failed`; pin expected public/hidden test counts
    per challenge at publish so a patch cannot pass by making tests vanish; server-side refusal of
