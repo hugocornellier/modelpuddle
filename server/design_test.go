@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"io"
@@ -308,37 +309,99 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 }
 
 func TestFaviconRoutesAndMarkup(t *testing.T) {
-	c, db, _ := deleteFixture(t)
+	c, db, runID := deleteFixture(t)
+	if err := os.WriteFile(filepath.Join(c.dataDir, "runs", runID, "final.patch"), []byte(fixPatch), 0600); err != nil {
+		t.Fatal(err)
+	}
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
-	home, err := http.Get(srv.URL + "/")
-	if err != nil {
+	for _, tc := range []struct{ route, file, contentType string }{
+		{"/favicon.ico", "static/favicon.ico", "image/x-icon"},
+		{"/static/icon.svg", "static/icon.svg", "image/svg+xml"},
+		{"/apple-touch-icon.png", "static/apple-touch-icon.png", "image/png"},
+	} {
+		want, err := assets.ReadFile(tc.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.Get(srv.URL + tc.route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 || res.Header.Get("Content-Type") != tc.contentType || res.Header.Get("Cache-Control") != "public, max-age=86400" || res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(res.Header.Get("Content-Security-Policy"), "img-src 'self'") || !bytes.Equal(body, want) {
+			t.Fatalf("GET %s: status %d, type %q, cache %q, bytes %d/%d, error %v", tc.route, res.StatusCode, res.Header.Get("Content-Type"), res.Header.Get("Cache-Control"), len(body), len(want), err)
+		}
+		req, err := http.NewRequest(http.MethodHead, srv.URL+tc.route, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		headBody, err := io.ReadAll(head.Body)
+		head.Body.Close()
+		if err != nil || head.StatusCode != 200 || head.Header.Get("Content-Type") != tc.contentType || len(headBody) != 0 {
+			t.Fatalf("HEAD %s: status %d, type %q, bytes %d, error %v", tc.route, head.StatusCode, head.Header.Get("Content-Type"), len(headBody), err)
+		}
+	}
+	links := []string{
+		`<link rel="icon" href="/favicon.ico" sizes="48x48">`,
+		`<link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2">`,
+		`<link rel="apple-touch-icon" href="/apple-touch-icon.png">`,
+	}
+	session := httptest.NewRecorder()
+	if err := a.newSession(session, "user"); err != nil {
 		t.Fatal(err)
 	}
-	page, _ := io.ReadAll(home.Body)
-	home.Body.Close()
-	if !strings.Contains(string(page), `<link rel="icon" type="image/svg+xml" href="/static/icon.svg">`) {
-		t.Fatal("favicon link missing")
+	for _, path := range []string{"/", "/c/abc-001", "/r/" + runID, "/u/Player%20Name", "/settings"} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path == "/settings" {
+			for _, cookie := range session.Result().Cookies() {
+				req.AddCookie(cookie)
+			}
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("GET %s: status %d, error %v", path, res.StatusCode, err)
+		}
+		headEnd := strings.Index(string(body), "</head>")
+		if headEnd < 0 {
+			t.Fatalf("GET %s missing head", path)
+		}
+		pageHead := string(body[:headEnd])
+		previous := -1
+		for _, link := range links {
+			index := strings.Index(pageHead, link)
+			if index <= previous || strings.Count(pageHead, link) != 1 {
+				t.Fatalf("GET %s missing or misordered %s", path, link)
+			}
+			previous = index
+		}
 	}
-	if !strings.Contains(home.Header.Get("Content-Security-Policy"), "img-src 'self'") {
-		t.Fatal("favicon blocked by CSP")
-	}
-	icon, err := http.Get(srv.URL + "/static/icon.svg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	svg, _ := io.ReadAll(icon.Body)
-	icon.Body.Close()
-	if icon.StatusCode != 200 || icon.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(string(svg), "<svg") || strings.Contains(string(svg), "<style") || strings.Contains(string(svg), " style=") {
-		t.Fatalf("icon response: %d %s", icon.StatusCode, svg)
-	}
-	fallback, err := http.Get(srv.URL + "/favicon.ico")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fallback.Body.Close()
-	if fallback.StatusCode != 204 {
-		t.Fatalf("favicon fallback: %d", fallback.StatusCode)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req, err := http.NewRequest(method, srv.URL+"/static/unknown.svg", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unknown, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unknown.Body.Close()
+		if unknown.StatusCode != 404 {
+			t.Fatalf("%s unknown static name: %d", method, unknown.StatusCode)
+		}
 	}
 }

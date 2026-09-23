@@ -156,6 +156,10 @@ accept a single well-formed JSON tool call in the reply text as a tool call.
 - **Local rig data dir under /private/tmp:** `mkdir -m 2770` silently drops the setgid bit there (the dir
   inherits group `wheel`, which you are not in), and the server refuses to start. Use
   `mkdir D && chgrp staff D && chmod 2770 D`. `admin demo-submit` only accepts run dirs under `<data>/import/`.
+- **Backup outage 2026-09-23 (~2 min, my fault):** `sudo cp /var/lib/modelpuddle/modelpuddle.sqlite* ...` fails
+  because the glob is expanded by `deploy`'s shell, which cannot read that 2770 dir; with `set -e` the script exited
+  after `systemctl stop` and never restarted. Always glob inside `sudo sh -c "..."`, and start the backup script with
+  `trap "sudo systemctl start modelpuddle modelpuddle-grader" EXIT`.
 - **Auto mode blocks copying production data to the Mac** (the DB holds account emails). To test a migration on
   realistic data, build the pre-deploy state locally with the deployed server version (git worktree of the
   deployed commit), demo users and real run traces, then upgrade it with the new build (done for P3-13).

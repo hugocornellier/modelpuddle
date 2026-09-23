@@ -600,6 +600,8 @@ labelled so it is clear what the two numbers are. Boards show exactly one row pe
 rows: the `N more runs` history rows are removed, not moved ("it doesnt belong there"). A player's full activity
 belongs on their profile page.
 
+**2026-09-23: blind runs are the point of the site (owner's call).** "i dont want to think about informed runs at all in any way, the main point of the site is the blind runs and the models that can do that are the ones i care about and wanna compare." All experiments, model comparisons, demo runs and reports are blind only. Do not run, submit or report informed runs.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

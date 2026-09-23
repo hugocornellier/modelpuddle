@@ -10,7 +10,7 @@ import (
 //go:embed static/* content/privacy.md
 var assets embed.FS
 
-const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" type="image/svg+xml" href="/static/icon.svg"><link rel="stylesheet" href="/static/style.css"></head><body><header class="status-bar"><div class="status-left"><div class="breadcrumb"><a class="brand" href="/">≋ modelpuddle</a><span class="crumb-separator">/</span><span>{{.Crumb}}</span></div><nav aria-label="Primary"><a href="/">Challenges</a>{{if .Signed}}<a href="/settings/cli">Connected CLIs</a>{{end}}</nav></div><div class="account">{{if .Signed}}<a href="/u/{{.Name}}">{{.Name}}</a><a href="/settings">Settings</a><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link-button" type="submit">Sign out</button></form>{{else}}<a href="/auth/google/start">Sign in</a>{{end}}</div></header><main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
+const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/static/style.css"></head><body><header class="status-bar"><div class="status-left"><div class="breadcrumb"><a class="brand" href="/">≋ modelpuddle</a><span class="crumb-separator">/</span><span>{{.Crumb}}</span></div><nav aria-label="Primary"><a href="/">Challenges</a>{{if .Signed}}<a href="/settings/cli">Connected CLIs</a>{{end}}</nav></div><div class="account">{{if .Signed}}<a href="/u/{{.Name}}">{{.Name}}</a><a href="/settings">Settings</a><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link-button" type="submit">Sign out</button></form>{{else}}<a href="/auth/google/start">Sign in</a>{{end}}</div></header><main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
 	crumb := "challenges"
@@ -60,9 +60,22 @@ func (a *app) logo(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 func (a *app) icon(w http.ResponseWriter, r *http.Request) {
-	b, _ := assets.ReadFile("static/icon.svg")
-	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	serveIcon(w, "static/icon.svg", "image/svg+xml")
+}
+func (a *app) favicon(w http.ResponseWriter, r *http.Request) {
+	serveIcon(w, "static/favicon.ico", "image/x-icon")
+}
+func (a *app) appleTouchIcon(w http.ResponseWriter, r *http.Request) {
+	serveIcon(w, "static/apple-touch-icon.png", "image/png")
+}
+func serveIcon(w http.ResponseWriter, path, contentType string) {
+	b, err := assets.ReadFile(path)
+	if err != nil {
+		http.Error(w, "icon unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Write(b)
 }
 func (a *app) style(w http.ResponseWriter, r *http.Request) {
