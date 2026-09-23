@@ -68,7 +68,11 @@ func New(c challenge.Challenge, cfg harness.Config, client *ollama.Client, home 
 		tw.Close()
 		return nil, fmt.Errorf("reset model cache: %w", e)
 	}
-	node, nodeErr := exec.Command("node", "--version").Output()
+	nodeCommand := "node"
+	if c.RuntimeBin != "" {
+		nodeCommand = filepath.Join(c.RuntimeBin, "node")
+	}
+	node, nodeErr := exec.Command(nodeCommand, "--version").Output()
 	var nodeVersion any
 	if nodeErr == nil {
 		nodeVersion = strings.TrimSpace(string(node))

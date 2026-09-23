@@ -433,6 +433,9 @@ func (r Runner) RunTests(ctx context.Context) (TestSummary, error) {
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, filepath.Join(r.Challenge.Dir, "scripts", "run-tests.sh"), "public", r.Workspace)
 	cmd.Env = append(os.Environ(), "VITEST_JSON_OUTPUT="+path, "NODE_OPTIONS=--import="+loaderPath)
+	if r.Challenge.RuntimeBin != "" {
+		cmd.Env = append(cmd.Env, "PATH="+r.Challenge.RuntimeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	outCap := r.Config.ToolOutputByteCaps["run_tests"]
 	stdout, stderr := &cappedBuffer{max: outCap}, &cappedBuffer{max: outCap}

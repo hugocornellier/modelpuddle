@@ -158,8 +158,20 @@ func TestModelPickerUnavailable(t *testing.T) {
 	m := newTestModel(t, "http://127.0.0.1:1")
 	cmd := press(m, 'm')
 	_, _ = m.Update(cmd())
-	if m.screen != modelScreen || !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "Ollama unavailable") {
+	view := ansiPattern.ReplaceAllString(m.render(), "")
+	if m.screen != modelScreen || !strings.Contains(view, "puddle needs Ollama running locally") || !strings.Contains(view, "ollama pull <model>") {
 		t.Fatal("missing connection error")
+	}
+}
+func TestBrowserShowsOllamaSetupMessage(t *testing.T) {
+	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", OllamaURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(m.loadModels()())
+	view := ansi.Strip(m.render())
+	if !strings.Contains(view, "puddle needs Ollama running locally") || !strings.Contains(view, "ollama pull <model>") || strings.Contains(strings.ToLower(view), "qwen") {
+		t.Fatalf("browser Ollama message: %q", view)
 	}
 }
 func TestUpdateNoticeVisibleOnInteractiveScreens(t *testing.T) {
@@ -764,12 +776,18 @@ func TestGoldenScreens(t *testing.T) {
 	m.entries[0].BestModel = "qwen3:4b-instruct"
 	m.modelName = "qwen3:4b-instruct"
 	c.Meta = m.entries[0].Challenge.Meta
-	for _, name := range []string{"home", "challenge", "models", "play", "results", "home_empty", "results_failed"} {
+	for _, name := range []string{"home", "challenge", "challenge_setup", "models", "play", "results", "home_empty", "results_failed"} {
+		m.preparingChallenge = false
+		m.notice = ""
 		switch name {
 		case "home":
 			m.screen = homeScreen
 		case "challenge":
 			m.screen = challengeScreen
+		case "challenge_setup":
+			m.screen = challengeScreen
+			m.preparingChallenge = true
+			m.notice = "Setting up Node 22.20.0…"
 		case "models":
 			m.screen = modelScreen
 			if err := json.Unmarshal([]byte(`[{"name":"qwen3:4b-instruct","size":2497293803,"details":{"parameter_size":"4.0B","quantization_level":"Q4_K_M"},"capabilities":["completion","tools"]},{"name":"qwen3:8b","size":5225388164,"details":{"parameter_size":"8.2B","quantization_level":"Q4_K_M"},"capabilities":["completion","tools","thinking"]}]`), &m.models); err != nil {

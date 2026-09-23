@@ -5,13 +5,25 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/harness"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
 )
+
+const UnavailableMessage = "puddle needs Ollama running locally (https://ollama.com) and a model with tool support pulled (ollama pull <model>)."
+
+func FriendlyError(err error) error {
+	var networkError net.Error
+	if errors.As(err, &networkError) || errors.Is(err, context.DeadlineExceeded) {
+		return errors.New(UnavailableMessage)
+	}
+	return err
+}
 
 type Client struct {
 	API    *api.Client

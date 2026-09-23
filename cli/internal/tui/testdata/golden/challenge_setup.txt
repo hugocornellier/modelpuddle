@@ -1,0 +1,30 @@
+ ≋ modelpuddle  /  CHALLENGE                    not signed in · puddle login   ◆ qwen3:4b-instruct 
+                                                                                                   
+  abc-001                                                                                          
+  Stop repeated profile requests  EASY                                                             
+                                                                                                   
+───────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                   
+  Setting up Node 22.20.0…                                                                         
+  First time only.                                                                                 
+                                                                                                   
+───────────────────────────────────────────────────────────────────────────────────────────────────
+  MODE 1  You see code only when the model shows it.                                               
+                                                                                                   
+  Included tests  -                                                                                
+  Your best       9,636 tokens with qwen3:4b-instruct                                              
+                                                                                                   
+  Setting up…    m models · esc back                                                               
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   

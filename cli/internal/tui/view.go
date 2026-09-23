@@ -87,7 +87,13 @@ func (m *Model) homeView() ([]string, string) {
 	lines = append(lines, "  "+t.subtle(fmt.Sprintf("%-10s %-*s %-9s %-12s %s", "ID", titleWidth, "TITLE", "DIFFICULTY", "STATUS", "BEST")), "")
 	ids := m.matches()
 	if len(ids) == 0 {
-		lines = append(lines, "  "+t.subtle("No challenges match your filter."))
+		message := "No challenges match your filter."
+		if len(m.entries) == 0 && m.offline {
+			message = "Offline: no challenges are set up yet."
+		} else if len(m.entries) == 0 {
+			message = "No challenges are available yet."
+		}
+		lines = append(lines, "  "+t.subtle(message))
 	}
 	for _, i := range ids {
 		e := m.entries[i]
@@ -119,11 +125,14 @@ func (m *Model) homeView() ([]string, string) {
 		countWord = "challenge"
 	}
 	lines = append(lines, "", t.rule(w), "  "+t.subtle(fmt.Sprintf("%d %s  ·  local progress", len(m.entries), countWord)))
+	if m.offline && len(m.entries) > 0 {
+		lines = append(lines, "  "+t.warn("Offline. Showing challenges already set up."))
+	}
 	if m.updateNotice != "" {
 		lines = append(lines, "  "+t.warn(m.updateNotice))
 	}
 	if m.notice != "" {
-		lines = append(lines, "  "+t.warn(m.notice))
+		lines = append(lines, physicalLines("  "+t.warn(m.notice), m.width-2)...)
 	}
 	if m.filtering {
 		lines = append(lines, "  "+t.accent("Filter: "+m.filterDraft+"▌"))
@@ -144,15 +153,34 @@ func (m *Model) challengeView() ([]string, string) {
 		best = fmt.Sprintf("%s tokens with %s", grouped(e.Best), e.BestModel)
 	}
 	lines := []string{"", "  " + t.accent(meta.ID), "  " + t.text(meta.Title) + "  " + t.difficulty(meta.Difficulty), "", t.rule(m.width - 1), ""}
-	for _, line := range strings.Split(t.markdown(e.Challenge.Description, m.width-8), "\n") {
-		lines = append(lines, "  "+line)
+	if m.preparingChallenge {
+		progress := m.notice
+		if progress == "" {
+			progress = "Setting up challenge…"
+		}
+		lines = append(lines, physicalLines("  "+t.accent(progress), m.width-2)...)
+		lines = append(lines, "  "+t.subtle("First time only."))
+	} else {
+		description := e.Challenge.Description
+		if description == "" {
+			description = "Setting up this challenge to show its description…"
+		}
+		for _, line := range strings.Split(t.markdown(description, m.width-8), "\n") {
+			lines = append(lines, "  "+line)
+		}
 	}
-	lines = append(lines, "", t.rule(m.width-1), "  "+t.warn("MODE 1")+"  "+t.subtle("You see code only when the model shows it."), "", fmt.Sprintf("  Included tests  %d", e.PublicCount), "  Your best       "+best, "", "  "+t.accent("↵  Start challenge")+"    "+t.subtle("m models · esc back"))
+	lines = append(lines, "", t.rule(m.width-1), "  "+t.warn("MODE 1")+"  "+t.subtle("You see code only when the model shows it."), "")
+	if m.preparingChallenge {
+		lines = append(lines, "  Included tests  -", "  Your best       "+best, "", "  "+t.accent("Setting up…")+"    "+t.subtle("m models · esc back"))
+	} else {
+		lines = append(lines, fmt.Sprintf("  Included tests  %d", e.PublicCount), "  Your best       "+best, "", "  "+t.accent("↵  Start challenge")+"    "+t.subtle("m models · esc back"))
+	}
 	if m.updateNotice != "" {
 		lines = append(lines, "  "+t.warn(m.updateNotice))
 	}
-	if m.notice != "" {
-		lines = append(lines, "", "  "+t.bad(m.notice))
+	if m.notice != "" && !m.preparingChallenge {
+		lines = append(lines, "")
+		lines = append(lines, physicalLines("  "+t.bad(m.notice), m.width-2)...)
 	}
 	return lines, ""
 }
@@ -160,7 +188,7 @@ func (m *Model) modelsView() ([]string, string) {
 	t := m.theme
 	lines := []string{"", "  " + t.accent("CHOOSE A LOCAL MODEL"), "  " + t.subtle("Your selection is saved for future runs."), "", t.rule(m.width - 1), ""}
 	if m.modelError != "" {
-		lines = append(lines, "  "+t.bad(m.modelError), "  "+t.subtle("Start Ollama and open this picker again."))
+		lines = append(lines, physicalLines("  "+t.bad(m.modelError), m.width-2)...)
 	}
 	if m.modelError == "" && len(m.models) == 0 {
 		lines = append(lines, "  "+t.subtle("Loading models from Ollama…"))
@@ -193,7 +221,12 @@ func (m *Model) playView() ([]string, string) {
 	}
 	var content []string
 	if m.loading {
-		content = append(content, "", "  "+t.accent("◐ Preparing run and resetting model cache…"))
+		message := m.notice
+		if message == "" {
+			message = "Preparing run and resetting model cache…"
+		}
+		content = append(content, "")
+		content = append(content, physicalLines("  "+t.accent("◐ "+message), w)...)
 	}
 	for _, item := range m.items {
 		switch item.Kind {

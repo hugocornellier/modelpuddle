@@ -29,6 +29,49 @@ func TestPlayerResultDoesNotChangeToolOutput(t *testing.T) {
 	}
 }
 
+func TestRunTestsAndVerifyUsePinnedNodeFirst(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "runtime", "bin")
+	badBin := filepath.Join(root, "ambient", "bin")
+	scripts := filepath.Join(root, "challenge", "scripts")
+	for _, dir := range []string{bin, badBin, scripts} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, version := range map[string]string{filepath.Join(bin, "node"): "v22.20.0", filepath.Join(badBin, "node"): "v20.19.2"} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+version+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runnerScript := "#!/bin/sh\nnode --version > \"$NODE_CAPTURE\"\n\"$(dirname \"$0\")/verify.sh\" > \"$VERIFY_CAPTURE\"\nprintf '%s' '{\"numPassedTests\":1,\"numFailedTests\":0,\"numTotalTests\":1,\"testResults\":[]}' > \"$VITEST_JSON_OUTPUT\"\n"
+	if err := os.WriteFile(filepath.Join(scripts, "run-tests.sh"), []byte(runnerScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scripts, "verify.sh"), []byte("#!/bin/sh\nnode --version\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	nodeCapture, verifyCapture := filepath.Join(root, "node.txt"), filepath.Join(root, "verify.txt")
+	t.Setenv("NODE_CAPTURE", nodeCapture)
+	t.Setenv("VERIFY_CAPTURE", verifyCapture)
+	t.Setenv("PATH", badBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg, err := harness.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Runner{Challenge: challenge.Challenge{Dir: filepath.Join(root, "challenge"), RuntimeBin: bin}, Workspace: t.TempDir(), RunDir: t.TempDir(), Config: cfg}
+	sum, err := r.RunTests(context.Background())
+	if err != nil || !sum.AllPassed() {
+		t.Fatalf("runner: %+v %v", sum, err)
+	}
+	for _, file := range []string{nodeCapture, verifyCapture} {
+		b, err := os.ReadFile(file)
+		if err != nil || string(b) != "v22.20.0\n" {
+			t.Fatalf("%s used wrong Node: %q %v", file, b, err)
+		}
+	}
+}
+
 func fixture(t *testing.T) Runner {
 	t.Helper()
 	ws := t.TempDir()

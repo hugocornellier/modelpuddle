@@ -37,6 +37,8 @@ type Options struct {
 	Server           string
 	UpdateNotice     string
 	InitialChallenge *challenge.Challenge
+	InitialRemote    *challenge.Remote
+	Store            *challenge.Store
 }
 type transcriptItem struct {
 	Kind, Text, Name, Path, Summary string
@@ -49,6 +51,9 @@ type Model struct {
 	screen, returnScreen screen
 	width, height        int
 	entries              []entry
+	store                challenge.Store
+	offline              bool
+	preparingChallenge   bool
 	records              []runRecord
 	selected             int
 	filter, filterDraft  string
@@ -97,8 +102,15 @@ type modelsMsg struct {
 	err    error
 }
 type readyMsg struct {
-	a   *agent.Agent
-	err error
+	a         *agent.Agent
+	challenge challenge.Challenge
+	err       error
+}
+type setupProgressMsg string
+type setupDoneMsg struct {
+	index     int
+	challenge challenge.Challenge
+	err       error
 }
 type streamMsg string
 type toolMsg struct {
@@ -143,12 +155,22 @@ func New(opts Options) (*Model, error) {
 		}
 		opts.Home = h + "/.puddle"
 	}
-	if opts.ChallengesDir == "" {
-		opts.ChallengesDir = "../challenges"
+	store := challenge.Store{Home: opts.Home, Server: opts.Server}
+	if opts.Store != nil {
+		store = *opts.Store
+		store.Home, store.Server = opts.Home, opts.Server
 	}
-	entries, err := scanChallenges(opts.ChallengesDir)
-	if err != nil && opts.InitialChallenge == nil {
-		return nil, err
+	var entries []entry
+	var offline bool
+	if opts.InitialRemote == nil {
+		if opts.ChallengesDir != "" {
+			entries, err = scanChallenges(opts.ChallengesDir)
+		} else if opts.InitialChallenge == nil {
+			entries, offline, err = scanRemoteChallenges(store)
+		}
+		if err != nil && opts.InitialChallenge == nil {
+			return nil, err
+		}
 	}
 	if opts.InitialChallenge != nil {
 		found := false
@@ -162,6 +184,15 @@ func New(opts Options) (*Model, error) {
 			entries = append(entries, entry{Challenge: *opts.InitialChallenge, PublicCount: countPublicTests(*opts.InitialChallenge)})
 		}
 	}
+	if opts.InitialRemote != nil {
+		r := *opts.InitialRemote
+		e := entry{Challenge: challenge.Challenge{Meta: challenge.Meta{ID: r.ID, Title: r.Title, Difficulty: r.Difficulty, NodeVersion: r.NodeVersion}}, Remote: &r}
+		if c, err := store.LoadReady(r); err == nil {
+			e.Challenge = c
+			e.PublicCount = countPublicTests(c)
+		}
+		entries = append(entries, e)
+	}
 	records := scanHistory(opts.Home)
 	applyHistory(entries, records)
 	model := opts.Model
@@ -171,10 +202,16 @@ func New(opts Options) (*Model, error) {
 	if model == "" {
 		model = "choose model"
 	}
-	m := &Model{opts: opts, theme: theme{dark: true}, screen: homeScreen, width: 100, height: 30, entries: entries, records: records, modelName: model, updateNotice: opts.UpdateNotice, deliver: func(tea.Msg) {}}
-	if opts.InitialChallenge != nil {
+	m := &Model{opts: opts, theme: theme{dark: true}, screen: homeScreen, width: 100, height: 30, entries: entries, records: records, modelName: model, updateNotice: opts.UpdateNotice, store: store, offline: offline, deliver: func(tea.Msg) {}}
+	if opts.InitialChallenge != nil || opts.InitialRemote != nil {
+		id := ""
+		if opts.InitialChallenge != nil {
+			id = opts.InitialChallenge.Meta.ID
+		} else {
+			id = opts.InitialRemote.ID
+		}
 		for i, e := range entries {
-			if e.Challenge.Meta.ID == opts.InitialChallenge.Meta.ID {
+			if e.Challenge.Meta.ID == id {
 				m.selected = i
 				break
 			}
@@ -290,12 +327,27 @@ func (m *Model) openModels() tea.Cmd {
 	m.modelError = ""
 	return m.loadModels()
 }
+func (m *Model) setupChallenge() tea.Cmd {
+	cur := m.current()
+	if cur == nil || cur.Remote == nil || cur.Challenge.Dir != "" {
+		return nil
+	}
+	index, remote, store := m.selected, *cur.Remote, m.store
+	m.preparingChallenge = true
+	m.notice = "Downloading challenge " + remote.ID + "…"
+	return func() tea.Msg {
+		c, err := store.Ensure(context.Background(), remote, func(message string) { m.deliver(setupProgressMsg(message)) })
+		return setupDoneMsg{index: index, challenge: c, err: err}
+	}
+}
 func (m *Model) preparePlay() tea.Cmd {
 	cur := m.current()
 	if cur == nil {
 		return nil
 	}
 	c := cur.Challenge
+	remote := cur.Remote
+	store := m.store
 	name := m.modelName
 	home := m.opts.Home
 	url := m.opts.OllamaURL
@@ -322,6 +374,13 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.inferenceMS = 0
 	m.lastTest = "not run"
 	return func() tea.Msg {
+		if remote != nil && c.Dir == "" {
+			ready, err := store.Ensure(context.Background(), *remote, func(message string) { m.deliver(setupProgressMsg(message)) })
+			if err != nil {
+				return readyMsg{err: err}
+			}
+			c = ready
+		}
 		if err := RememberModel(home, name); err != nil {
 			return readyMsg{err: err}
 		}
@@ -340,7 +399,7 @@ func (m *Model) preparePlay() tea.Cmd {
 			return readyMsg{err: err}
 		}
 		a, err := agent.New(c, cfg, client, home)
-		return readyMsg{a, err}
+		return readyMsg{a: a, challenge: c, err: err}
 	}
 }
 func (m *Model) sendTurn(raw string) tea.Cmd {
@@ -438,8 +497,11 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case modelsMsg:
 		if msg.err != nil {
-			m.modelError = "Ollama unavailable: " + msg.err.Error()
+			m.modelError = ollama.UnavailableMessage
 			m.models = nil
+			if m.screen == homeScreen || m.screen == challengeScreen {
+				m.notice = m.modelError
+			}
 		} else {
 			m.models = msg.models
 			m.modelIndex = 0
@@ -469,12 +531,35 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case readyMsg:
 		m.loading = false
 		if msg.err != nil {
-			m.notice = "Could not start: " + msg.err.Error()
+			friendly := ollama.FriendlyError(msg.err)
+			m.notice = "Could not start: " + friendly.Error()
+			if friendly.Error() == ollama.UnavailableMessage {
+				m.notice = friendly.Error()
+			}
 			m.screen = challengeScreen
 			return m, nil
 		}
+		if msg.challenge.Dir != "" && m.current() != nil {
+			m.current().Challenge = msg.challenge
+			m.current().PublicCount = countPublicTests(msg.challenge)
+		}
 		m.agent = msg.a
 		m.runStarted = msg.a.Start
+		m.notice = ""
+		return m, nil
+	case setupProgressMsg:
+		m.notice = string(msg)
+		return m, nil
+	case setupDoneMsg:
+		m.preparingChallenge = false
+		if msg.err != nil {
+			m.notice = "Could not set up challenge: " + msg.err.Error()
+			return m, nil
+		}
+		if msg.index >= 0 && msg.index < len(m.entries) {
+			m.entries[msg.index].Challenge = msg.challenge
+			m.entries[msg.index].PublicCount = countPublicTests(msg.challenge)
+		}
 		m.notice = ""
 		return m, nil
 	case streamMsg:
@@ -639,6 +724,7 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 		case "enter":
 			if m.current() != nil {
 				m.screen = challengeScreen
+				return m, m.setupChallenge()
 			}
 		}
 	case challengeScreen:
@@ -648,6 +734,9 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 		case "m":
 			return m, m.openModels()
 		case "enter":
+			if m.preparingChallenge {
+				return m, nil
+			}
 			return m, m.preparePlay()
 		case "?":
 			m.returnScreen = m.screen

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -20,6 +21,8 @@ import (
 )
 
 var version = "dev"
+var openBrowser = tui.Run
+var makeChallengeStore = func(home, server string) challenge.Store { return challenge.Store{Home: home, Server: server} }
 
 const modeSelectionHelp = "choose exactly one: --blind (no knowledge of the code or other solutions) or --informed (used that knowledge)"
 
@@ -50,8 +53,9 @@ func run(args []string) error {
 func usage() string {
 	return "puddle: play local model challenges\n\n" +
 		"Usage:\n" +
-		"  puddle [--challenges <dir>] [--server <url>]\n" +
-		"  puddle play <challenge-dir> [--model <name>] [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
+		"  puddle start [--challenges <dir>] [--server <url>]\n" +
+		"  puddle [--challenges <dir>] [--server <url>]  (same as start)\n" +
+		"  puddle play <challenge-dir-or-id> [--model <name>] [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
 		"  puddle login [--server <url>]\n" +
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
@@ -61,7 +65,7 @@ func usage() string {
 		"  puddle version | --version\n\n" +
 		"Server: --server, then PUDDLE_SERVER, then https://modelpuddle.com.\n" +
 		"Runs: $PUDDLE_HOME/runs (default ~/.puddle).\n" +
-		"Challenges: --challenges, then PUDDLE_CHALLENGES, then ../challenges.\n"
+		"Challenges: --challenges or PUDDLE_CHALLENGES for local files; otherwise the server catalog and ready offline copies.\n"
 }
 
 func runWithAccount(ctx context.Context, args []string, calls accountCalls) error {
@@ -80,6 +84,8 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	command := ""
 	if len(args) > 0 {
 		switch args[0] {
+		case "start":
+			args = args[1:]
 		case "play", "login", "logout", "whoami", "submit", "update", "--update":
 			command, args = args[0], args[1:]
 			if command == "--update" {
@@ -159,7 +165,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		return fmt.Errorf("--blind and --informed require puddle submit")
 	}
 	if command == "play" && dir == "" {
-		return fmt.Errorf("usage: puddle play <challenge-dir> [--model <name>]")
+		return fmt.Errorf("usage: puddle play <challenge-dir-or-id> [--model <name>]")
 	}
 	if command == "submit" && !last && runID == "" {
 		return fmt.Errorf("usage: puddle submit [--last | <run-id>] (--blind | --informed); %s", modeSelectionHelp)
@@ -230,15 +236,12 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	if challengesDir == "" {
 		challengesDir = os.Getenv("PUDDLE_CHALLENGES")
 	}
-	if challengesDir == "" {
-		challengesDir = "../challenges"
-	}
 	if command == "play" && model == "" && (plain || script != "") {
 		model = tui.LastUsedModel(home)
 		if model == "" {
 			names, err := tui.InstalledModelNames(ollamaURL)
 			if err != nil {
-				return fmt.Errorf("choose a model with --model; could not list installed models: %w", err)
+				return ollama.FriendlyError(err)
 			}
 			if len(names) == 0 {
 				return fmt.Errorf("choose a model with --model; no models are installed")
@@ -247,14 +250,51 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		}
 	}
 	if command == "" {
-		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: updater.Notice(ctx, home)})
+		return openBrowser(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: updater.Notice(ctx, home)})
 	}
 	c, err := challenge.Load(dir)
+	var remote *challenge.Remote
+	if err != nil && errors.Is(err, os.ErrNotExist) && !strings.ContainsAny(dir, `/\`) && dir != "." && dir != ".." {
+		if challengesDir != "" {
+			c, err = challenge.Load(filepath.Join(challengesDir, dir))
+		} else {
+			store := makeChallengeStore(home, server)
+			items, offline, listErr := store.List(ctx)
+			if listErr != nil {
+				return listErr
+			}
+			for i := range items {
+				if items[i].ID == dir {
+					remote = &items[i]
+					break
+				}
+			}
+			if remote == nil {
+				if offline && len(items) == 0 {
+					return fmt.Errorf("Offline: no challenges are set up yet.")
+				}
+				return fmt.Errorf("challenge %q is not available", dir)
+			}
+			if plain || script != "" {
+				c, err = store.Ensure(ctx, *remote, func(message string) { fmt.Println(message) })
+			} else {
+				err = nil
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
 	if !plain && script == "" {
-		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, InitialChallenge: &c, UpdateNotice: updater.Notice(ctx, home)})
+		opts := tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: updater.Notice(ctx, home)}
+		if remote != nil {
+			opts.InitialRemote = remote
+			store := makeChallengeStore(home, server)
+			opts.Store = &store
+		} else {
+			opts.InitialChallenge = &c
+		}
+		return tui.Run(opts)
 	}
 	if script == "" {
 		if notice := updater.Notice(ctx, home); notice != "" {
@@ -285,7 +325,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	}
 	a, err := agent.New(c, cfg, client, home)
 	if err != nil {
-		return err
+		return ollama.FriendlyError(err)
 	}
 	return repl.Run(a, script)
 }

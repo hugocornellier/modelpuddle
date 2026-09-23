@@ -20,10 +20,29 @@ import (
 
 type entry struct {
 	Challenge   challenge.Challenge
+	Remote      *challenge.Remote
 	PublicCount int
 	Status      string
 	Best        int
 	BestModel   string
+}
+
+func scanRemoteChallenges(store challenge.Store) ([]entry, bool, error) {
+	items, offline, err := store.List(context.Background())
+	if err != nil {
+		return nil, offline, err
+	}
+	out := make([]entry, 0, len(items))
+	for i := range items {
+		r := items[i]
+		e := entry{Challenge: challenge.Challenge{Meta: challenge.Meta{ID: r.ID, Title: r.Title, Difficulty: r.Difficulty, NodeVersion: r.NodeVersion}}, Remote: &r}
+		if c, err := store.LoadReady(r); err == nil {
+			e.Challenge = c
+			e.PublicCount = countPublicTests(c)
+		}
+		out = append(out, e)
+	}
+	return out, offline, nil
 }
 
 type runRecord struct {

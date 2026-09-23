@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,8 +21,108 @@ import (
 	"time"
 
 	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/tui"
 )
+
+func setupArchive(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	tw := tar.NewWriter(z)
+	for name, content := range entries {
+		mode := int64(0644)
+		if strings.Contains(name, "/bin/") || strings.HasPrefix(name, "scripts/") {
+			mode = 0755
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestScriptChallengeIDShowsOneTimeSetupProgress(t *testing.T) {
+	oldFactory := makeChallengeStore
+	defer func() { makeChallengeStore = oldFactory }()
+	home := t.TempDir()
+	t.Setenv("PUDDLE_HOME", home)
+	bundle := setupArchive(t, map[string]string{
+		"challenge.yaml":         "id: abc-001\ntitle: Example\ndifficulty: easy\ndescription: description.md\nnode_version: 22.20.0\nallowed_paths: [src/]\npublic_tests: tests/public\nharness_version: TBD\n",
+		"description.md":         "Fix the hook.\n",
+		"repo/package.json":      `{"name":"example","version":"1.0.0"}`,
+		"repo/package-lock.json": `{"name":"example","lockfileVersion":3}`,
+		"repo/src/useProfile.ts": "export const x = 1;\n",
+		"scripts/run-tests.sh":   "#!/bin/sh\n",
+	})
+	nodeRoot := "node-v22.20.0-darwin-arm64/"
+	node := setupArchive(t, map[string]string{
+		nodeRoot + "bin/node": "#!/bin/sh\necho v22.20.0\n",
+		nodeRoot + "bin/npm":  "#!/bin/sh\nexit 0\n",
+	})
+	bundleSHA, nodeSHA := sha256.Sum256(bundle), sha256.Sum256(node)
+	var bundleGets, nodeGets, npmCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("wrong setup method %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/api/challenges":
+			fmt.Fprintf(w, `{"challenges":[{"id":"abc-001","title":"Example","difficulty":"easy","node_version":"22.20.0","bundle":"/bundle.tgz","sha256":"%s","size":%d}]}`, hex.EncodeToString(bundleSHA[:]), len(bundle))
+		case "/bundle.tgz":
+			bundleGets.Add(1)
+			w.Write(bundle)
+		case "/node/v22.20.0/SHASUMS256.txt":
+			nodeGets.Add(1)
+			fmt.Fprintf(w, "%s  node-v22.20.0-darwin-arm64.tar.gz\n", hex.EncodeToString(nodeSHA[:]))
+		case "/node/v22.20.0/node-v22.20.0-darwin-arm64.tar.gz":
+			nodeGets.Add(1)
+			w.Write(node)
+		default:
+			t.Errorf("unexpected setup path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	makeChallengeStore = func(home, serverURL string) challenge.Store {
+		return challenge.Store{Home: home, Server: serverURL, NodeBase: server.URL + "/node", OS: "darwin", Arch: "arm64", RunNPM: func(ctx context.Context, bin, repo string) ([]byte, error) {
+			npmCalls.Add(1)
+			return nil, os.MkdirAll(filepath.Join(repo, "node_modules"), 0755)
+		}}
+	}
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			io.WriteString(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"template":"fake"}`)
+		case "/api/generate":
+			io.WriteString(w, `{"done":true}`)
+		default:
+			t.Errorf("unexpected fake Ollama path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer ollama.Close()
+	args := []string{"play", "abc-001", "--model", "fake:latest", "--script", filepath.Join(t.TempDir(), "missing.txt"), "--server", server.URL, "--ollama-url", ollama.URL}
+	out, err := captureStdout(t, func() error { return runWithAccount(context.Background(), args, defaultAccountCalls()) })
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(out, "Downloading challenge abc-001") || !strings.Contains(out, "Setting up Node 22.20.0") || !strings.Contains(out, "Installing challenge dependencies") || bundleGets.Load() != 1 || nodeGets.Load() != 2 || npmCalls.Load() != 1 {
+		t.Fatalf("first setup: output %q, error %v, bundle %d, node %d, npm %d", out, err, bundleGets.Load(), nodeGets.Load(), npmCalls.Load())
+	}
+	out, err = captureStdout(t, func() error { return runWithAccount(context.Background(), args, defaultAccountCalls()) })
+	if !errors.Is(err, os.ErrNotExist) || strings.Contains(out, "Downloading challenge") || bundleGets.Load() != 1 || nodeGets.Load() != 2 || npmCalls.Load() != 1 {
+		t.Fatalf("second setup used network or npm: output %q, error %v, bundle %d, node %d, npm %d", out, err, bundleGets.Load(), nodeGets.Load(), npmCalls.Load())
+	}
+}
 
 func TestScriptModelDefaultsToLastUsedOrListsInstalled(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +135,7 @@ func TestScriptModelDefaultsToLastUsedOrListsInstalled(t *testing.T) {
 	defer server.Close()
 	home := t.TempDir()
 	t.Setenv("PUDDLE_HOME", home)
+	t.Setenv("PUDDLE_SERVER", server.URL)
 	args := []string{"play", "missing-challenge", "--script", "missing-script", "--ollama-url", server.URL}
 	err := runWithAccount(context.Background(), args, defaultAccountCalls())
 	if err == nil || !strings.Contains(err.Error(), "installed models: alpha:latest, zeta:latest") {
@@ -42,8 +145,34 @@ func TestScriptModelDefaultsToLastUsedOrListsInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = runWithAccount(context.Background(), args, defaultAccountCalls())
-	if err == nil || !strings.Contains(err.Error(), "missing-challenge") || strings.Contains(err.Error(), "choose a model") {
+	if err == nil || !strings.Contains(err.Error(), "Offline: no challenges are set up yet") || strings.Contains(err.Error(), "choose a model") {
 		t.Fatalf("last-used model should bypass model selection: %v", err)
+	}
+}
+
+func TestStartAndPlainPuddleShareBrowserPath(t *testing.T) {
+	old := openBrowser
+	defer func() { openBrowser = old }()
+	var seen []tui.Options
+	openBrowser = func(opts tui.Options) error {
+		seen = append(seen, opts)
+		return nil
+	}
+	t.Setenv("PUDDLE_HOME", t.TempDir())
+	for _, args := range [][]string{{"start", "--challenges", "../test-challenges", "--server", "http://127.0.0.1:8000"}, {"--challenges", "../test-challenges", "--server", "http://127.0.0.1:8000"}} {
+		if err := runWithAccount(context.Background(), args, defaultAccountCalls()); err != nil {
+			t.Fatalf("browser %v: %v", args, err)
+		}
+	}
+	if len(seen) != 2 || seen[0].ChallengesDir != seen[1].ChallengesDir || seen[0].Server != seen[1].Server || seen[0].Home != seen[1].Home {
+		t.Fatalf("start and plain options differ: %+v", seen)
+	}
+	if err := runWithAccount(context.Background(), []string{"start", "--unknown"}, defaultAccountCalls()); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("start accepted unknown flag: %v", err)
+	}
+	t.Setenv("PUDDLE_CHALLENGES", "../from-env")
+	if err := runWithAccount(context.Background(), []string{"start", "--server", "http://127.0.0.1:8000"}, defaultAccountCalls()); err != nil || seen[2].ChallengesDir != "../from-env" {
+		t.Fatalf("start environment challenges: %+v %v", seen, err)
 	}
 }
 
@@ -317,7 +446,7 @@ func TestInterruptedRunRefusedBeforeCLIUpload(t *testing.T) {
 
 func TestCommandHelpAndSelectionErrors(t *testing.T) {
 	out, err := captureStdout(t, func() error { return runWithAccount(context.Background(), []string{"--help"}, defaultAccountCalls()) })
-	if err != nil || !strings.Contains(out, "puddle login") || !strings.Contains(out, "PUDDLE_SERVER") || !strings.Contains(out, "--blind | --informed") {
+	if err != nil || !strings.Contains(out, "puddle start") || !strings.Contains(out, "puddle login") || !strings.Contains(out, "PUDDLE_SERVER") || !strings.Contains(out, "--blind | --informed") {
 		t.Fatalf("help: %q %v", out, err)
 	}
 	if err := runWithAccount(context.Background(), []string{"submit"}, defaultAccountCalls()); err == nil || !strings.Contains(err.Error(), "--last") {

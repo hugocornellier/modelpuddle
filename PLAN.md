@@ -606,6 +606,8 @@ belongs on their profile page.
 
 **2026-09-23: install script and self-update (owner's calls).** Players install with `curl -fsSL https://modelpuddle.com/install.sh | sh` (macOS and Linux, arm64 and amd64) into `~/.local/bin` without sudo; the installer adds that directory to the shell profile if it is not on PATH. `puddle update` (also `puddle --update`) fetches the latest release from modelpuddle.com, verifies size and SHA-256, and replaces itself atomically; a notice at most once a day, never auto-install. Releases are published to the data dir separately from site deploys. Challenge facts no longer show Patch scope. Signed releases stay on the before-outside-players list; an update must never change how existing challenges score.
 
+**2026-09-23: players never manage challenge files (owner's call).** The flow is install, `puddle login`, `puddle start` (plain `puddle` is the same), pick a challenge. Challenges, the pinned Node runtime and dependencies are downloaded automatically into `~/.puddle` on first play; players never see or choose a location. `--challenges` is a development override only.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

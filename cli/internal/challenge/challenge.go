@@ -30,6 +30,7 @@ type Challenge struct {
 	Dir         string
 	Meta        Meta
 	Description string
+	RuntimeBin  string
 }
 
 func Load(dir string) (Challenge, error) {
@@ -62,7 +63,7 @@ func Load(dir string) (Challenge, error) {
 	if e != nil {
 		return Challenge{}, e
 	}
-	return Challenge{abs, m, string(d)}, nil
+	return Challenge{Dir: abs, Meta: m, Description: string(d)}, nil
 }
 func (c Challenge) CreateRun(home string) (string, string, error) {
 	var nonce [8]byte

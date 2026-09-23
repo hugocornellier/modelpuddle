@@ -179,6 +179,13 @@ accept a single well-formed JSON tool call in the reply text as a tool call.
   realistic data, build the pre-deploy state locally with the deployed server version (git worktree of the
   deployed commit), demo users and real run traces, then upgrade it with the new build (done for P3-13).
 
+- **Auto mode and Codex (2026-09-23):** a fresh session's auto mode can refuse to launch or resume `codex2`
+  (`Create Unsafe Agents`, because it runs with `approval_policy=never`) and refuses to let Claude add a permission rule
+  itself (`Self-Modification`); never work around either. The owner added the allow rule `Bash(codex2 exec *)` to
+  `~/.claude/settings.json` (plain `claude` sessions; `~/.claude-home/settings.json` does not have it). A blanket `Bash(*)`
+  rule does not count in auto mode. Launch form that works with the rule: `cd <server|cli>` as its own call, then the bare
+  `codex2 exec resume <id> -c ... - < <prompt file> > <log> 2>&1` (prompt read from stdin).
+
 ## 7. The owner
 
 - Prefers short, plain explanations; wants updates at milestones, not play-by-play.
