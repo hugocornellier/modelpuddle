@@ -10,16 +10,55 @@ import (
 //go:embed static/* content/privacy.md
 var assets embed.FS
 
-const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="stylesheet" href="/static/style.css"></head><body><header><a href="/"><img src="/static/logo.svg" alt="ModelPuddle"></a><nav><a href="/privacy">Privacy</a><a href="/settings/cli">Connected CLIs</a></nav></header><main>{{template "body" .Data}}</main><footer>ModelPuddle</footer></body></html>`
+const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" type="image/svg+xml" href="/static/icon.svg"><link rel="stylesheet" href="/static/style.css"></head><body><header class="status-bar"><div class="status-left"><div class="breadcrumb"><a class="brand" href="/">≋ modelpuddle</a><span class="crumb-separator">/</span><span>{{.Crumb}}</span></div><nav aria-label="Primary"><a href="/">Challenges</a>{{if .Signed}}<a href="/settings/cli">Connected CLIs</a>{{end}}</nav></div><div class="account">{{if .Signed}}<span>{{.Name}}</span><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link-button" type="submit">Sign out</button></form>{{else}}<a href="/auth/google/start">Sign in</a>{{end}}</div></header><main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
-func render(w http.ResponseWriter, title, body string, data any) {
+func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
+	crumb := "challenges"
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/c/"):
+		crumb = "challenge"
+	case strings.HasPrefix(r.URL.Path, "/r/"):
+		crumb = "run"
+	case strings.HasPrefix(r.URL.Path, "/cli/"):
+		crumb = "connect"
+	case strings.HasPrefix(r.URL.Path, "/settings/"):
+		crumb = "settings / cli"
+	case r.URL.Path == "/privacy":
+		crumb = "privacy"
+	}
+	u, signed := a.session(r)
+	csrf := ""
+	if signed {
+		if m, ok := data.(map[string]any); ok {
+			csrf, _ = m["CSRF"].(string)
+		}
+		if csrf == "" {
+			csrf = a.csrf(w, r)
+		}
+	}
 	t := template.Must(template.New("page").Parse(shell + `{{define "body"}}` + body + `{{end}}`))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	t.Execute(w, map[string]any{"Title": title, "Data": data})
+	t.Execute(w, map[string]any{"Title": title, "Crumb": crumb, "Signed": signed, "Name": u.Name, "CSRF": csrf, "Data": data})
 }
+
+func (a *app) notFound(w http.ResponseWriter, r *http.Request) {
+	csrf := ""
+	if _, signed := a.session(r); signed {
+		csrf = a.csrf(w, r)
+	}
+	w.WriteHeader(http.StatusNotFound)
+	a.renderPage(w, r, "Not found", `<div class="not-found"><div class="ripple-decoration">≋</div><p class="eyebrow">404 · puddle not found</p><h1>That page does not exist.</h1><a class="button" href="/">Back to challenges</a></div>`, map[string]any{"CSRF": csrf})
+}
+
 func (a *app) logo(w http.ResponseWriter, r *http.Request) {
 	b, _ := assets.ReadFile("static/logo.svg")
 	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Write(b)
+}
+func (a *app) icon(w http.ResponseWriter, r *http.Request) {
+	b, _ := assets.ReadFile("static/icon.svg")
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Write(b)
 }
 func (a *app) style(w http.ResponseWriter, r *http.Request) {
@@ -27,26 +66,81 @@ func (a *app) style(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Write(b)
 }
-func (a *app) home(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
+func (a *app) font(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	switch name {
+	case "plex-sans-regular.woff2", "plex-sans-semibold.woff2", "plex-mono-regular.woff2":
+	default:
+		a.notFound(w, r)
 		return
 	}
-	u, ok := a.session(r)
+	b, e := assets.ReadFile("static/" + name)
+	if e != nil {
+		a.notFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Write(b)
+}
+
+const homeBody = `<div class="home-layout"><section class="hero"><div><p class="eyebrow">≋ modelpuddle</p><h1>A place to get better at guiding local models.</h1>{{if .Signed}}<p class="muted">Signed in as {{.Name}}</p>{{else}}<a class="button primary" href="/auth/google/start">Sign in with Google</a>{{end}}</div><div><h2 class="section-label">Get started</h2><pre>$ puddle login
+$ puddle
+$ puddle submit --last --blind</pre></div></section><section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Prompt a local model</h3><p>You see code only when the model shows it.</p></div><div><span>03</span><h3>Submit your fix</h3><p>The server replays your patch and runs hidden tests.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by tokens, then turns, then time.</p></div></div></section><section><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><div class="table-scroll" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>Status</th><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Best Blind</th><th>Featured model</th></tr></thead><tbody>{{range .Cards}}<tr><td class="good mono">✓</td><td class="mono"><a href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a></td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}<small>{{.Passed}} of {{.Submitted}}</small></td><td class="mono">{{.BestShort}}</td><td class="mono model-name">◆ {{.Featured}}</td></tr>{{else}}<tr><td colspan="7">No published challenges yet.</td></tr>{{end}}</tbody></table></div></section></div>`
+
+func (a *app) home(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		a.notFound(w, r)
+		return
+	}
+	u, signed := a.session(r)
 	cards, e := a.challengeCards()
 	if e != nil {
 		fail(w, 500, "challenges unavailable")
 		return
 	}
-	if ok {
-		render(w, "Home", `<h1>A place to get better at guiding local models.</h1><p>Signed in as {{.Name}}</p><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Sign out</button></form><h2>Challenges</h2>{{range .Cards}}<section><h3><a href="/c/{{.ID}}">{{.Title}}</a></h3><p>{{.Passed}} of {{.Submitted}} submissions passed · Best Blind: {{.Best}}</p></section>{{else}}<p>Challenges and the leaderboard are coming.</p>{{end}}`, map[string]any{"Name": u.Name, "CSRF": a.csrf(w, r), "Cards": cards})
-	} else {
-		render(w, "Home", `<h1>A place to get better at guiding local models.</h1><p><a class="button" href="/auth/google/start">Sign in with Google</a></p><h2>Challenges</h2>{{range .Cards}}<section><h3><a href="/c/{{.ID}}">{{.Title}}</a></h3><p>{{.Passed}} of {{.Submitted}} submissions passed · Best Blind: {{.Best}}</p></section>{{else}}<p>Challenges and the leaderboard are coming.</p>{{end}}`, map[string]any{"Cards": cards})
-	}
+	a.renderPage(w, r, "Home", homeBody, map[string]any{"Signed": signed, "Name": u.Name, "Cards": cards})
 }
+
+type privacyBlock struct{ Kind, Text string }
+
 func (a *app) privacy(w http.ResponseWriter, r *http.Request) {
 	b, _ := assets.ReadFile("content/privacy.md")
-	// Render the draft as escaped paragraphs; no raw HTML from Markdown reaches the page.
-	paragraphs := strings.Split(strings.TrimSpace(string(b)), "\n\n")
-	render(w, "Privacy", `<h1>Privacy</h1>{{range .}}<p>{{.}}</p>{{end}}`, paragraphs)
+	var blocks []privacyBlock
+	var paragraph []string
+	clean := func(s string) string {
+		s = strings.ReplaceAll(s, "**", "")
+		s = strings.ReplaceAll(s, "`", "")
+		return strings.Trim(s, "_")
+	}
+	flush := func() {
+		if len(paragraph) > 0 {
+			blocks = append(blocks, privacyBlock{"text", clean(strings.Join(paragraph, " "))})
+			paragraph = nil
+		}
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			flush()
+			continue
+		}
+		kind := ""
+		switch {
+		case strings.HasPrefix(line, "## "):
+			kind, line = "heading", strings.TrimPrefix(line, "## ")
+		case strings.HasPrefix(line, "# "):
+			kind, line = "title", strings.TrimPrefix(line, "# ")
+		case strings.HasPrefix(line, "- "):
+			kind, line = "list", strings.TrimPrefix(line, "- ")
+		}
+		if kind != "" {
+			flush()
+			blocks = append(blocks, privacyBlock{kind, clean(line)})
+		} else {
+			paragraph = append(paragraph, line)
+		}
+	}
+	flush()
+	a.renderPage(w, r, "Privacy", `<article class="privacy-page narrow"><p class="eyebrow">privacy</p>{{range .}}{{if eq .Kind "title"}}<h1>{{.Text}}</h1>{{else if eq .Kind "heading"}}<h2>{{.Text}}</h2>{{else if eq .Kind "list"}}<p class="policy-list">{{.Text}}</p>{{else}}<p>{{.Text}}</p>{{end}}{{end}}</article>`, blocks)
 }

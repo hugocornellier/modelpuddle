@@ -1,13 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,14 +27,35 @@ func formatCount(n int64) string {
 	return b.String()
 }
 
+func normalizeDescription(description string) string {
+	description = strings.ReplaceAll(description, "\r\n", "\n")
+	var paragraphs []string
+	var lines []string
+	flush := func() {
+		if len(lines) > 0 {
+			paragraphs = append(paragraphs, strings.Join(strings.Fields(strings.Join(lines, " ")), " "))
+			lines = nil
+		}
+	}
+	for _, line := range strings.Split(description, "\n") {
+		if strings.TrimSpace(line) == "" {
+			flush()
+		} else {
+			lines = append(lines, line)
+		}
+	}
+	flush()
+	return strings.Join(paragraphs, "\n\n")
+}
+
 type challengeCard struct {
-	ID, Title         string
-	Passed, Submitted int
-	Best              string
+	ID, Title, Difficulty, DifficultyClass, Featured, Acceptance, BestShort string
+	Passed, Submitted                                                       int
+	Best                                                                    string
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
-	rows, e := a.db.Query(`SELECT c.id,c.title,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),(SELECT min(tokens_total) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND r.mode='blind') FROM challenges c ORDER BY c.created_at,c.id`)
+	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,c.featured_model,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),(SELECT min(tokens_total) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND r.mode='blind') FROM challenges c ORDER BY c.created_at,c.id`)
 	if e != nil {
 		return nil, e
 	}
@@ -46,13 +64,23 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 	for rows.Next() {
 		var x challengeCard
 		var best sql.NullInt64
-		if e = rows.Scan(&x.ID, &x.Title, &x.Passed, &x.Submitted, &best); e != nil {
+		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Featured, &x.Passed, &x.Submitted, &best); e != nil {
 			return nil, e
+		}
+		x.DifficultyClass = strings.ToLower(x.Difficulty)
+		if x.DifficultyClass != "easy" && x.DifficultyClass != "medium" && x.DifficultyClass != "hard" {
+			x.DifficultyClass = "other"
+		}
+		x.Acceptance = "·"
+		if x.Submitted > 0 {
+			x.Acceptance = fmt.Sprintf("%.1f%%", 100*float64(x.Passed)/float64(x.Submitted))
 		}
 		if best.Valid {
 			x.Best = formatCount(best.Int64) + " tokens"
+			x.BestShort = formatCount(best.Int64)
 		} else {
 			x.Best = "no blind solves yet"
+			x.BestShort = "·"
 		}
 		cards = append(cards, x)
 	}
@@ -64,6 +92,7 @@ type boardRow struct {
 	ID, Player, Model, Quant, Date, FirstRunID string
 	In, Out, Total, Turns                      int64
 	InText, OutText, TotalText                 string
+	DepthClass                                 string
 	First                                      bool
 	History                                    []historyRun
 	MoreLabel                                  string
@@ -75,18 +104,52 @@ type historyRun struct {
 	Failed                                                 bool
 }
 
+type recordEntry struct {
+	Date, Player, Tokens, Improvement string
+	First                             bool
+}
+
+func (a *app) recordHistory(id, mode, model string) ([]recordEntry, error) {
+	rows, err := a.db.Query(`SELECT u.name,r.tokens_total,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.model_name=? AND r.status='passed' ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, id, mode, model)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var records []recordEntry
+	var best int64
+	for rows.Next() {
+		var name string
+		var tokens, submitted int64
+		if err := rows.Scan(&name, &tokens, &submitted); err != nil {
+			return nil, err
+		}
+		if len(records) > 0 && tokens >= best {
+			continue
+		}
+		record := recordEntry{Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), First: len(records) == 0}
+		if len(records) > 0 {
+			record.Improvement = formatCount(best - tokens)
+		}
+		records = append(records, record)
+		best = tokens
+	}
+	return records, rows.Err()
+}
+
 func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var title, description, featured string
-	e := a.db.QueryRow("SELECT title,description,featured_model FROM challenges WHERE id=?", id).Scan(&title, &description, &featured)
+	var title, description, featured, difficulty, harness string
+	e := a.db.QueryRow("SELECT title,description,featured_model,difficulty,harness_version FROM challenges WHERE id=?", id).Scan(&title, &description, &featured, &difficulty, &harness)
 	if e == sql.ErrNoRows {
-		http.NotFound(w, r)
+		a.notFound(w, r)
 		return
 	}
 	if e != nil {
 		fail(w, 500, "challenge unavailable")
 		return
 	}
+	description = normalizeDescription(description)
+	showHarness := strings.TrimSpace(harness) != "" && !strings.EqualFold(strings.TrimSpace(harness), "TBD")
 	mode := r.URL.Query().Get("board")
 	if mode == "" {
 		mode = "blind"
@@ -135,6 +198,25 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
+	var largest int64
+	for _, row := range board {
+		if row.Total > largest {
+			largest = row.Total
+		}
+	}
+	for i := range board {
+		depth := 0
+		if largest > 0 {
+			depth = int(board[i].Total * 18 / largest)
+		}
+		if depth < 0 {
+			depth = 0
+		}
+		if depth > 18 {
+			depth = 18
+		}
+		board[i].DepthClass = fmt.Sprintf("depth-bar-%d", depth)
+	}
 	historyRows, e := a.db.Query("SELECT id,user_id,status,tokens_in,tokens_out,tokens_total,human_turns,submitted_at FROM runs WHERE challenge_id=? AND mode=? AND model_name=? AND status IN ('passed','failed') ORDER BY submitted_at DESC,id DESC", id, mode, model)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -179,15 +261,16 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	type tab struct {
 		Name, URL string
 		Selected  bool
+		Featured  bool
 	}
-	tabs := []tab{{featured, "/c/" + id + "?board=" + mode + "&model=" + url.QueryEscape(featured), model == featured}}
+	tabs := []tab{{featured, "/c/" + id + "?board=" + mode + "&model=" + url.QueryEscape(featured), model == featured, true}}
 	for models.Next() {
 		var name string
 		if models.Scan(&name) != nil {
 			continue
 		}
 		if name != featured {
-			tabs = append(tabs, tab{name, "/c/" + id + "?board=" + mode + "&model=" + url.QueryEscape(name), model == name})
+			tabs = append(tabs, tab{name, "/c/" + id + "?board=" + mode + "&model=" + url.QueryEscape(name), model == name, false})
 		}
 	}
 	var passed, submitted int
@@ -203,95 +286,21 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if mode == "informed" {
 		explanation = "Informed: prompts used knowledge of the challenge code or other players' solutions."
 	}
-	boardTabs := []tab{{"Blind", "/c/" + id + "?board=blind&model=" + url.QueryEscape(model), mode == "blind"}, {"Informed", "/c/" + id + "?board=informed&model=" + url.QueryEscape(model), mode == "informed"}}
-	render(w, title, `<h1>{{.Title}}</h1><p>{{.Description}}</p><p>{{.Acceptance}}</p><nav class="tabs">{{range .BoardTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p>{{.Explanation}}</p><nav class="tabs">{{range .Tabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><h2>Leaderboard</h2><div class="table-scroll" role="region" aria-label="Leaderboard" tabindex="0"><table><thead><tr><th>Rank</th><th>Player</th><th>Tokens (in/out)</th><th>Turns</th><th>Model + quant</th><th>Date</th><th>Run</th></tr></thead><tbody>{{range .Board}}<tr><td>{{.Rank}}</td><td>{{.Player}}{{if .First}} <a class="badge" href="/r/{{.FirstRunID}}">First Solve</a>{{end}}</td><td>{{.TotalText}} ({{.InText}}/{{.OutText}})</td><td>{{.Turns}}</td><td>{{.Model}} {{.Quant}}</td><td>{{.Date}}</td><td><a href="/r/{{.ID}}">View</a></td></tr>{{if .History}}<tr class="run-history-row"><td colspan="7" class="run-history"><details><summary>{{.MoreLabel}}</summary><ul>{{range .History}}<li>{{.TotalText}} ({{.InText}}/{{.OutText}}) tokens · {{.Turns}} {{.TurnUnit}} · {{.Date}} · {{if .Failed}}<strong>failed</strong>{{else}}{{.Status}}{{end}} · <a href="/r/{{.ID}}">View</a></li>{{end}}</ul></details></td></tr>{{end}}{{else}}<tr><td colspan="7">No passing runs for this model yet.</td></tr>{{end}}</tbody></table></div>`, map[string]any{"Title": title, "Description": description, "Acceptance": acceptance, "BoardTabs": boardTabs, "Explanation": explanation, "Tabs": tabs, "Board": board})
-}
-
-type traceBlock struct{ Kind, Text, Detail string }
-
-func traceBlocks(b []byte) []traceBlock {
-	var blocks []traceBlock
-	for _, line := range bytes.Split(b, []byte("\n")) {
-		if len(line) == 0 {
-			continue
-		}
-		var v map[string]json.RawMessage
-		if json.Unmarshal(line, &v) != nil {
-			continue
-		}
-		event := field(v, "event")
-		switch event {
-		case "user.msg":
-			blocks = append(blocks, traceBlock{"You", field(v, "text"), ""})
-		case "llm.response":
-			text := field(v, "text")
-			thinking := field(v, "thinking")
-			if text != "" || thinking != "" {
-				blocks = append(blocks, traceBlock{"Model", text, thinking})
-			}
-		case "tool.call":
-			name := field(v, "name")
-			var args any
-			json.Unmarshal(v["arguments"], &args)
-			pretty, _ := json.MarshalIndent(args, "", "  ")
-			blocks = append(blocks, traceBlock{"Tool: " + name, "", "Arguments:\n" + string(pretty)})
-		case "tool.result":
-			if len(blocks) > 0 && blocks[len(blocks)-1].Kind == "Tool: "+field(v, "name") {
-				blocks[len(blocks)-1].Detail += "\nResult:\n" + field(v, "output")
-			} else {
-				blocks = append(blocks, traceBlock{"Tool result: " + field(v, "name"), "", field(v, "output")})
-			}
-		case "test.run":
-			blocks = append(blocks, traceBlock{"Tests", field(v, "summary"), ""})
-		}
-	}
-	return blocks
-}
-func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var name, challengeID, model, quant, status, mode string
-	var in, out, total, turns int64
-	var owner string
-	var pp, pt, hp, ht sql.NullInt64
-	e := a.db.QueryRow("SELECT u.name,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?", id).Scan(&name, &owner, &challengeID, &model, &quant, &status, &mode, &in, &out, &total, &turns, &pp, &pt, &hp, &ht)
-	if e == sql.ErrNoRows {
-		http.NotFound(w, r)
-		return
-	}
+	boardTabs := []tab{{"Blind", "/c/" + id + "?board=blind&model=" + url.QueryEscape(model), mode == "blind", false}, {"Informed", "/c/" + id + "?board=informed&model=" + url.QueryEscape(model), mode == "informed", false}}
+	records, e := a.recordHistory(id, mode, model)
 	if e != nil {
-		fail(w, 500, "run unavailable")
+		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	if status != "passed" {
-		viewer, ok := a.session(r)
-		if !ok || viewer.ID != owner {
-			http.NotFound(w, r)
-			return
-		}
+	var publicTests sql.NullInt64
+	a.db.QueryRow("SELECT max(public_total) FROM runs WHERE challenge_id=?", id).Scan(&publicTests)
+	patchScope := ""
+	if meta, err := readChallenge(filepath.Join(a.c.dataDir, "challenges", id)); err == nil && meta.ID == id {
+		patchScope = strings.Join(meta.AllowedPaths, ", ")
 	}
-	var firstRun string
-	a.db.QueryRow("SELECT id FROM runs WHERE challenge_id=? AND mode=? AND status='passed' ORDER BY completed_at,submitted_at,id LIMIT 1", challengeID, mode).Scan(&firstRun)
-	trace, e := os.ReadFile(filepath.Join(a.c.dataDir, "runs", id, "trace.jsonl"))
-	if e != nil {
-		fail(w, 500, "run unavailable")
-		return
+	difficultyClass := strings.ToLower(difficulty)
+	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
+		difficultyClass = "other"
 	}
-	patch, e := os.ReadFile(filepath.Join(a.c.dataDir, "runs", id, "final.patch"))
-	if e != nil {
-		fail(w, 500, "run unavailable")
-		return
-	}
-	result := status
-	if pt.Valid {
-		result = fmt.Sprintf("%s · public %d/%d · hidden %d/%d", status, pp.Int64, pt.Int64, hp.Int64, ht.Int64)
-	}
-	modeTitle := "Blind"
-	if mode == "informed" {
-		modeTitle = "Informed"
-	}
-	turnUnit := "turns"
-	if turns == 1 {
-		turnUnit = "turn"
-	}
-	render(w, "Run "+id, `<h1>Run by {{.Player}} {{if .First}}<span class="badge">First Solve</span>{{end}}</h1><p><a href="/c/{{.Challenge}}?board={{.Mode}}">{{.Challenge}}</a> · {{.Model}} {{.Quant}} · {{.Result}}</p><p>Mode: {{.ModeTitle}}</p><p>{{.Total}} tokens ({{.In}} in / {{.Out}} out), {{.Turns}} {{.TurnUnit}} · self-reported</p><h2>Conversation</h2>{{range .Blocks}}<section><h3>{{.Kind}}</h3>{{if .Text}}<pre>{{.Text}}</pre>{{end}}{{if .Detail}}<details><summary>Details</summary><pre>{{.Detail}}</pre></details>{{end}}</section>{{end}}<h2>Final patch</h2><pre class="diff">{{.Patch}}</pre>`, map[string]any{"Player": name, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Result": result, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "TurnUnit": turnUnit, "First": id == firstRun, "Blocks": traceBlocks(trace), "Patch": string(patch)})
+	a.renderPage(w, r, title, challengeBody, map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Featured": featured, "Harness": harness, "ShowHarness": showHarness, "PublicTests": publicTests.Int64, "PatchScope": patchScope, "Acceptance": acceptance, "BoardTabs": boardTabs, "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records})
 }

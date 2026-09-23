@@ -261,7 +261,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("Best Blind: no blind solves yet")) {
+	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Best Blind</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) {
 		t.Fatal("home challenge list wrong")
 	}
 	var count int

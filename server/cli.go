@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type connectRequest struct {
@@ -53,7 +54,7 @@ func (a *app) connectPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "form-action 'self';", "form-action 'self' http://127.0.0.1:"+strconv.Itoa(c.port)+";", 1))
-	render(w, "Connect CLI", `<h1>Connect CLI</h1><p>Connect this CLI to {{.Email}}?</p><p>Device: {{.Label}}</p><form method="post" action="/cli/connect"><input type="hidden" name="port" value="{{.Port}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="code_challenge" value="{{.Challenge}}"><input type="hidden" name="label" value="{{.Label}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="decision" value="connect">Connect</button><button name="decision" value="cancel">Cancel</button></form>`, map[string]any{"Email": u.Email, "Label": c.label, "Port": c.port, "State": c.state, "Challenge": c.challenge, "CSRF": a.csrf(w, r)})
+	a.renderPage(w, r, "Connect CLI", `<div class="narrow"><p class="eyebrow">≋ puddle login</p><div class="connect-card"><h1>Connect this CLI to {{.Email}}?</h1><dl class="device-facts mono"><div><dt>Device</dt><dd>{{.Label}}</dd></div><div><dt>Access</dt><dd>Submit runs as you</dd></div></dl><p class="muted">This lets puddle submit runs as you. You can revoke it any time in Connected CLIs.</p><form method="post" action="/cli/connect"><input type="hidden" name="port" value="{{.Port}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="code_challenge" value="{{.Challenge}}"><input type="hidden" name="label" value="{{.Label}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="button-row"><button class="primary" name="decision" value="connect">Connect</button><button name="decision" value="cancel">Cancel</button></div></form></div><details><summary>What will happen?</summary><pre>puddle login → browser approval → signed device connection → return to terminal</pre></details></div>`, map[string]any{"Email": u.Email, "Label": c.label, "Port": c.port, "State": c.state, "Challenge": c.challenge, "CSRF": a.csrf(w, r)})
 }
 func (a *app) connectPost(w http.ResponseWriter, r *http.Request) {
 	if !a.checkCSRF(r) {
@@ -204,25 +205,27 @@ func (a *app) settings(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	type item struct {
 		Hash, Label string
-		Created     int64
+		Created     string
 		Last        string
 	}
 	var items []item
 	for rows.Next() {
 		var x item
 		var last sql.NullInt64
-		if rows.Scan(&x.Hash, &x.Label, &x.Created, &last) != nil {
+		var created int64
+		if rows.Scan(&x.Hash, &x.Label, &created, &last) != nil {
 			fail(w, 500, "settings unavailable")
 			return
 		}
+		x.Created = time.Unix(created, 0).UTC().Format("2006-01-02")
 		if last.Valid {
-			x.Last = strconv.FormatInt(last.Int64, 10)
+			x.Last = time.Unix(last.Int64, 0).UTC().Format("2006-01-02")
 		} else {
 			x.Last = "Never"
 		}
 		items = append(items, x)
 	}
-	render(w, "Connected CLIs", `<h1>Connected CLIs</h1>{{range .Items}}<section><strong>{{.Label}}</strong><p>Created: {{.Created}} · Last used: {{.Last}}</p><form method="post" action="/settings/cli/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="token_hash" value="{{.Hash}}"><button>Revoke</button></form></section>{{else}}<p>No connected CLIs.</p>{{end}}`, map[string]any{"Items": items, "CSRF": a.csrf(w, r)})
+	a.renderPage(w, r, "Connected CLIs", `<div class="narrow"><a class="mono" href="/">← challenges</a><p class="eyebrow">settings / cli</p><h1>Connected CLIs</h1><div class="settings-list"><div class="device-row section-label"><span>Device</span><span>Actions</span></div>{{range .Items}}<div class="device-row"><div><p class="mono">{{.Label}}</p><small>Created {{.Created}} · Last used {{.Last}}</small></div><form method="post" action="/settings/cli/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="token_hash" value="{{.Hash}}"><button class="danger">Revoke</button></form></div>{{else}}<p class="muted">No connected CLIs. Run <code>puddle login</code> on your computer to connect one.</p>{{end}}</div></div>`, map[string]any{"Items": items, "CSRF": a.csrf(w, r)})
 }
 func (a *app) revoke(w http.ResponseWriter, r *http.Request) {
 	if !a.checkCSRF(r) {

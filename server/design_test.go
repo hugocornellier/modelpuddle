@@ -1,0 +1,328 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestDesignShellAndCSP(t *testing.T) {
+	c, db, _ := deleteFixture(t)
+	c.env = "dev"
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	a.c.baseURL = srv.URL
+	guest, e := http.Get(srv.URL + "/")
+	if e != nil {
+		t.Fatal(e)
+	}
+	body, _ := io.ReadAll(guest.Body)
+	guest.Body.Close()
+	if !strings.Contains(string(body), "Sign in with Google") || strings.Contains(string(body), "Connected CLIs") || !strings.Contains(string(body), "easy") || !strings.Contains(string(body), "Title") {
+		t.Fatal("guest shell or real challenge fields missing")
+	}
+	csp := guest.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "style-src 'self'") || !strings.Contains(csp, "font-src 'self'") || !strings.Contains(csp, "form-action 'self'") || strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "https:") {
+		t.Fatalf("CSP: %q", csp)
+	}
+	if strings.Contains(string(body), "<script") || strings.Contains(string(body), " style=") {
+		t.Fatal("inline script or style in home")
+	}
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	login, e := client.Get(srv.URL + "/dev/login?as=alice")
+	if e != nil {
+		t.Fatal(e)
+	}
+	login.Body.Close()
+	if login.StatusCode != 303 {
+		t.Fatalf("login %d", login.StatusCode)
+	}
+	signed, e := client.Get(srv.URL + "/")
+	if e != nil {
+		t.Fatal(e)
+	}
+	signedBody, _ := io.ReadAll(signed.Body)
+	signed.Body.Close()
+	if !strings.Contains(string(signedBody), ">alice</span>") || !strings.Contains(string(signedBody), "Connected CLIs") || !strings.Contains(string(signedBody), "action=\"/signout\"") || strings.Contains(string(signedBody), "alice@localhost") {
+		t.Fatal("signed-in shell missing account or exposed email")
+	}
+	csrf := regexp.MustCompile(`action="/signout"><input type="hidden" name="csrf" value="([^"]+)"`).FindSubmatch(signedBody)
+	if len(csrf) != 2 {
+		t.Fatal("signout CSRF absent")
+	}
+	form := url.Values{"csrf": {string(csrf[1])}}
+	req, _ := http.NewRequest("POST", srv.URL+"/signout", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	out, e := client.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	out.Body.Close()
+	if out.StatusCode != 303 {
+		t.Fatalf("signout %d", out.StatusCode)
+	}
+	after, e := client.Get(srv.URL + "/")
+	if e != nil {
+		t.Fatal(e)
+	}
+	afterBody, _ := io.ReadAll(after.Body)
+	after.Body.Close()
+	if strings.Contains(string(afterBody), "Connected CLIs") || !strings.Contains(string(afterBody), "Sign in with Google") {
+		t.Fatal("signout left session active")
+	}
+	for _, path := range []string{"/missing", "/c/missing", "/r/missing"} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 404 || !strings.Contains(string(page), "That page does not exist.") {
+			t.Fatalf("404 design for %s: %d", path, res.StatusCode)
+		}
+	}
+}
+
+func TestRecordHistoryAndLedger(t *testing.T) {
+	c, db, id := deleteFixture(t)
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	if _, e := db.Exec("UPDATE runs SET mode='blind',tokens_total=100,submitted_at=10,completed_at=10 WHERE id=?", id); e != nil {
+		t.Fatal(e)
+	}
+	for _, row := range []struct {
+		id         string
+		tokens, at int64
+	}{{strings.Repeat("b", 24), 90, 20}, {strings.Repeat("c", 24), 90, 30}, {strings.Repeat("d", 24), 70, 40}} {
+		if _, e := db.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row.id, "abc-001", "user", "passed", "blind", row.tokens, 0, row.tokens, 1, "model", "Q4", "digest", "v1", row.at, row.at); e != nil {
+			t.Fatal(e)
+		}
+	}
+	records, e := a.recordHistory("abc-001", "blind", "model")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(records) != 3 || !records[0].First || records[0].Tokens != "100" || records[1].Improvement != "10" || records[2].Improvement != "20" {
+		t.Fatalf("records: %+v", records)
+	}
+	trace := []byte("{\"event\":\"user.msg\",\"text\":\"<script>user</script>\"}\n{\"event\":\"llm.response\",\"text\":\"<b>model</b>\",\"prompt_eval_count\":1200,\"eval_count\":34}\n{\"event\":\"llm.response\",\"text\":\"second\",\"prompt_eval_count\":200,\"eval_count\":6}\n")
+	if e := os.WriteFile(filepath.Join(c.dataDir, "runs", id, "trace.jsonl"), trace, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(c.dataDir, "runs", id, "final.patch"), []byte(fixPatch), 0600); e != nil {
+		t.Fatal(e)
+	}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	for path, wants := range map[string][]string{"/c/abc-001": {"Record history", "(-10)", "(-20)", "<th>Rank</th>"}, "/r/" + id: {"prompt 1,200", "completion 34", "total 1,234", "prompt 200", "completion 6", "total 1,440", "&lt;script&gt;user", "&lt;b&gt;model"}} {
+		res, e := http.Get(srv.URL + path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s: %d", path, res.StatusCode)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(body), want) {
+				t.Fatalf("%s lacks %q", path, want)
+			}
+		}
+		if strings.Contains(string(body), "<script>user") || strings.Contains(string(body), "<b>model") {
+			t.Fatal("unescaped trace text")
+		}
+	}
+}
+
+func TestDesignEscapesPublicNames(t *testing.T) {
+	c, db, id := deleteFixture(t)
+	if _, e := db.Exec("UPDATE users SET name='<script>name</script>' WHERE id='user'"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.Exec("UPDATE challenges SET title='<b>title</b>',featured_model='<i>model</i>' WHERE id='abc-001'"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.Exec("UPDATE runs SET model_name='<i>model</i>',mode='blind',completed_at=1 WHERE id=?", id); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(c.dataDir, "runs", id, "final.patch"), []byte(fixPatch), 0600); e != nil {
+		t.Fatal(e)
+	}
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	for _, path := range []string{"/", "/c/abc-001", "/r/" + id} {
+		res, e := http.Get(srv.URL + path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s: %d", path, res.StatusCode)
+		}
+		s := string(body)
+		if strings.Contains(s, "<script>name") || strings.Contains(s, "<b>title") || strings.Contains(s, "<i>model") {
+			t.Fatalf("unescaped content on %s", path)
+		}
+		if !strings.Contains(s, "&lt;b&gt;title") && path != "/r/"+id {
+			t.Fatalf("escaped title missing on %s", path)
+		}
+		if !strings.Contains(s, "&lt;i&gt;model&lt;/i&gt;") {
+			t.Fatalf("escaped model missing on %s", path)
+		}
+		if path != "/" && !strings.Contains(s, "&lt;script&gt;name&lt;/script&gt;") {
+			t.Fatalf("escaped player missing on %s", path)
+		}
+		if strings.Contains(s, "private@example.test") {
+			t.Fatal("email exposed")
+		}
+	}
+}
+
+func TestConnectDesignStillUsesLoopbackPolicy(t *testing.T) {
+	c, db, _ := deleteFixture(t)
+	c.env = "dev"
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	a.c.baseURL = srv.URL
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, e := client.Get(srv.URL + "/dev/login?as=alice")
+	if e != nil {
+		t.Fatal(e)
+	}
+	res.Body.Close()
+	verifier := random(32)
+	digest := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
+	res, e = client.Get(srv.URL + "/cli/connect?port=65001&state=" + random(32) + "&code_challenge=" + challenge + "&label=Laptop")
+	if e != nil {
+		t.Fatal(e)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(body), "name=\"decision\" value=\"connect\"") || !strings.Contains(string(body), "Laptop") || !strings.Contains(res.Header.Get("Content-Security-Policy"), "form-action 'self' http://127.0.0.1:65001") {
+		t.Fatal("connect form or loopback CSP changed")
+	}
+}
+
+func TestFailedRunPageIsPublic(t *testing.T) {
+	c, db, id := deleteFixture(t)
+	if _, err := db.Exec("UPDATE runs SET status='failed',public_passed=3,public_total=3,hidden_passed=5,hidden_total=6 WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.dataDir, "runs", id, "final.patch"), []byte(fixPatch), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/r/" + id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(body), "public 3/3 · hidden 5/6") || strings.Contains(string(body), "private@example.test") {
+		t.Fatalf("public failed run: %d %s", res.StatusCode, body)
+	}
+}
+
+func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
+	c, db, _ := deleteFixture(t)
+	if _, err := db.Exec("UPDATE challenges SET harness_version='TBD',description='It should\nrequest it once per user.\n\nSecond paragraph.' WHERE id='abc-001'"); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	get := func() string {
+		t.Helper()
+		res, err := http.Get(srv.URL + "/c/abc-001")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("challenge: %d", res.StatusCode)
+		}
+		return string(body)
+	}
+	page := get()
+	if strings.Contains(page, "<dt>Harness</dt>") || !strings.Contains(page, "It should request it once per user.\n\nSecond paragraph.") {
+		t.Fatalf("TBD harness or description wrapping: %s", page)
+	}
+	if !strings.Contains(page, "class=\"board-panel\"") {
+		t.Fatal("board panel class missing")
+	}
+	css, err := assets.ReadFile("static/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), ".challenge-layout>.board-panel{order:1}") || !strings.Contains(string(css), ".challenge-layout>aside{order:2}") {
+		t.Fatal("mobile board ordering missing")
+	}
+	if _, err := db.Exec("UPDATE challenges SET harness_version='' WHERE id='abc-001'"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(get(), "<dt>Harness</dt>") {
+		t.Fatal("empty harness shown")
+	}
+	if _, err := db.Exec("UPDATE challenges SET harness_version='v1' WHERE id='abc-001'"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(get(), "<dt>Harness</dt><dd>v1</dd>") {
+		t.Fatal("known harness omitted")
+	}
+}
+
+func TestFaviconRoutesAndMarkup(t *testing.T) {
+	c, db, _ := deleteFixture(t)
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	home, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(home.Body)
+	home.Body.Close()
+	if !strings.Contains(string(page), `<link rel="icon" type="image/svg+xml" href="/static/icon.svg">`) {
+		t.Fatal("favicon link missing")
+	}
+	if !strings.Contains(home.Header.Get("Content-Security-Policy"), "img-src 'self'") {
+		t.Fatal("favicon blocked by CSP")
+	}
+	icon, err := http.Get(srv.URL + "/static/icon.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, _ := io.ReadAll(icon.Body)
+	icon.Body.Close()
+	if icon.StatusCode != 200 || icon.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(string(svg), "<svg") || strings.Contains(string(svg), "<style") || strings.Contains(string(svg), " style=") {
+		t.Fatalf("icon response: %d %s", icon.StatusCode, svg)
+	}
+	fallback, err := http.Get(srv.URL + "/favicon.ico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback.Body.Close()
+	if fallback.StatusCode != 204 {
+		t.Fatalf("favicon fallback: %d", fallback.StatusCode)
+	}
+}
