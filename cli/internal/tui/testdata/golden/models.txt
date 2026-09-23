@@ -5,11 +5,11 @@
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                    
-❯ ★ qwen3:4b-instruct         4.0B    Q4_K_M    2.5 GB  completion, tools                          
-    qwen3:8b                  8.2B    Q4_K_M    5.2 GB  completion, tools, thinking                
+❯ qwen3:4b-instruct         4.0B    Q4_K_M    2.5 GB  completion, tools                            
+  qwen3:8b                  8.2B    Q4_K_M    5.2 GB  completion, tools, thinking                  
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
-  ★ featured for this challenge                                                                    
+                                                                                                   
                                                                                                    
                                                                                                    
                                                                                                    

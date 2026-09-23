@@ -354,6 +354,18 @@ func (s TestSummary) String() string {
 	}
 	return out
 }
+func (s TestSummary) AllPassed() bool {
+	return s.Total > 0 && s.Passed == s.Total && s.Failed == 0 && s.SuiteErrors == 0
+}
+func (s TestSummary) PlayerResult() string {
+	if s.Total <= 0 {
+		return "Tests could not run"
+	}
+	if s.AllPassed() {
+		return fmt.Sprintf("All %d included tests passed", s.Total)
+	}
+	return fmt.Sprintf("%d of %d included tests passed", s.Passed, s.Total)
+}
 func Normalize(b []byte) (TestSummary, error) {
 	var report struct {
 		NumPassedTests int `json:"numPassedTests"`

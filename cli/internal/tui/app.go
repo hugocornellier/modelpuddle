@@ -40,6 +40,7 @@ type Options struct {
 type transcriptItem struct {
 	Kind, Text, Name, Path, Summary string
 	Complete                        bool
+	TestPassed                      bool
 }
 type Model struct {
 	opts                 Options
@@ -101,6 +102,7 @@ type streamMsg string
 type toolMsg struct {
 	name, path, summary string
 	passed, total       int
+	testPassed          bool
 }
 type replyMsg struct {
 	prompt, eval, turns int
@@ -164,9 +166,6 @@ func New(opts Options) (*Model, error) {
 	if model == "" {
 		model = loadSettings(opts.Home).Model
 	}
-	if model == "" && len(entries) > 0 {
-		model = entries[0].Challenge.Meta.FeaturedModel
-	}
 	if model == "" {
 		model = "choose model"
 	}
@@ -195,9 +194,19 @@ func Run(opts Options) error {
 }
 func (m *Model) Init() tea.Cmd {
 	if m.loading {
+		if m.modelName == "choose model" {
+			return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.loadModels())
+		}
 		return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.preparePlay())
 	}
+	if m.modelName == "choose model" {
+		return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.loadModels())
+	}
 	return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity())
+}
+func (m *Model) loadModels() tea.Cmd {
+	url := m.opts.OllamaURL
+	return func() tea.Msg { models, err := fetchModels(url); return modelsMsg{models, err} }
 }
 func (m *Model) loadIdentity() tea.Cmd {
 	server := m.opts.Server
@@ -277,7 +286,7 @@ func (m *Model) openModels() tea.Cmd {
 	m.returnScreen = m.screen
 	m.screen = modelScreen
 	m.modelError = ""
-	return func() tea.Msg { models, err := fetchModels(m.opts.OllamaURL); return modelsMsg{models, err} }
+	return m.loadModels()
 }
 func (m *Model) preparePlay() tea.Cmd {
 	cur := m.current()
@@ -311,6 +320,9 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.inferenceMS = 0
 	m.lastTest = "not run"
 	return func() tea.Msg {
+		if err := RememberModel(home, name); err != nil {
+			return readyMsg{err: err}
+		}
 		var cfg harness.Config
 		var err error
 		if c.Meta.HarnessVersion == "TBD" {
@@ -366,6 +378,8 @@ func (m *Model) sendTurn(raw string) tea.Cmd {
 		if n == "run_tests" && a.LastTest != nil {
 			msg.passed = a.LastTest.Passed
 			msg.total = a.LastTest.Total
+			msg.summary = a.LastTest.PlayerResult()
+			msg.testPassed = a.LastTest.AllPassed()
 		}
 		m.deliver(msg)
 	}
@@ -381,7 +395,7 @@ func (m *Model) finish(reason string) tea.Cmd {
 		return nil
 	}
 	m.busy = true
-	m.notice = "Running public tests…"
+	m.notice = "Running tests…"
 	a := m.agent
 	return func() tea.Msg { p, err := a.End(reason); return endMsg{p, err, reason} }
 }
@@ -427,11 +441,26 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.models = msg.models
 			m.modelIndex = 0
+			if m.modelName == "choose model" && len(m.models) > 0 {
+				m.modelName = m.models[0].Name
+				if m.loading {
+					return m, m.preparePlay()
+				}
+			}
 			for i, model := range m.models {
 				if model.Name == m.modelName {
 					m.modelIndex = i
 					break
 				}
+			}
+		}
+		if m.loading && m.modelName == "choose model" {
+			m.loading = false
+			m.screen = challengeScreen
+			if msg.err != nil {
+				m.notice = m.modelError
+			} else {
+				m.notice = "No installed models. Choose a model in Ollama."
 			}
 		}
 		return m, nil
@@ -454,9 +483,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case toolMsg:
-		m.items = append(m.items, transcriptItem{Kind: "tool", Name: msg.name, Path: msg.path, Summary: msg.summary})
+		m.items = append(m.items, transcriptItem{Kind: "tool", Name: msg.name, Path: msg.path, Summary: msg.summary, TestPassed: msg.testPassed})
 		if msg.name == "run_tests" {
-			m.lastTest = fmt.Sprintf("%d/%d public", msg.passed, msg.total)
+			m.lastTest = fmt.Sprintf("tests %d/%d", msg.passed, msg.total)
 		}
 		return m, nil
 	case replyMsg:
@@ -482,7 +511,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.inferenceMS = m.agent.InferenceMS
 			m.turns = m.agent.Turns
 			if m.agent.LastTest != nil {
-				m.lastTest = fmt.Sprintf("%d/%d public", m.agent.LastTest.Passed, m.agent.LastTest.Total)
+				m.lastTest = fmt.Sprintf("tests %d/%d", m.agent.LastTest.Passed, m.agent.LastTest.Total)
 			}
 		}
 		if errors.Is(msg.err, context.Canceled) {

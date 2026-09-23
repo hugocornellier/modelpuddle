@@ -19,7 +19,33 @@ import (
 	"time"
 
 	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/tui"
 )
+
+func TestScriptModelDefaultsToLastUsedOrListsInstalled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"models":[{"name":"zeta:latest"},{"name":"alpha:latest"}]}`)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	t.Setenv("PUDDLE_HOME", home)
+	args := []string{"play", "missing-challenge", "--script", "missing-script", "--ollama-url", server.URL}
+	err := runWithAccount(context.Background(), args, defaultAccountCalls())
+	if err == nil || !strings.Contains(err.Error(), "installed models: alpha:latest, zeta:latest") {
+		t.Fatalf("missing model should list installed models: %v", err)
+	}
+	if err := tui.RememberModel(home, "zeta:latest"); err != nil {
+		t.Fatal(err)
+	}
+	err = runWithAccount(context.Background(), args, defaultAccountCalls())
+	if err == nil || !strings.Contains(err.Error(), "missing-challenge") || strings.Contains(err.Error(), "choose a model") {
+		t.Fatalf("last-used model should bypass model selection: %v", err)
+	}
+}
 
 type testKeychain struct {
 	mu     sync.Mutex
@@ -163,7 +189,7 @@ func TestAccountCommandWiringWithFakeServer(t *testing.T) {
 	out, err := captureStdout(t, func() error {
 		return runWithAccount(context.Background(), []string{"submit", "--last", "--blind"}, calls)
 	})
-	if err != nil || !strings.Contains(out, "PASSED · Blind") || !strings.Contains(out, "Hidden tests: 4 of 6 passed") || !strings.Contains(out, "9,636 tokens (8,433 in / 1,203 out), 1 turn") || !strings.Contains(out, "https://modelpuddle.com/r/remote1") || posts.Load() != 1 {
+	if err != nil || !strings.Contains(out, "PASSED · Blind · 4 of 6 tests passed") || !strings.Contains(out, "9,636 tokens (8,433 in / 1,203 out), 1 turn") || !strings.Contains(out, "https://modelpuddle.com/r/remote1") || posts.Load() != 1 {
 		t.Fatalf("submit: %q %v posts=%d", out, err, posts.Load())
 	}
 	t.Setenv("PUDDLE_SERVER", "https://example.invalid")

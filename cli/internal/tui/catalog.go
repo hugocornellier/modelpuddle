@@ -172,6 +172,21 @@ func loadSettings(home string) settings {
 	_ = json.Unmarshal(b, &s)
 	return s
 }
+func LastUsedModel(home string) string { return loadSettings(home).Model }
+
+func RememberModel(home, model string) error { return saveSettings(home, settings{Model: model}) }
+
+func InstalledModelNames(rawURL string) ([]string, error) {
+	models, err := fetchModels(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(models))
+	for i, model := range models {
+		names[i] = model.Name
+	}
+	return names, nil
+}
 func saveSettings(home string, s settings) error {
 	if err := os.MkdirAll(home, 0755); err != nil {
 		return err
@@ -195,6 +210,12 @@ func fetchModels(rawURL string) ([]api.ListModelResponse, error) {
 		return nil, err
 	}
 	models := resp.Models
-	sort.Slice(models, func(i, j int) bool { return strings.ToLower(models[i].Name) < strings.ToLower(models[j].Name) })
+	sort.Slice(models, func(i, j int) bool {
+		left, right := strings.ToLower(models[i].Name), strings.ToLower(models[j].Name)
+		if left == right {
+			return models[i].Name < models[j].Name
+		}
+		return left < right
+	})
 	return models, nil
 }

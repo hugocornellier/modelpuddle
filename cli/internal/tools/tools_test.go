@@ -10,6 +10,25 @@ import (
 	"testing"
 )
 
+func TestPlayerResultDoesNotChangeToolOutput(t *testing.T) {
+	for _, tc := range []struct {
+		summary TestSummary
+		want    string
+	}{
+		{TestSummary{Passed: 3, Total: 3}, "All 3 included tests passed"},
+		{TestSummary{Passed: 2, Failed: 1, Total: 3}, "2 of 3 included tests passed"},
+		{TestSummary{}, "Tests could not run"},
+	} {
+		if got := tc.summary.PlayerResult(); got != tc.want {
+			t.Fatalf("player result %q, want %q", got, tc.want)
+		}
+	}
+	s := TestSummary{Passed: 2, Failed: 1, Total: 3}
+	if got := s.String(); got != "2 passed, 1 failed, 3 total" {
+		t.Fatalf("tool output changed: %q", got)
+	}
+}
+
 func fixture(t *testing.T) Runner {
 	t.Helper()
 	ws := t.TempDir()

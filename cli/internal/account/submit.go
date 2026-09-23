@@ -269,12 +269,6 @@ func (c *Client) Submit(ctx context.Context, server, runDir string, mode Submiss
 
 // FormatVerdict prints only aggregate test counts, the self-reported score, and permalink.
 func FormatVerdict(v Verdict) string {
-	counts := func(c *Counts) string {
-		if c == nil {
-			return "unavailable"
-		}
-		return fmt.Sprintf("%d of %d passed", c.Passed, c.Total)
-	}
 	turnWord := "turns"
 	if v.Score.HumanTurns == 1 {
 		turnWord = "turn"
@@ -289,7 +283,24 @@ func FormatVerdict(v Verdict) string {
 	if v.Score.InferenceKnown {
 		inferenceTime = inference.Format(v.Score.InferenceMS)
 	}
-	return fmt.Sprintf("%s · %s\nPublic tests: %s\nHidden tests: %s\nScore: %s tokens (%s in / %s out), %d %s, %s\n%s", strings.ToUpper(v.Status), modeLabel, counts(v.PublicResult), counts(v.HiddenResult), grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, inferenceTime, v.Permalink)
+	counts := v.HiddenResult
+	if counts == nil {
+		counts = v.PublicResult
+	}
+	result := "Tests could not run"
+	if counts != nil && counts.Total > 0 {
+		if counts.Passed == counts.Total {
+			result = "All tests passed"
+		} else {
+			result = fmt.Sprintf("%d of %d tests passed", counts.Passed, counts.Total)
+		}
+	}
+	lines := []string{strings.ToUpper(v.Status) + " · " + modeLabel + " · " + result}
+	if v.Status == "failed" && v.PublicResult != nil && v.PublicResult.Total > 0 && v.PublicResult.Passed == v.PublicResult.Total {
+		lines = append(lines, "Passed the included tests, but not the full suite.")
+	}
+	lines = append(lines, fmt.Sprintf("Score: %s tokens (%s in / %s out), %d %s, %s", grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, inferenceTime), v.Permalink)
+	return strings.Join(lines, "\n")
 }
 
 func grouped(n int64) string {

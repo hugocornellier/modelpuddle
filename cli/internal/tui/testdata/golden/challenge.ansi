@@ -12,11 +12,11 @@
 [38;2;82;96;113m───────────────────────────────────────────────────────────────────────────────────────────────────[m
   [1;38;2;229;175;88mMODE 1[m  [38;2;170;184;200mYou see code only when the model shows it.[m                                               
                                                                                                    
-  Public tests  3     Hidden tests  undisclosed                                                    
-  Your best     9,636 tokens with qwen3:4b-instruct                                                
-  Featured      qwen3:4b-instruct                                                                  
+  Included tests  3                                                                                
+  Your best       9,636 tokens with qwen3:4b-instruct                                              
                                                                                                    
   [1;38;2;70;152;185m↵  Start challenge[m    [38;2;170;184;200mm models · esc back[m                                                        
+                                                                                                   
                                                                                                    
                                                                                                    
                                                                                                    

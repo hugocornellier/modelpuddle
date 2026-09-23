@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/agent"
@@ -48,7 +49,7 @@ func usage() string {
 	return "puddle: play local model challenges\n\n" +
 		"Usage:\n" +
 		"  puddle [--challenges <dir>] [--server <url>]\n" +
-		"  puddle play <challenge-dir> --model <name> [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
+		"  puddle play <challenge-dir> [--model <name>] [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
 		"  puddle login [--server <url>]\n" +
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
@@ -142,7 +143,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		return fmt.Errorf("--blind and --informed require puddle submit")
 	}
 	if command == "play" && dir == "" {
-		return fmt.Errorf("usage: puddle play <challenge-dir> --model <name>")
+		return fmt.Errorf("usage: puddle play <challenge-dir> [--model <name>]")
 	}
 	if command == "submit" && !last && runID == "" {
 		return fmt.Errorf("usage: puddle submit [--last | <run-id>] (--blind | --informed); %s", modeSelectionHelp)
@@ -208,7 +209,17 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		challengesDir = "../challenges"
 	}
 	if command == "play" && model == "" && (plain || script != "") {
-		return fmt.Errorf("--model is required")
+		model = tui.LastUsedModel(home)
+		if model == "" {
+			names, err := tui.InstalledModelNames(ollamaURL)
+			if err != nil {
+				return fmt.Errorf("choose a model with --model; could not list installed models: %w", err)
+			}
+			if len(names) == 0 {
+				return fmt.Errorf("choose a model with --model; no models are installed")
+			}
+			return fmt.Errorf("choose a model with --model; installed models: %s", strings.Join(names, ", "))
+		}
 	}
 	if command == "" {
 		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server})
@@ -234,6 +245,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	}
 	if c.Meta.HarnessVersion == "TBD" {
 		fmt.Println("Notice: unfrozen harness " + cfg.Version)
+	}
+	if err := tui.RememberModel(home, model); err != nil {
+		return fmt.Errorf("save model selection: %w", err)
 	}
 	client, err := ollama.New(ollamaURL, model, cfg)
 	if err != nil {

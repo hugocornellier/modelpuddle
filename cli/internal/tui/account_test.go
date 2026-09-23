@@ -100,7 +100,7 @@ func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
 		t.Fatal("s did not open the mode choice before upload")
 	}
 	cmd := press(m, 'b')
-	if cmd == nil || !m.submitBusy || !strings.Contains(ansi.Strip(m.render()), "Submitting and waiting for hidden tests") {
+	if cmd == nil || !m.submitBusy || !strings.Contains(ansi.Strip(m.render()), "Submitting and waiting for the full test suite") {
 		t.Fatal("submission did not start in the background")
 	}
 	batch, ok := cmd().(tea.BatchMsg)
@@ -109,7 +109,7 @@ func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
 	}
 	m.Update(batch[0]())
 	view := ansi.Strip(m.render())
-	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: FAILED · Blind") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "9,636 tokens") || !strings.Contains(view, "1 turn") || strings.Contains(view, "1 turns") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
+	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: FAILED · Blind · 4 of 6 tests passed") || !strings.Contains(view, "Passed the included tests, but not the full suite.") || !strings.Contains(view, "9,636 tokens") || !strings.Contains(view, "1 turn") || strings.Contains(view, "1 turns") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
 		t.Fatalf("server verdict missing or wrong, posts=%d:\n%s", posts.Load(), view)
 	}
 	if cmd := press(m, 's'); cmd != nil || posts.Load() != 1 {
@@ -117,7 +117,7 @@ func TestResultsSubmitServerVerdictAndNoDoubleSubmit(t *testing.T) {
 	}
 	m.width, m.height = 80, 24
 	view = ansi.Strip(m.render())
-	if !strings.Contains(view, "SERVER VERDICT: FAILED · Blind") || !strings.Contains(view, "Hidden tests: 4 of 6 passed") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
+	if !strings.Contains(view, "SERVER VERDICT: FAILED · Blind · 4 of 6 tests passed") || !strings.Contains(view, "https://modelpuddle.com/r/remote1") {
 		t.Fatalf("80x24 server verdict lost required details:\n%s", view)
 	}
 }
@@ -164,7 +164,7 @@ func TestResultsSubmitInformedModeAt80Columns(t *testing.T) {
 	batch := cmd().(tea.BatchMsg)
 	m.Update(batch[0]())
 	view := ansi.Strip(m.render())
-	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: PASSED · Informed") || !strings.Contains(view, "Hidden tests: 6 of 6 passed") {
+	if posts.Load() != 1 || !m.submitted || !strings.Contains(view, "SERVER VERDICT: PASSED · Informed · All tests passed") {
 		t.Fatalf("informed verdict missing, posts=%d:\n%s", posts.Load(), view)
 	}
 }

@@ -1,7 +1,7 @@
  ≋ modelpuddle  /  abc-001 · Stop repeated pr…  not signed in · puddle login   ◆ qwen3:4b-instruct 
                                                                                                    
-    ✓   PUBLIC TESTS PASSED                                                                        
-  3 passed, 0 failed, 3 total                                                                      
+    ✓   INCLUDED TESTS PASSED                                                                      
+  All 3 included tests passed                                                                      
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                    
@@ -16,7 +16,7 @@
   Final patch     /runs/example/final.patch                                                        
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
-  Hidden tests run when you submit.                                                                
+  Submit to run the full test suite.                                                               
                                                                                                    
                                                                                                    
                                                                                                    

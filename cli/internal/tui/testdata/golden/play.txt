@@ -11,7 +11,7 @@
     dependency.                                                                                    
   ▤ read_file    src/useProfile.ts         38 lines                                                
   ✎ edit_file    src/useProfile.ts         1 edit                                                  
-  ▶ run_tests                              ✓ 3 passed, 0 failed                                    
+  ▶ run_tests                              ✓ All 3 included tests passed                           
                                                                                                    
                                                                                                    
                                                                                                    
@@ -27,4 +27,4 @@
 ─────────────────────────────────────────────────────────────────────────────────────────────────  
   ❯ /done▌                                                                                         
 ─────────────────────────────────────────────────────────────────────────────────────────────────  
-  9,636 tokens · 12.4 s inference · 1 turn · 0s · 3/3 public  ·  ↵ send  ^J newline  esc stop      
+  9,636 tokens · 12.4 s inference · 1 turn · 0s · tests 3/3  ·  ↵ send  ^J newline  esc stop       

@@ -109,12 +109,65 @@ func TestModelPickerPersistsAndHeader(t *testing.T) {
 		t.Fatal("header badge missing")
 	}
 }
+func TestModelChoiceIgnoresChallengeFeaturedModel(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"models":[{"name":"zeta:latest"},{"name":"alpha:latest"}]}`)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	m, err := New(Options{Home: home, ChallengesDir: "../../../challenges", OllamaURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(m.loadModels()())
+	if m.modelName != "alpha:latest" {
+		t.Fatalf("first installed model should be alphabetical: %q", m.modelName)
+	}
+	c := m.entries[0].Challenge
+	direct, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", OllamaURL: server.URL, InitialChallenge: &c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, start := direct.Update(direct.loadModels()())
+	if direct.modelName != "alpha:latest" || direct.screen != playScreen || start == nil {
+		t.Fatalf("direct play did not choose alphabetical model: %q screen %d", direct.modelName, direct.screen)
+	}
+	cmd := m.openModels()
+	m.Update(cmd())
+	if m.modelIndex != 0 || strings.Contains(ansi.Strip(m.render()), "featured") {
+		t.Fatalf("picker recommended a challenge model: index %d", m.modelIndex)
+	}
+	if err := RememberModel(home, "zeta:latest"); err != nil {
+		t.Fatal(err)
+	}
+	m, err = New(Options{Home: home, ChallengesDir: "../../../challenges", OllamaURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd = m.openModels()
+	m.Update(cmd())
+	if m.modelName != "zeta:latest" || m.modelIndex != 1 {
+		t.Fatalf("last-used model not selected: %q index %d", m.modelName, m.modelIndex)
+	}
+}
 func TestModelPickerUnavailable(t *testing.T) {
 	m := newTestModel(t, "http://127.0.0.1:1")
 	cmd := press(m, 'm')
 	_, _ = m.Update(cmd())
 	if m.screen != modelScreen || !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "Ollama unavailable") {
 		t.Fatal("missing connection error")
+	}
+}
+func TestTestToolStylingUsesResultNotWording(t *testing.T) {
+	theme := theme{dark: true}
+	passing := ansi.Strip(theme.tool("run_tests", "", "display wording can change", true, 80))
+	failing := ansi.Strip(theme.tool("run_tests", "", "All 3 included tests passed", false, 80))
+	if !strings.Contains(passing, "✓ display wording can change") || !strings.Contains(failing, "✗ All 3 included tests passed") {
+		t.Fatalf("tool styling must follow counts: pass %q, fail %q", passing, failing)
 	}
 }
 func TestSmallWindowAndIdleCtrlC(t *testing.T) {
@@ -198,7 +251,7 @@ func TestPlayFooterKeepsStopHintAcrossWidths(t *testing.T) {
 		m.agent = &agent.Agent{Config: harness.Config{Version: "0.1.2-dev"}}
 		m.promptTokens, m.evalTokens, m.turns, m.inferenceMS = tc.prompt, tc.eval, tc.turns, tc.inferenceMS
 		m.runStarted = time.Now()
-		m.lastTest = "3/3 public"
+		m.lastTest = "tests 3/3"
 		_, styled := m.playView()
 		footer := ansi.Strip(styled)
 		if !strings.Contains(footer, "esc stop") || ansi.StringWidth(styled) > tc.width-3 {
@@ -292,6 +345,15 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 	if !streamed || !tool || m.agent.Total() != 48 || m.agent.LastTest == nil || m.agent.LastTest.Passed != 3 {
 		t.Fatalf("play: stream %v tool %v tokens %d test %+v", streamed, tool, m.agent.Total(), m.agent.LastTest)
 	}
+	var styledTest bool
+	for _, item := range m.items {
+		if item.Kind == "tool" && item.Name == "run_tests" && item.TestPassed && item.Summary == "All 3 included tests passed" {
+			styledTest = true
+		}
+	}
+	if !styledTest {
+		t.Fatalf("test counts did not reach the tool line: %+v", m.items)
+	}
 	view := ansiPattern.ReplaceAllString(m.render(), "")
 	if !strings.Contains(view, "Fixed and tested.") || !strings.Contains(view, "run_tests") || !strings.Contains(view, "48 tokens") {
 		t.Fatalf("play view missing content/status:\n%s", view)
@@ -299,7 +361,7 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 	m.input = "/done"
 	end := special(m, tea.KeyEnter)
 	_, _ = m.Update(end())
-	if m.screen != resultsScreen || m.agent.LastTest.Failed != 0 || !strings.Contains(m.render(), "PUBLIC TESTS PASSED") {
+	if m.screen != resultsScreen || m.agent.LastTest.Failed != 0 || !strings.Contains(m.render(), "INCLUDED TESTS PASSED") || !strings.Contains(ansi.Strip(m.render()), "All 3 included tests passed") {
 		t.Fatal("results screen wrong")
 	}
 	if m.entries[0].Status != "Solved" || m.entries[0].Best != 48 {
@@ -310,7 +372,7 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 	}
 	m.agent.LastTest.Failed = 1
 	m.agent.LastTest.Passed = 2
-	if !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "PUBLIC TESTS FAILED") {
+	if !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "INCLUDED TESTS DID NOT PASS") || !strings.Contains(ansi.Strip(m.render()), "2 of 3 included tests passed") {
 		t.Fatal("failure banner missing")
 	}
 	if !strings.Contains(ansiPattern.ReplaceAllString(m.render(), ""), "No score") {
@@ -406,7 +468,7 @@ func TestAllScreensFitTerminalCells(t *testing.T) {
 	m.modelName = "qwen3:4b-instruct"
 	m.agent = (agentForGolden{c: m.entries[0].Challenge}).Agent()
 	m.promptTokens, m.evalTokens, m.turns = 8433, 1203, 1
-	m.lastTest = "3/3 public"
+	m.lastTest = "tests 3/3"
 	m.runStarted = time.Now()
 	longCode := "Here is the code:\n```typescript\n" + strings.Repeat("const profile🙂\t= fetchProfile(userId); // long source line ", 5) + "\n```"
 	states := []struct {
@@ -426,7 +488,7 @@ func TestAllScreensFitTerminalCells(t *testing.T) {
 		{name: "help", screen: helpScreen},
 		{name: "play idle", screen: playScreen},
 		{name: "play streaming", screen: playScreen, items: []transcriptItem{{Kind: "user", Text: "Fix it"}, {Kind: "assistant", Text: strings.Repeat("The profile🙂\trequest is repeated because options changes. ", 8)}}, busy: true, input: "/done"},
-		{name: "play tools", screen: playScreen, items: []transcriptItem{{Kind: "assistant", Text: "Checking files", Complete: true}, {Kind: "tool", Name: "read_file", Path: "src/useProfile.ts", Summary: "38 lines"}, {Kind: "tool", Name: "run_tests", Summary: "3 passed, 0 failed"}}, busy: true, input: "next message"},
+		{name: "play tools", screen: playScreen, items: []transcriptItem{{Kind: "assistant", Text: "Checking files", Complete: true}, {Kind: "tool", Name: "read_file", Path: "src/useProfile.ts", Summary: "38 lines"}, {Kind: "tool", Name: "run_tests", Summary: "All 3 included tests passed", TestPassed: true}}, busy: true, input: "next message"},
 		{name: "play long code", screen: playScreen, items: []transcriptItem{{Kind: "assistant", Text: longCode, Complete: true}}, input: "line one\nline two"},
 		{name: "results", screen: resultsScreen},
 		{name: "results mode choice", screen: resultsScreen, choosing: true},
@@ -702,7 +764,7 @@ func TestGoldenScreens(t *testing.T) {
 			}
 		case "play":
 			m.screen = playScreen
-			m.items = []transcriptItem{{Kind: "user", Text: "Please fix the repeated profile requests."}, {Kind: "assistant", Text: "The effect depends on a new options object each render. I'll use userId as the dependency.", Complete: true}, {Kind: "tool", Name: "read_file", Path: "src/useProfile.ts", Summary: "38 lines"}, {Kind: "tool", Name: "edit_file", Path: "src/useProfile.ts", Summary: "1 edit"}, {Kind: "tool", Name: "run_tests", Summary: "3 passed, 0 failed"}}
+			m.items = []transcriptItem{{Kind: "user", Text: "Please fix the repeated profile requests."}, {Kind: "assistant", Text: "The effect depends on a new options object each render. I'll use userId as the dependency.", Complete: true}, {Kind: "tool", Name: "read_file", Path: "src/useProfile.ts", Summary: "38 lines"}, {Kind: "tool", Name: "edit_file", Path: "src/useProfile.ts", Summary: "1 edit"}, {Kind: "tool", Name: "run_tests", Summary: "All 3 included tests passed", TestPassed: true}}
 			m.input = "/done"
 			m.busy = true
 		case "results":
@@ -726,11 +788,16 @@ func TestGoldenScreens(t *testing.T) {
 			m.evalTokens = 1203
 			m.inferenceMS = 12_400
 			m.turns = 1
-			m.lastTest = "3/3 public"
+			m.lastTest = "tests 3/3"
 			m.runStarted = time.Now()
 		}
 		got := m.render()
 		plain := ansiPattern.ReplaceAllString(got, "")
+		for _, forbidden := range []string{"public", "hidden", "featured", "recommended"} {
+			if strings.Contains(strings.ToLower(plain), forbidden) {
+				t.Fatalf("%s screen contains %q", name, forbidden)
+			}
+		}
 		for ext, data := range map[string]string{"ansi": got, "txt": plain} {
 			path := filepath.Join("testdata", "golden", name+"."+ext)
 			if os.Getenv("UPDATE_GOLDEN") == "1" {

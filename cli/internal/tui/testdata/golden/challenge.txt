@@ -12,11 +12,11 @@
 ───────────────────────────────────────────────────────────────────────────────────────────────────
   MODE 1  You see code only when the model shows it.                                               
                                                                                                    
-  Public tests  3     Hidden tests  undisclosed                                                    
-  Your best     9,636 tokens with qwen3:4b-instruct                                                
-  Featured      qwen3:4b-instruct                                                                  
+  Included tests  3                                                                                
+  Your best       9,636 tokens with qwen3:4b-instruct                                              
                                                                                                    
   ↵  Start challenge    m models · esc back                                                        
+                                                                                                   
                                                                                                    
                                                                                                    
                                                                                                    

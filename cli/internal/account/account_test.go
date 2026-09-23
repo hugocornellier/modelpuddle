@@ -322,3 +322,25 @@ func TestLegacyVerdictDoesNotInventInferenceTime(t *testing.T) {
 		t.Fatalf("legacy score: %+v, %v", score, err)
 	}
 }
+
+func TestVerdictUsesOneTestResult(t *testing.T) {
+	score := Score{PromptTokens: 4171, CompletionTokens: 685, TotalTokens: 4856, HumanTurns: 1, InferenceMS: 12_400, InferenceKnown: true}
+	for _, tc := range []struct {
+		name, status   string
+		included, full *Counts
+		want           string
+	}{
+		{"passed", "passed", &Counts{3, 3}, &Counts{6, 6}, "PASSED · Blind · All tests passed\nScore: 4,856 tokens (4,171 in / 685 out), 1 turn, 12.4 s\nhttps://modelpuddle.com/r/r1"},
+		{"failed", "failed", &Counts{2, 3}, &Counts{5, 6}, "FAILED · Blind · 5 of 6 tests passed\nScore: 4,856 tokens (4,171 in / 685 out), 1 turn, 12.4 s\nhttps://modelpuddle.com/r/r1"},
+		{"failed after included pass", "failed", &Counts{3, 3}, &Counts{5, 6}, "FAILED · Blind · 5 of 6 tests passed\nPassed the included tests, but not the full suite.\nScore: 4,856 tokens (4,171 in / 685 out), 1 turn, 12.4 s\nhttps://modelpuddle.com/r/r1"},
+		{"fallback", "failed", &Counts{2, 3}, nil, "FAILED · Blind · 2 of 3 tests passed\nScore: 4,856 tokens (4,171 in / 685 out), 1 turn, 12.4 s\nhttps://modelpuddle.com/r/r1"},
+		{"no counts", "failed", nil, nil, "FAILED · Blind · Tests could not run\nScore: 4,856 tokens (4,171 in / 685 out), 1 turn, 12.4 s\nhttps://modelpuddle.com/r/r1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := Verdict{Status: tc.status, Mode: ModeBlind, PublicResult: tc.included, HiddenResult: tc.full, Score: score, Permalink: "https://modelpuddle.com/r/r1"}
+			if got := FormatVerdict(v); got != tc.want {
+				t.Fatalf("verdict:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}

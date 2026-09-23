@@ -134,20 +134,20 @@ func (t theme) difficulty(s string) string {
 }
 func (t theme) banner(pass bool, width int) string {
 	bg := red
-	word := "✗   PUBLIC TESTS FAILED"
+	word := "✗   INCLUDED TESTS DID NOT PASS"
 	if pass {
 		bg = green
-		word = "✓   PUBLIC TESTS PASSED"
+		word = "✓   INCLUDED TESTS PASSED"
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(navy)).Background(lipgloss.Color(bg)).Bold(true).Width(width).Render("  " + word)
 }
-func (t theme) verdictBanner(status, mode string, width int) string {
+func (t theme) verdictBanner(status, verdictLine string, width int) string {
 	pass := status == "passed"
 	bg := red
-	word := "✗   SERVER VERDICT: " + strings.ToUpper(status) + " · " + mode
+	word := "✗   SERVER VERDICT: " + verdictLine
 	if pass {
 		bg = green
-		word = "✓   SERVER VERDICT: PASSED · " + mode
+		word = "✓   SERVER VERDICT: " + verdictLine
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(navy)).Background(lipgloss.Color(bg)).Bold(true).Width(width).Render("  " + word)
 }
@@ -169,7 +169,7 @@ func (t theme) rowMarker(row int) string {
 	marker := string([]rune{spaces[(row/len(spaces))%len(spaces)], spaces[row%len(spaces)]})
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(colour)).Render(marker)
 }
-func (t theme) tool(name, path, summary string, width int) string {
+func (t theme) tool(name, path, summary string, testPassed bool, width int) string {
 	icon := "◆"
 	if name == "edit_file" {
 		icon = "✎"
@@ -187,16 +187,16 @@ func (t theme) tool(name, path, summary string, width int) string {
 		icon = "☷"
 	}
 	if name == "run_tests" {
-		if strings.Contains(summary, "failed") && !strings.Contains(summary, "0 failed") {
-			summary = "✗ " + summary
-		} else {
+		if testPassed {
 			summary = "✓ " + summary
+		} else {
+			summary = "✗ " + summary
 		}
 	}
 	line := fmt.Sprintf("  %s %-12s %-25s %s", icon, name, path, summary)
 	line = ansi.Truncate(line, max(1, width-1), "…")
 	if name == "run_tests" {
-		if strings.Contains(summary, "failed") && !strings.Contains(summary, "0 failed") {
+		if !testPassed {
 			return t.bad(line)
 		}
 		return t.good(line)

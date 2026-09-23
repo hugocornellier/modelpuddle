@@ -24,6 +24,9 @@ func Run(a *agent.Agent, script string) error {
 func RunWithInterrupts(a *agent.Agent, script string, input io.Reader, interrupts <-chan os.Signal) error {
 	a.OnText = func(s string) { fmt.Print(s) }
 	a.OnTool = func(name, path, summary string) {
+		if name == "run_tests" && a.LastTest != nil {
+			summary = a.LastTest.PlayerResult()
+		}
 		if path != "" {
 			fmt.Printf("\n> %s %s\n%s\n", name, path, summary)
 		} else {
@@ -107,6 +110,9 @@ func RunWithInterrupts(a *agent.Agent, script string, input io.Reader, interrupt
 	return finish(a, "abandoned")
 }
 func finish(a *agent.Agent, reason string) error {
+	if reason == "done" {
+		fmt.Println("Running tests…")
+	}
 	path, e := a.End(reason)
 	if e != nil {
 		return e

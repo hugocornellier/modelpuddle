@@ -103,15 +103,15 @@ func countedDurationMS(d time.Duration) int64 {
 	return int64((d + time.Millisecond/2) / time.Millisecond)
 }
 func (a *Agent) Status() string {
-	test := "not run"
+	test := "tests not run"
 	if a.LastTest != nil {
-		test = a.LastTest.String()
+		test = fmt.Sprintf("tests %d/%d", a.LastTest.Passed, a.LastTest.Total)
 	}
 	turnWord := "turns"
 	if a.Turns == 1 {
 		turnWord = "turn"
 	}
-	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | inference %s | %d %s | %s | tests: %s", a.PromptTokens, a.EvalTokens, a.Total(), inference.Format(a.InferenceMS), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), strings.Split(test, "\n")[0])
+	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | inference %s | %d %s | %s | %s", a.PromptTokens, a.EvalTokens, a.Total(), inference.Format(a.InferenceMS), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), test)
 }
 func (a *Agent) Turn(ctx context.Context, input string) error {
 	if a.Turns >= a.Config.Caps.MaxTurns {

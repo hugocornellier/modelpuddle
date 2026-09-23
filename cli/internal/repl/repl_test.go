@@ -90,6 +90,9 @@ func TestScriptedFrontend(t *testing.T) {
 	if !strings.Contains(string(output[:readBytes]), "done | prompt 20 / completion 4 / total 24 tokens | inference 12.4 s") {
 		t.Fatalf("script done line lacks inference time: %s", output[:readBytes])
 	}
+	if !strings.Contains(string(output[:readBytes]), "Running tests…") || !strings.Contains(string(output[:readBytes]), "All 3 included tests passed") || !strings.Contains(string(output[:readBytes]), "tests 3/3") || strings.Contains(strings.ToLower(string(output[:readBytes])), "public") || strings.Contains(strings.ToLower(string(output[:readBytes])), "hidden") {
+		t.Fatalf("script test wording: %s", output[:readBytes])
+	}
 	if a.InferenceMS != 12_400 {
 		t.Fatalf("script inference = %d", a.InferenceMS)
 	}

@@ -144,7 +144,7 @@ func (m *Model) challengeView() ([]string, string) {
 	for _, line := range strings.Split(t.markdown(e.Challenge.Description, m.width-8), "\n") {
 		lines = append(lines, "  "+line)
 	}
-	lines = append(lines, "", t.rule(m.width-1), "  "+t.warn("MODE 1")+"  "+t.subtle("You see code only when the model shows it."), "", fmt.Sprintf("  Public tests  %d     Hidden tests  undisclosed", e.PublicCount), "  Your best     "+best, "  Featured      "+meta.FeaturedModel, "", "  "+t.accent("↵  Start challenge")+"    "+t.subtle("m models · esc back"))
+	lines = append(lines, "", t.rule(m.width-1), "  "+t.warn("MODE 1")+"  "+t.subtle("You see code only when the model shows it."), "", fmt.Sprintf("  Included tests  %d", e.PublicCount), "  Your best       "+best, "", "  "+t.accent("↵  Start challenge")+"    "+t.subtle("m models · esc back"))
 	if m.notice != "" {
 		lines = append(lines, "", "  "+t.bad(m.notice))
 	}
@@ -159,27 +159,19 @@ func (m *Model) modelsView() ([]string, string) {
 	if m.modelError == "" && len(m.models) == 0 {
 		lines = append(lines, "  "+t.subtle("Loading models from Ollama…"))
 	}
-	featured := ""
-	if e := m.current(); e != nil {
-		featured = e.Challenge.Meta.FeaturedModel
-	}
 	for i, model := range m.models {
-		star := " "
-		if model.Name == featured {
-			star = "★"
-		}
 		caps := make([]string, len(model.Capabilities))
 		for j, c := range model.Capabilities {
 			caps[j] = string(c)
 		}
-		row := ansi.Truncate(fmt.Sprintf("  %s %-25s %-7s %-8s %4.1f GB  %s", star, short(model.Name, 24), model.Details.ParameterSize, model.Details.QuantizationLevel, float64(model.Size)/1e9, strings.Join(caps, ", ")), m.width-2, "…")
+		row := ansi.Truncate(fmt.Sprintf("  %-25s %-7s %-8s %4.1f GB  %s", short(model.Name, 24), model.Details.ParameterSize, model.Details.QuantizationLevel, float64(model.Size)/1e9, strings.Join(caps, ", ")), m.width-2, "…")
 		if i == m.modelIndex {
 			lines = append(lines, t.selected("❯"+row[1:], m.width-1))
 		} else {
 			lines = append(lines, t.text(row))
 		}
 	}
-	lines = append(lines, "", t.rule(m.width-1), "  "+t.subtle("★ featured for this challenge"))
+	lines = append(lines, "", t.rule(m.width-1))
 	return lines, t.subtle("  ↑↓ / j k move    enter choose    esc back")
 }
 func (m *Model) playView() ([]string, string) {
@@ -210,7 +202,7 @@ func (m *Model) playView() ([]string, string) {
 				}
 			}
 		case "tool":
-			content = append(content, t.tool(item.Name, item.Path, item.Summary, w))
+			content = append(content, t.tool(item.Name, item.Path, item.Summary, item.TestPassed, w))
 		case "marker":
 			content = append(content, physicalLines("  "+t.warn(item.Text), w)...)
 		case "error":
@@ -282,9 +274,6 @@ func (m *Model) playView() ([]string, string) {
 		if ansi.StringWidth("  "+longStatus+shortHint) <= w-1 {
 			status = longStatus
 		} else {
-			if m.width < 100 {
-				last = strings.TrimSuffix(last, " public")
-			}
 			status = fmt.Sprintf("%s tokens · %s inference · %d %s · %s · %s", grouped(m.promptTokens+m.evalTokens), inference.Format(m.inferenceMS), m.turns, turnsLabel, elapsed, last)
 		}
 	}
@@ -303,24 +292,19 @@ func (m *Model) resultsView() ([]string, string) {
 	if a == nil {
 		return []string{"  No result"}, ""
 	}
-	pass := a.LastTest != nil && a.LastTest.Total > 0 && a.LastTest.Failed == 0
+	pass := a.LastTest != nil && a.LastTest.AllPassed()
 	banner := t.banner(pass, m.width-5)
 	if m.submitVerdict != nil {
-		modeLabel := "Unknown"
-		if m.submitVerdict.Mode == account.ModeBlind {
-			modeLabel = "Blind"
-		} else if m.submitVerdict.Mode == account.ModeInformed {
-			modeLabel = "Informed"
-		}
-		banner = t.verdictBanner(m.submitVerdict.Status, modeLabel, m.width-5)
+		verdictLine := strings.Split(account.FormatVerdict(*m.submitVerdict), "\n")[0]
+		banner = t.verdictBanner(m.submitVerdict.Status, verdictLine, m.width-5)
 	}
-	result := "not run"
+	result := "Tests could not run"
 	if a.LastTest != nil {
-		result = strings.Split(a.LastTest.String(), "\n")[0]
+		result = a.LastTest.PlayerResult()
 	}
 	comparison := "First solved run for this challenge + model"
 	if !pass {
-		comparison = "No score: public tests did not pass"
+		comparison = "No score: the tests did not pass"
 	} else if m.previousBest > 0 {
 		diff := a.Total() - m.previousBest
 		if diff < 0 {
@@ -359,7 +343,7 @@ func (m *Model) resultsView() ([]string, string) {
 	}
 	if m.submitBusy {
 		frames := []string{"◐", "◓", "◑", "◒"}
-		lines = append(lines, "  "+t.accent(frames[m.spinner%len(frames)]+" Submitting and waiting for hidden tests…"))
+		lines = append(lines, "  "+t.accent(frames[m.spinner%len(frames)]+" Submitting and waiting for the full test suite…"))
 	} else if m.submitErr != "" {
 		lines = append(lines, "  "+t.bad(m.submitErr))
 	}
@@ -377,7 +361,7 @@ func (m *Model) resultsView() ([]string, string) {
 		}
 	}
 	if m.submitVerdict == nil && m.submissionIssue == nil {
-		lines = append(lines, "", t.rule(m.width-1), "  "+t.subtle("Hidden tests run when you submit."))
+		lines = append(lines, "", t.rule(m.width-1), "  "+t.subtle("Submit to run the full test suite."))
 	}
 	footer := "  enter challenges    r retry    s submit    q quit"
 	if m.choosingMode {
