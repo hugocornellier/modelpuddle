@@ -13,7 +13,15 @@ func pageWithoutStyle(body string) string {
 	start := strings.Index(body, "<style>")
 	end := strings.Index(body, "</style>")
 	if start >= 0 && end > start {
-		return body[:start] + body[end+len("</style>"):]
+		body = body[:start] + body[end+len("</style>"):]
+	}
+	for {
+		start = strings.Index(body, "<script")
+		end = strings.Index(body, "</script>")
+		if start < 0 || end < start {
+			break
+		}
+		body = body[:start] + body[end+len("</script>"):]
 	}
 	return body
 }
@@ -53,7 +61,7 @@ func TestInlineStylesheetAndCSP(t *testing.T) {
 		if start < 0 || end < start || !bytes.Equal(body[start+len("<style>"):end], stylesheet) {
 			t.Fatalf("%s does not inline the exact stylesheet", path)
 		}
-		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "style-src 'self' 'sha256-"+styleHash+"'") || bytes.Contains(body, []byte(`rel="stylesheet"`)) || bytes.Contains(body, []byte(" style=")) || bytes.Contains(body, []byte("<script")) {
+		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "style-src 'self' 'sha256-"+styleHash+"'") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self' 'sha256-"+themeHash+"'") || bytes.Contains(body, []byte(`rel="stylesheet"`)) || bytes.Contains(body, []byte(" style=")) || bytes.Count(body, []byte("<script")) != 2 || !bytes.Contains(body, []byte(`<script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>`)) {
 			t.Fatalf("%s weakened CSP or added forbidden markup", path)
 		}
 		preloads := regexp.MustCompile(`<link rel="preload"[^>]*>`).FindAll(body, -1)

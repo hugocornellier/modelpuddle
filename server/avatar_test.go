@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-func TestAvatarPaletteAndViewTransitions(t *testing.T) {
+func TestAvatarPaletteAndNavigation(t *testing.T) {
 	css := string(styleBytes)
 	colors := []string{"#c93a3a", "#c2570c", "#a16207", "#5f7d12", "#2f8a4c", "#0f8177", "#0e7490", "#2f6fd0", "#5155d6", "#7a4fd6", "#9d3fb8", "#c0357a"}
 	if !strings.Contains(css, ".avatar{display:inline-flex") || !strings.Contains(css, "background:var(--raised)") {
@@ -33,10 +33,8 @@ func TestAvatarPaletteAndViewTransitions(t *testing.T) {
 			t.Fatalf("avatar color %d does not out-specify .avatar", i)
 		}
 	}
-	for _, rule := range []string{"@view-transition{navigation:auto}", "::view-transition-old(root),::view-transition-new(root){animation-duration:150ms}", "@media(prefers-reduced-motion:reduce){@view-transition{navigation:none}", "::view-transition-old(root),::view-transition-new(root){animation:none}"} {
-		if !strings.Contains(css, rule) {
-			t.Fatalf("missing view transition rule %q", rule)
-		}
+	if strings.Contains(css, "@view-transition") || !strings.Contains(css, ".challenge-layout turbo-frame{display:block}") {
+		t.Fatal("navigation should use the leaderboard frame without cross-document effects")
 	}
 }
 
@@ -194,13 +192,13 @@ func TestAvatarHeaderAndSettingsNavigation(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatalf("GET %s: %d", path, w.Code)
 		}
-		if regexp.MustCompile(`(?i)\sstyle\s*=`).MatchString(w.Body.String()) || strings.Contains(w.Body.String(), "<script") {
+		if regexp.MustCompile(`(?i)\sstyle\s*=`).MatchString(w.Body.String()) || strings.Contains(pageWithoutStyle(w.Body.String()), "<script") {
 			t.Fatalf("GET %s contains inline style or script", path)
 		}
 		return pageWithoutStyle(w.Body.String())
 	}
 	guest := get("/", nil)
-	if !strings.Contains(guest, `href="/auth/google/start">Sign in</a>`) || strings.Contains(guest, "account-menu") || strings.Contains(guest, "crumb-separator") {
+	if !strings.Contains(guest, `href="/auth/google/start" data-turbo="false">Sign in</a>`) || strings.Contains(guest, "account-menu") || strings.Contains(guest, "crumb-separator") {
 		t.Fatal("guest header still has breadcrumb or avatar")
 	}
 	session := httptest.NewRecorder()
@@ -225,7 +223,7 @@ func TestAvatarHeaderAndSettingsNavigation(t *testing.T) {
 		}
 		previous = position
 	}
-	if !regexp.MustCompile(`action="/signout"><input type="hidden" name="csrf" value="[^"]+"`).MatchString(menu) {
+	if !regexp.MustCompile(`action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="[^"]+"`).MatchString(menu) {
 		t.Fatal("sign-out form lost CSRF")
 	}
 	challenge := get("/c/abc-001", cookies)

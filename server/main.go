@@ -136,6 +136,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /apple-touch-icon.png", a.appleTouchIcon)
 	m.HandleFunc("GET /avatars/{file}", a.avatarImage)
 	m.HandleFunc("GET /static/style.css", a.style)
+	m.HandleFunc("GET /static/turbo-8.0.23.js", a.turboScript)
 	m.HandleFunc("GET /static/{name}", a.font)
 	m.HandleFunc("GET /privacy", a.privacy)
 	m.HandleFunc("GET /install.sh", a.installScript)
@@ -160,7 +161,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /r/{id}", a.runPage)
 	m.HandleFunc("GET /u/{name}", a.profile)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'sha256-"+styleHash+"'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'sha256-"+themeHash+"'; connect-src 'self'; style-src 'self' 'sha256-"+styleHash+"'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/download" || strings.HasPrefix(r.URL.EscapedPath(), "/download/")) {

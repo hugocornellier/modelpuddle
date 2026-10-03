@@ -184,8 +184,16 @@ func TestFastestBoardAndRunDisplay(t *testing.T) {
 	if err != nil || strings.Contains(string(css), "depth-bar-") || strings.Contains(string(css), ".depth-track") {
 		t.Fatal("depth bar CSS remains", err)
 	}
-	if strings.Count(page, `<td><a href="/u/BOB">BOB</a>`) != 1 || !strings.Contains(page, "Hardware</th>") || !strings.Contains(page, "Inference time depends on the hardware") || !strings.Contains(page, "class=\"tag demo\"") {
-		t.Fatal("fastest board missing ranking or demo marker")
+	if strings.Count(page, `<td><a href="/u/BOB">BOB</a>`) != 1 || !strings.Contains(page, "Hardware</th>") || !strings.Contains(page, "Inference time depends on the hardware") || strings.Contains(page, `class="tag demo"`) || strings.Contains(page, "<th>Date</th>") {
+		t.Fatal("fastest board ranking or columns wrong")
+	}
+	cellStart := strings.Index(tokenPage, `<span class="token-value mono">`)
+	if cellStart < 0 {
+		t.Fatal("tokens cell missing")
+	}
+	cellEnd := strings.Index(tokenPage[cellStart:], "</td>")
+	if cellEnd < 0 || strings.Count(tokenPage[cellStart:cellStart+cellEnd], `class="token-split mono"`) != 2 || strings.Contains(tokenPage, "<th>Date</th>") {
+		t.Fatal("tokens board should show only total, input, and output tokens, with no date column")
 	}
 	if strings.Index(page, "/r/"+bob) > strings.Index(page, "/r/"+eve) || strings.Index(page, "/r/"+eve) > strings.Index(page, "/r/"+carol) || strings.Index(page, "/r/"+carol) > strings.Index(page, "/r/"+first) {
 		t.Fatal("fastest tie/order wrong")
@@ -201,7 +209,7 @@ func TestFastestBoardAndRunDisplay(t *testing.T) {
 		t.Fatal("sort link or time missing")
 	}
 	home := get("/")
-	if !strings.Contains(home, "Fastest Blind</th>") || !strings.Contains(home, "9.0 s") || !strings.Contains(home, "class=\"tag demo\"") {
+	if !strings.Contains(home, "Fastest Blind</th>") || !strings.Contains(home, "9.0 s") || strings.Contains(home, `class="tag demo"`) {
 		t.Fatal("home fastest/best display")
 	}
 	trace := timedTrace(t, true, 3500, map[string]any{"chip": "<script>evil</script>", "memory_gb": 48})

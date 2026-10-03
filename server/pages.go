@@ -13,6 +13,7 @@ import (
 var assets embed.FS
 
 var styleBytes, styleHash = embeddedStyle()
+var themeBytes, themeHash = embeddedTheme()
 
 func embeddedStyle() ([]byte, string) {
 	b, err := assets.ReadFile("static/style.css")
@@ -27,8 +28,16 @@ func styleDigest(b []byte) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
-const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><style>{{.InlineCSS}}</style></head><body>
-<header class="status-bar"><a class="brand" href="/">≋ modelpuddle</a><nav aria-label="Primary"><a href="/" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a></nav><div class="account">{{if .Signed}}<details class="account-menu"><summary aria-label="Account menu"><span class="avatar avatar-small {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span></summary><div class="account-dropdown"><strong>{{.Name}}</strong><a href="/u/{{.Name}}" {{if .ProfileCurrent}}aria-current="page"{{end}}>Profile</a><a href="/settings" {{if .SettingsCurrent}}aria-current="page"{{end}}>Settings</a><form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div></details>{{else}}<a href="/auth/google/start">Sign in</a>{{end}}</div></header>
+func embeddedTheme() ([]byte, string) {
+	b, err := assets.ReadFile("static/theme.js")
+	if err != nil {
+		panic(err)
+	}
+	return b, styleDigest(b)
+}
+
+const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body>
+<header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><nav aria-label="Primary"><a href="/" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button><div class="account">{{if .Signed}}<details class="account-menu"><summary aria-label="Account menu"><span class="avatar avatar-small {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span></summary><div class="account-dropdown"><strong>{{.Name}}</strong><a href="/u/{{.Name}}" {{if .ProfileCurrent}}aria-current="page"{{end}}>Profile</a><a href="/settings" {{if .SettingsCurrent}}aria-current="page"{{end}}>Settings</a><form method="post" action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div></details>{{else}}<a href="/auth/google/start" data-turbo="false">Sign in</a>{{end}}</div></header>
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
@@ -42,10 +51,19 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 			csrf = a.csrf(w, r)
 		}
 	}
-	t := template.Must(template.New("page").Parse(shell + `{{define "body"}}` + body + `{{end}}`))
+	t := template.Must(template.New("page").Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}`))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	path := r.URL.Path
-	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "ChallengesCurrent": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/"), "ProfileCurrent": strings.HasPrefix(path, "/u/"), "SettingsCurrent": strings.HasPrefix(path, "/settings")})
+	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "ChallengesCurrent": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/"), "ProfileCurrent": strings.HasPrefix(path, "/u/"), "SettingsCurrent": strings.HasPrefix(path, "/settings")})
+}
+
+func renderLeaderboardFrame(w http.ResponseWriter, data any) {
+	t := template.Must(template.New("leaderboard").Parse(leaderboardBody))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Vary", "Turbo-Frame")
+	if err := t.Execute(w, data); err != nil {
+		return
+	}
 }
 
 func (a *app) notFound(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +104,16 @@ func (a *app) style(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Write(styleBytes)
 }
+func (a *app) turboScript(w http.ResponseWriter, r *http.Request) {
+	b, err := assets.ReadFile("static/turbo-8.0.23.js")
+	if err != nil {
+		http.Error(w, "Turbo unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Write(b)
+}
 func (a *app) font(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	switch name {
@@ -104,9 +132,9 @@ func (a *app) font(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-const homeBody = `<div class="home-layout"><section class="hero"><div><p class="eyebrow">≋ modelpuddle</p><h1>A place to get better at guiding local models.</h1>{{if .Signed}}<p class="muted">Signed in as <a href="/u/{{.Name}}">{{.Name}}</a></p>{{else}}<a class="button primary" href="/auth/google/start">Sign in with Google</a>{{end}}</div><div><h2 class="section-label">Get started</h2><pre>$ curl -fsSL https://modelpuddle.com/install.sh | sh
+const homeBody = `<div class="home-layout"><section class="hero"><div><p class="eyebrow">≋ modelpuddle</p><h1>A place to get better at guiding local models.</h1>{{if .Signed}}<p class="muted">Signed in as <a href="/u/{{.Name}}">{{.Name}}</a></p>{{else}}<a class="button primary" href="/auth/google/start" data-turbo="false">Sign in with Google</a>{{end}}</div><div><h2 class="section-label">Get started</h2><pre>$ curl -fsSL https://modelpuddle.com/install.sh | sh
 $ puddle login
-$ puddle start</pre></div></section><section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Prompt a local model</h3><p>You see code only when the model shows it.</p></div><div><span>03</span><h3>Submit your fix</h3><p>The server replays your patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by tokens, then prompts, then time.</p></div></div></section><section><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><div class="table-scroll" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>Status</th><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Best Blind</th><th>Fastest Blind</th></tr></thead><tbody>{{range .Cards}}<tr><td class="good mono">✓</td><td class="mono"><a href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a></td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}<small>{{.Passed}} of {{.Submitted}}</small></td><td class="mono">{{.BestShort}}{{if .BestDemo}} <span class="tag demo">demo</span>{{end}}{{if .BestTime}}<small>{{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}</small>{{end}}</td><td class="mono">{{.Fastest}}{{if .FastestDemo}} <span class="tag demo">demo</span>{{end}}</td></tr>{{else}}<tr><td colspan="7">No published challenges yet.</td></tr>{{end}}</tbody></table></div></section></div>`
+$ puddle start</pre></div></section><section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Prompt a local model</h3><p>You see code only when the model shows it.</p></div><div><span>03</span><h3>Submit your fix</h3><p>The server replays your patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by tokens, then prompts, then time.</p></div></div></section><section><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><div class="table-scroll" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>Status</th><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Best Blind</th><th>Fastest Blind</th></tr></thead><tbody>{{range .Cards}}<tr><td class="good mono">✓</td><td class="mono"><a href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a></td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}<small>{{.Passed}} of {{.Submitted}}</small></td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>{{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}</small>{{end}}</td><td class="mono">{{.Fastest}}</td></tr>{{else}}<tr><td colspan="7">No published challenges yet.</td></tr>{{end}}</tbody></table></div></section></div>`
 
 func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {

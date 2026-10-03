@@ -165,10 +165,10 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
 	for path, wants := range map[string][]string{
-		"/":            {"<th>Best Blind</th>", `80 <span class="tag demo">demo</span>`},
-		"/c/abc-001":   {"DemoPlayer", `class="tag demo"`, "First Solve", "Record history", "2 of 3 submissions passed"},
-		"/r/" + first:  {`Run by <a href="/u/DemoPlayer">DemoPlayer</a> <span class="tag demo">demo</span>`, "First Solve"},
-		"/r/" + second: {`Run by <a href="/u/DemoPlayer">DemoPlayer</a> <span class="tag demo">demo</span>`, "FAILED"},
+		"/":            {"<th>Best Blind</th>", `>80<small>`},
+		"/c/abc-001":   {"DemoPlayer", "First Solve", "Record history", "2 of 3 submissions passed"},
+		"/r/" + first:  {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "First Solve"},
+		"/r/" + second: {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
 	} {
 		res, getErr := http.Get(srv.URL + path)
 		if getErr != nil {
@@ -184,8 +184,8 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 				t.Fatalf("%s lacks %q", path, want)
 			}
 		}
-		if strings.Contains(string(body), "@demo.invalid") {
-			t.Fatal("demo email shown")
+		if strings.Contains(string(body), "@demo.invalid") || strings.Contains(string(body), `class="tag demo"`) {
+			t.Fatal("internal demo details shown")
 		}
 	}
 	res, err := http.Get(srv.URL + "/c/abc-001")
@@ -195,8 +195,8 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	boardBytes, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	board := string(boardBytes)
-	if strings.Count(board, `class="tag demo"`) < 2 {
-		t.Fatal("demo tag absent from board or record history")
+	if strings.Contains(board, `class="tag demo"`) || strings.Contains(board, "<th>Date</th>") || strings.Contains(board, `<td class="mono">2026-`) {
+		t.Fatal("board still shows demo labels or date column")
 	}
 	var list bytes.Buffer
 	if err = demoList(db, &list); err != nil {

@@ -199,7 +199,7 @@ func TestProfileAndNameSettings(t *testing.T) {
 		t.Fatalf("case redirect: %d %s", got.Code, got.Header().Get("Location"))
 	}
 	page := get("/u/ProfileUser")
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "Joined Jan 2025") || !strings.Contains(page.Body.String(), "1 run in the last year") || !strings.Contains(page.Body.String(), "First Solves") || !strings.Contains(page.Body.String(), `class="tag demo"`) || !strings.Contains(page.Body.String(), "Activity by day") || !strings.Contains(page.Body.String(), "/r/"+id) || strings.Contains(page.Body.String(), "style=") {
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "Joined Jan 2025") || !strings.Contains(page.Body.String(), "1 run in the last year") || !strings.Contains(page.Body.String(), "First Solves") || strings.Contains(page.Body.String(), `class="tag demo"`) || !strings.Contains(page.Body.String(), "Activity by day") || !strings.Contains(page.Body.String(), "/r/"+id) || strings.Contains(page.Body.String(), "style=") {
 		t.Fatalf("profile rendering: %d %s", page.Code, page.Body.String())
 	}
 	if strings.Count(page.Body.String(), `class="activity-week"`) != 53 {

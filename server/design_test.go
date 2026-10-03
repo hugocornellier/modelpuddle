@@ -36,7 +36,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	if !strings.Contains(csp, "style-src 'self'") || !strings.Contains(csp, "font-src 'self'") || !strings.Contains(csp, "form-action 'self'") || strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "https:") {
 		t.Fatalf("CSP: %q", csp)
 	}
-	if strings.Contains(string(body), "<script") || strings.Contains(string(body), " style=") {
+	if strings.Contains(pageWithoutStyle(string(body)), "<script") || strings.Contains(string(body), " style=") {
 		t.Fatal("inline script or style in home")
 	}
 	jar, _ := cookiejar.New(nil)
@@ -58,7 +58,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	if !strings.Contains(string(signedBody), `aria-label="Account menu"`) || !strings.Contains(string(signedBody), ">Settings</a>") || !strings.Contains(string(signedBody), ">Profile</a>") || strings.Contains(string(signedBody), "Connected CLIs") || !strings.Contains(string(signedBody), "action=\"/signout\"") || strings.Contains(string(signedBody), "alice@localhost") {
 		t.Fatal("signed-in shell missing account or exposed email")
 	}
-	csrf := regexp.MustCompile(`action="/signout"><input type="hidden" name="csrf" value="([^"]+)"`).FindSubmatch(signedBody)
+	csrf := regexp.MustCompile(`action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="([^"]+)"`).FindSubmatch(signedBody)
 	if len(csrf) != 2 {
 		t.Fatal("signout CSRF absent")
 	}

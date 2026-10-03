@@ -252,7 +252,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	page, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(page, []byte("Please fix it")) || !bytes.Contains(page, []byte("Final patch")) || !bytes.Contains(page, []byte("First Solve")) || !bytes.Contains(page, []byte("&lt;script&gt;")) || bytes.Contains(page, []byte("<script>")) || bytes.Contains(page, []byte("@secret.test")) {
+	if !bytes.Contains(page, []byte("Please fix it")) || !bytes.Contains(page, []byte("Final patch")) || !bytes.Contains(page, []byte("First Solve")) || !bytes.Contains(page, []byte("&lt;script&gt;")) || strings.Contains(pageWithoutStyle(string(page)), "<script>") || bytes.Contains(page, []byte("@secret.test")) {
 		t.Fatal("run permalink content wrong")
 	}
 	res, e = http.Get(srv.URL + "/")

@@ -159,6 +159,7 @@ func (a *app) recordHistorySorted(id, mode, model, order string) ([]recordEntry,
 }
 
 func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Turbo-Frame")
 	id := r.PathValue("id")
 	var title, description, difficulty, harness string
 	e := a.db.QueryRow("SELECT title,description,difficulty,harness_version FROM challenges WHERE id=?", id).Scan(&title, &description, &difficulty, &harness)
@@ -295,5 +296,10 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
 		difficultyClass = "other"
 	}
-	a.renderPage(w, r, title, challengeBody, map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records})
+	data := map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
+	if r.Header.Get("Turbo-Frame") == "leaderboard" {
+		renderLeaderboardFrame(w, data)
+		return
+	}
+	a.renderPage(w, r, title, challengeBody, data)
 }

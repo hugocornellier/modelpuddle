@@ -26,4 +26,5 @@ google-oauth*.json
 
 # build output
 server/bin/
+server/server
 server/.puddle/
