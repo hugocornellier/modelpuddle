@@ -109,6 +109,15 @@ func (t theme) rule(width int) string {
 func (t theme) selected(s string, width int) string {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(t.fg())).Background(lipgloss.Color(t.selectedBG())).Bold(true).Width(width).Render(s)
 }
+func (t theme) userMessage(s string, width int) string {
+	s += strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
+	// Keep the padding inside the background escape. Lipgloss styles the text
+	// but emits its width padding after the reset, leaving a broken grey band.
+	if t.dark {
+		return "\x1b[38;2;244;247;250;48;2;65;68;75m" + s + "\x1b[0m"
+	}
+	return "\x1b[38;2;39;48;68;48;2;231;233;237m" + s + "\x1b[0m"
+}
 func (t theme) selectedStatus(prefix, status, suffix string, width int) string {
 	used := ansi.StringWidth(prefix + status + suffix)
 	if used < width {
@@ -151,9 +160,6 @@ func (t theme) verdictBanner(status, verdictLine string, width int) string {
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(navy)).Background(lipgloss.Color(bg)).Bold(true).Width(width).Render("  " + word)
 }
-func (t theme) speaker(model string) string {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(teal)).Bold(true).Render("◆ " + model)
-}
 func (t theme) prompt() string {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(teal)).Bold(true).Render("❯ ")
 }
@@ -170,6 +176,10 @@ func (t theme) rowMarker(row int) string {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(colour)).Render(marker)
 }
 func (t theme) tool(name, path, summary string, testPassed bool, width int) string {
+	// Tool rows are compact single-line events. A multi-line command result
+	// must not expand the row after the chat viewport has been sized.
+	path = strings.Join(strings.Fields(path), " ")
+	summary = strings.Join(strings.Fields(summary), " ")
 	icon := "◆"
 	if name == "edit_file" {
 		icon = "✎"

@@ -12,7 +12,12 @@ import (
 	"modelpuddle.com/puddle/internal/inference"
 )
 
-func (m *Model) View() tea.View { v := tea.NewView(m.render()); v.AltScreen = true; return v }
+func (m *Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
 func (m *Model) accountLabel() string {
 	if m.identity != nil && m.identity.Name != "" {
 		return m.identity.Name
@@ -36,6 +41,8 @@ func (m *Model) render() string {
 		left = "MODELS"
 	case playScreen:
 		left = "PLAY"
+	case workScreen:
+		left = "WORK"
 	case resultsScreen:
 		left = "RESULTS"
 	case helpScreen:
@@ -46,6 +53,9 @@ func (m *Model) render() string {
 	}
 	if m.screen == playScreen && m.agent != nil && m.width >= 100 {
 		left += "  ·  harness " + m.agent.Config.Version
+	}
+	if m.screen == workScreen && m.workSession != nil {
+		left = "WORK · " + m.workSession.ID
 	}
 	headerNav := left
 	if m.width < 100 {
@@ -61,8 +71,8 @@ func (m *Model) render() string {
 		body, footer = m.challengeView()
 	case modelScreen:
 		body, footer = m.modelsView()
-	case playScreen:
-		body, footer = m.playView()
+	case playScreen, workScreen:
+		body, footer = m.chatView()
 	case resultsScreen:
 		body, footer = m.resultsView()
 	case helpScreen:
@@ -71,7 +81,7 @@ func (m *Model) render() string {
 	if m.width < 100 {
 		body = append([]string{m.theme.navLine(left, m.width-1)}, body...)
 	}
-	return exactFrame(header, body, footer, m.width, m.height, m.screen == playScreen, m.theme)
+	return exactFrame(header, body, footer, m.width, m.height, m.screen == playScreen || m.screen == workScreen, m.theme)
 }
 func (m *Model) homeView() ([]string, string) {
 	t := m.theme
@@ -83,7 +93,7 @@ func (m *Model) homeView() ([]string, string) {
 	if m.width >= 140 {
 		titleWidth = 65
 	}
-	lines := []string{"", "  " + t.accent("FIND YOUR NEXT CHALLENGE"), "  " + t.subtle("Pick a problem, choose a local model, and solve it through chat."), "", t.rule(w), ""}
+	lines := []string{"", "  " + t.accent("FIND YOUR NEXT CHALLENGE"), "  " + t.subtle("Pick a problem, choose a local model, and solve it through chat."), "  " + t.accent("[w] Work mode") + "  " + t.subtle("Use your local model for anything on this computer."), "", t.rule(w), ""}
 	lines = append(lines, "  "+t.subtle(fmt.Sprintf("%-10s %-*s %-9s %-12s %s", "ID", titleWidth, "TITLE", "DIFFICULTY", "STATUS", "BEST")), "")
 	ids := m.matches()
 	if len(ids) == 0 {
@@ -139,7 +149,7 @@ func (m *Model) homeView() ([]string, string) {
 	} else if m.filter != "" {
 		lines = append(lines, "  "+t.subtle("Filter: "+m.filter))
 	}
-	return lines, t.subtle("  ↑↓ / j k move    enter open    / filter    m models    ? help    q quit")
+	return lines, t.subtle("  ↑↓ / j k move    enter open    w work    / filter    m models    ? help    q quit")
 }
 func (m *Model) challengeView() ([]string, string) {
 	t := m.theme
@@ -191,7 +201,7 @@ func (m *Model) modelsView() ([]string, string) {
 		lines = append(lines, physicalLines("  "+t.bad(m.modelError), m.width-2)...)
 	}
 	if m.modelError == "" && len(m.models) == 0 {
-		lines = append(lines, "  "+t.subtle("Loading models from Ollama…"))
+		lines = append(lines, "  "+t.subtle("No models yet? Run puddle setup to download one or switch sources."))
 	}
 	for i, model := range m.models {
 		caps := make([]string, len(model.Capabilities))
@@ -204,15 +214,24 @@ func (m *Model) modelsView() ([]string, string) {
 		} else {
 			lines = append(lines, t.text(row))
 		}
+		if !modelSupportsTools(model) {
+			lines = append(lines, "    "+t.warn("This model cannot run Puddle tools."))
+		}
 	}
 	lines = append(lines, "", t.rule(m.width-1))
 	return lines, t.subtle("  ↑↓ / j k move    enter choose    esc back")
 }
-func (m *Model) playView() ([]string, string) {
+func (m *Model) playView() ([]string, string) { return m.chatView() }
+
+// chatView is the shared full-screen transcript, composer, scrolling, and status
+// frame for challenge and work conversations.
+func (m *Model) chatView() ([]string, string) {
 	t := m.theme
 	w := m.width - 2
 	reminder := "Mode 1 · code only when model writes it"
-	if m.agent != nil {
+	if m.screen == workScreen {
+		reminder = m.workStatus()
+	} else if m.agent != nil {
 		reminder += "  ·  harness " + m.agent.Config.Version
 	}
 	top := []string{ansi.Truncate("  "+t.subtle(reminder), w-1, "…"), t.rule(w - 1)}
@@ -222,18 +241,24 @@ func (m *Model) playView() ([]string, string) {
 	var content []string
 	if m.loading {
 		content = append(content, "")
-		content = append(content, physicalLines("  "+t.accent("◐ Loading "+m.modelName+" in Ollama… A first load can take a few minutes."), w)...)
+		content = append(content, physicalLines("  "+t.accent("◐ Loading "+m.modelName+"… A first load can take a few minutes."), w)...)
 	}
 	for _, item := range m.items {
 		switch item.Kind {
 		case "user":
-			content = append(content, "", "  "+t.badge("YOU"))
-			content = append(content, physicalLines("  "+t.text(item.Text), w)...)
+			content = append(content, "")
+			for i, line := range physicalLines(item.Text, w-5) {
+				prefix := "    "
+				if i == 0 {
+					prefix = "  › "
+				}
+				content = append(content, t.userMessage(prefix+line, w-1))
+			}
 		case "assistant":
-			content = append(content, "", "  "+t.speaker(m.modelName))
+			content = append(content, "")
 			if item.Text != "" {
 				out := t.markdown(item.Text, m.width-8)
-				for _, line := range strings.Split(out, "\n") {
+				for _, line := range compactMarkdownLines(out) {
 					for _, wrapped := range physicalLines(line, w-2) {
 						content = append(content, "  "+wrapped)
 					}
@@ -265,8 +290,47 @@ func (m *Model) playView() ([]string, string) {
 	if m.notice != "" {
 		content = append(content, physicalLines("  "+t.warn(m.notice), w)...)
 	}
+	if m.screen == workScreen && m.workChoosingResume {
+		content = []string{"", "  " + t.accent("RESUME A WORK SESSION"), ""}
+		if len(m.workResume) == 0 {
+			content = append(content, "  "+t.subtle("No saved work sessions yet."))
+		}
+		for i, session := range m.workResume {
+			row := fmt.Sprintf("%s  %s  %s", session.ID, session.UpdatedAt.Local().Format("Jan 2 15:04"), session.Directory)
+			if i == m.workResumeIndex {
+				content = append(content, t.selected("❯ "+row, w-1))
+			} else {
+				content = append(content, "  "+t.text(row))
+			}
+		}
+		content = append(content, "", "  "+t.subtle("↑↓ select · enter resume · esc cancel"))
+	}
+	if m.screen == workScreen && m.workApproval != nil {
+		content = append(content, "", "  "+t.warn("APPROVAL REQUIRED"))
+		for _, line := range physicalLines("  "+t.text(m.workApprovalAction), w) {
+			content = append(content, line)
+		}
+		if m.workApprovalPreview != "" {
+			for _, line := range strings.Split(m.workApprovalPreview, "\n") {
+				content = append(content, physicalLines("  "+t.subtle(line), w)...)
+			}
+		}
+		content = append(content, "  "+t.accent("y approve · n / enter deny"))
+	}
+	// Size the viewport in physical terminal rows. A styled item can still
+	// contain a newline (for example, a command summary), and counting it as
+	// one logical row can push the fixed composer below the visible frame.
+	var physicalContent []string
+	for _, line := range content {
+		physicalContent = append(physicalContent, physicalLines(line, w)...)
+	}
+	content = physicalContent
 	var inputLines []string
-	if m.input == "" {
+	if m.screen == workScreen && m.workApproval != nil {
+		inputLines = []string{"  " + t.prompt() + t.warn("Approve this action? y / n")}
+	} else if m.screen == workScreen && m.workChoosingResume {
+		inputLines = []string{"  " + t.prompt() + t.subtle("Choose a saved session above…")}
+	} else if m.input == "" {
 		inputLines = []string{"  " + t.prompt() + t.subtle("Tell the model what to do…")}
 	} else {
 		inputParts := strings.Split(m.input, "\n")
@@ -291,6 +355,7 @@ func (m *Model) playView() ([]string, string) {
 		extraHeader = 1
 	}
 	visible := max(1, m.height-2-extraHeader-len(top)-len(bottom))
+	m.scroll = min(max(0, m.scroll), max(0, len(content)-visible))
 	start := max(0, len(content)-visible-m.scroll)
 	end := min(len(content), start+visible)
 	body := append([]string{}, top...)
@@ -301,7 +366,10 @@ func (m *Model) playView() ([]string, string) {
 	body = append(body, bottom...)
 	status := "0 tokens · 0 turns · tests not run"
 	shortHint := "  ·  ↵ send  esc stop"
-	if m.agent != nil {
+	if m.screen == workScreen {
+		status = fmt.Sprintf("%d turns · /new · /resume · /exit", m.turns)
+		shortHint = "  ·  ↵ send  ^J newline  esc stop"
+	} else if m.agent != nil {
 		last := m.lastTest
 		turnsLabel := "turns"
 		if m.turns == 1 {
@@ -323,6 +391,25 @@ func (m *Model) playView() ([]string, string) {
 		}
 	}
 	return body, t.subtle(footer)
+}
+
+func compactMarkdownLines(rendered string) []string {
+	lines := strings.Split(rendered, "\n")
+	blank := func(line string) bool { return strings.TrimSpace(ansi.Strip(line)) == "" }
+	for len(lines) > 0 && blank(lines[0]) {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && blank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	var compact []string
+	for _, line := range lines {
+		if blank(line) && len(compact) > 0 && blank(compact[len(compact)-1]) {
+			continue
+		}
+		compact = append(compact, line)
+	}
+	return compact
 }
 func (m *Model) resultsView() ([]string, string) {
 	t := m.theme
@@ -415,7 +502,7 @@ func (m *Model) resultsView() ([]string, string) {
 }
 func (m *Model) helpView() ([]string, string) {
 	t := m.theme
-	return []string{"", "  " + t.accent("KEYBOARD SHORTCUTS"), "", "  Home       ↑↓ / j k move · / filter · enter open · m models · q quit", "  Challenge  enter start · m models · esc back", "  Play       enter send · ctrl+j newline · ↑ recall previous", "             esc / ctrl+c interrupt · pgup / pgdn scroll", "             /done finish · /quit abandon", "  Results    s choose Blind or Informed · enter challenges · r retry", "", t.rule(m.width - 1), "  " + t.subtle("puddle · local model challenge harness")}, t.subtle("  esc back")
+	return []string{"", "  " + t.accent("KEYBOARD SHORTCUTS"), "", "  Home       ↑↓ / j k move · / filter · enter open · w work · m models · q quit", "  Challenge  enter start · m models · esc back", "  Work       /new fresh session · /resume sessions · /exit home", "  Play       enter send · ctrl+j newline · ↑ recall previous", "             esc / ctrl+c interrupt · pgup / pgdn scroll", "             /done finish · /quit abandon", "  Results    s choose Blind or Informed · enter challenges · r retry", "", t.rule(m.width - 1), "  " + t.subtle("puddle · local model challenge harness")}, t.subtle("  esc back")
 }
 func short(s string, n int) string {
 	r := []rune(s)

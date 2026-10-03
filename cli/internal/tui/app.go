@@ -16,6 +16,7 @@ import (
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/trace"
+	"modelpuddle.com/puddle/internal/work"
 )
 
 type screen uint8
@@ -25,6 +26,7 @@ const (
 	challengeScreen
 	modelScreen
 	playScreen
+	workScreen
 	resultsScreen
 	helpScreen
 )
@@ -39,6 +41,7 @@ type Options struct {
 	InitialChallenge *challenge.Challenge
 	InitialRemote    *challenge.Remote
 	Store            *challenge.Store
+	InitialWork      bool
 }
 type transcriptItem struct {
 	Kind, Text, Name, Path, Summary string
@@ -97,12 +100,33 @@ type Model struct {
 	lastTest             string
 	runStarted           time.Time
 	deliver              func(tea.Msg)
+	workSession          *work.Session
+	workDirectory        string
+	workResume           []work.Session
+	workResumeIndex      int
+	workChoosingResume   bool
+	workApproval         chan bool
+	workApprovalAction   string
+	workApprovalPreview  string
 }
 
 type modelsMsg struct {
 	models []api.ListModelResponse
 	err    error
 }
+
+func modelSupportsTools(model api.ListModelResponse) bool {
+	if len(model.Capabilities) == 0 {
+		return true // Older Ollama versions may omit capabilities from /api/tags.
+	}
+	for _, capability := range model.Capabilities {
+		if capability == "tools" {
+			return true
+		}
+	}
+	return false
+}
+
 type readyMsg struct {
 	connectID int
 	a         *agent.Agent
@@ -132,6 +156,12 @@ type endMsg struct {
 	err    error
 	reason string
 }
+type workApprovalMsg struct {
+	action, preview string
+	reply           chan bool
+}
+type workToolMsg struct{ name, result string }
+type workDoneMsg struct{ err error }
 type tickMsg time.Time
 type identityMsg struct {
 	id  account.Identity
@@ -168,7 +198,7 @@ func New(opts Options) (*Model, error) {
 	if opts.InitialRemote == nil {
 		if opts.ChallengesDir != "" {
 			entries, err = scanChallenges(opts.ChallengesDir)
-		} else if opts.InitialChallenge == nil {
+		} else if opts.InitialChallenge == nil && !opts.InitialWork {
 			entries, offline, err = scanRemoteChallenges(store)
 		}
 		if err != nil && opts.InitialChallenge == nil {
@@ -222,6 +252,10 @@ func New(opts Options) (*Model, error) {
 		m.screen = playScreen
 		m.loading = true
 	}
+	if opts.InitialWork {
+		m.screen = workScreen
+		m.loading = true
+	}
 	return m, nil
 }
 func Run(opts Options) error {
@@ -235,16 +269,7 @@ func Run(opts Options) error {
 	return err
 }
 func (m *Model) Init() tea.Cmd {
-	if m.loading {
-		if m.modelName == "choose model" {
-			return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.loadModels())
-		}
-		return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.preparePlay())
-	}
-	if m.modelName == "choose model" {
-		return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.loadModels())
-	}
-	return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity())
+	return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.loadModels())
 }
 func (m *Model) loadModels() tea.Cmd {
 	url := m.opts.OllamaURL
@@ -519,16 +544,42 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.modelError = ollama.UnavailableMessage
 			m.models = nil
-			if m.screen == homeScreen || m.screen == challengeScreen {
-				m.notice = m.modelError
+			if m.loading {
+				m.loading = false
+				m.busy = false
+				if m.screen != workScreen {
+					m.screen = challengeScreen
+				}
 			}
+			m.notice = m.modelError
+			return m, nil
 		} else {
+			if m.notice == m.modelError {
+				m.notice = ""
+			}
+			m.modelError = ""
 			m.models = msg.models
 			m.modelIndex = 0
-			if m.modelName == "choose model" && len(m.models) > 0 {
-				m.modelName = m.models[0].Name
-				if m.loading {
-					return m, m.preparePlay()
+			found := false
+			for _, model := range m.models {
+				if model.Name == m.modelName && modelSupportsTools(model) {
+					found = true
+					break
+				}
+			}
+			if m.modelName != "choose model" && !found {
+				m.modelName = "choose model"
+				m.notice = "Your previous model is not available from this source. Choose a model with m."
+			}
+			if m.modelName == "choose model" && len(m.models) > 0 && !strings.Contains(m.notice, "previous model") {
+				for _, model := range m.models {
+					if modelSupportsTools(model) {
+						m.modelName = model.Name
+						break
+					}
+				}
+				if m.modelName == "choose model" {
+					m.notice = "No models with tool support. Run puddle setup to download one."
 				}
 			}
 			for i, model := range m.models {
@@ -537,14 +588,33 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 			}
+			if m.modelName == "choose model" {
+				for i, model := range m.models {
+					if modelSupportsTools(model) {
+						m.modelIndex = i
+						break
+					}
+				}
+			}
+			if m.screen == workScreen && m.workSession == nil && m.modelName != "choose model" {
+				m.enterWork()
+				return m, nil
+			}
+			if m.loading && m.modelName != "choose model" {
+				if m.screen == workScreen {
+					m.enterWork()
+					return m, nil
+				}
+				return m, m.preparePlay()
+			}
 		}
 		if m.loading && m.modelName == "choose model" {
 			m.loading = false
-			m.screen = challengeScreen
-			if msg.err != nil {
-				m.notice = m.modelError
-			} else {
-				m.notice = "No installed models. Choose a model in Ollama."
+			if m.screen != workScreen {
+				m.screen = challengeScreen
+			}
+			if len(m.models) == 0 {
+				m.notice = "No installed models. Run puddle setup to download one."
 			}
 		}
 		return m, nil
@@ -614,6 +684,34 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.items = append(m.items, transcriptItem{Kind: "tool", Name: msg.name, Path: msg.path, Summary: msg.summary, TestPassed: msg.testPassed})
 		if msg.name == "run_tests" {
 			m.lastTest = fmt.Sprintf("tests %d/%d", msg.passed, msg.total)
+		}
+		return m, nil
+	case workToolMsg:
+		m.items = append(m.items, transcriptItem{Kind: "tool", Name: msg.name, Summary: short(msg.result, 140)})
+		return m, nil
+	case workApprovalMsg:
+		m.workApproval = msg.reply
+		m.workApprovalAction = msg.action
+		m.workApprovalPreview = msg.preview
+		return m, nil
+	case workDoneMsg:
+		m.busy = false
+		m.cancel = nil
+		m.workApproval = nil
+		m.workApprovalAction, m.workApprovalPreview = "", ""
+		if m.workSession != nil {
+			m.workDirectory = m.workSession.Directory
+		}
+		if errors.Is(msg.err, context.Canceled) {
+			m.items = append(m.items, transcriptItem{Kind: "marker", Text: "[interrupted]"})
+		} else if msg.err != nil {
+			m.items = append(m.items, transcriptItem{Kind: "error", Text: msg.err.Error()})
+		}
+		if len(m.queued) > 0 {
+			next := m.queued[0]
+			m.queued = m.queued[1:]
+			m.input = next
+			return m.workKey("enter")
 		}
 		return m, nil
 	case replyMsg:
@@ -686,8 +784,18 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.key(msg.String())
+	case tea.MouseWheelMsg:
+		if m.screen == playScreen || m.screen == workScreen {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				m.scroll += 3
+			case tea.MouseWheelDown:
+				m.scroll = max(0, m.scroll-3)
+			}
+		}
+		return m, nil
 	case tea.PasteMsg:
-		if m.screen == playScreen {
+		if m.screen == playScreen || m.screen == workScreen {
 			m.input += msg.Content
 		}
 		if m.screen == homeScreen && m.filtering {
@@ -745,6 +853,9 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			m.filterDraft = m.filter
 		case "m":
 			return m, m.openModels()
+		case "w":
+			m.enterWork()
+			return m, nil
 		case "down", "j", "up", "k":
 			ids := m.matches()
 			at := 0
@@ -778,6 +889,9 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			if m.preparingChallenge {
 				return m, nil
 			}
+			if m.modelName == "choose model" {
+				return m, m.openModels()
+			}
 			return m, m.preparePlay()
 		case "?":
 			m.returnScreen = m.screen
@@ -797,11 +911,18 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if len(m.models) > 0 {
+				if !modelSupportsTools(m.models[m.modelIndex]) {
+					m.modelError = "This model does not support tools. Choose a model marked tools."
+					return m, nil
+				}
 				m.modelName = m.models[m.modelIndex].Name
 				if err := saveSettings(m.opts.Home, settings{Model: m.modelName}); err != nil {
 					m.notice = err.Error()
 				}
 				m.screen = m.returnScreen
+				if m.screen == workScreen && m.workSession == nil {
+					m.enterWork()
+				}
 			}
 		}
 	case playScreen:
@@ -858,13 +979,10 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "ctrl+j":
-			m.input += "\n"
+			m.editChatInput(k)
 			return m, nil
 		case "backspace":
-			if len(m.input) > 0 {
-				r := []rune(m.input)
-				m.input = string(r[:len(r)-1])
-			}
+			m.editChatInput(k)
 			return m, nil
 		case "enter":
 			raw := strings.TrimSpace(m.input)
@@ -931,11 +1049,11 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			}
 			return m, m.sendTurn(raw)
 		default:
-			if len([]rune(k)) == 1 {
-				m.input += k
-			}
+			m.editChatInput(k)
 			return m, nil
 		}
+	case workScreen:
+		return m.workKey(k)
 	case resultsScreen:
 		if m.choosingMode {
 			switch k {

@@ -2,6 +2,7 @@
                                                                                                    
   [1;38;2;70;152;185mFIND YOUR NEXT CHALLENGE[m                                                                         
   [38;2;170;184;200mPick a problem, choose a local model, and solve it through chat.[m                                 
+  [1;38;2;70;152;185m[w] Work mode[m  [38;2;170;184;200mUse your local model for anything on this computer.[m                               
                                                                                                    
 [38;2;82;96;113m───────────────────────────────────────────────────────────────────────────────────────────────────[m
                                                                                                    
@@ -26,5 +27,4 @@
                                                                                                    
                                                                                                    
                                                                                                    
-                                                                                                   
-[38;2;170;184;200m  ↑↓ / j k move    enter open    / filter    m models    ? help    q quit[m                          
+[38;2;170;184;200m  ↑↓ / j k move    enter open    w work    / filter    m models    ? help    q quit[m                

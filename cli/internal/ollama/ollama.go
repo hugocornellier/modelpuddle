@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const UnavailableMessage = "puddle needs Ollama running locally (https://ollama.com) and a model with tool support pulled (ollama pull <model>)."
+const UnavailableMessage = "Puddle cannot reach the selected model source. Run puddle setup to reconnect or choose another source."
 
 func FriendlyError(err error) error {
 	var networkError net.Error

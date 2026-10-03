@@ -2,6 +2,7 @@
                                                                                                    
   FIND YOUR NEXT CHALLENGE                                                                         
   Pick a problem, choose a local model, and solve it through chat.                                 
+  [w] Work mode  Use your local model for anything on this computer.                               
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                    
@@ -26,5 +27,4 @@
                                                                                                    
                                                                                                    
                                                                                                    
-                                                                                                   
-  ↑↓ / j k move    enter open    / filter    m models    ? help    q quit                          
+  ↑↓ / j k move    enter open    w work    / filter    m models    ? help    q quit                

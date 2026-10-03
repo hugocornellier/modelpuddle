@@ -9,7 +9,7 @@ import (
 
 func TestFriendlyUnavailableMessage(t *testing.T) {
 	err := FriendlyError(&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")})
-	if err.Error() != UnavailableMessage || !strings.Contains(err.Error(), "https://ollama.com") || !strings.Contains(err.Error(), "ollama pull <model>") {
+	if err.Error() != UnavailableMessage || !strings.Contains(err.Error(), "puddle setup") {
 		t.Fatalf("connection message: %v", err)
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "qwen") {

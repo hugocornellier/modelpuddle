@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -79,6 +80,156 @@ func TestListNavigationFilterAndOpen(t *testing.T) {
 		t.Fatal("challenge reminder missing")
 	}
 }
+
+func TestHomeWorkShortcut(t *testing.T) {
+	m := newTestModel(t, "")
+	if !strings.Contains(ansi.Strip(m.render()), "[w] Work mode") {
+		t.Fatal("work mode is not visible on the home screen")
+	}
+	press(m, 'w')
+	if m.screen != workScreen || m.workSession == nil || !strings.Contains(ansi.Strip(m.render()), m.workSession.ID) {
+		t.Fatal("w did not open full-screen work chat")
+	}
+}
+
+func TestSharedChatViewCapturesWheelAndBoundsHistory(t *testing.T) {
+	m := newTestModel(t, "")
+	m.screen = playScreen
+	for i := 0; i < 80; i++ {
+		m.items = append(m.items, transcriptItem{Kind: "user", Text: fmt.Sprintf("line %d", i)})
+	}
+	view := m.View()
+	if !view.AltScreen || view.MouseMode != tea.MouseModeCellMotion {
+		t.Fatal("chat does not keep the full-screen mouse-enabled view")
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if m.scroll == 0 {
+		t.Fatal("wheel did not scroll challenge history")
+	}
+	m.scroll = 100000
+	_ = m.render()
+	if m.scroll >= 100000 {
+		t.Fatal("scroll escaped conversation history")
+	}
+	m.screen = workScreen
+	m.scroll = 0
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if m.scroll == 0 {
+		t.Fatal("wheel did not scroll work history")
+	}
+}
+
+func TestWorkChatUsesSharedComposerAndApproval(t *testing.T) {
+	m := newTestModel(t, "")
+	press(m, 'w')
+	if m.screen != workScreen || m.workSession == nil {
+		t.Fatal("work chat did not start")
+	}
+	for _, r := range "hello" {
+		press(m, r)
+	}
+	if m.input != "hello" || !strings.Contains(ansi.Strip(m.render()), "hello") {
+		t.Fatal("work chat did not use the shared composer")
+	}
+	reply := make(chan bool, 1)
+	m.Update(workApprovalMsg{action: "command in /tmp: pwd", reply: reply})
+	if !strings.Contains(ansi.Strip(m.render()), "APPROVAL REQUIRED") {
+		t.Fatal("approval was not shown inside chat")
+	}
+	press(m, 'n')
+	if <-reply {
+		t.Fatal("denied command was approved")
+	}
+	if m.workApproval != nil {
+		t.Fatal("approval overlay did not close")
+	}
+}
+
+func TestWorkResumePickerStaysInChat(t *testing.T) {
+	m := newTestModel(t, "")
+	press(m, 'w')
+	m.input = "/resume"
+	special(m, tea.KeyEnter)
+	if m.screen != workScreen || !m.workChoosingResume || !strings.Contains(ansi.Strip(m.render()), "RESUME A WORK SESSION") {
+		t.Fatal("resume picker left the shared chat")
+	}
+	special(m, tea.KeyEscape)
+	if m.workChoosingResume {
+		t.Fatal("resume picker did not close")
+	}
+}
+
+func TestChatMessagesUseBackgroundInsteadOfSpeakerLabels(t *testing.T) {
+	m := newTestModel(t, "")
+	m.modelName = "qwen3:4b-instruct"
+	m.items = []transcriptItem{{Kind: "user", Text: "first line\nsecond line"}, {Kind: "assistant", Text: "A plain reply."}}
+	for _, screen := range []screen{playScreen, workScreen} {
+		m.screen = screen
+		body, _ := m.chatView()
+		joined := strings.Join(body, "\n")
+		plain := ansi.Strip(joined)
+		if strings.Contains(plain, "YOU") || strings.Contains(plain, "◆ qwen3:4b-instruct") {
+			t.Fatalf("speaker label repeated in %v: %q", screen, plain)
+		}
+		if !strings.Contains(joined, "48;2;65;68;75") || !strings.Contains(plain, "› first line") || !strings.Contains(plain, "second line") {
+			t.Fatalf("user message lacks grey background in %v: %q", screen, joined)
+		}
+		for _, line := range body {
+			if strings.Contains(line, "› first line") {
+				greyEnd := strings.Index(line, "\x1b[0m")
+				if greyEnd < 0 || ansi.StringWidth(line[:greyEnd]) != m.width-3 {
+					t.Fatalf("grey band does not cover the message row in %v: %q", screen, line)
+				}
+			}
+		}
+		if !strings.Contains(plain, "A plain reply.") {
+			t.Fatalf("assistant reply missing in %v: %q", screen, plain)
+		}
+	}
+	m.theme.dark = false
+	m.screen = workScreen
+	light, _ := m.chatView()
+	if !strings.Contains(strings.Join(light, "\n"), "48;2;231;233;237") {
+		t.Fatal("user message has no contrasting background in light terminals")
+	}
+}
+
+func TestChatComposerStaysVisibleWithMultilineToolOutput(t *testing.T) {
+	m := newTestModel(t, "")
+	m.width, m.height = 252, 69
+	m.input = "next message"
+	for i := 0; i < 40; i++ {
+		m.items = append(m.items, transcriptItem{Kind: "user", Text: fmt.Sprintf("question %d", i)}, transcriptItem{Kind: "assistant", Text: "A short answer."})
+	}
+	m.items = append(m.items, transcriptItem{Kind: "tool", Name: "run_command", Summary: "first line\nsecond line\nthird line"})
+	for _, mode := range []screen{workScreen, playScreen} {
+		m.screen = mode
+		rows := strings.Split(ansi.Strip(m.render()), "\n")
+		if len(rows) != m.height {
+			t.Fatalf("%v frame has %d rows, want %d", mode, len(rows), m.height)
+		}
+		if !strings.Contains(rows[m.height-3], "❯ next message▌") {
+			t.Fatalf("%v composer disappeared: %q", mode, rows[m.height-5:])
+		}
+	}
+}
+
+func TestAssistantMarkdownDoesNotAddExtraBlankRow(t *testing.T) {
+	m := newTestModel(t, "")
+	m.screen = workScreen
+	m.items = []transcriptItem{{Kind: "user", Text: "hello"}, {Kind: "assistant", Text: "Hello back."}}
+	body, _ := m.chatView()
+	var answer int = -1
+	for i, line := range body {
+		if strings.Contains(ansi.Strip(line), "Hello back.") {
+			answer = i
+			break
+		}
+	}
+	if answer < 1 || strings.TrimSpace(ansi.Strip(body[answer-1])) != "" || (answer >= 2 && strings.TrimSpace(ansi.Strip(body[answer-2])) == "") {
+		t.Fatalf("assistant has extra blank rows: %q", body)
+	}
+}
 func TestModelPickerPersistsAndHeader(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/tags" {
@@ -99,14 +250,58 @@ func TestModelPickerPersistsAndHeader(t *testing.T) {
 	}
 	press(m, 'j')
 	special(m, tea.KeyEnter)
-	if m.modelName != "small:latest" || m.screen != homeScreen {
+	if m.screen != modelScreen || !strings.Contains(m.modelError, "does not support tools") {
+		t.Fatalf("model without tools was accepted: %s", m.modelName)
+	}
+	press(m, 'k')
+	special(m, tea.KeyEnter)
+	if m.modelName != "fake:latest" || m.screen != homeScreen {
 		t.Fatalf("selection: %s", m.modelName)
 	}
-	if loadSettings(m.opts.Home).Model != "small:latest" {
+	if loadSettings(m.opts.Home).Model != "fake:latest" {
 		t.Fatal("selection not persisted")
 	}
-	if !strings.Contains(m.render(), "small:latest") {
+	if !strings.Contains(m.render(), "fake:latest") {
 		t.Fatal("header badge missing")
+	}
+}
+
+func TestModelFromPreviousProviderIsNotSilentlyReused(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tags" {
+			fmt.Fprint(w, `{"models":[{"name":"new:latest","capabilities":["tools"]}]}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	if err := RememberModel(home, "old:latest"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Options{Home: home, ChallengesDir: "../../../challenges", OllamaURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(m.loadModels()())
+	if m.modelName != "choose model" || !strings.Contains(m.notice, "previous model") {
+		t.Fatalf("previous model was silently replaced: %q, %q", m.modelName, m.notice)
+	}
+	m.screen = challengeScreen
+	special(m, tea.KeyEnter)
+	if m.screen != modelScreen {
+		t.Fatalf("challenge started without selecting a model: %d", m.screen)
+	}
+}
+
+func TestInitialChallengeConnectionFailureReturnsToChallenge(t *testing.T) {
+	m := newTestModel(t, "http://127.0.0.1:1")
+	m.loading = true
+	m.screen = playScreen
+	m.modelName = "previous:latest"
+	m.Update(modelsMsg{err: errors.New("connection refused")})
+	if m.loading || m.screen != challengeScreen || m.notice == "" {
+		t.Fatalf("connection failure left Puddle loading: %+v", m)
 	}
 }
 func TestModelChoiceIgnoresChallengeFeaturedModel(t *testing.T) {
@@ -159,18 +354,18 @@ func TestModelPickerUnavailable(t *testing.T) {
 	cmd := press(m, 'm')
 	_, _ = m.Update(cmd())
 	view := ansiPattern.ReplaceAllString(m.render(), "")
-	if m.screen != modelScreen || !strings.Contains(view, "puddle needs Ollama running locally") || !strings.Contains(view, "ollama pull <model>") {
+	if m.screen != modelScreen || !strings.Contains(view, "Puddle cannot reach the selected model source") || !strings.Contains(view, "puddle setup") {
 		t.Fatal("missing connection error")
 	}
 }
-func TestBrowserShowsOllamaSetupMessage(t *testing.T) {
+func TestBrowserShowsModelSourceSetupMessage(t *testing.T) {
 	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", OllamaURL: "http://127.0.0.1:1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.Update(m.loadModels()())
 	view := ansi.Strip(m.render())
-	if !strings.Contains(view, "puddle needs Ollama running locally") || !strings.Contains(view, "ollama pull <model>") || strings.Contains(strings.ToLower(view), "qwen") {
+	if !strings.Contains(view, "Puddle cannot reach the selected model source") || !strings.Contains(view, "puddle setup") || strings.Contains(strings.ToLower(view), "qwen") {
 		t.Fatalf("browser Ollama message: %q", view)
 	}
 }
@@ -842,7 +1037,7 @@ func TestConnectingQueuesFirstTurnAndShowsOneLine(t *testing.T) {
 		t.Fatal("fake Ollama did not receive readiness request")
 	}
 	page := ansi.Strip(m.render())
-	if strings.Count(page, "Loading fake:latest in Ollama… A first load can take a few minutes.") != 1 || strings.Contains(page, "Connecting to Ollama") {
+	if strings.Count(page, "Loading fake:latest… A first load can take a few minutes.") != 1 || strings.Contains(page, "Connecting to Ollama") {
 		t.Fatalf("connecting line: %q", page)
 	}
 	m.Update(tea.PasteMsg{Content: "Fix the profile hook"})
