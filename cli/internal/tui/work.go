@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -253,6 +254,8 @@ func (m *Model) editChatInput(k string) bool {
 			r := []rune(m.input)
 			m.input = string(r[:len(r)-1])
 		}
+	case "alt+backspace", "ctrl+backspace":
+		m.input = deleteWordBefore(m.input)
 	default:
 		if len([]rune(k)) != 1 {
 			return false
@@ -260,6 +263,19 @@ func (m *Model) editChatInput(k string) bool {
 		m.input += k
 	}
 	return true
+}
+
+// A word as Claude Code's Option+Backspace sees it: letters and digits, plus
+// combining marks after the first character. Underscores and punctuation split words.
+var wordPattern = regexp.MustCompile(`[\p{L}\p{N}][\p{L}\p{N}\p{M}]*`)
+
+// deleteWordBefore removes the last word and everything typed after it.
+func deleteWordBefore(s string) string {
+	words := wordPattern.FindAllStringIndex(s, -1)
+	if len(words) == 0 {
+		return ""
+	}
+	return s[:words[len(words)-1][0]]
 }
 
 func (m *Model) workStatus() string {

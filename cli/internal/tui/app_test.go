@@ -159,6 +159,52 @@ func TestWorkResumePickerStaysInChat(t *testing.T) {
 	}
 }
 
+func TestOptionBackspaceDeletesWordLikeClaudeCode(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", ""},
+		{"hello", ""},
+		{"hello world", "hello "},
+		{"hello world  ", "hello "},
+		{"fix the bug.", "fix the "},
+		{"path/to/file.go", "path/to/file."},
+		{"foo_bar", "foo_"},
+		{"run npm test --watch", "run npm test --"},
+		{"line one\n", "line "},
+		{"see 3.14", "see 3."},
+		{"café au lait", "café au "},
+		{"cafe\u0301", ""},
+		{"...  ", ""},
+	} {
+		if got := deleteWordBefore(tc.in); got != tc.want {
+			t.Errorf("deleteWordBefore(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	optionBackspace := tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModAlt}
+	if optionBackspace.String() != "alt+backspace" {
+		t.Fatalf("option+backspace arrives as %q", optionBackspace.String())
+	}
+	m := newTestModel(t, "")
+	press(m, '/')
+	m.filterDraft = "abc 001"
+	m.Update(optionBackspace)
+	if m.filterDraft != "abc " {
+		t.Fatalf("filter after option+backspace: %q", m.filterDraft)
+	}
+	special(m, tea.KeyEscape)
+	press(m, 'w')
+	m.input = "list my files"
+	m.Update(optionBackspace)
+	if m.input != "list my " {
+		t.Fatalf("work input after option+backspace: %q", m.input)
+	}
+	m.screen = playScreen
+	m.input = "fix the bug"
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModCtrl})
+	if m.input != "fix the " {
+		t.Fatalf("challenge input after ctrl+backspace: %q", m.input)
+	}
+}
+
 func TestChatMessagesUseBackgroundInsteadOfSpeakerLabels(t *testing.T) {
 	m := newTestModel(t, "")
 	m.modelName = "qwen3:4b-instruct"

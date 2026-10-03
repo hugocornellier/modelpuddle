@@ -835,6 +835,9 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 					m.filterDraft = m.filterDraft[:len(m.filterDraft)-1]
 				}
 				return m, nil
+			case "alt+backspace", "ctrl+backspace":
+				m.filterDraft = deleteWordBefore(m.filterDraft)
+				return m, nil
 			default:
 				if len(k) == 1 {
 					m.filterDraft += k
