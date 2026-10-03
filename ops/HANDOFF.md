@@ -36,6 +36,25 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### Update 2026-10-03 (git caught up with what shipped): read this first
+- **Git:** CLI releases 0.2.2 to 0.3.3 and the matching site changes had shipped from an uncommitted tree while
+  this file still said everything was committed. Now committed on `p2-harness`: `6bc3722` CLI as released (building it
+  with the release flags gives the released 0.3.3 darwin-arm64 binary byte for byte), `c35906b` Option+Backspace word
+  delete (not released yet), `f8f55b4` server as deployed (the live CSP hashes match its `theme.js` and `style.css`),
+  `3ffe48b` abc-002 draft. There is no git remote, so nothing is pushed. `server/server` (plain `go build` output) is ignored.
+- **Live:** puddle 0.3.3 (installer and `puddle update`); the owner's `~/.local/bin/puddle` is 0.3.3. The next release
+  (`sh ops/release.sh 0.3.4`, owner runs it) would ship Option+Backspace.
+- **Work mode** (`w` on the home screen, or `puddle work`; `cli/internal/work`, `cli/internal/tui/work.go`) is separate
+  from the scored harness. Known issues, not fixed yet:
+  - in the work chat, `m` on an empty input opens the model picker, so a message cannot start with a lowercase m;
+  - choosing a model mid-session changes the header and settings but not `workSession.Model`, so turns keep using the old model;
+  - num_ctx 16384 with no history trimming and no token display;
+  - only whole-file `write_file` (no edit tool) under the 2,048-token reply cap, so larger files cannot be changed; no search tool;
+  - every `w` saves a session file even if unused, so empty sessions show in `/resume`;
+  - Ctrl+C is ignored while an approval prompt is open.
+- **Clean-checkout tests:** the TUI tests drive the real abc-001, so `challenges/abc-001/repo/node_modules` must exist.
+  A symlinked copy is refused; clone it with `cp -Rc` (APFS, no extra disk).
+
 ### Update 2026-09-23 ~09:45 local (fourth managing session): read this first
 - **Live:** P3-12 (inference time, Fastest board), P3-13/13b/13c (All models default, no featured model, one test result,
   generated usernames with rename at `/settings`, profiles `/u/<name>` with heatmap, `Prompts` column, labelled tokens
@@ -89,7 +108,7 @@ submitted run is public. The main value is learning from each other's runs.
   exactly **9,636 tokens**.
 
 ### Git
-Branch `p2-harness`, everything committed (latest: P2-07 + P3-08). No Codex worker running.
+Branch `p2-harness`. For the latest commits see the 2026-10-03 update at the top of this section.
 
 ### Local review rig (full pipeline on the Mac, no Docker needed)
 From `server/`: `go build -o <tmp>/mpserver .`, then with `PUDDLE_ENV=dev`,
