@@ -1,0 +1,1 @@
+Book search sometimes sends extra requests while you type, and older results can replace the results for your latest search. It should request once for a settled search and show results for the current query.
