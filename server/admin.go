@@ -14,7 +14,7 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes]")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
 	}
 	switch args[1] {
 	case "build-bundles":
@@ -22,9 +22,14 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 			return errors.New("usage: admin build-bundles [--yes]")
 		}
 		return buildPublishedBundles(ctx, c, db, len(args) == 3, os.Stdout)
+	case "rename-challenge":
+		if len(args) != 4 && (len(args) != 5 || args[4] != "--yes") {
+			return errors.New("usage: admin rename-challenge <old-id> <new-id> [--yes]")
+		}
+		return renameChallenge(ctx, c, db, args[2], args[3], len(args) == 5, os.Stdout, osCommandRunner{})
 	case "remove-avatar":
 		if len(args) != 3 && (len(args) != 4 || args[3] != "--yes") {
-			return errors.New("usage: admin remove-avatar <name> [--yes]")
+			return errors.New("usage: admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
 		}
 		return removeAvatar(db, args[2], len(args) == 4, os.Stdout)
 	case "assign-generated-names":
@@ -125,7 +130,7 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if e = validatePatch(bad, filepath.Join(dir, "repo")); e != nil {
 			return e
 		}
-		passing, e := dockerGrade(ctx, dir, image, good, osCommandRunner{}, "")
+		passing, e := dockerGrade(ctx, dir, image, good, osCommandRunner{}, "", gradingScript)
 		if e != nil {
 			return fmt.Errorf("solution grading: %w", e)
 		}
@@ -133,7 +138,7 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if !passing.passed() {
 			return fmt.Errorf("solution failed: public %d/%d hidden %d/%d", passing.PublicPassed, passing.PublicTotal, passing.HiddenPassed, passing.HiddenTotal)
 		}
-		invalid, e := dockerGrade(ctx, dir, image, bad, osCommandRunner{}, "")
+		invalid, e := dockerGrade(ctx, dir, image, bad, osCommandRunner{}, "", gradingScript)
 		if e != nil {
 			return fmt.Errorf("invalid fix grading: %w", e)
 		}

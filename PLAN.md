@@ -612,6 +612,10 @@ belongs on their profile page.
 
 **2026-10-09: thinking is the player's choice per run, on every challenge (owner's call).** Not a per-challenge pin and no new challenge ID: the player picks auto (on when the model reports the thinking capability; the default), on, or off (`t` on the challenge screen, `--think`/`--no-think`), the run records it (`run.start.think`), and the board tags runs that used it; the run page shows thinking tokens per reply. With thinking on the reply cap is 8,192 tokens (thinking tokens count toward it); off keeps the harness cap, so existing abc-001 scores stay comparable among non-thinking runs. Evidence: with thinking on, qwen3.8:27b went from 5/6 to 6/6 on the private decompile challenge and solved every private challenge; thinking runs are slower, which the Fastest board will show.
 
+**2026-10-09: challenge IDs are `<type>-<number>` (owner's call).** `webdev-001`, `decompile-001`: lowercase, the type word says what kind of task it is, three digits, a number never reused within a type; the stack or architecture belongs in the title and facts, not the ID. abc-001 is renamed to `webdev-001` in place with its runs (`admin rename-challenge`, old URL redirects).
+
+**2026-10-09: decompile challenges, standalone and our own (owner's call).** A second challenge kind: a small C module we write (MIT), compiled to 32-bit big-endian PowerPC with Homebrew LLVM (tools/ppc), shipped with Ghidra's pseudo-C, a Capstone listing and the machine image, graded by differential tests under Unicorn (the original function and the player's C++ on the same inputs, compared result by result). Nothing from any third-party binary: the TPW experiments that motivated this stay private. The first, `decompile-001` (six ledger functions: fields and flags, a ring buffer, a counted loop, threshold mapping, a bit flip, a wrapping hash), is rung 1 of a ladder; `decompile-002` adds the 32-bit sentinel-address idiom, `decompile-003` fixed-point math. Players need python3 and a C++ compiler (puddle sets up the emulator venv itself); the server grades in an image with Python, Unicorn and g++.
+
 ---
 
 ## 16. Deferred ideas (not rejected, just not now)

@@ -45,8 +45,8 @@ func traceBlocks(b []byte) []traceBlock {
 				block.HasLedger = true
 			}
 			var thinking int64
-			if json.Unmarshal(v["thinking_tokens"], &thinking) == nil && thinking > 0 {
-				block.Thinking = formatCount(thinking)
+			if json.Unmarshal(v["thinking_tokens_est"], &thinking) == nil && thinking > 0 {
+				block.Thinking = "~" + formatCount(thinking)
 			}
 			blocks = append(blocks, block)
 		case "tool.call":
@@ -145,8 +145,9 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "First": id == firstRun, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch)})
 }
 
-// thinkingTotalText is the run's thinking tokens (the llm.response thinking_tokens sum)
-// formatted for the summary, or "" when the run reports none.
+// thinkingTotalText is the run's estimated thinking tokens (the llm.response
+// thinking_tokens_est sum, estimated by the CLI from the thinking and answer text lengths)
+// for the summary, or "" when the run reports none.
 func thinkingTotalText(trace []byte) string {
 	var total int64
 	for _, line := range bytes.Split(trace, []byte("\n")) {
@@ -155,12 +156,12 @@ func thinkingTotalText(trace []byte) string {
 			continue
 		}
 		var n int64
-		if json.Unmarshal(v["thinking_tokens"], &n) == nil && n > 0 {
+		if json.Unmarshal(v["thinking_tokens_est"], &n) == nil && n > 0 {
 			total += n
 		}
 	}
 	if total == 0 {
 		return ""
 	}
-	return formatCount(total)
+	return "~" + formatCount(total)
 }

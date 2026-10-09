@@ -166,6 +166,15 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	var contextWindow int
 	e := a.db.QueryRow("SELECT title,description,difficulty,harness_version,context_window FROM challenges WHERE id=?", id).Scan(&title, &description, &difficulty, &harness, &contextWindow)
 	if e == sql.ErrNoRows {
+		var target string
+		if a.db.QueryRow("SELECT new_id FROM challenge_aliases WHERE old_id=?", id).Scan(&target) == nil && safeID.MatchString(target) {
+			u := "/c/" + target
+			if r.URL.RawQuery != "" {
+				u += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, u, http.StatusMovedPermanently)
+			return
+		}
 		a.notFound(w, r)
 		return
 	}

@@ -65,7 +65,11 @@ func buildChallengeBundle(root string, meta challengeMeta) ([]byte, string, erro
 			return nil, "", err
 		}
 	}
-	for _, top := range []string{"repo", "tests/public"} {
+	tops := []string{"repo", "tests/public"}
+	if meta.Kind == "decompile" {
+		tops = append(tops, "runner")
+	}
+	for _, top := range tops {
 		full := filepath.Join(root, filepath.FromSlash(top))
 		info, err := os.Lstat(full)
 		if err != nil {

@@ -92,6 +92,27 @@ sed -n '1,200p' public-vitest.log | cut -b 1-500 >&2
 printf '%s\n' '=== hidden vitest (first 200 lines) ===' >&2
 sed -n '1,200p' grade-vitest.log | cut -b 1-500 >&2`
 
+// decompileGradingScript grades a decompile challenge: the image holds the whole public
+// challenge under /work, the patch applies to /work/repo, the hidden grade config comes from
+// the input mount, and the challenge's own runner writes the Vitest-style reports.
+const decompileGradingScript = `set -eu
+input=$1
+if [ -s "$input/final.patch" ]; then patch -p1 --fuzz=0 --batch < "$input/final.patch" >/dev/null || exit 42; fi
+cd /work
+mkdir -p secret/tests/grade
+cp -R "$input/grade/." secret/tests/grade/
+VITEST_JSON_OUTPUT=/work/public-report.json bash scripts/run-tests.sh public /work/repo >public-vitest.log 2>&1 || true
+VITEST_JSON_OUTPUT=/work/grade-report.json bash scripts/run-tests.sh grade /work/repo >grade-vitest.log 2>&1 || true
+printf '{"public":'
+if [ -s public-report.json ]; then cat public-report.json; else printf 'null'; fi
+printf ',"hidden":'
+if [ -s grade-report.json ]; then cat grade-report.json; else printf 'null'; fi
+printf '}\n'
+printf '%s\n' '=== public runner (first 200 lines) ===' >&2
+sed -n '1,200p' public-vitest.log | cut -b 1-500 >&2
+printf '%s\n' '=== hidden runner (first 200 lines) ===' >&2
+sed -n '1,200p' grade-vitest.log | cut -b 1-500 >&2`
+
 func writeGradeDiagnostics(dir string, output []byte) error {
 	if dir == "" {
 		return nil
@@ -110,7 +131,7 @@ func writeGradeDiagnostics(dir string, output []byte) error {
 	return e
 }
 
-func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, commands commandRunner, diagnosticsDir string) (gradingResult, error) {
+func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, commands commandRunner, diagnosticsDir string, script string) (gradingResult, error) {
 	if e := commands.LookPath("docker"); e != nil {
 		return gradingResult{}, gradeError{"docker_unavailable", errors.New("Docker executable is unavailable")}
 	}
@@ -136,7 +157,7 @@ func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, 
 		return gradingResult{}, e
 	}
 	name := "puddle-grade-" + random(12)
-	args := []string{"run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--user", "10001:10001", "--memory", "768m", "--cpus", "1", "--pids-limit", "128", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount", "type=bind,src=" + input + ",dst=/input,readonly", "--workdir", "/work/repo", image, "sh", "-c", gradingScript, "grader", "/input"}
+	args := []string{"run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--user", "10001:10001", "--memory", "768m", "--cpus", "1", "--pids-limit", "128", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount", "type=bind,src=" + input + ",dst=/input,readonly", "--workdir", "/work/repo", image, "sh", "-c", script, "grader", "/input"}
 	limit, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	stdout, stderr := &cappedBuffer{limit: 2 * 1024 * 1024}, &cappedBuffer{limit: 256 * 1024}
@@ -294,8 +315,8 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 	if !safeID.MatchString(job.challengeID) {
 		return gradingResult{}, gradeError{"invalid_job", errors.New("invalid challenge id")}
 	}
-	var digest, storedImage string
-	e := g.db.QueryRow("SELECT content_hash,image FROM challenges WHERE id=?", job.challengeID).Scan(&digest, &storedImage)
+	var digest, storedImage, kind string
+	e := g.db.QueryRow("SELECT content_hash,image,kind FROM challenges WHERE id=?", job.challengeID).Scan(&digest, &storedImage, &kind)
 	if e != nil || len(digest) != 64 {
 		return gradingResult{}, gradeError{"invalid_job", errors.New("missing published challenge hash")}
 	}
@@ -333,7 +354,11 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 	if g.grade != nil {
 		return g.grade(ctx, dir, image, patch)
 	}
-	return dockerGrade(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id))
+	script := gradingScript
+	if kind == "decompile" {
+		script = decompileGradingScript
+	}
+	return dockerGrade(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id), script)
 }
 func (g *grader) processNext(ctx context.Context) (bool, error) {
 	job, ok, e := g.claimNext()

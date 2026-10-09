@@ -305,7 +305,7 @@ func TestDockerGrader(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	result, e := dockerGrade(context.Background(), dir, "modelpuddle-challenge-abc-001:"+hash[:16], b, osCommandRunner{}, "")
+	result, e := dockerGrade(context.Background(), dir, "modelpuddle-challenge-abc-001:"+hash[:16], b, osCommandRunner{}, "", gradingScript)
 	if e != nil || !result.passed() {
 		t.Fatalf("real Docker grader: %v %+v", e, result)
 	}
@@ -314,7 +314,7 @@ func TestDockerUnavailableError(t *testing.T) {
 	if _, e := exec.LookPath("docker"); e == nil {
 		t.Skip("Docker is installed")
 	}
-	_, e := dockerGrade(context.Background(), "missing", "missing", nil, osCommandRunner{}, "")
+	_, e := dockerGrade(context.Background(), "missing", "missing", nil, osCommandRunner{}, "", gradingScript)
 	var ge gradeError
 	if !errors.As(e, &ge) || ge.code != "docker_unavailable" {
 		t.Fatalf("missing Docker error unclear: %v", e)

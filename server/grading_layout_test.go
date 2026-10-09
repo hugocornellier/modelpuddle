@@ -146,7 +146,7 @@ done
 	if e := os.Chmod(vitest, 0755); e != nil {
 		t.Fatal(e)
 	}
-	result, e := dockerGrade(context.Background(), challenge, "fixture:local", nil, shellGradingRunner{repo: repo}, "")
+	result, e := dockerGrade(context.Background(), challenge, "fixture:local", nil, shellGradingRunner{repo: repo}, "", gradingScript)
 	if e != nil || !result.passed() || result.PublicTotal != 1 || result.HiddenTotal != 1 {
 		t.Fatalf("long diagnostics changed a valid grade: %+v %v", result, e)
 	}
@@ -167,7 +167,7 @@ func (malformedReportRunner) Run(_ context.Context, _ string, _ []string, _ io.R
 func TestInternalGradingErrorKeepsAdminDiagnostics(t *testing.T) {
 	challenge := fixtureChallenge(t)
 	runDir := t.TempDir()
-	_, e := dockerGrade(context.Background(), challenge, "unused:local", nil, malformedReportRunner{}, runDir)
+	_, e := dockerGrade(context.Background(), challenge, "unused:local", nil, malformedReportRunner{}, runDir, gradingScript)
 	var ge gradeError
 	if !errors.As(e, &ge) || ge.code != "invalid_test_report" {
 		t.Fatalf("missing report error: %v", e)

@@ -21,6 +21,8 @@ type challengeListing struct {
 	Size        int64  `json:"size"`
 	// ContextWindow is the model context window the challenge runs with, in tokens.
 	ContextWindow int `json:"context_window"`
+	// Kind is "webdev" or "decompile".
+	Kind string `json:"kind"`
 }
 
 var bundleFileName = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,63})-([0-9a-f]{16})\.tar\.gz$`)
@@ -35,7 +37,16 @@ func challengeListError(w http.ResponseWriter, status int, code string) {
 
 func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
-	rows, err := a.db.QueryContext(r.Context(), "SELECT id,title,difficulty,node_version,bundle_sha256,bundle_size,context_window FROM challenges ORDER BY id")
+	// Older CLIs only know Node challenges, so other kinds appear only when asked for:
+	// ?kinds=webdev,decompile or ?kinds=all.
+	wanted := map[string]bool{"webdev": true}
+	if kinds := r.URL.Query().Get("kinds"); kinds != "" {
+		wanted = map[string]bool{}
+		for _, k := range strings.Split(kinds, ",") {
+			wanted[strings.TrimSpace(k)] = true
+		}
+	}
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id,title,difficulty,node_version,bundle_sha256,bundle_size,context_window,kind FROM challenges ORDER BY id")
 	if err != nil {
 		challengeListError(w, 500, "server_error")
 		return
@@ -46,13 +57,16 @@ func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 		var v challengeListing
 		var version, digest sql.NullString
 		var size sql.NullInt64
-		if err = rows.Scan(&v.ID, &v.Title, &v.Difficulty, &version, &digest, &size, &v.ContextWindow); err != nil {
+		if err = rows.Scan(&v.ID, &v.Title, &v.Difficulty, &version, &digest, &size, &v.ContextWindow, &v.Kind); err != nil {
 			challengeListError(w, 500, "server_error")
 			return
 		}
 		if !version.Valid || !digest.Valid || !bundleDigest.MatchString(digest.String) || !size.Valid || size.Int64 <= 0 {
 			challengeListError(w, 503, "bundles_unavailable")
 			return
+		}
+		if !wanted["all"] && !wanted[v.Kind] {
+			continue
 		}
 		v.NodeVersion, v.SHA256, v.Size = version.String, digest.String, size.Int64
 		if v.ContextWindow <= 0 {

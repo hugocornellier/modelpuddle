@@ -97,8 +97,8 @@ func thinkTrace(patch []byte, think bool) []byte {
 		start += `,"think":true`
 	}
 	return []byte(`{"event":"schema","version":1}` + "\n" + start + "}\n" +
-		`{"event":"llm.response","prompt_eval_count":1000,"eval_count":200,"thinking_tokens":120}` + "\n" +
-		`{"event":"llm.response","prompt_eval_count":1200,"eval_count":34,"thinking_tokens":20}` + "\n" +
+		`{"event":"llm.response","prompt_eval_count":1000,"eval_count":200,"thinking_tokens_est":120}` + "\n" +
+		`{"event":"llm.response","prompt_eval_count":1200,"eval_count":34,"thinking_tokens_est":20}` + "\n" +
 		`{"event":"run.end","reason":"done","totals":{"prompt_tokens":2200,"completion_tokens":234,"total_tokens":2434,"human_turns":1},"final_patch_sha256":"` + hash(string(patch)) + `"}` + "\n")
 }
 
@@ -143,7 +143,7 @@ func TestThinkingRecordedAndShown(t *testing.T) {
 		t.Fatal("board row is not tagged thinking")
 	}
 	page := get("/r/" + id)
-	for _, want := range []string{"thinking on", "<span>thinking 120</span>", "<span>thinking 20</span>", "· 140 thinking"} {
+	for _, want := range []string{"thinking on", ">thinking ~120</span>", ">thinking ~20</span>", "~140 thinking</span>"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("run page lacks %q", want)
 		}

@@ -21,8 +21,11 @@ type challengeMeta struct {
 	ID, Title, Difficulty, Description, NodeVersion, FeaturedModel, HarnessVersion string
 	// ContextWindow is the model's context window in tokens (0: the harness default).
 	ContextWindow int
-	AllowedPaths  []string
-	GradeTests    []string
+	// Kind is "webdev" (a Node app graded by Vitest) or "decompile" (a PowerPC image graded by
+	// the challenge's own emulator runner).
+	Kind         string
+	AllowedPaths []string
+	GradeTests   []string
 }
 
 // maxContextWindow matches the CLI's bound on challenge.yaml context_window.
@@ -87,6 +90,8 @@ func readChallenge(dir string) (challengeMeta, error) {
 			m.FeaturedModel = value
 		case "harness_version":
 			m.HarnessVersion = value
+		case "kind":
+			m.Kind = value
 		case "context_window":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 || n > maxContextWindow {
@@ -113,7 +118,17 @@ func readChallenge(dir string) (challengeMeta, error) {
 			}
 		}
 	}
-	if !safeID.MatchString(m.ID) || !nodePin.MatchString(m.NodeVersion) || m.Title == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != "src/" {
+	if m.Kind == "" {
+		m.Kind = "webdev"
+	}
+	if m.Kind != "webdev" && m.Kind != "decompile" {
+		return m, fmt.Errorf("unsupported challenge kind: %q", m.Kind)
+	}
+	nodeOK := nodePin.MatchString(m.NodeVersion)
+	if m.Kind == "decompile" {
+		nodeOK = m.NodeVersion == ""
+	}
+	if !safeID.MatchString(m.ID) || !nodeOK || m.Title == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != "src/" {
 		return m, errors.New("invalid or unsupported challenge metadata")
 	}
 	if m.Description == "" || filepath.Base(m.Description) != m.Description {
@@ -129,7 +144,11 @@ func readChallenge(dir string) (challengeMeta, error) {
 		return m, e
 	}
 	m.Description = string(description)
-	for _, path := range []string{"repo/package.json", "repo/package-lock.json", "tests/public", "secret/tests/grade"} {
+	required := []string{"repo/package.json", "repo/package-lock.json", "tests/public", "secret/tests/grade"}
+	if m.Kind == "decompile" {
+		required = []string{"runner/puddle_report.py", "runner/image.bin", "runner/image.json", "runner/config.json", "scripts/run-tests.sh", "tests/public", "secret/tests/grade"}
+	}
+	for _, path := range required {
 		if _, e = os.Stat(filepath.Join(dir, path)); e != nil {
 			return m, fmt.Errorf("missing %s: %w", path, e)
 		}
@@ -227,14 +246,38 @@ func dockerBuild(ctx context.Context, challengeDir, image, version string, comma
 		return e
 	}
 	defer os.RemoveAll(buildDir)
-	paths, e := releaseFiles(filepath.Join(challengeDir, "repo"))
+	meta, e := readChallenge(challengeDir)
 	if e != nil {
 		return e
 	}
-	if e = copyRelease(filepath.Join(challengeDir, "repo"), filepath.Join(buildDir, "repo"), paths); e != nil {
-		return e
+	var dockerfile string
+	if meta.Kind == "decompile" {
+		// The image holds the whole public challenge (runner, tests, scripts, repo); the
+		// grading script applies the patch and runs scripts/run-tests.sh for both sets.
+		paths, e := releaseFiles(challengeDir)
+		if e != nil {
+			return e
+		}
+		var public []string
+		for _, p := range paths {
+			if p == "challenge.yaml" || p == "description.md" || p == "scripts/run-tests.sh" || strings.HasPrefix(p, "repo/") || strings.HasPrefix(p, "runner/") || strings.HasPrefix(p, "tests/public/") {
+				public = append(public, p)
+			}
+		}
+		if e = copyRelease(challengeDir, filepath.Join(buildDir, "challenge"), public); e != nil {
+			return e
+		}
+		dockerfile = "FROM python:3.12-slim\nRUN apt-get update && apt-get install -y --no-install-recommends g++ patch && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir unicorn==2.1.4\nCOPY --chown=10001:10001 challenge/ /work/\nRUN chmod 755 /work/scripts/run-tests.sh\nUSER 10001:10001\nWORKDIR /work/repo\n"
+	} else {
+		paths, e := releaseFiles(filepath.Join(challengeDir, "repo"))
+		if e != nil {
+			return e
+		}
+		if e = copyRelease(filepath.Join(challengeDir, "repo"), filepath.Join(buildDir, "repo"), paths); e != nil {
+			return e
+		}
+		dockerfile = "FROM node:" + version + "-slim\nRUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*\nWORKDIR /work/repo\nCOPY repo/package.json repo/package-lock.json ./\nRUN npm ci && chown -R 10001:10001 /work\nCOPY --chown=10001:10001 repo/ ./\nUSER 10001:10001\n"
 	}
-	dockerfile := "FROM node:" + version + "-slim\nRUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*\nWORKDIR /work/repo\nCOPY repo/package.json repo/package-lock.json ./\nRUN npm ci && chown -R 10001:10001 /work\nCOPY --chown=10001:10001 repo/ ./\nUSER 10001:10001\n"
 	if e = os.WriteFile(filepath.Join(buildDir, "Dockerfile"), []byte(dockerfile), 0600); e != nil {
 		return e
 	}
@@ -338,7 +381,7 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 		return m, e
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at,node_version,bundle_sha256,bundle_size,context_window) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", m.ID, m.Title, m.Difficulty, m.Description, digest, image, m.FeaturedModel, m.HarnessVersion, now(), m.NodeVersion, bundleHash, len(bundle), m.ContextWindow)
+	_, e = tx.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at,node_version,bundle_sha256,bundle_size,context_window,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m.ID, m.Title, m.Difficulty, m.Description, digest, image, m.FeaturedModel, m.HarnessVersion, now(), m.NodeVersion, bundleHash, len(bundle), m.ContextWindow, m.Kind)
 	if e != nil {
 		return m, e
 	}
