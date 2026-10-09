@@ -36,6 +36,27 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### Update 2026-10-09 (decompile challenges, IDs, thinking): read this first
+- **Live:** server at `93b1491`+ (migrations 010 context_window, 011 runs.think, 012 challenge kinds and
+  aliases), deployed with `sh ops/ship-decompile.sh` (backup `/var/backups/modelpuddle/20261009T195518Z-pre-decompile`).
+  **abc-001 is now `webdev-001`** (`admin rename-challenge`, 37 runs moved, `/c/abc-001` redirects, import copy
+  renamed; the self-test takes the id from its path: `grader-selftest.sh /var/lib/modelpuddle/import/webdev-001`).
+  CLI **0.3.5** released and installed for the owner (0.3.4 earlier the same day): per-challenge
+  `context_window`/`max_requests_per_turn`/`max_reply_tokens`, thinking as the player's per-run choice (`t`,
+  `--think`/`--no-think`, tagged on the board), harness 0.1.3-dev (loop guard), decompile challenge kind.
+- **IDs are `<type>-<number>`** (owner's call): `webdev-001`, `decompile-001`.
+- **Decompile challenges** (`kind: decompile`): built from our own C with `tools/ppc` (Homebrew llvm + lld,
+  Capstone listing, Ghidra pseudo-C through the TPW venv's pyghidra), tested under Unicorn by the challenge's own
+  `runner/`. `challenges/decompile-001` ("Ledger", 6 functions) passes `scripts/verify.sh`
+  (`PPC_PYTHON=tools/ppc/venv/bin/python`). Server: Python/Unicorn/g++ grading image, `decompileGradingScript`,
+  bundles include `runner/`, `/api/challenges` hides non-webdev kinds unless `?kinds=`. CLI: venv with unicorn
+  under `~/.puddle/runtimes/python-decompile`, needs python3 and a C++ compiler.
+- **Pending when this was written:** publish decompile-001 (`sh ops/publish-decompile-001.sh`, after a passing
+  layman run confirms the content), then demo runs (`ops/import-demo-runs.sh decompile-001 <run dirs>`; runs come
+  from the session scratchpad's puddle home). First solve-check run: qwen3.8:27b with thinking reached 4/6
+  (checksum hashed `head` too, toggle dropped the `>> 1`), then filled the 64K window re-reading the listing.
+- The TPW private challenges and results are in `~/Downloads/theme-park-world-mac/puddle-challenges` (never publish).
+
 ### Update 2026-10-03 (git caught up with what shipped): read this first
 - **Git:** CLI releases 0.2.2 to 0.3.3 and the matching site changes had shipped from an uncommitted tree while
   this file still said everything was committed. Now committed on `p2-harness`: `6bc3722` CLI as released (building it
