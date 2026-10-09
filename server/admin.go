@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
@@ -106,8 +107,8 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if len(args) != 3 || !safeID.MatchString(args[2]) {
 			return errors.New("usage: admin selftest <id>")
 		}
-		var digest string
-		e := db.QueryRow("SELECT content_hash FROM challenges WHERE id=?", args[2]).Scan(&digest)
+		var digest, kind string
+		e := db.QueryRow("SELECT content_hash,kind FROM challenges WHERE id=?", args[2]).Scan(&digest, &kind)
 		if e != nil {
 			return e
 		}
@@ -120,7 +121,13 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if e != nil {
 			return e
 		}
-		bad, e := os.ReadFile(filepath.Join(dir, "secret/invalid-fixes/empty-dependencies.patch"))
+		badPath := filepath.Join(dir, "secret/invalid-fixes/empty-dependencies.patch")
+		if _, statErr := os.Stat(badPath); statErr != nil {
+			if matches, _ := filepath.Glob(filepath.Join(dir, "secret/invalid-fixes/*.patch")); len(matches) > 0 {
+				badPath = matches[0]
+			}
+		}
+		bad, e := os.ReadFile(badPath)
 		if e != nil {
 			return e
 		}
@@ -130,7 +137,11 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if e = validatePatch(bad, filepath.Join(dir, "repo")); e != nil {
 			return e
 		}
-		passing, e := dockerGrade(ctx, dir, image, good, osCommandRunner{}, "", gradingScript)
+		script := gradingScript
+		if kind == "decompile" {
+			script = decompileGradingScript
+		}
+		passing, e := dockerGrade(ctx, dir, image, good, osCommandRunner{}, "", script)
 		if e != nil {
 			return fmt.Errorf("solution grading: %w", e)
 		}
@@ -138,11 +149,11 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if !passing.passed() {
 			return fmt.Errorf("solution failed: public %d/%d hidden %d/%d", passing.PublicPassed, passing.PublicTotal, passing.HiddenPassed, passing.HiddenTotal)
 		}
-		invalid, e := dockerGrade(ctx, dir, image, bad, osCommandRunner{}, "", gradingScript)
+		invalid, e := dockerGrade(ctx, dir, image, bad, osCommandRunner{}, "", script)
 		if e != nil {
 			return fmt.Errorf("invalid fix grading: %w", e)
 		}
-		fmt.Printf("invalid fix (empty-dependencies): public %d/%d hidden %d/%d\n", invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
+		fmt.Printf("invalid fix (%s): public %d/%d hidden %d/%d\n", strings.TrimSuffix(filepath.Base(badPath), ".patch"), invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
 		if invalid.PublicPassed != invalid.PublicTotal || invalid.HiddenPassed == invalid.HiddenTotal {
 			return fmt.Errorf("invalid fix did not separate public from hidden: public %d/%d hidden %d/%d", invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
 		}

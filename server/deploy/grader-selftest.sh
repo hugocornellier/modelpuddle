@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$#" -ne 1 ]; then
-    echo "usage: grader-selftest.sh /absolute/path/to/abc-001" >&2
+    echo "usage: grader-selftest.sh /absolute/path/to/<challenge-id>" >&2
     exit 2
 fi
 
@@ -26,4 +26,4 @@ echo "SQLite WAL cross-user write/read/write probe passed"
 
 run_in_unit modelpuddle-grader.service /usr/local/bin/modelpuddle-server admin publish "$challenge_dir"
 run_in_unit modelpuddle.service /usr/local/bin/modelpuddle-server admin storage-probe
-run_in_unit modelpuddle-grader.service /usr/local/bin/modelpuddle-server admin selftest abc-001
+run_in_unit modelpuddle-grader.service /usr/local/bin/modelpuddle-server admin selftest "$(basename "$challenge_dir")"
