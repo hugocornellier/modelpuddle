@@ -28,6 +28,9 @@ type challengeMeta struct {
 	GradeTests   []string
 }
 
+// decompileBaseImage is built on the droplet from deploy/decompile-base.Dockerfile.
+const decompileBaseImage = "modelpuddle-decompile-base:1"
+
 // maxContextWindow matches the CLI's bound on challenge.yaml context_window.
 const maxContextWindow = 1 << 20
 
@@ -267,7 +270,7 @@ func dockerBuild(ctx context.Context, challengeDir, image, version string, comma
 		if e = copyRelease(challengeDir, filepath.Join(buildDir, "challenge"), public); e != nil {
 			return e
 		}
-		dockerfile = "FROM python:3.12-slim\nRUN apt-get update && apt-get install -y --no-install-recommends g++ patch && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir unicorn==2.1.4\nCOPY --chown=10001:10001 challenge/ /work/\nRUN chmod 755 /work/scripts/run-tests.sh && chown -R 10001:10001 /work\nUSER 10001:10001\nWORKDIR /work/repo\n"
+		dockerfile = "FROM " + decompileBaseImage + "\nCOPY --chown=10001:10001 challenge/ /work/\nRUN chmod 755 /work/scripts/run-tests.sh && chown -R 10001:10001 /work\nUSER 10001:10001\nWORKDIR /work/repo\n"
 	} else {
 		paths, e := releaseFiles(filepath.Join(challengeDir, "repo"))
 		if e != nil {
@@ -282,7 +285,12 @@ func dockerBuild(ctx context.Context, challengeDir, image, version string, comma
 		return e
 	}
 	stdout, stderr := &cappedBuffer{limit: 2 * 1024 * 1024}, &cappedBuffer{limit: 2 * 1024 * 1024}
-	e = commands.Run(ctx, "docker", []string{"build", "--pull", "-t", image, buildDir}, nil, stdout, stderr)
+	args := []string{"build", "--pull", "-t", image, buildDir}
+	if meta.Kind == "decompile" {
+		// The base image is local (deploy/decompile-base.Dockerfile); the grader has no network.
+		args = []string{"build", "-t", image, buildDir}
+	}
+	e = commands.Run(ctx, "docker", args, nil, stdout, stderr)
 	if e != nil {
 		return fmt.Errorf("Docker image build failed: %w: %s", e, limitedOutput(stderr.Bytes()))
 	}

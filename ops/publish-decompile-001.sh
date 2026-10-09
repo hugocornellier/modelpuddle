@@ -6,6 +6,9 @@ set -eu
 HOST=deploy@146.190.218.146
 REPO=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 ADMIN=/usr/local/lib/modelpuddle/admin.sh
+echo "== 0/3 Decompile base image (outside the grader sandbox, which has no network)"
+scp -q "$REPO/server/deploy/decompile-base.Dockerfile" "$HOST:/tmp/decompile-base.Dockerfile"
+ssh "$HOST" 'sudo docker build -q -t modelpuddle-decompile-base:1 -f /tmp/decompile-base.Dockerfile /tmp >/dev/null && sudo docker image inspect -f "base image {{.Id}}" modelpuddle-decompile-base:1'
 echo "== 1/3 Publish decompile-001"
 COPYFILE_DISABLE=1 tar -C "$REPO/challenges" --no-mac-metadata --no-xattrs --exclude='.DS_Store' --exclude='._*' --exclude='__pycache__' --exclude='*.pyc' -czf - decompile-001 | ssh "$HOST" 'set -e
 rm -rf /tmp/decompile-001 && tar -C /tmp -xzf -
