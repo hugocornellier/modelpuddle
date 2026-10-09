@@ -47,14 +47,15 @@ submitted run is public. The main value is learning from each other's runs.
 - **IDs are `<type>-<number>`** (owner's call): `webdev-001`, `decompile-001`.
 - **Decompile challenges** (`kind: decompile`): built from our own C with `tools/ppc` (Homebrew llvm + lld,
   Capstone listing, Ghidra pseudo-C through the TPW venv's pyghidra), tested under Unicorn by the challenge's own
-  `runner/`. `challenges/decompile-001` ("Ledger", 6 functions) passes `scripts/verify.sh`
+  `runner/`. `challenges/decompile-001` ("Meter", 5 tiny functions, rung 1) passes `scripts/verify.sh`
   (`PPC_PYTHON=tools/ppc/venv/bin/python`). Server: Python/Unicorn/g++ grading image, `decompileGradingScript`,
   bundles include `runner/`, `/api/challenges` hides non-webdev kinds unless `?kinds=`. CLI: venv with unicorn
   under `~/.puddle/runtimes/python-decompile`, needs python3 and a C++ compiler.
 - **Pending when this was written:** publish decompile-001 (`sh ops/publish-decompile-001.sh`, after a passing
   layman run confirms the content), then demo runs (`ops/import-demo-runs.sh decompile-001 <run dirs>`; runs come
-  from the session scratchpad's puddle home). First solve-check run: qwen3.8:27b with thinking reached 4/6
-  (checksum hashed `head` too, toggle dropped the `>> 1`), then filled the 64K window re-reading the listing.
+  from the session scratchpad's puddle home). The first draft of decompile-001, a 6-function "Ledger", was too
+  steep (qwen3.8:27b with thinking 4/6, then looped re-reading the listing until the 64K window filled) and was dropped
+  by the owner; the next rung, a new decompile-002, sits between Meter and Ledger.
 - The TPW private challenges and results are in `~/Downloads/theme-park-world-mac/puddle-challenges` (never publish).
 
 ### Update 2026-10-03 (git caught up with what shipped): read this first

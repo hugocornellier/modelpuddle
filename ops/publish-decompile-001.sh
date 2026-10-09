@@ -7,7 +7,7 @@ HOST=deploy@146.190.218.146
 REPO=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 ADMIN=/usr/local/lib/modelpuddle/admin.sh
 echo "== 1/3 Publish decompile-001"
-COPYFILE_DISABLE=1 tar -C "$REPO/challenges" --no-mac-metadata --no-xattrs --exclude='.DS_Store' --exclude='._*' -czf - decompile-001 | ssh "$HOST" 'set -e
+COPYFILE_DISABLE=1 tar -C "$REPO/challenges" --no-mac-metadata --no-xattrs --exclude='.DS_Store' --exclude='._*' --exclude='__pycache__' --exclude='*.pyc' -czf - decompile-001 | ssh "$HOST" 'set -e
 rm -rf /tmp/decompile-001 && tar -C /tmp -xzf -
 sudo rm -rf /var/lib/modelpuddle/import/decompile-001
 sudo mv /tmp/decompile-001 /var/lib/modelpuddle/import/
