@@ -13,11 +13,11 @@
   [1;38;2;229;175;88mMODE 1[m  [38;2;170;184;200mYou see code only when the model shows it.[m                                               
                                                                                                    
   Included tests  3                                                                                
+  Context window  16K tokens                                                                       
+  Thinking        auto (on when the model supports it)                                             
   Your best       9,636 tokens with qwen3:4b-instruct                                              
                                                                                                    
-  [1;38;2;70;152;185m↵  Start challenge[m    [38;2;170;184;200mm models · esc back[m                                                        
-                                                                                                   
-                                                                                                   
+  [1;38;2;70;152;185m↵  Start challenge[m    [38;2;170;184;200mm models · t thinking · esc back[m                                           
                                                                                                    
                                                                                                    
                                                                                                    

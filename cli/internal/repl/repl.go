@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"modelpuddle.com/puddle/internal/agent"
+	"modelpuddle.com/puddle/internal/harness"
 	"os"
 	"os/signal"
 	"strings"
@@ -35,6 +36,8 @@ func RunWithInterrupts(a *agent.Agent, script string, input io.Reader, interrupt
 	}
 	a.OnReply = func() { fmt.Printf("\n%s\n", a.Status()) }
 	a.OnReplyCut = func(n int) { fmt.Printf("\n[reply cut at %d tokens]\n", n) }
+	a.OnContextFull = func(n int) { fmt.Printf("\n[reply cut: the %s context window is full]\n", harness.Tokens(n)) }
+	fmt.Printf("Context window: %s tokens · requests per turn: %d · thinking: %s · reply cap: %d tokens · loop guard: %v\n", harness.Tokens(a.Config.NumCtx), a.Config.Caps.MaxModelRequestsPerTurn, a.ThinkLabel(), a.Client.ReplyCap(), a.Config.LoopGuard)
 	var reader io.Reader = input
 	scripted := script != ""
 	if scripted {
@@ -117,6 +120,6 @@ func finish(a *agent.Agent, reason string) error {
 	if e != nil {
 		return e
 	}
-	fmt.Printf("%s | %s\npatch: %s\ntrace: %s/trace.jsonl\n", reason, a.Status(), path, a.RunDir)
+	fmt.Printf("%s | %s\ncontext peak: %s of the %s window · thinking %s · %d thinking tokens\npatch: %s\ntrace: %s/trace.jsonl\n", reason, a.Status(), harness.Tokens(a.ContextPeak), harness.Tokens(a.Config.NumCtx), a.ThinkLabel(), a.ThinkingTokens, path, a.RunDir)
 	return nil
 }

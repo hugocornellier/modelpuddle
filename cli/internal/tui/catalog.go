@@ -180,6 +180,7 @@ func bestFor(records []runRecord, id, model string) int {
 
 type settings struct {
 	Model string `json:"model"`
+	Think string `json:"think,omitempty"`
 }
 
 func loadSettings(home string) settings {
@@ -193,7 +194,20 @@ func loadSettings(home string) settings {
 }
 func LastUsedModel(home string) string { return loadSettings(home).Model }
 
-func RememberModel(home, model string) error { return saveSettings(home, settings{Model: model}) }
+func RememberModel(home, model string) error {
+	s := loadSettings(home)
+	s.Model = model
+	return saveSettings(home, s)
+}
+
+// LastUsedThink is the saved thinking choice ("" when never chosen, which means auto).
+func LastUsedThink(home string) string { return loadSettings(home).Think }
+
+func RememberThink(home, think string) error {
+	s := loadSettings(home)
+	s.Think = think
+	return saveSettings(home, s)
+}
 
 func InstalledModelNames(rawURL string) ([]string, error) {
 	models, err := fetchModels(rawURL)

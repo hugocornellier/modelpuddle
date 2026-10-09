@@ -17,12 +17,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/agent"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/testutil"
 	"modelpuddle.com/puddle/internal/tools"
+	"modelpuddle.com/puddle/internal/work"
 )
 
 func newTestModel(t *testing.T, url string) *Model {
@@ -131,17 +133,104 @@ func TestWorkChatUsesSharedComposerAndApproval(t *testing.T) {
 	if m.input != "hello" || !strings.Contains(ansi.Strip(m.render()), "hello") {
 		t.Fatal("work chat did not use the shared composer")
 	}
-	reply := make(chan bool, 1)
-	m.Update(workApprovalMsg{action: "command in /tmp: pwd", reply: reply})
+	reply := make(chan work.Decision, 1)
+	m.Update(workApprovalMsg{approval: work.Approval{Action: "command in /tmp: pwd"}, reply: reply})
 	if !strings.Contains(ansi.Strip(m.render()), "APPROVAL REQUIRED") {
 		t.Fatal("approval was not shown inside chat")
 	}
+	press(m, 'a')
+	if m.workApproval == nil {
+		t.Fatal("a answered an approval that offers no always option")
+	}
 	press(m, 'n')
-	if <-reply {
+	if <-reply != work.Declined {
 		t.Fatal("denied command was approved")
 	}
 	if m.workApproval != nil {
 		t.Fatal("approval overlay did not close")
+	}
+}
+
+func TestWorkApprovalCanAlwaysAllowASite(t *testing.T) {
+	m := newTestModel(t, "")
+	press(m, 'w')
+	reply := make(chan work.Decision, 1)
+	m.Update(workApprovalMsg{approval: work.Approval{Action: "web_fetch https://example.com/docs", Preview: "Question for the page: what changed?", Always: "example.com"}, reply: reply})
+	view := ansi.Strip(m.render())
+	if !strings.Contains(view, "web_fetch https://example.com/docs") || !strings.Contains(view, "a always allow example.com") {
+		t.Fatalf("site approval does not show the URL and the always option:\n%s", view)
+	}
+	press(m, 'a')
+	if <-reply != work.AlwaysAllowed || m.workApproval != nil {
+		t.Fatal("a did not always allow the site")
+	}
+}
+
+func TestWorkLoadsTheModelOnOpen(t *testing.T) {
+	m := newTestModel(t, "")
+	if cmd := press(m, 'w'); cmd == nil || !m.workWarming {
+		t.Fatal("opening work mode did not start loading the model")
+	}
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "Loading fake:latest… you can type while it loads") {
+		t.Fatalf("no loading line while the model loads:\n%s", view)
+	}
+	for _, r := range "hi" {
+		press(m, r)
+	}
+	special(m, tea.KeyEnter)
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "Loading fake:latest…") || strings.Contains(view, "Thinking…") {
+		t.Fatalf("a message sent during the load should show Loading, not Thinking:\n%s", view)
+	}
+	m.Update(workWarmMsg{m.warmID - 1})
+	if !m.workWarming {
+		t.Fatal("an older load finishing ended the current one")
+	}
+	m.Update(workWarmMsg{m.warmID})
+	if view := ansi.Strip(m.render()); m.workWarming || strings.Contains(view, "Loading") || !strings.Contains(view, "Thinking…") {
+		t.Fatalf("loading did not end:\n%s", view)
+	}
+}
+
+func TestWorkModelChoiceAppliesToTheNextMessage(t *testing.T) {
+	m := newTestModel(t, "")
+	m.models = []api.ListModelResponse{{Name: "fake:latest"}, {Name: "other:latest"}}
+	press(m, 'w')
+	m.Update(workWarmMsg{m.warmID})
+	m.input = ""
+	press(m, 'm')
+	if m.screen != modelScreen {
+		t.Fatal("m did not open the model picker")
+	}
+	press(m, 'j')
+	if cmd := special(m, tea.KeyEnter); cmd == nil || !m.workWarming || m.screen != workScreen {
+		t.Fatal("choosing a model did not return to work and load it")
+	}
+	for _, r := range "hi" {
+		press(m, r)
+	}
+	special(m, tea.KeyEnter)
+	if m.workSession.Model != "other:latest" {
+		t.Fatalf("message uses %q, want the chosen other:latest", m.workSession.Model)
+	}
+}
+
+func TestWorkResumeHidesTheTimeNote(t *testing.T) {
+	m := newTestModel(t, "")
+	m.models = []api.ListModelResponse{{Name: "fake:latest"}}
+	s, err := work.NewSession(m.opts.Home, t.TempDir(), "fake:latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Messages = append(s.Messages, api.Message{Role: "user", Content: "what time is it?\n\n[Current local date and time: Wednesday, October 7, 2026, 1:45 PM ADT (UTC-03:00)]"})
+	if err := work.Save(m.opts.Home, s); err != nil {
+		t.Fatal(err)
+	}
+	press(m, 'w')
+	if cmd := m.resumeWork(s.ID); cmd == nil {
+		t.Fatal("resuming did not load the session's model")
+	}
+	if len(m.items) != 1 || m.items[0].Text != "what time is it?" {
+		t.Fatalf("resumed transcript: %+v", m.items)
 	}
 }
 
@@ -1336,5 +1425,5 @@ func TestGoldenScreens(t *testing.T) {
 type agentForGolden struct{ c challenge.Challenge }
 
 func (g agentForGolden) Agent() *agent.Agent {
-	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.2-dev"}, PromptTokens: 8433, EvalTokens: 1203, InferenceMS: 12_400, Turns: 1, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
+	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.2-dev", NumCtx: 16384}, PromptTokens: 8433, EvalTokens: 1203, InferenceMS: 12_400, Turns: 1, ContextUsed: 4856, ContextPeak: 4856, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
 }

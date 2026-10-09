@@ -14,10 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/testutil"
+	"modelpuddle.com/puddle/internal/tools"
+	"modelpuddle.com/puddle/internal/trace"
 )
 
 func TestStatusUsesSingularTurn(t *testing.T) {
@@ -274,5 +277,72 @@ func TestMalformedFeedbackAndLengthCap(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"event":"llm.malformed"`) || !strings.Contains(string(b), `"done_reason":"length"`) {
 		t.Fatalf("trace missing length/malformed: %s", b)
+	}
+}
+
+func TestContextUsageAndWindowFullCut(t *testing.T) {
+	a := &Agent{Config: harness.Config{NumCtx: 16384, NumPredict: 2048}, Start: time.Now()}
+	var full, cut []int
+	a.OnContextFull = func(n int) { full = append(full, n) }
+	a.OnReplyCut = func(n int) { cut = append(cut, n) }
+	reply := func(prompt, eval int, reason string) api.ChatResponse {
+		return api.ChatResponse{DoneReason: reason, Metrics: api.Metrics{PromptEvalCount: prompt, EvalCount: eval}}
+	}
+	a.noteContext(reply(7482, 565, "stop"))
+	if a.ContextUsed != 8047 || len(full)+len(cut) != 0 {
+		t.Fatalf("plain reply: used %d, full %v, cut %v", a.ContextUsed, full, cut)
+	}
+	if status := a.Status(); !strings.Contains(status, "| context 7.9K / 16K |") {
+		t.Fatalf("status: %q", status)
+	}
+	a.noteContext(reply(15755, 629, "length"))
+	if len(full) != 1 || full[0] != 16384 || len(cut) != 0 {
+		t.Fatalf("window-full reply: full %v, cut %v", full, cut)
+	}
+	a.noteContext(reply(3000, 2048, "length"))
+	if len(cut) != 1 || cut[0] != 2048 || len(full) != 1 {
+		t.Fatalf("reply-cap reply: full %v, cut %v", full, cut)
+	}
+	if a.ContextUsed != 5048 || a.ContextPeak != 16384 {
+		t.Fatalf("used %d, peak %d", a.ContextUsed, a.ContextPeak)
+	}
+}
+
+func TestLoopGuardRefusesRepeatedEdit(t *testing.T) {
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(filepath.Join(ws, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "src", "a.txt"), []byte("alpha\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := harness.Config{LoopGuard: true, ToolOutputByteCaps: map[string]int{"edit_file": 2000, "error": 2000}}
+	c := challenge.Challenge{Meta: challenge.Meta{AllowedPaths: []string{"src/"}}}
+	tw, err := trace.New(filepath.Join(dir, "trace.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tw.Close()
+	a := &Agent{Config: cfg, Tools: tools.Runner{Challenge: c, Workspace: ws, RunDir: dir, Config: cfg}, Trace: tw}
+	edit := func(old, replacement string) (tools.Result, error) {
+		a.Requests++
+		return a.guardedCall(context.Background(), "edit_file", map[string]any{"path": "src/a.txt", "old_text": old, "new_text": replacement})
+	}
+	if res, err := edit("alpha", "beta"); err != nil || !res.Edited {
+		t.Fatalf("first edit: %v %+v", err, res)
+	}
+	if res, err := edit("beta", "alpha"); err != nil || !res.Edited {
+		t.Fatalf("undo edit: %v %+v", err, res)
+	}
+	if _, err := edit("alpha", "beta"); err == nil || !strings.Contains(err.Error(), "already made earlier in this run (request 1)") {
+		t.Fatalf("repeated edit must be refused: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "src", "a.txt")); string(b) != "alpha\n" {
+		t.Fatalf("refused edit changed the file: %q", b)
+	}
+	a.Config.LoopGuard = false
+	if res, err := edit("alpha", "beta"); err != nil || !res.Edited {
+		t.Fatalf("guard off must apply: %v", err)
 	}
 }

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"modelpuddle.com/puddle/internal/trace"
 	"modelpuddle.com/puddle/internal/tui"
 	"modelpuddle.com/puddle/internal/update"
+	"modelpuddle.com/puddle/internal/web"
 )
 
 var version = "dev"
@@ -51,7 +54,23 @@ func main() {
 func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	web.Version = version
 	return runWithAccount(ctx, args, defaultAccountCalls())
+}
+
+// readSecret reads one line, without echoing it when stdin is a terminal.
+func readSecret() (string, error) {
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		b, err := term.ReadPassword(fd)
+		fmt.Println()
+		return string(b), err
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return line, err
 }
 
 func usage() string {
@@ -59,10 +78,11 @@ func usage() string {
 		"Usage:\n" +
 		"  puddle start [--challenges <dir>] [--server <url>]\n" +
 		"  puddle [--challenges <dir>] [--server <url>]  (same as start)\n" +
-		"  puddle play <challenge-dir-or-id> [--model <name>] [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
+		"  puddle play <challenge-dir-or-id> [--model <name>] [--think | --no-think] [--plain] [--script <file>] [--ollama-url <url>] [--server <url>]\n" +
 		"  puddle login [--server <url>]\n" +
 		"  puddle setup [--ollama-url <url>]  (choose existing Ollama or Puddle-managed models)\n" +
-		"  puddle work  (general local assistant with resumable sessions)\n" +
+		"  puddle setup --search-key  (optional: search with an Ollama API key instead of DuckDuckGo)\n" +
+		"  puddle work  (general local assistant with resumable sessions and web access)\n" +
 		"  puddle models list | pull <name>\n" +
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
@@ -71,6 +91,7 @@ func usage() string {
 		"  puddle --update [--check] [--server <url>]\n" +
 		"  puddle version | --version\n\n" +
 		"Server: --server, then PUDDLE_SERVER, then https://modelpuddle.com.\n" +
+		"Thinking: your choice per run (--think, --no-think, or t on the challenge screen); by default on when the model supports it. Shown on the board.\n" +
 		"Runs: $PUDDLE_HOME/runs (default ~/.puddle).\n" +
 		"Challenges: --challenges or PUDDLE_CHALLENGES for local files; otherwise the server catalog and ready offline copies.\n"
 }
@@ -102,8 +123,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	}
 	model, script, ollamaURL, challengesDir, serverFlag := "", "", "", "", ""
 	dir, runID, modelsAction, modelsName := "", "", "", ""
-	plain, last, updateCheck := false, false, false
+	plain, last, updateCheck, searchKey := false, false, false, false
 	blindFlags, informedFlags := 0, 0
+	think := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--help", "-h":
@@ -115,10 +137,16 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 			last = true
 		case "--check":
 			updateCheck = true
+		case "--search-key":
+			searchKey = true
 		case "--blind":
 			blindFlags++
 		case "--informed":
 			informedFlags++
+		case "--think":
+			think = "on"
+		case "--no-think":
+			think = "off"
 		case "--model", "--script", "--ollama-url", "--challenges", "--server":
 			if i+1 >= len(args) {
 				return fmt.Errorf("missing value for %s", args[i])
@@ -169,6 +197,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	}
 	if command != "play" && command != "setup" && ollamaURL != "" {
 		return fmt.Errorf("--ollama-url requires puddle play or puddle setup")
+	}
+	if searchKey && (command != "setup" || ollamaURL != "") {
+		return fmt.Errorf("--search-key is used alone: puddle setup --search-key")
 	}
 	if command != "" && command != "play" && challengesDir != "" {
 		return fmt.Errorf("--challenges is for the challenge browser")
@@ -245,6 +276,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		fmt.Println(account.FormatVerdict(verdict))
 		return nil
 	}
+	if searchKey {
+		return provider.ConfigureSearchKey(ctx, os.Stdout, readSecret)
+	}
 	if command == "setup" {
 		session, err := provider.Configure(ctx, home, ollamaURL, os.Stdin, os.Stdout, true)
 		if session != nil {
@@ -272,7 +306,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	defer session.Stop()
 	ollamaURL = session.URL
 	if command == "work" {
-		return tui.Run(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: tui.LastUsedModel(home), Server: server, InitialWork: true})
+		return tui.Run(tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: tui.LastUsedModel(home), Server: server, InitialWork: true})
 	}
 	if command == "models" {
 		if modelsAction == "pull" {
@@ -331,7 +365,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		}
 	}
 	if command == "" {
-		return openBrowser(tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: strings.TrimSpace(updater.Notice(ctx, home) + " " + session.Notice)})
+		return openBrowser(tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: strings.TrimSpace(updater.Notice(ctx, home) + " " + session.Notice)})
 	}
 	c, err := challenge.Load(dir)
 	var remote *challenge.Remote
@@ -367,7 +401,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		return err
 	}
 	if !plain && script == "" {
-		opts := tui.Options{Home: home, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: strings.TrimSpace(updater.Notice(ctx, home) + " " + session.Notice)}
+		opts := tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: strings.TrimSpace(updater.Notice(ctx, home) + " " + session.Notice)}
 		if remote != nil {
 			opts.InitialRemote = remote
 			store := makeChallengeStore(home, server)
@@ -386,11 +420,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		fmt.Println(banner)
 	}
 	var cfg harness.Config
-	if c.Meta.HarnessVersion == "TBD" {
-		cfg, err = harness.LoadDefault()
-	} else {
-		cfg, err = harness.Load(c.Meta.HarnessVersion)
-	}
+	cfg, err = harness.ForChallenge(c.Meta.HarnessVersion, c.Meta.HarnessOverrides())
 	if err != nil {
 		return err
 	}
@@ -402,6 +432,12 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	}
 	client, err := ollama.New(ollamaURL, model, cfg)
 	if err != nil {
+		return err
+	}
+	if think == "" {
+		think = tui.LastUsedThink(home)
+	}
+	if client.Setting, err = harness.ParseThink(think); err != nil {
 		return err
 	}
 	a, err := agent.New(c, cfg, client, home)

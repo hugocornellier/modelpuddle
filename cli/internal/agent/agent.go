@@ -34,11 +34,19 @@ type Agent struct {
 	Start                                     time.Time
 	Turns, Requests, PromptTokens, EvalTokens int
 	InferenceMS                               int64
+	ThinkingTokens                            int // thinking tokens over the run (one per streamed thinking chunk)
 	LastTest                                  *tools.TestSummary
-	OnText                                    func(string)
-	OnTool                                    func(string, string, string)
-	OnReply                                   func()
-	OnReplyCut                                func(int)
+	// ContextUsed is the last request's prompt plus reply, the conversation's size in the
+	// window; ContextPeak is the largest so far.
+	ContextUsed, ContextPeak int
+	OnText                   func(string)
+	OnTool                   func(string, string, string)
+	OnReply                  func()
+	// OnReplyCut reports a reply stopped by the reply cap (num_predict); OnContextFull a
+	// reply stopped because the conversation filled the context window.
+	OnReplyCut    func(int)
+	OnContextFull func(int)
+	edits         map[string]int // applied edit_file calls (loop guard), by request index
 }
 
 func New(c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string) (*Agent, error) {
@@ -65,6 +73,10 @@ func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, 
 		tw.Close()
 		return nil, e
 	}
+	if e = client.ResolveThink(); e != nil {
+		tw.Close()
+		return nil, e
+	}
 	resetCtx, cancelReset := context.WithTimeout(ctx, time.Duration(cfg.Caps.CommandTimeoutSeconds)*time.Second)
 	e = client.ResetCache(resetCtx)
 	cancelReset()
@@ -82,7 +94,7 @@ func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, 
 		nodeVersion = strings.TrimSpace(string(node))
 	}
 	promptHash := sha256.Sum256([]byte(makePrompt))
-	e = tw.Event("run.start", map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": cfg.Sampler, "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": cfg.Think, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware()})
+	e = tw.Event("run.start", map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": cfg.Sampler, "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware()})
 	return a, e
 }
 func (a *Agent) Total() int { return a.PromptTokens + a.EvalTokens }
@@ -119,7 +131,52 @@ func (a *Agent) Status() string {
 	if a.Turns == 1 {
 		turnWord = "turn"
 	}
-	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | inference %s | %d %s | %s | %s", a.PromptTokens, a.EvalTokens, a.Total(), inference.Format(a.InferenceMS), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), test)
+	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | inference %s | %d %s | %s | context %s | %s", a.PromptTokens, a.EvalTokens, a.Total(), inference.Format(a.InferenceMS), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), a.ContextLabel(), test)
+}
+
+// ThinkLabel is the run's thinking for status lines: "on", "off", or "on (auto)" when the
+// player left the choice to the model's capabilities.
+func (a *Agent) ThinkLabel() string {
+	if a.Client == nil {
+		return "off"
+	}
+	label := "off"
+	if a.Client.Think {
+		label = "on"
+	}
+	if a.Client.Setting == "" || a.Client.Setting == harness.ThinkAuto {
+		return label + " (auto)"
+	}
+	return label
+}
+
+// ContextLabel is the window usage for status lines, e.g. "15.4K / 64K".
+func (a *Agent) ContextLabel() string {
+	return harness.Tokens(a.ContextUsed) + " / " + harness.Tokens(a.Config.NumCtx)
+}
+
+// noteContext records the window usage of one reply and reports why a reply stopped at its
+// length limit: prompt plus reply reaching num_ctx means the window is full, anything else
+// is the reply cap.
+func (a *Agent) noteContext(resp api.ChatResponse) {
+	a.ContextUsed = resp.PromptEvalCount + resp.EvalCount
+	if a.ContextUsed > a.ContextPeak {
+		a.ContextPeak = a.ContextUsed
+	}
+	if resp.DoneReason != "length" {
+		return
+	}
+	if a.Config.NumCtx > 0 && a.ContextUsed >= a.Config.NumCtx {
+		if a.OnContextFull != nil {
+			a.OnContextFull(a.Config.NumCtx)
+		}
+	} else if a.OnReplyCut != nil {
+		cap := a.Config.NumPredict
+		if a.Client != nil {
+			cap = a.Client.ReplyCap()
+		}
+		a.OnReplyCut(cap)
+	}
 }
 func (a *Agent) Turn(ctx context.Context, input string) error {
 	if a.Turns >= a.Config.Caps.MaxTurns {
@@ -154,11 +211,10 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		a.PromptTokens += resp.PromptEvalCount
 		a.EvalTokens += resp.EvalCount
 		a.InferenceMS += countedDurationMS(resp.PromptEvalDuration) + countedDurationMS(resp.EvalDuration)
-		a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks})
+		a.ThinkingTokens += a.Client.ThinkingChunks
+		a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens": nullableCount(a.Client.ThinkingChunks), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks})
 		a.Messages = append(a.Messages, resp.Message)
-		if resp.DoneReason == "length" && a.OnReplyCut != nil {
-			a.OnReplyCut(a.Config.NumPredict)
-		}
+		a.noteContext(resp)
 		if a.OnReply != nil {
 			a.OnReply()
 		}
@@ -174,7 +230,7 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		for _, call := range calls {
 			args := call.Function.Arguments.ToMap()
 			a.Trace.Event("tool.call", map[string]any{"name": call.Function.Name, "arguments": args})
-			result, e := a.Tools.Call(ctx, call.Function.Name, args)
+			result, e := a.guardedCall(ctx, call.Function.Name, args)
 			if e != nil {
 				result = a.Tools.ErrorResult(e)
 			}
@@ -195,6 +251,32 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		}
 	}
 	return fmt.Errorf("model request cap reached")
+}
+
+// guardedCall runs a tool call. With the harness's loop guard on, an edit_file call that
+// repeats an earlier applied edit of this run exactly (same path, old_text and new_text) is
+// refused with an explanation: re-applying an edit that another edit undid is how small
+// models loop until a cap ends the run.
+func (a *Agent) guardedCall(ctx context.Context, name string, args map[string]any) (tools.Result, error) {
+	if !a.Config.LoopGuard || name != "edit_file" {
+		return a.Tools.Call(ctx, name, args)
+	}
+	path, _ := args["path"].(string)
+	old, _ := args["old_text"].(string)
+	replacement, _ := args["new_text"].(string)
+	key := path + "\x00" + old + "\x00" + replacement
+	if a.edits == nil {
+		a.edits = map[string]int{}
+	}
+	if first, seen := a.edits[key]; seen {
+		a.Trace.Event("edit.repeated", map[string]any{"first_request": first, "request": a.Requests})
+		return tools.Result{}, fmt.Errorf("this exact edit was already made earlier in this run (request %d) and the file has changed since. Read the file again and make a different edit", first)
+	}
+	res, e := a.Tools.Call(ctx, name, args)
+	if e == nil && res.Edited {
+		a.edits[key] = a.Requests
+	}
+	return res, e
 }
 func malformedCallText(s string) bool {
 	lower := strings.ToLower(s)

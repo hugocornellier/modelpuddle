@@ -29,6 +29,14 @@ type Client struct {
 	API    *api.Client
 	Model  string
 	Config harness.Config
+	// Setting is the player's thinking choice ("" means auto); Think is the effective value
+	// once ResolveThink has seen the model's Capabilities (from Identity).
+	Setting      harness.ThinkSetting
+	Think        bool
+	Capabilities []string
+	// ThinkingChunks is the number of thinking chunks the last Chat streamed; Ollama streams
+	// one token per chunk, so it counts the reply's thinking tokens.
+	ThinkingChunks int
 }
 
 func New(raw, model string, c harness.Config) (*Client, error) {
@@ -36,7 +44,7 @@ func New(raw, model string, c harness.Config) (*Client, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Client{api.NewClient(u, http.DefaultClient), model, c}, nil
+	return &Client{API: api.NewClient(u, http.DefaultClient), Model: model, Config: c}, nil
 }
 func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 	list, e := c.API.List(ctx)
@@ -56,6 +64,10 @@ func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 	if show.Capabilities != nil {
 		capabilities = show.Capabilities
 	}
+	c.Capabilities = nil
+	for _, capability := range show.Capabilities {
+		c.Capabilities = append(c.Capabilities, string(capability))
+	}
 	identity := map[string]any{"name": c.Model, "digest": nil, "quantization_level": nullable(show.Details.QuantizationLevel), "parameter_size": nullable(show.Details.ParameterSize), "family": nullable(show.Details.Family), "capabilities": capabilities, "chat_template_sha256": templateHash}
 	for _, m := range list.Models {
 		if m.Name == c.Model || m.Model == c.Model {
@@ -64,6 +76,27 @@ func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 		}
 	}
 	return identity, nil
+}
+
+// ResolveThink fixes the run's effective thinking from the player's setting and the
+// model's capabilities; Identity must have run first.
+func (c *Client) ResolveThink() error {
+	setting := c.Setting
+	if setting == "" {
+		setting = harness.ThinkAuto
+	}
+	on, e := setting.Resolve(c.Capabilities)
+	c.Think = on
+	return e
+}
+
+// ReplyCap is the num_predict of this run's requests: the harness cap, raised to
+// harness.ThinkReplyCap when thinking is on.
+func (c *Client) ReplyCap() int {
+	if c.Think && c.Config.NumPredict < harness.ThinkReplyCap {
+		return harness.ThinkReplyCap
+	}
+	return c.Config.NumPredict
 }
 func (c *Client) ResetCache(ctx context.Context) error {
 	stream := false
@@ -82,9 +115,9 @@ func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, erro
 		opts[k] = v
 	}
 	opts["num_ctx"] = c.Config.NumCtx
-	opts["num_predict"] = c.Config.NumPredict
+	opts["num_predict"] = c.ReplyCap()
 	stream := true
-	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: c.Config.Tools, Options: opts, Think: &api.ThinkValue{Value: c.Config.Think}}
+	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: c.Config.Tools, Options: opts, Think: &api.ThinkValue{Value: c.Think}}
 	b, e := json.Marshal(req)
 	return req, string(b), e
 }
@@ -92,9 +125,13 @@ func (c *Client) Chat(ctx context.Context, req *api.ChatRequest, onText func(str
 	start := time.Now()
 	var last api.ChatResponse
 	msg := api.Message{Role: "assistant"}
-	chunks := 0
+	chunks, thinking := 0, 0
+	defer func() { c.ThinkingChunks = thinking }()
 	e := c.API.Chat(ctx, req, func(r api.ChatResponse) error {
 		chunks++
+		if r.Message.Thinking != "" {
+			thinking++
+		}
 		if r.Message.Content != "" {
 			msg.Content += r.Message.Content
 			if onText != nil {

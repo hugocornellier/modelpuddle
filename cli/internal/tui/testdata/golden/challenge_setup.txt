@@ -12,11 +12,11 @@
   MODE 1  You see code only when the model shows it.                                               
                                                                                                    
   Included tests  -                                                                                
+  Context window  -                                                                                
+  Thinking        auto (on when the model supports it)                                             
   Your best       9,636 tokens with qwen3:4b-instruct                                              
                                                                                                    
-  Setting up…    m models · esc back                                                               
-                                                                                                   
-                                                                                                   
+  Setting up…    m models · t thinking · esc back                                                  
                                                                                                    
                                                                                                    
                                                                                                    

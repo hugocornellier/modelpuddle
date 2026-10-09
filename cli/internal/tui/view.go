@@ -9,6 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/challenge"
+	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/inference"
 )
 
@@ -181,9 +183,9 @@ func (m *Model) challengeView() ([]string, string) {
 	}
 	lines = append(lines, "", t.rule(m.width-1), "  "+t.warn("MODE 1")+"  "+t.subtle("You see code only when the model shows it."), "")
 	if m.preparingChallenge {
-		lines = append(lines, "  Included tests  -", "  Your best       "+best, "", "  "+t.accent("Setting up…")+"    "+t.subtle("m models · esc back"))
+		lines = append(lines, "  Included tests  -", "  Context window  -", "  Thinking        "+m.thinkSetting().Label(), "  Your best       "+best, "", "  "+t.accent("Setting up…")+"    "+t.subtle("m models · t thinking · esc back"))
 	} else {
-		lines = append(lines, fmt.Sprintf("  Included tests  %d", e.PublicCount), "  Your best       "+best, "", "  "+t.accent("↵  Start challenge")+"    "+t.subtle("m models · esc back"))
+		lines = append(lines, fmt.Sprintf("  Included tests  %d", e.PublicCount), "  Context window  "+contextWindowLabel(e.Challenge.Meta), "  Thinking        "+m.thinkSetting().Label(), "  Your best       "+best, "", "  "+t.accent("↵  Start challenge")+"    "+t.subtle("m models · t thinking · esc back"))
 	}
 	if m.updateNotice != "" {
 		lines = append(lines, "  "+t.warn(m.updateNotice))
@@ -281,11 +283,18 @@ func (m *Model) chatView() ([]string, string) {
 	if m.pendingQuit {
 		content = append(content, "  "+t.subtle("↳ queued: /quit"))
 	}
+	frames := []string{"◐", "◓", "◑", "◒"}
+	warming := m.screen == workScreen && m.workWarming
 	if m.busy && !m.loading {
-		frames := []string{"◐", "◓", "◑", "◒"}
-		if m.cancel != nil {
-			content = append(content, "  "+t.accent(frames[m.spinner%len(frames)]+" Thinking…"))
+		label := " Thinking…"
+		if warming {
+			label = " Loading " + m.modelName + "…"
 		}
+		if m.cancel != nil {
+			content = append(content, "  "+t.accent(frames[m.spinner%len(frames)]+label))
+		}
+	} else if warming {
+		content = append(content, physicalLines("  "+t.subtle(frames[m.spinner%len(frames)]+" Loading "+m.modelName+"… you can type while it loads"), w)...)
 	}
 	if m.notice != "" {
 		content = append(content, physicalLines("  "+t.warn(m.notice), w)...)
@@ -315,7 +324,11 @@ func (m *Model) chatView() ([]string, string) {
 				content = append(content, physicalLines("  "+t.subtle(line), w)...)
 			}
 		}
-		content = append(content, "  "+t.accent("y approve · n / enter deny"))
+		hint := "y approve · n / enter deny"
+		if m.workApprovalAlways != "" {
+			hint = "y allow once · a always allow " + m.workApprovalAlways + " · n / enter deny"
+		}
+		content = append(content, "  "+t.accent(hint))
 	}
 	// Size the viewport in physical terminal rows. A styled item can still
 	// contain a newline (for example, a command summary), and counting it as
@@ -326,7 +339,9 @@ func (m *Model) chatView() ([]string, string) {
 	}
 	content = physicalContent
 	var inputLines []string
-	if m.screen == workScreen && m.workApproval != nil {
+	if m.screen == workScreen && m.workApproval != nil && m.workApprovalAlways != "" {
+		inputLines = []string{"  " + t.prompt() + t.warn("Approve this action? y / a / n")}
+	} else if m.screen == workScreen && m.workApproval != nil {
 		inputLines = []string{"  " + t.prompt() + t.warn("Approve this action? y / n")}
 	} else if m.screen == workScreen && m.workChoosingResume {
 		inputLines = []string{"  " + t.prompt() + t.subtle("Choose a saved session above…")}
@@ -376,9 +391,19 @@ func (m *Model) chatView() ([]string, string) {
 			turnsLabel = "turn"
 		}
 		elapsed := time.Since(m.runStarted).Round(time.Second)
-		longStatus := fmt.Sprintf("%s tokens (%s in / %s out) · %s inference · %d %s · %s · %s", grouped(m.promptTokens+m.evalTokens), grouped(m.promptTokens), grouped(m.evalTokens), inference.Format(m.inferenceMS), m.turns, turnsLabel, elapsed, last)
+		// The context segment shows how full the window is; it is the first thing dropped
+		// when the footer is too narrow, so the stop hint always fits.
+		context, ctx := "", ""
+		if m.agent.Config.NumCtx > 0 {
+			context = " · context " + harness.Tokens(m.contextUsed) + " / " + harness.Tokens(m.agent.Config.NumCtx)
+			ctx = " · ctx " + harness.Tokens(m.contextUsed) + "/" + harness.Tokens(m.agent.Config.NumCtx)
+		}
+		longStatus := fmt.Sprintf("%s tokens (%s in / %s out) · %s inference · %d %s · %s%s · %s", grouped(m.promptTokens+m.evalTokens), grouped(m.promptTokens), grouped(m.evalTokens), inference.Format(m.inferenceMS), m.turns, turnsLabel, elapsed, context, last)
+		compactWithContext := fmt.Sprintf("%s tokens · %s inference · %d %s · %s%s · %s", grouped(m.promptTokens+m.evalTokens), inference.Format(m.inferenceMS), m.turns, turnsLabel, elapsed, ctx, last)
 		if ansi.StringWidth("  "+longStatus+shortHint) <= w-1 {
 			status = longStatus
+		} else if ansi.StringWidth("  "+compactWithContext+"  ·  esc stop") <= w-1 {
+			status = compactWithContext
 		} else {
 			status = fmt.Sprintf("%s tokens · %s inference · %d %s · %s · %s", grouped(m.promptTokens+m.evalTokens), inference.Format(m.inferenceMS), m.turns, turnsLabel, elapsed, last)
 		}
@@ -475,6 +500,8 @@ func (m *Model) resultsView() ([]string, string) {
 	lines = append(lines, "", t.rule(m.width-1), "", "  "+t.accent("RUN SUMMARY"), "",
 		fmt.Sprintf("  Tokens          %s total  ·  %s in / %s out", grouped(a.Total()), grouped(a.PromptTokens), grouped(a.EvalTokens)),
 		fmt.Sprintf("  Inference       %s", inference.Format(a.InferenceMS)),
+		fmt.Sprintf("  Context peak    %s of %s", harness.Tokens(a.ContextPeak), harness.Tokens(a.Config.NumCtx)),
+		fmt.Sprintf("  Thinking        %s · %s tokens", a.ThinkLabel(), grouped(a.ThinkingTokens)),
 		fmt.Sprintf("  Human turns     %d", a.Turns),
 		fmt.Sprintf("  Time            %s", time.Since(a.Start).Round(time.Second)),
 		"  Compared        "+comparison, "")
@@ -529,4 +556,17 @@ func chunks(s string, n int) []string {
 		r = r[take:]
 	}
 	return out
+}
+
+// contextWindowLabel is the challenge page's "Context window" fact: the challenge's own
+// window, else its harness config's; "-" until a server challenge has been set up.
+func contextWindowLabel(meta challenge.Meta) string {
+	if meta.HarnessVersion == "" {
+		return "-"
+	}
+	cfg, err := harness.ForChallenge(meta.HarnessVersion, meta.HarnessOverrides())
+	if err != nil {
+		return "-"
+	}
+	return harness.Tokens(cfg.NumCtx) + " tokens"
 }

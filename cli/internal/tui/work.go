@@ -12,21 +12,44 @@ import (
 	"modelpuddle.com/puddle/internal/work"
 )
 
-func (m *Model) enterWork() {
+func (m *Model) enterWork() tea.Cmd {
 	m.screen = workScreen
 	m.loading = false
 	m.busy = false
 	m.notice = ""
 	if m.modelName == "choose model" {
 		m.notice = "Choose a model with m before starting work."
-		return
+		return nil
 	}
 	directory, err := os.Getwd()
 	if err != nil {
 		m.notice = err.Error()
-		return
+		return nil
 	}
 	m.newWorkSession(directory)
+	return m.warmWork()
+}
+
+// warmWork loads the model in the background, so the first message does not
+// wait for a load from disk. Errors are left to the first message to report.
+func (m *Model) warmWork() tea.Cmd {
+	if m.workSession == nil || m.modelName == "choose model" {
+		return nil
+	}
+	ticking := m.busy || m.workWarming
+	m.warmID++
+	m.workWarming = true
+	id, url, model := m.warmID, m.opts.OllamaURL, m.modelName
+	warm := func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		_ = work.Warm(ctx, url, model)
+		return workWarmMsg{id}
+	}
+	if ticking {
+		return warm
+	}
+	return tea.Batch(warm, m.tick())
 }
 
 func (m *Model) newWorkSession(directory string) {
@@ -46,15 +69,15 @@ func (m *Model) newWorkSession(directory string) {
 	m.notice = "New session " + s.ID
 }
 
-func (m *Model) resumeWork(id string) {
+func (m *Model) resumeWork(id string) tea.Cmd {
 	s, err := work.Load(m.opts.Home, id)
 	if err != nil {
 		m.notice = "Could not resume: " + err.Error()
-		return
+		return nil
 	}
 	if info, err := os.Stat(s.Directory); err != nil || !info.IsDir() {
 		m.notice = "Session directory is unavailable: " + s.Directory
-		return
+		return nil
 	}
 	available := false
 	for _, model := range m.models {
@@ -65,7 +88,7 @@ func (m *Model) resumeWork(id string) {
 	}
 	if !available {
 		m.notice = "Session model " + s.Model + " is not installed. Download it with puddle models pull."
-		return
+		return nil
 	}
 	m.workSession = s
 	m.workDirectory = s.Directory
@@ -79,17 +102,18 @@ func (m *Model) resumeWork(id string) {
 	for _, message := range s.Messages {
 		switch message.Role {
 		case "user":
-			m.items = append(m.items, transcriptItem{Kind: "user", Text: message.Content})
+			m.items = append(m.items, transcriptItem{Kind: "user", Text: work.StripTime(message.Content)})
 			m.turns++
 		case "assistant":
 			if message.Content != "" {
-				m.items = append(m.items, transcriptItem{Kind: "assistant", Text: message.Content, Complete: true})
+				m.items = append(m.items, transcriptItem{Kind: "assistant", Text: work.StripEmoji(message.Content), Complete: true})
 			}
 		case "tool":
 			m.items = append(m.items, transcriptItem{Kind: "tool", Name: message.ToolName, Summary: short(message.Content, 140)})
 		}
 	}
 	m.notice = "Resumed " + s.ID
+	return m.warmWork()
 }
 
 func (m *Model) sendWork(raw string) tea.Cmd {
@@ -107,38 +131,51 @@ func (m *Model) sendWork(raw string) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	s := m.workSession
+	// A model chosen with m applies from the next message. The session is
+	// changed only here, while no turn is using it.
+	s.Model = m.modelName
 	home, url := m.opts.Home, m.opts.OllamaURL
+	tick := m.tick()
+	if m.workWarming {
+		tick = nil
+	}
 	return tea.Batch(func() tea.Msg {
 		err := work.Turn(ctx, home, url, s, raw, work.Hooks{
 			OnText: func(chunk string) { m.deliver(streamMsg(chunk)) },
 			OnTool: func(name, result string) { m.deliver(workToolMsg{name, result}) },
-			Approve: func(action, preview string) bool {
-				reply := make(chan bool, 1)
-				m.deliver(workApprovalMsg{action, preview, reply})
+			Approve: func(a work.Approval) work.Decision {
+				reply := make(chan work.Decision, 1)
+				m.deliver(workApprovalMsg{a, reply})
 				select {
-				case accepted := <-reply:
-					return accepted
+				case decision := <-reply:
+					return decision
 				case <-ctx.Done():
-					return false
+					return work.Declined
 				}
 			},
 		})
 		return workDoneMsg{err}
-	}, m.tick())
+	}, tick)
 }
 
 func (m *Model) workKey(k string) (tea.Model, tea.Cmd) {
 	if m.workApproval != nil {
+		decision := work.Declined
 		switch k {
 		case "y", "Y":
-			m.workApproval <- true
+			decision = work.Allowed
+		case "a", "A":
+			if m.workApprovalAlways == "" {
+				return m, nil
+			}
+			decision = work.AlwaysAllowed
 		case "n", "N", "enter", "esc":
-			m.workApproval <- false
 		default:
 			return m, nil
 		}
+		m.workApproval <- decision
 		m.workApproval = nil
-		m.workApprovalAction, m.workApprovalPreview = "", ""
+		m.workApprovalAction, m.workApprovalPreview, m.workApprovalAlways = "", "", ""
 		return m, nil
 	}
 	if m.workChoosingResume {
@@ -155,7 +192,7 @@ func (m *Model) workKey(k string) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if len(m.workResume) > 0 {
-				m.resumeWork(m.workResume[m.workResumeIndex].ID)
+				return m, m.resumeWork(m.workResume[m.workResumeIndex].ID)
 			}
 		}
 		return m, nil
@@ -229,8 +266,7 @@ func (m *Model) workKey(k string) (tea.Model, tea.Cmd) {
 			m.workChoosingResume = true
 			return m, nil
 		case strings.HasPrefix(raw, "/resume "):
-			m.resumeWork(strings.TrimSpace(strings.TrimPrefix(raw, "/resume ")))
-			return m, nil
+			return m, m.resumeWork(strings.TrimSpace(strings.TrimPrefix(raw, "/resume ")))
 		case raw == "/help":
 			m.notice = "/new fresh session · /resume choose session · /exit challenges"
 			return m, nil

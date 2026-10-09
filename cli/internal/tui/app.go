@@ -36,6 +36,7 @@ type Options struct {
 	ChallengesDir    string
 	OllamaURL        string
 	Model            string
+	Think            string // the player's thinking choice from the command line; "" uses the saved one
 	Server           string
 	UpdateNotice     string
 	InitialChallenge *challenge.Challenge
@@ -65,6 +66,7 @@ type Model struct {
 	modelIndex           int
 	modelError           string
 	modelName            string
+	think                harness.ThinkSetting
 	identity             *account.Identity
 	identityErr          error
 	accountClient        *account.Client
@@ -96,6 +98,7 @@ type Model struct {
 	promptTokens         int
 	evalTokens           int
 	inferenceMS          int64
+	contextUsed          int
 	turns                int
 	lastTest             string
 	runStarted           time.Time
@@ -105,9 +108,12 @@ type Model struct {
 	workResume           []work.Session
 	workResumeIndex      int
 	workChoosingResume   bool
-	workApproval         chan bool
+	workApproval         chan work.Decision
 	workApprovalAction   string
 	workApprovalPreview  string
+	workApprovalAlways   string
+	workWarming          bool
+	warmID               int
 }
 
 type modelsMsg struct {
@@ -148,8 +154,10 @@ type toolMsg struct {
 type replyMsg struct {
 	prompt, eval, turns int
 	inferenceMS         int64
+	context             int
 }
 type cutMsg int
+type contextFullMsg int
 type turnDoneMsg struct{ err error }
 type endMsg struct {
 	patch  string
@@ -157,11 +165,12 @@ type endMsg struct {
 	reason string
 }
 type workApprovalMsg struct {
-	action, preview string
-	reply           chan bool
+	approval work.Approval
+	reply    chan work.Decision
 }
 type workToolMsg struct{ name, result string }
 type workDoneMsg struct{ err error }
+type workWarmMsg struct{ id int }
 type tickMsg time.Time
 type identityMsg struct {
 	id  account.Identity
@@ -377,6 +386,7 @@ func (m *Model) preparePlay() tea.Cmd {
 	remote := cur.Remote
 	store := m.store
 	name := m.modelName
+	think := m.thinkSetting()
 	home := m.opts.Home
 	url := m.opts.OllamaURL
 	m.previousBest = bestFor(m.records, c.Meta.ID, name)
@@ -403,6 +413,7 @@ func (m *Model) preparePlay() tea.Cmd {
 	m.submissionIssue = nil
 	m.agent = nil
 	m.promptTokens, m.evalTokens, m.turns = 0, 0, 0
+	m.contextUsed = 0
 	m.inferenceMS = 0
 	m.lastTest = "not run"
 	return func() tea.Msg {
@@ -418,11 +429,7 @@ func (m *Model) preparePlay() tea.Cmd {
 		}
 		var cfg harness.Config
 		var err error
-		if c.Meta.HarnessVersion == "TBD" {
-			cfg, err = harness.LoadDefault()
-		} else {
-			cfg, err = harness.Load(c.Meta.HarnessVersion)
-		}
+		cfg, err = harness.ForChallenge(c.Meta.HarnessVersion, c.Meta.HarnessOverrides())
 		if err != nil {
 			return readyMsg{connectID: connectID, err: err}
 		}
@@ -430,6 +437,7 @@ func (m *Model) preparePlay() tea.Cmd {
 		if err != nil {
 			return readyMsg{connectID: connectID, err: err}
 		}
+		client.Setting = think
 		a, err := agent.NewContext(ctx, c, cfg, client, home)
 		return readyMsg{connectID: connectID, a: a, challenge: c, err: err}
 	}
@@ -489,8 +497,12 @@ func (m *Model) sendTurn(raw string) tea.Cmd {
 		}
 		m.deliver(msg)
 	}
-	a.OnReply = func() { flush(); m.deliver(replyMsg{a.PromptTokens, a.EvalTokens, a.Turns, a.InferenceMS}) }
+	a.OnReply = func() {
+		flush()
+		m.deliver(replyMsg{a.PromptTokens, a.EvalTokens, a.Turns, a.InferenceMS, a.ContextUsed})
+	}
 	a.OnReplyCut = func(n int) { m.deliver(cutMsg(n)) }
+	a.OnContextFull = func(n int) { m.deliver(contextFullMsg(n)) }
 	return tea.Batch(func() tea.Msg { err := a.Turn(ctx, raw); flush(); return turnDoneMsg{err} }, m.tick())
 }
 func (m *Model) tick() tea.Cmd {
@@ -597,13 +609,11 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			if m.screen == workScreen && m.workSession == nil && m.modelName != "choose model" {
-				m.enterWork()
-				return m, nil
+				return m, m.enterWork()
 			}
 			if m.loading && m.modelName != "choose model" {
 				if m.screen == workScreen {
-					m.enterWork()
-					return m, nil
+					return m, m.enterWork()
 				}
 				return m, m.preparePlay()
 			}
@@ -691,14 +701,20 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case workApprovalMsg:
 		m.workApproval = msg.reply
-		m.workApprovalAction = msg.action
-		m.workApprovalPreview = msg.preview
+		m.workApprovalAction = msg.approval.Action
+		m.workApprovalPreview = msg.approval.Preview
+		m.workApprovalAlways = msg.approval.Always
+		return m, nil
+	case workWarmMsg:
+		if msg.id == m.warmID {
+			m.workWarming = false
+		}
 		return m, nil
 	case workDoneMsg:
 		m.busy = false
 		m.cancel = nil
 		m.workApproval = nil
-		m.workApprovalAction, m.workApprovalPreview = "", ""
+		m.workApprovalAction, m.workApprovalPreview, m.workApprovalAlways = "", "", ""
 		if m.workSession != nil {
 			m.workDirectory = m.workSession.Directory
 		}
@@ -717,6 +733,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case replyMsg:
 		if msg.prompt+msg.eval >= m.promptTokens+m.evalTokens {
 			m.promptTokens, m.evalTokens, m.turns, m.inferenceMS = msg.prompt, msg.eval, msg.turns, msg.inferenceMS
+			m.contextUsed = msg.context
 		}
 		for i := len(m.items) - 1; i >= 0; i-- {
 			if m.items[i].Kind == "assistant" && !m.items[i].Complete {
@@ -727,6 +744,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.ClearScreen
 	case cutMsg:
 		m.items = append(m.items, transcriptItem{Kind: "marker", Text: fmt.Sprintf("[reply cut at %d tokens]", int(msg))})
+		return m, nil
+	case contextFullMsg:
+		m.items = append(m.items, transcriptItem{Kind: "marker", Text: fmt.Sprintf("[reply cut: the %s context window is full]", harness.Tokens(int(msg)))})
 		return m, nil
 	case turnDoneMsg:
 		m.busy = false
@@ -777,7 +797,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tickMsg:
-		if m.busy || m.submitBusy {
+		if m.busy || m.submitBusy || m.workWarming {
 			m.spinner++
 			return m, m.tick()
 		}
@@ -857,8 +877,7 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 		case "m":
 			return m, m.openModels()
 		case "w":
-			m.enterWork()
-			return m, nil
+			return m, m.enterWork()
 		case "down", "j", "up", "k":
 			ids := m.matches()
 			at := 0
@@ -886,6 +905,9 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 		switch k {
 		case "esc":
 			m.screen = homeScreen
+		case "t":
+			m.think = m.thinkSetting().Next()
+			_ = RememberThink(m.opts.Home, string(m.think))
 		case "m":
 			return m, m.openModels()
 		case "enter":
@@ -923,8 +945,11 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 					m.notice = err.Error()
 				}
 				m.screen = m.returnScreen
-				if m.screen == workScreen && m.workSession == nil {
-					m.enterWork()
+				if m.screen == workScreen {
+					if m.workSession == nil {
+						return m, m.enterWork()
+					}
+					return m, m.warmWork()
 				}
 			}
 		}
@@ -1100,4 +1125,20 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// thinkSetting is the player's thinking choice: the command line, else the saved choice,
+// else auto.
+func (m *Model) thinkSetting() harness.ThinkSetting {
+	if m.think == "" {
+		s := m.opts.Think
+		if s == "" {
+			s = LastUsedThink(m.opts.Home)
+		}
+		m.think, _ = harness.ParseThink(s)
+		if m.think == "" {
+			m.think = harness.ThinkAuto
+		}
+	}
+	return m.think
 }

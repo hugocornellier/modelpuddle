@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"modelpuddle.com/puddle/internal/harness"
 	"os"
 	"path/filepath"
 	"sort"
@@ -25,7 +26,24 @@ type Meta struct {
 	NodeVersion    string   `yaml:"node_version"`
 	AllowedPaths   []string `yaml:"allowed_paths"`
 	HarnessVersion string   `yaml:"harness_version"`
+	// ContextWindow is the model's context window in tokens for this challenge; 0 keeps
+	// the harness config's num_ctx.
+	ContextWindow int `yaml:"context_window"`
+	// MaxRequestsPerTurn caps the model requests in one human turn; 0 keeps the harness cap.
+	MaxRequestsPerTurn int `yaml:"max_requests_per_turn"`
+	// MaxReplyTokens caps one model reply (num_predict); 0 keeps the harness cap.
+	MaxReplyTokens int `yaml:"max_reply_tokens"`
 }
+
+// HarnessOverrides are the harness settings this challenge pins in its challenge.yaml.
+func (m Meta) HarnessOverrides() harness.Overrides {
+	return harness.Overrides{ContextWindow: m.ContextWindow, MaxRequestsPerTurn: m.MaxRequestsPerTurn, MaxReplyTokens: m.MaxReplyTokens}
+}
+
+// MaxContextWindow bounds context_window: far beyond any local model, small enough that
+// a typo cannot ask Ollama for an absurd allocation.
+const MaxContextWindow = 1 << 20
+
 type Challenge struct {
 	Dir         string
 	Meta        Meta
@@ -53,6 +71,15 @@ func Load(dir string) (Challenge, error) {
 	}
 	if m.ID == "" || m.Description != "description.md" || len(m.AllowedPaths) == 0 {
 		return Challenge{}, fmt.Errorf("incomplete challenge metadata")
+	}
+	if m.ContextWindow < 0 || m.ContextWindow > MaxContextWindow {
+		return Challenge{}, fmt.Errorf("context_window must be between 0 and %d tokens", MaxContextWindow)
+	}
+	if m.MaxRequestsPerTurn < 0 || m.MaxRequestsPerTurn > 10000 {
+		return Challenge{}, fmt.Errorf("max_requests_per_turn must be between 0 and 10000")
+	}
+	if m.MaxReplyTokens < 0 || m.MaxReplyTokens > MaxContextWindow {
+		return Challenge{}, fmt.Errorf("max_reply_tokens must be between 0 and %d tokens", MaxContextWindow)
 	}
 	if info, err := os.Lstat(filepath.Join(abs, "description.md")); err != nil {
 		return Challenge{}, err

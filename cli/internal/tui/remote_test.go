@@ -41,7 +41,7 @@ func TestServerCatalogAndVisibleSetup(t *testing.T) {
 	for _, progress := range []string{"Downloading challenge abc-001…", "Setting up Node 22.20.0…", "Installing challenge dependencies…"} {
 		m.Update(setupProgressMsg(progress))
 		page := ansi.Strip(m.render())
-		if strings.Count(page, progress) != 1 || !strings.Contains(page, "First time only.") || !strings.Contains(page, "Included tests  -") || !strings.Contains(page, "Setting up…    m models · esc back") || strings.Contains(page, "↵  Start challenge") {
+		if strings.Count(page, progress) != 1 || !strings.Contains(page, "First time only.") || !strings.Contains(page, "Included tests  -") || !strings.Contains(page, "Setting up…    m models · t thinking · esc back") || strings.Contains(page, "↵  Start challenge") {
 			t.Fatalf("setup page for %q: %q", progress, page)
 		}
 		if strings.Index(page, progress) > strings.Index(page, "MODE 1") {

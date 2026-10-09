@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ollama/ollama/api"
 )
@@ -122,8 +123,76 @@ func TestWorkTurnSavesConversation(t *testing.T) {
 		t.Fatalf("reply: %q", output.String())
 	}
 	loaded, err := Load(home, s.ID)
-	if err != nil || len(loaded.Messages) != 3 || loaded.Messages[1].Content != "say hello" || loaded.Messages[2].Content != "Hello from work mode." {
+	if err != nil || len(loaded.Messages) != 3 || StripTime(loaded.Messages[1].Content) != "say hello" || loaded.Messages[2].Content != "Hello from work mode." {
 		t.Fatalf("saved conversation: %+v, %v", loaded, err)
+	}
+}
+
+func TestWorkMessagesCarryTheLocalTime(t *testing.T) {
+	defer func(previous func() time.Time) { now = previous }(now)
+	now = func() time.Time { return time.Date(2026, 10, 7, 13, 45, 0, 0, time.FixedZone("ADT", -3*60*60)) }
+	var sent api.ChatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		fmt.Fprintln(w, `{"model":"test:latest","message":{"role":"assistant","content":"It is 1:45 PM."},"done":true}`)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	s, err := NewSession(home, t.TempDir(), "test:latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Turn(context.Background(), home, server.URL, s, "what time is it?", Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	want := "what time is it?\n\n[Current local date and time: Wednesday, October 7, 2026, 1:45 PM ADT (UTC-03:00)]"
+	if got := sent.Messages[len(sent.Messages)-1].Content; got != want {
+		t.Fatalf("user message sent as %q, want %q", got, want)
+	}
+	if !strings.Contains(sent.Messages[0].Content, "ends with the current local date and time") {
+		t.Fatal("system prompt does not explain the time note")
+	}
+	if StripTime(s.Messages[1].Content) != "what time is it?" {
+		t.Fatalf("StripTime left %q", StripTime(s.Messages[1].Content))
+	}
+	if StripTime("a message [with brackets]") != "a message [with brackets]" {
+		t.Fatal("StripTime changed a message without a time note")
+	}
+	if sent.KeepAlive == nil || sent.KeepAlive.Duration != 30*time.Minute {
+		t.Fatalf("keep_alive = %v, want 30m", sent.KeepAlive)
+	}
+}
+
+func TestWarmLoadsTheModelWithWorkOptions(t *testing.T) {
+	var sent api.ChatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/chat" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		fmt.Fprintln(w, `{"model":"test:latest","message":{"role":"assistant","content":""},"done":true,"done_reason":"load"}`)
+	}))
+	defer server.Close()
+	if err := Warm(context.Background(), server.URL, "test:latest"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config()
+	if sent.Model != "test:latest" || len(sent.Messages) != 0 {
+		t.Fatalf("warm request: model %q, %d messages", sent.Model, len(sent.Messages))
+	}
+	// A different num_ctx would make Ollama load the model again for the first message.
+	if numCtx, _ := sent.Options["num_ctx"].(float64); int(numCtx) != cfg.NumCtx {
+		t.Fatalf("warm num_ctx = %v, want %d", sent.Options["num_ctx"], cfg.NumCtx)
+	}
+	if sent.KeepAlive == nil || sent.KeepAlive.Duration != 30*time.Minute {
+		t.Fatalf("keep_alive = %v, want 30m", sent.KeepAlive)
 	}
 }
 

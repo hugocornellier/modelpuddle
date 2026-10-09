@@ -47,11 +47,38 @@ submitted run is public. The main value is learning from each other's runs.
 - **Work mode** (`w` on the home screen, or `puddle work`; `cli/internal/work`, `cli/internal/tui/work.go`) is separate
   from the scored harness. Known issues, not fixed yet:
   - in the work chat, `m` on an empty input opens the model picker, so a message cannot start with a lowercase m;
-  - choosing a model mid-session changes the header and settings but not `workSession.Model`, so turns keep using the old model;
-  - num_ctx 16384 with no history trimming and no token display;
+  - num_ctx 32768 (challenges stay at 16384, so switching modes reloads the model) with no history trimming of its
+    own (Ollama drops the oldest messages) and no token display;
   - only whole-file `write_file` (no edit tool) under the 2,048-token reply cap, so larger files cannot be changed; no search tool;
   - every `w` saves a session file even if unused, so empty sessions show in `/resume`;
   - Ctrl+C is ignored while an approval prompt is open.
+- **Web access (work mode only; challenge harness configs are tested to have no web tools):** `web_search` needs no
+  account and never asks for approval. It tries the selected Ollama (`/api/experimental/web_search`, works only when
+  signed in to an Ollama account), then ollama.com with an optional API key from `puddle setup --search-key` (Keychain)
+  or `OLLAMA_API_KEY`, then DuckDuckGo's keyless HTML search (`html.duckduckgo.com/html/`, parsed from its result
+  markup, so a markup change there breaks it; HTTP 202 means it is rate limiting). Puddle-managed engines run with
+  `OLLAMA_NO_CLOUD=1`, so only the key reaches Ollama there. `web_fetch` (`cli/internal/web`) downloads locally: public
+  addresses only (checked after DNS), 10 MB, 15-minute cache, same-site redirects only, `Puddle-User` User-Agent. The
+  session model then answers from the page in a separate request without tools, fenced in a random
+  `untrusted-content-…` tag; pages are cut to 100,000 characters and further when Ollama answers "request (N tokens)
+  exceeds the available context size". It asks once per new site (full URL shown; `a` saves the site in
+  `PUDDLE_HOME/work/web.json`); common docs sites never ask. Verified end to end with qwen3:4b-instruct on
+  news.ycombinator.com and go.dev/dl (61k-token page cut to 27k; about 60 s to read on the 4B model). The owner's
+  Ollama is not signed in (by choice), so search uses DuckDuckGo.
+- **Work mode speed and time (2026-10-07, uncommitted with web access):** opening work mode (or resuming, or choosing a
+  model) loads the model in the background with work mode's options (a chat request with no messages, num_ctx 32768) and
+  shows "Loading <model>… you can type while it loads"; a message sent meanwhile shows "Loading" instead of "Thinking".
+  Work requests use keep_alive 30m. Each user message is saved and sent with `[Current local date and time: …]`
+  appended (stored, so earlier turns never change and Ollama's prompt cache holds); resume hides it. A model chosen
+  mid-session applies from the next message. The system prompt says "Do not use emojis." and `work/emoji.go` strips
+  emoji (Emoji_Presentation, U+1F000..1FAFF, symbol plus U+FE0F) from streamed replies, saved replies and page answers;
+  challenge mode is untouched (model-facing). Measured: hello 0.85 s, date question 0.5 s, model ready 1.1 s after
+  opening with the file cached. A cold load from the external drive (models now on `/Volumes/6TB-2024`, USB, not the
+  8TB) took 32.9 s on 2026-10-07 and 16.7 s on 2026-10-03. web_fetch of go.dev/doc/devel/release took 80 s on
+  qwen3:4b-instruct (29,396-token page at ~400 tokens/s).
+- **The owner's `~/.local/bin/puddle` is a dev build (version `dev`) since 2026-10-07**, built from the uncommitted
+  tree; the 0.3.3 release is kept as `~/.local/bin/puddle-0.3.3`. `puddle update` refuses on a dev build; after the
+  next release, reinstall with the install script.
 - **Clean-checkout tests:** the TUI tests drive the real abc-001, so `challenges/abc-001/repo/node_modules` must exist.
   A symlinked copy is refused; clone it with `cp -Rc` (APFS, no extra disk).
 

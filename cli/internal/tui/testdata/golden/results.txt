@@ -9,6 +9,8 @@
                                                                                                    
   Tokens          9,636 total  ·  8,433 in / 1,203 out                                             
   Inference       12.4 s                                                                           
+  Context peak    4.7K of 16K                                                                      
+  Thinking        off · 0 tokens                                                                   
   Human turns     1                                                                                
   Time            0s                                                                               
   Compared        364 fewer tokens than your previous best                                         
@@ -17,8 +19,6 @@
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
   Submit to run the full test suite.                                                               
-                                                                                                   
-                                                                                                   
                                                                                                    
                                                                                                    
                                                                                                    
