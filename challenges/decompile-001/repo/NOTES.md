@@ -16,7 +16,9 @@ right. reference/functions.tsv lists the functions with their addresses and size
 ## Reading the PowerPC
 - Arguments arrive in r3, r4, r5, ...; the result goes in r3. Pointers are 4 bytes.
 - `lwz r5, 8(r3)` loads the 32-bit field at byte offset 8 of the struct r3 points to;
-  `stw` stores one. `lwzx`/`lwzu` are indexed and update-the-pointer forms.
+  `stw` stores one. `lwzx rD, rA, rB` loads from rA+rB. `lwzu rD, 4(rA)` is the update form:
+  it adds 4 to rA first, then loads from the new address, so a loop that starts rA at the
+  field before an array and does `lwzu` each time reads the array's elements in order.
 - `mtctr rN` then a loop ending in `bdnz` is a counted loop that runs rN times.
 - `rlwinm rD, rS, sh, mb, me` rotates rS left by sh and keeps bits mb..me (IBM numbering,
   bit 0 is the most significant), so it is a shift-and-mask; `clrlwi rD, rS, n` clears the
@@ -24,6 +26,12 @@ right. reference/functions.tsv lists the functions with their addresses and size
 - Instructions ending in `.` (`andi.`, `add.`) also set the condition register that the
   following `beq`/`bne`/`blt` tests.
 - Integer arithmetic wraps at 32 bits (your build uses -fwrapv). There are no floats.
+
+## Working method
+- Read decompiled.c and listing.asm once in full (about 120 lines each). Re-reading them
+  does not change them.
+- After run_tests, fix the function it names. The failure message gives the exact input and
+  both results, so compare your code against the listing for that input, then run again.
 
 ## The tests
 run_tests builds your code, then runs every function twice on the same inputs: once as the
