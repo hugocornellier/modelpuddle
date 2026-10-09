@@ -1,8 +1,8 @@
-id: decompile-001
+id: decompile-002
 kind: decompile
 status: draft
 title: Decompile a PowerPC ledger module
-difficulty: easy
+difficulty: medium
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public
