@@ -267,7 +267,7 @@ func dockerBuild(ctx context.Context, challengeDir, image, version string, comma
 		if e = copyRelease(challengeDir, filepath.Join(buildDir, "challenge"), public); e != nil {
 			return e
 		}
-		dockerfile = "FROM python:3.12-slim\nRUN apt-get update && apt-get install -y --no-install-recommends g++ patch && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir unicorn==2.1.4\nCOPY --chown=10001:10001 challenge/ /work/\nRUN chmod 755 /work/scripts/run-tests.sh\nUSER 10001:10001\nWORKDIR /work/repo\n"
+		dockerfile = "FROM python:3.12-slim\nRUN apt-get update && apt-get install -y --no-install-recommends g++ patch && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir unicorn==2.1.4\nCOPY --chown=10001:10001 challenge/ /work/\nRUN chmod 755 /work/scripts/run-tests.sh && chown -R 10001:10001 /work\nUSER 10001:10001\nWORKDIR /work/repo\n"
 	} else {
 		paths, e := releaseFiles(filepath.Join(challengeDir, "repo"))
 		if e != nil {
