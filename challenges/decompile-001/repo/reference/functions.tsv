@@ -1,0 +1,7 @@
+address	size	name
+0x10000000	44	ledger_init
+0x1000002c	96	ledger_post
+0x1000008c	92	ledger_sum_recent
+0x100000e8	84	ledger_tier
+0x1000013c	28	ledger_toggle_lock
+0x10000158	80	ledger_checksum
