@@ -15,6 +15,7 @@ import (
 type traceBlock struct {
 	Kind, Text, Detail, Tool, Path, In, Out, Running string
 	Inference                                        string
+	Thinking                                         string
 	Estimate                                         bool
 	User, Model, ToolCall, Test, HasLedger           bool
 }
@@ -42,6 +43,10 @@ func traceBlocks(b []byte) []traceBlock {
 				running += in + out
 				block.In, block.Out, block.Running = formatCount(in), formatCount(out), formatCount(running)
 				block.HasLedger = true
+			}
+			var thinking int64
+			if json.Unmarshal(v["thinking_tokens"], &thinking) == nil && thinking > 0 {
+				block.Thinking = formatCount(thinking)
 			}
 			blocks = append(blocks, block)
 		case "tool.call":
@@ -90,7 +95,8 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var in, out, total, turns, submitted int64
 	var pp, pt, hp, ht, inferenceMS sql.NullInt64
 	var inferenceSource, hardware sql.NullString
-	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware)
+	var think bool
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -136,5 +142,25 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "First": id == firstRun, "Blocks": traceBlocks(trace), "Patch": string(patch)})
+	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "First": id == firstRun, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch)})
+}
+
+// thinkingTotalText is the run's thinking tokens (the llm.response thinking_tokens sum)
+// formatted for the summary, or "" when the run reports none.
+func thinkingTotalText(trace []byte) string {
+	var total int64
+	for _, line := range bytes.Split(trace, []byte("\n")) {
+		var v map[string]json.RawMessage
+		if len(line) == 0 || json.Unmarshal(line, &v) != nil || field(v, "event") != "llm.response" {
+			continue
+		}
+		var n int64
+		if json.Unmarshal(v["thinking_tokens"], &n) == nil && n > 0 {
+			total += n
+		}
+	}
+	if total == 0 {
+		return ""
+	}
+	return formatCount(total)
 }

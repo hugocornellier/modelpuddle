@@ -13,14 +13,24 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 type challengeMeta struct {
 	ID, Title, Difficulty, Description, NodeVersion, FeaturedModel, HarnessVersion string
-	AllowedPaths                                                                   []string
-	GradeTests                                                                     []string
+	// ContextWindow is the model's context window in tokens (0: the harness default).
+	ContextWindow int
+	AllowedPaths  []string
+	GradeTests    []string
 }
+
+// maxContextWindow matches the CLI's bound on challenge.yaml context_window.
+const maxContextWindow = 1 << 20
+
+// defaultContextWindow is num_ctx in every harness config so far (0.1.0-dev to 0.1.2-dev);
+// a challenge without context_window runs with it.
+const defaultContextWindow = 16384
 
 var safeID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 var nodePin = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -77,6 +87,12 @@ func readChallenge(dir string) (challengeMeta, error) {
 			m.FeaturedModel = value
 		case "harness_version":
 			m.HarnessVersion = value
+		case "context_window":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 || n > maxContextWindow {
+				return m, fmt.Errorf("invalid context_window: %q", value)
+			}
+			m.ContextWindow = n
 		case "grade_tests":
 			if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
 				for _, p := range strings.Split(strings.Trim(value, "[]"), ",") {
@@ -322,7 +338,7 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 		return m, e
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at,node_version,bundle_sha256,bundle_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", m.ID, m.Title, m.Difficulty, m.Description, digest, image, m.FeaturedModel, m.HarnessVersion, now(), m.NodeVersion, bundleHash, len(bundle))
+	_, e = tx.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at,node_version,bundle_sha256,bundle_size,context_window) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", m.ID, m.Title, m.Difficulty, m.Description, digest, image, m.FeaturedModel, m.HarnessVersion, now(), m.NodeVersion, bundleHash, len(bundle), m.ContextWindow)
 	if e != nil {
 		return m, e
 	}

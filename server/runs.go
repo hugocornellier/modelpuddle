@@ -28,6 +28,7 @@ type score struct {
 	Model, Quant, Digest, Harness string
 	Inference                     inferenceTiming
 	Hardware                      sql.NullString
+	Think                         bool // the run used thinking (run.start think), the player\'s choice
 }
 
 func field(raw map[string]json.RawMessage, key string) string {
@@ -88,6 +89,7 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 			result.Quant = field(identity, "quantization_level")
 			result.Digest = field(identity, "digest")
 			result.Hardware = displayHardware(v["hardware"])
+			json.Unmarshal(v["think"], &result.Think)
 			if result.Model == "" || result.Harness == "" {
 				return score{}, errors.New("missing model or harness")
 			}

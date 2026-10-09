@@ -19,6 +19,8 @@ type challengeListing struct {
 	Bundle      string `json:"bundle"`
 	SHA256      string `json:"sha256"`
 	Size        int64  `json:"size"`
+	// ContextWindow is the model context window the challenge runs with, in tokens.
+	ContextWindow int `json:"context_window"`
 }
 
 var bundleFileName = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,63})-([0-9a-f]{16})\.tar\.gz$`)
@@ -33,7 +35,7 @@ func challengeListError(w http.ResponseWriter, status int, code string) {
 
 func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
-	rows, err := a.db.QueryContext(r.Context(), "SELECT id,title,difficulty,node_version,bundle_sha256,bundle_size FROM challenges ORDER BY id")
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id,title,difficulty,node_version,bundle_sha256,bundle_size,context_window FROM challenges ORDER BY id")
 	if err != nil {
 		challengeListError(w, 500, "server_error")
 		return
@@ -44,7 +46,7 @@ func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 		var v challengeListing
 		var version, digest sql.NullString
 		var size sql.NullInt64
-		if err = rows.Scan(&v.ID, &v.Title, &v.Difficulty, &version, &digest, &size); err != nil {
+		if err = rows.Scan(&v.ID, &v.Title, &v.Difficulty, &version, &digest, &size, &v.ContextWindow); err != nil {
 			challengeListError(w, 500, "server_error")
 			return
 		}
@@ -53,6 +55,9 @@ func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.NodeVersion, v.SHA256, v.Size = version.String, digest.String, size.Int64
+		if v.ContextWindow <= 0 {
+			v.ContextWindow = defaultContextWindow
+		}
 		v.Bundle = "/download/challenges/" + v.ID + "-" + v.SHA256[:16] + ".tar.gz"
 		list = append(list, v)
 	}

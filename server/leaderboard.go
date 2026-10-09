@@ -99,6 +99,7 @@ type boardRow struct {
 	Demo                                       bool
 	TimeText, Hardware                         string
 	TimeEstimate                               bool
+	Think                                      bool // the run used thinking
 }
 
 type recordEntry struct {
@@ -162,7 +163,8 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Turbo-Frame")
 	id := r.PathValue("id")
 	var title, description, difficulty, harness string
-	e := a.db.QueryRow("SELECT title,description,difficulty,harness_version FROM challenges WHERE id=?", id).Scan(&title, &description, &difficulty, &harness)
+	var contextWindow int
+	e := a.db.QueryRow("SELECT title,description,difficulty,harness_version,context_window FROM challenges WHERE id=?", id).Scan(&title, &description, &difficulty, &harness, &contextWindow)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -207,7 +209,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		filter += " AND r.model_name=?"
 		args = append(args, model)
 	}
-	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,r.think,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,think FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
 	rows, e := a.db.Query(boardQuery, args...)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -221,7 +223,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		var ts int64
 		var ms sql.NullInt64
 		var source, hardware sql.NullString
-		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts, &ms, &source, &hardware); e != nil {
+		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts, &ms, &source, &hardware, &x.Think); e != nil {
 			fail(w, 500, "leaderboard unavailable")
 			return
 		}
@@ -296,10 +298,22 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
 		difficultyClass = "other"
 	}
-	data := map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
+	data := map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {
 		renderLeaderboardFrame(w, data)
 		return
 	}
 	a.renderPage(w, r, title, challengeBody, data)
+}
+
+// contextWindowLabel is the challenge page's "Context window" fact, in the K = 1024 tokens
+// the CLI shows: 65536 is "64K tokens"; 0 means the harness default.
+func contextWindowLabel(n int) string {
+	if n <= 0 {
+		n = defaultContextWindow
+	}
+	if n%1024 == 0 {
+		return fmt.Sprintf("%dK tokens", n/1024)
+	}
+	return fmt.Sprintf("%d tokens", n)
 }
