@@ -51,11 +51,16 @@ submitted run is public. The main value is learning from each other's runs.
   (`PPC_PYTHON=tools/ppc/venv/bin/python`). Server: Python/Unicorn/g++ grading image, `decompileGradingScript`,
   bundles include `runner/`, `/api/challenges` hides non-webdev kinds unless `?kinds=`. CLI: venv with unicorn
   under `~/.puddle/runtimes/python-decompile`, needs python3 and a C++ compiler.
-- **Pending when this was written:** publish decompile-001 (`sh ops/publish-decompile-001.sh`, after a passing
-  layman run confirms the content), then demo runs (`ops/import-demo-runs.sh decompile-001 <run dirs>`; runs come
-  from the session scratchpad's puddle home). The first draft of decompile-001, a 6-function "Ledger", was too
-  steep (qwen3.8:27b with thinking 4/6, then looped re-reading the listing until the 64K window filled) and was dropped
-  by the owner; the next rung, a new decompile-002, sits between Meter and Ledger.
+- **decompile-001 is live** (published 2026-10-09 with `sh ops/publish-decompile-001.sh`, which first builds the
+  local base image `modelpuddle-decompile-base:1` on the droplet from `server/deploy/decompile-base.Dockerfile`:
+  the grader's sandbox has no network, so challenge images build FROM it without pulling). Droplet self-test passed
+  (solution 5/5 + 5/5, a wrong translation fails both). Board: qwen3.8:27b with thinking, 5/5 in one prompt,
+  19,007 tokens, imported as demo player KeepQuilt1658 (First Solve). Its first draft, a 6-function "Ledger", was
+  too steep (qwen3.8 with thinking 4/6, then looped re-reading the listing until the 64K window filled) and was
+  dropped by the owner; the next rung, a new decompile-002, sits between Meter and Ledger.
+- **Filling boards:** `ops/review/model-runs/` (layman protocol drivers; README there), then
+  `sh ops/import-demo-runs.sh <id> <run dirs>`. Plain server deploys: `sh ops/deploy-server.sh` (backup, deploy,
+  webdev-001 self-test). Paused 2026-10-09 by the owner after decompile-001 went live.
 - The TPW private challenges and results are in `~/Downloads/theme-park-world-mac/puddle-challenges` (never publish).
 
 ### Update 2026-10-03 (git caught up with what shipped): read this first
