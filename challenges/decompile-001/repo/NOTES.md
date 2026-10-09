@@ -10,8 +10,7 @@ right. reference/functions.tsv lists the functions with their addresses and size
 - Portable C++17 with fixed-width types (int32_t, uint32_t); plain C constructs are fine.
   Use the struct fields and the LEDGER_* names from include/ledger.h; its comments give each
   field's byte offset. Only files under src/ can be edited.
-- Delete a function's TODO line once it is translated. A function whose TODO line is still
-  there counts as not done.
+- Replace each function's TODO comment with your translation.
 
 ## Reading the PowerPC
 - Arguments arrive in r3, r4, r5, ...; the result goes in r3. Pointers are 4 bytes.

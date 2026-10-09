@@ -118,8 +118,6 @@ def main(argv):
     set_name, workspace, out = argv[0], pathlib.Path(argv[1]).resolve(), argv[2]
     mod = load_tests()
     names = [t.name for t in mod.TESTS]
-    source_path = workspace / STUB_SOURCE
-    source = source_path.read_text(errors="replace") if source_path.exists() else ""
     tmp = tempfile.mkdtemp(prefix="decompile-")
     results, suite_message = [], ""
     try:
@@ -132,9 +130,6 @@ def main(argv):
             suite_message = err
         else:
             for i, name in enumerate(names):
-                if f"TODO: translate {name}" in source:
-                    results.append((name, False, "not translated yet: its TODO line is still in " + STUB_SOURCE, 0))
-                    continue
                 res_path = os.path.join(tmp, f"result-{i}.json")
                 cmd = [sys.executable, "-I", str(pathlib.Path(__file__).resolve()), "--one", str(i), set_name, lib, res_path]
                 try:
