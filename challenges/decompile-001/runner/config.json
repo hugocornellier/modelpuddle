@@ -1,0 +1,1 @@
+{"test_module": "test_meter", "stub_source": "src/meter.cpp", "public": {"seed": 1, "random_cases": 200}}

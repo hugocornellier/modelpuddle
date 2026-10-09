@@ -1,0 +1,27 @@
+{
+ "base": 268435456,
+ "code": "image.bin",
+ "size": 152,
+ "symbols": {
+  "meter_reset": {
+   "address": 268435456,
+   "size": 20
+  },
+  "meter_add": {
+   "address": 268435476,
+   "size": 52
+  },
+  "meter_remaining": {
+   "address": 268435528,
+   "size": 24
+  },
+  "meter_is_full": {
+   "address": 268435552,
+   "size": 12
+  },
+  "meter_level": {
+   "address": 268435564,
+   "size": 44
+  }
+ }
+}

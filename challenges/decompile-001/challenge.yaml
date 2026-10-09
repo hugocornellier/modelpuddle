@@ -1,0 +1,12 @@
+id: decompile-001
+kind: decompile
+status: draft
+title: Decompile a PowerPC meter module
+difficulty: easy
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60
