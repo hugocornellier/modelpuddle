@@ -34,9 +34,6 @@ type Client struct {
 	Setting      harness.ThinkSetting
 	Think        bool
 	Capabilities []string
-	// ThinkingChunks is the number of thinking chunks the last Chat streamed; Ollama streams
-	// one token per chunk, so it counts the reply's thinking tokens.
-	ThinkingChunks int
 }
 
 func New(raw, model string, c harness.Config) (*Client, error) {
@@ -125,13 +122,9 @@ func (c *Client) Chat(ctx context.Context, req *api.ChatRequest, onText func(str
 	start := time.Now()
 	var last api.ChatResponse
 	msg := api.Message{Role: "assistant"}
-	chunks, thinking := 0, 0
-	defer func() { c.ThinkingChunks = thinking }()
+	chunks := 0
 	e := c.API.Chat(ctx, req, func(r api.ChatResponse) error {
 		chunks++
-		if r.Message.Thinking != "" {
-			thinking++
-		}
 		if r.Message.Content != "" {
 			msg.Content += r.Message.Content
 			if onText != nil {

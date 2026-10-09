@@ -120,6 +120,6 @@ func finish(a *agent.Agent, reason string) error {
 	if e != nil {
 		return e
 	}
-	fmt.Printf("%s | %s\ncontext peak: %s of the %s window · thinking %s · %d thinking tokens\npatch: %s\ntrace: %s/trace.jsonl\n", reason, a.Status(), harness.Tokens(a.ContextPeak), harness.Tokens(a.Config.NumCtx), a.ThinkLabel(), a.ThinkingTokens, path, a.RunDir)
+	fmt.Printf("%s | %s\ncontext peak: %s of the %s window · thinking %s · ~%d thinking tokens (estimated)\npatch: %s\ntrace: %s/trace.jsonl\n", reason, a.Status(), harness.Tokens(a.ContextPeak), harness.Tokens(a.Config.NumCtx), a.ThinkLabel(), a.ThinkingTokens, path, a.RunDir)
 	return nil
 }

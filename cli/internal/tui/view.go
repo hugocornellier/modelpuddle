@@ -501,7 +501,7 @@ func (m *Model) resultsView() ([]string, string) {
 		fmt.Sprintf("  Tokens          %s total  ·  %s in / %s out", grouped(a.Total()), grouped(a.PromptTokens), grouped(a.EvalTokens)),
 		fmt.Sprintf("  Inference       %s", inference.Format(a.InferenceMS)),
 		fmt.Sprintf("  Context peak    %s of %s", harness.Tokens(a.ContextPeak), harness.Tokens(a.Config.NumCtx)),
-		fmt.Sprintf("  Thinking        %s · %s tokens", a.ThinkLabel(), grouped(a.ThinkingTokens)),
+		fmt.Sprintf("  Thinking        %s · ~%s tokens (estimated)", a.ThinkLabel(), grouped(a.ThinkingTokens)),
 		fmt.Sprintf("  Human turns     %d", a.Turns),
 		fmt.Sprintf("  Time            %s", time.Since(a.Start).Round(time.Second)),
 		"  Compared        "+comparison, "")

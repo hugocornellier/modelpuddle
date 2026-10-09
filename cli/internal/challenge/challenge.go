@@ -26,6 +26,9 @@ type Meta struct {
 	NodeVersion    string   `yaml:"node_version"`
 	AllowedPaths   []string `yaml:"allowed_paths"`
 	HarnessVersion string   `yaml:"harness_version"`
+	// Kind is "webdev" (a Node app, tests by Vitest) or "decompile" (a PowerPC image graded by
+	// the challenge's own runner under a Python emulator).
+	Kind string `yaml:"kind"`
 	// ContextWindow is the model's context window in tokens for this challenge; 0 keeps
 	// the harness config's num_ctx.
 	ContextWindow int `yaml:"context_window"`
@@ -71,6 +74,12 @@ func Load(dir string) (Challenge, error) {
 	}
 	if m.ID == "" || m.Description != "description.md" || len(m.AllowedPaths) == 0 {
 		return Challenge{}, fmt.Errorf("incomplete challenge metadata")
+	}
+	if m.Kind == "" {
+		m.Kind = "webdev"
+	}
+	if m.Kind != "webdev" && m.Kind != "decompile" {
+		return Challenge{}, fmt.Errorf("unsupported challenge kind %q", m.Kind)
 	}
 	if m.ContextWindow < 0 || m.ContextWindow > MaxContextWindow {
 		return Challenge{}, fmt.Errorf("context_window must be between 0 and %d tokens", MaxContextWindow)
@@ -151,7 +160,9 @@ func (c Challenge) CreateRun(home string) (string, string, error) {
 	if e != nil {
 		return "", "", e
 	}
-	e = os.Symlink(filepath.Join(src, "node_modules"), filepath.Join(ws, "node_modules"))
+	if _, statErr := os.Stat(filepath.Join(src, "node_modules")); statErr == nil {
+		e = os.Symlink(filepath.Join(src, "node_modules"), filepath.Join(ws, "node_modules"))
+	}
 	return run, ws, e
 }
 func Tree(ws string) (string, error) {

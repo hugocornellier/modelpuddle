@@ -78,6 +78,9 @@ func scanChallenges(dir string) ([]entry, error) {
 
 var testDeclaration = regexp.MustCompile(`\b(?:it|test)\s*\(`)
 
+// functionTest counts a decompile challenge's tests, one FunctionTest per function.
+var functionTest = regexp.MustCompile(`\bFunctionTest\s*\(`)
+
 func countPublicTests(c challenge.Challenge) int {
 	if c.Meta.PublicTests != "tests/public" {
 		return 0
@@ -89,7 +92,9 @@ func countPublicTests(c challenge.Challenge) int {
 			return nil
 		}
 		b, e := os.ReadFile(p)
-		if e == nil {
+		if e == nil && strings.HasSuffix(p, ".py") {
+			count += len(functionTest.FindAll(b, -1))
+		} else if e == nil {
 			count += len(testDeclaration.FindAll(b, -1))
 		}
 		return nil

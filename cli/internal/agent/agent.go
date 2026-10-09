@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ollama/ollama/api"
+	"math"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/inference"
@@ -34,7 +35,7 @@ type Agent struct {
 	Start                                     time.Time
 	Turns, Requests, PromptTokens, EvalTokens int
 	InferenceMS                               int64
-	ThinkingTokens                            int // thinking tokens over the run (one per streamed thinking chunk)
+	ThinkingTokens                            int // estimated thinking tokens over the run (see thinkingEstimate)
 	LastTest                                  *tools.TestSummary
 	// ContextUsed is the last request's prompt plus reply, the conversation's size in the
 	// window; ContextPeak is the largest so far.
@@ -98,6 +99,17 @@ func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, 
 	return a, e
 }
 func (a *Agent) Total() int { return a.PromptTokens + a.EvalTokens }
+
+// thinkingEstimate splits a reply's generated tokens between its thinking and its answer in
+// proportion to their text lengths: Ollama reports one token count for both, and the
+// streamed chunks are not one token each, so an exact split is not available.
+func thinkingEstimate(resp api.ChatResponse) int {
+	think, content := len(resp.Message.Thinking), len(resp.Message.Content)
+	if think == 0 || resp.EvalCount == 0 {
+		return 0
+	}
+	return int(math.Round(float64(resp.EvalCount) * float64(think) / float64(think+content)))
+}
 func nullableString(s string) any {
 	if s == "" {
 		return nil
@@ -211,8 +223,9 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		a.PromptTokens += resp.PromptEvalCount
 		a.EvalTokens += resp.EvalCount
 		a.InferenceMS += countedDurationMS(resp.PromptEvalDuration) + countedDurationMS(resp.EvalDuration)
-		a.ThinkingTokens += a.Client.ThinkingChunks
-		a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens": nullableCount(a.Client.ThinkingChunks), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks})
+		thinking := thinkingEstimate(resp)
+		a.ThinkingTokens += thinking
+		a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens_est": nullableCount(thinking), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks})
 		a.Messages = append(a.Messages, resp.Message)
 		a.noteContext(resp)
 		if a.OnReply != nil {

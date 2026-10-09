@@ -29,6 +29,7 @@ type Remote struct {
 	Title       string `json:"title"`
 	Difficulty  string `json:"difficulty"`
 	NodeVersion string `json:"node_version"`
+	Kind        string `json:"kind"`
 	Bundle      string `json:"bundle"`
 	SHA256      string `json:"sha256"`
 	Size        int64  `json:"size"`
@@ -41,8 +42,11 @@ type Store struct {
 	NodeBase string
 	Client   *http.Client
 	RunNPM   func(context.Context, string, string) ([]byte, error)
-	OS       string
-	Arch     string
+	// SetupPython creates the decompile runtime (a venv with unicorn) at dir; nil uses the
+	// real one.
+	SetupPython func(context.Context, string) error
+	OS          string
+	Arch        string
 }
 
 func (s Store) client() *http.Client {
@@ -114,7 +118,11 @@ func (s Store) bundleURL(raw string) (string, error) {
 }
 
 func validateRemote(r Remote) error {
-	if !safeID.MatchString(r.ID) || r.Title == "" || r.Difficulty == "" || !safeVersion.MatchString(r.NodeVersion) || !shaPattern.MatchString(r.SHA256) || r.Size <= 0 || r.Size > 50<<20 || r.Bundle == "" {
+	nodeOK := safeVersion.MatchString(r.NodeVersion)
+	if r.Kind == "decompile" {
+		nodeOK = r.NodeVersion == ""
+	}
+	if !safeID.MatchString(r.ID) || r.Title == "" || r.Difficulty == "" || !nodeOK || !shaPattern.MatchString(r.SHA256) || r.Size <= 0 || r.Size > 50<<20 || r.Bundle == "" {
 		return fmt.Errorf("invalid challenge catalog entry")
 	}
 	return nil
@@ -124,7 +132,7 @@ func validateRemote(r Remote) error {
 func (s Store) List(ctx context.Context) ([]Remote, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	b, err := s.get(ctx, strings.TrimRight(s.Server, "/")+"/api/challenges", 2<<20)
+	b, err := s.get(ctx, strings.TrimRight(s.Server, "/")+"/api/challenges?kinds=webdev,decompile", 2<<20)
 	if err != nil {
 		local := s.localReady()
 		return local, true, nil
@@ -166,10 +174,10 @@ func (s Store) localReady() []Remote {
 			continue
 		}
 		c, err := Load(path)
-		if err != nil || !safeID.MatchString(c.Meta.ID) || !safeVersion.MatchString(c.Meta.NodeVersion) {
+		if err != nil || !safeID.MatchString(c.Meta.ID) || (c.Meta.Kind != "decompile" && !safeVersion.MatchString(c.Meta.NodeVersion)) {
 			continue
 		}
-		r := Remote{ID: c.Meta.ID, Title: c.Meta.Title, Difficulty: c.Meta.Difficulty, NodeVersion: c.Meta.NodeVersion, LocalDir: path}
+		r := Remote{ID: c.Meta.ID, Title: c.Meta.Title, Difficulty: c.Meta.Difficulty, NodeVersion: c.Meta.NodeVersion, Kind: c.Meta.Kind, LocalDir: path}
 		if _, err := s.LoadReady(r); err == nil {
 			out = append(out, r)
 		}
@@ -195,6 +203,14 @@ func (s Store) LoadReady(r Remote) (Challenge, error) {
 	}
 	if c.Meta.ID != r.ID || c.Meta.NodeVersion != r.NodeVersion {
 		return Challenge{}, errors.New("installed challenge metadata does not match catalog")
+	}
+	if c.Meta.Kind == "decompile" {
+		bin := filepath.Join(s.pythonPath(), "bin")
+		if _, err := os.Stat(filepath.Join(bin, "python3")); err != nil {
+			return Challenge{}, os.ErrNotExist
+		}
+		c.RuntimeBin = bin
+		return c, nil
 	}
 	bin := filepath.Join(s.runtimePath(r.NodeVersion), "bin")
 	if info, err := os.Stat(filepath.Join(bin, "node")); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
@@ -329,6 +345,19 @@ func (s Store) Ensure(ctx context.Context, r Remote, progress func(string)) (Cha
 	}
 	if c.Meta.ID != r.ID || c.Meta.NodeVersion != r.NodeVersion {
 		return Challenge{}, errors.New("installed challenge metadata does not match catalog")
+	}
+	if c.Meta.Kind == "decompile" {
+		progress("Setting up the PowerPC emulator…")
+		bin, err := s.ensurePython(ctx)
+		if err != nil {
+			return Challenge{}, err
+		}
+		if err := os.WriteFile(filepath.Join(path, ".puddle-ready"), []byte("ready\n"), 0644); err != nil {
+			return Challenge{}, err
+		}
+		c.RuntimeBin = bin
+		progress("Challenge ready.")
+		return c, nil
 	}
 	progress("Setting up Node " + r.NodeVersion + "…")
 	bin, err := s.ensureNode(ctx, r.NodeVersion)
