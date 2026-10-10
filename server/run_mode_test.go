@@ -102,18 +102,18 @@ func TestRunModesEndToEnd(t *testing.T) {
 		return string(body)
 	}
 	blind := get("/c/abc-001")
-	if !strings.Contains(blind, "/r/"+bestBlind) || strings.Contains(blind, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(blind, "<a href=\"/r/"+firstBlind+"\">View</a></td></tr>") || !strings.Contains(blind, "<a class=\"badge\" href=\"/r/"+firstBlind+"\">First Solve</a>") || !strings.Contains(blind, "?board=informed&amp;sort=tokens") {
-		t.Fatal("default Blind board, best per player, tabs or First Solve wrong")
+	if !strings.Contains(blind, "/r/"+bestBlind) || strings.Contains(blind, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(blind, "<a href=\"/r/"+firstBlind+"\">View</a></td></tr>") || strings.Contains(blind, "First Solve") || !strings.Contains(blind, "?board=informed&amp;sort=tokens") {
+		t.Fatal("default Blind board, best per player or tabs wrong, or a First Solve badge is shown")
 	}
 	informed := get("/c/abc-001?board=informed")
-	if !strings.Contains(informed, "<a href=\"/r/"+otherModel+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+bestBlind+"\">View</a>") || !strings.Contains(informed, "<a class=\"badge\" href=\"/r/"+firstInformed+"\">First Solve</a>") || !strings.Contains(informed, "?board=informed&amp;sort=tokens&amp;model=other-model") {
+	if !strings.Contains(informed, "<a href=\"/r/"+otherModel+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+bestBlind+"\">View</a>") || !strings.Contains(informed, "?board=informed&amp;sort=tokens&amp;model=other-model") {
 		t.Fatal("Informed board or model tabs wrong")
 	}
 	if !strings.Contains(get("/c/abc-001?board=informed&model=other-model"), "<a href=\"/r/"+otherModel+"\">View</a>") {
 		t.Fatal("model filter wrong")
 	}
-	if !strings.Contains(get("/r/"+firstBlind), "Mode: Blind") || !strings.Contains(get("/r/"+firstInformed), "Mode: Informed") || !strings.Contains(get("/r/"+firstInformed), "First Solve") {
-		t.Fatal("run mode or per-board First Solve absent")
+	if !strings.Contains(get("/r/"+firstBlind), "Mode: Blind") || !strings.Contains(get("/r/"+firstInformed), "Mode: Informed") || strings.Contains(get("/r/"+firstInformed), "First Solve") {
+		t.Fatal("run mode wrong or a First Solve badge is shown")
 	}
 	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">90<small>·</small></td>") || !strings.Contains(blind, "4 of 4 submissions passed") {
 		t.Fatal("home score or all-run acceptance wrong")
@@ -125,7 +125,7 @@ func TestRunModesEndToEnd(t *testing.T) {
 	if !strings.Contains(out.String(), "BOB") || !strings.Contains(out.String(), "Dry run") || strings.Contains(out.String(), "@private.test") {
 		t.Fatalf("admin dry run output wrong: %s", out.String())
 	}
-	if !strings.Contains(get("/c/abc-001?board=informed"), "/r/"+firstInformed) {
+	if !strings.Contains(get("/r/"+firstInformed), "Mode: Informed") {
 		t.Fatal("admin dry run changed mode")
 	}
 	if e := adminCommand(context.Background(), c, db, []string{"admin", "set-run-mode", firstInformed, "blind", "--yes"}); e != nil {
@@ -134,8 +134,8 @@ func TestRunModesEndToEnd(t *testing.T) {
 	if !strings.Contains(get("/c/abc-001"), "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(get("/c/abc-001?board=informed"), "<a href=\"/r/"+firstInformed+"\">View</a>") {
 		t.Fatal("relabel did not move run between boards")
 	}
-	if !strings.Contains(get("/r/"+otherModel), "First Solve") || !strings.Contains(get("/r/"+firstBlind), "First Solve") {
-		t.Fatal("First Solve not recomputed per board after relabel")
+	if strings.Contains(get("/r/"+otherModel), "First Solve") || strings.Contains(get("/r/"+firstBlind), "First Solve") {
+		t.Fatal("First Solve badge still shown on run pages")
 	}
 	if _, e := db.Exec("UPDATE runs SET status='grading' WHERE id=?", firstInformed); e != nil {
 		t.Fatal(e)
@@ -183,7 +183,7 @@ func TestRunPresentationFormatting(t *testing.T) {
 	if !strings.Contains(board, "<th>Prompts</th>") || !strings.Contains(board, "9,636</span><span class=\"token-split mono\">8,433 tokens in</span><span class=\"token-split mono\">1,203 tokens out</span>") || strings.Contains(board, "(8,433/1,203)") {
 		t.Fatalf("board token formatting wrong: %s", board)
 	}
-	if !strings.Contains(board, `<td class="model-name"><span>model</span> <span>Q4</span></td>`) {
+	if !strings.Contains(board, `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span> <span>Q4</span></td>`) {
 		t.Fatal("model and quant need separate wrapping points")
 	}
 	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">9,636<small>·</small></td>") {

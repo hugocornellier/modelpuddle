@@ -36,6 +36,19 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### Update 2026-10-10 (board layout, decompile-001 model sweep): read this first
+- **Board layout (owner's call, deployed 2026-10-10):** Model + quant column comes before Player; every model has a
+  colour dot (`modelColors` in `server/leaderboard.go`: 12-colour palette `.model-dot.c0..c11` in style.css, assigned
+  per challenge in order of first submission; the model filter tags carry the same dot). **First Solve is gone**
+  (board badge, record history, run page, profile stat, API.md). Implemented by the manager directly (auto mode in a
+  `claude-home` session cannot launch `codex2`); test `server/model_colors_test.go`.
+- **decompile-001 model sweep running** (started 17:21 local): `ops/review/model-runs/queue.sh` over the 7 untried
+  local models, runs under `/Volumes/6TB-2024/puddle-experiments` (queue log `queue-d1.txt`), results table in
+  `ops/review/model-runs/RESULTS-decompile-001.md`. Passing runs are imported to the live board as they land with
+  `sh ops/import-demo-runs.sh decompile-001 <run dir>` (qwen3.6:27b -> HikePearl133). Stage 2 (prompt variants and
+  `--no-think` for solvers; prompts in `/Volumes/6TB-2024/puddle-experiments/stage2-prompts.md`) and failed-run import
+  follow. Blind only.
+
 ### Update 2026-10-09 (decompile challenges, IDs, thinking): read this first
 - **Live:** server at `93b1491`+ (migrations 010 context_window, 011 runs.think, 012 challenge kinds and
   aliases), deployed with `sh ops/ship-decompile.sh` (backup `/var/backups/modelpuddle/20261009T195518Z-pre-decompile`).

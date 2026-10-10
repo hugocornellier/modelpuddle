@@ -166,8 +166,8 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	defer srv.Close()
 	for path, wants := range map[string][]string{
 		"/":            {"<th>Best Blind</th>", `>80<small>`},
-		"/c/abc-001":   {"DemoPlayer", "First Solve", "Record history", "2 of 3 submissions passed"},
-		"/r/" + first:  {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "First Solve"},
+		"/c/abc-001":   {"DemoPlayer", "Record history", "2 of 3 submissions passed"},
+		"/r/" + first:  {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`},
 		"/r/" + second: {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
 	} {
 		res, getErr := http.Get(srv.URL + path)

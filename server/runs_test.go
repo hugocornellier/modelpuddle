@@ -207,18 +207,18 @@ func TestSubmissionEndToEnd(t *testing.T) {
 		return string(b)
 	}
 	board := readBoard()
-	if strings.Index(board, "/r/"+first) > strings.Index(board, "/r/"+second) || !strings.Contains(board, "First Solve") {
-		t.Fatal("tie order or First Solve wrong")
+	if strings.Index(board, "/r/"+first) > strings.Index(board, "/r/"+second) || strings.Contains(board, "First Solve") {
+		t.Fatal("tie order wrong or a First Solve badge is shown")
 	}
 	third := submit(alice, []byte(fixPatch), 90, 4)
 	board = readBoard()
-	if strings.Contains(board, "<a href=\"/r/"+first+"\">View</a></td></tr>") || !strings.Contains(board, "/r/"+third) || !strings.Contains(board, "/r/"+second) || !strings.Contains(board, "<a class=\"badge\" href=\"/r/"+first+"\">First Solve</a>") {
+	if strings.Contains(board, "<a href=\"/r/"+first+"\">View</a></td></tr>") || !strings.Contains(board, "/r/"+third) || !strings.Contains(board, "/r/"+second) {
 		t.Fatal("best-per-player wrong")
 	}
 	fourth := submit(bob, []byte(fixPatch), 80, 5)
 	board = readBoard()
-	if strings.Index(board, "/r/"+fourth) > strings.Index(board, "/r/"+third) || strings.Index(board, "First Solve") < strings.Index(board, "/r/"+fourth) {
-		t.Fatal("ranking or First Solve attribution wrong")
+	if strings.Index(board, "/r/"+fourth) > strings.Index(board, "/r/"+third) || strings.Contains(board, "First Solve") {
+		t.Fatal("ranking wrong or a First Solve badge is shown")
 	}
 	failed := submit(alice, []byte(almostPatch), 70, 2)
 	req, _ := http.NewRequest("GET", srv.URL+"/api/runs/"+failed, nil)
@@ -252,7 +252,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	page, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(page, []byte("Please fix it")) || !bytes.Contains(page, []byte("Final patch")) || !bytes.Contains(page, []byte("First Solve")) || !bytes.Contains(page, []byte("&lt;script&gt;")) || strings.Contains(pageWithoutStyle(string(page)), "<script>") || bytes.Contains(page, []byte("@secret.test")) {
+	if !bytes.Contains(page, []byte("Please fix it")) || !bytes.Contains(page, []byte("Final patch")) || bytes.Contains(page, []byte("First Solve")) || !bytes.Contains(page, []byte("&lt;script&gt;")) || strings.Contains(pageWithoutStyle(string(page)), "<script>") || bytes.Contains(page, []byte("@secret.test")) {
 		t.Fatal("run permalink content wrong")
 	}
 	res, e = http.Get(srv.URL + "/")
@@ -277,8 +277,8 @@ func TestSubmissionEndToEnd(t *testing.T) {
 		t.Fatal(e)
 	}
 	board = readBoard()
-	if strings.Contains(board, "/r/"+fourth) || !strings.Contains(board, "/r/"+third) || !strings.Contains(board, "<a class=\"badge\" href=\"/r/"+first+"\">First Solve</a>") {
-		t.Fatal("deleting later passing run did not update leaderboard or First Solve")
+	if strings.Contains(board, "/r/"+fourth) || !strings.Contains(board, "/r/"+third) {
+		t.Fatal("deleting later passing run did not update leaderboard")
 	}
 	t.Log("published immutable fixture; rejected tests/ patch and wrong hash before queue; graded pass and public-only fix; checked tie order, best per player, First Solve, poll API, and escaped pages")
 }

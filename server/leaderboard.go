@@ -91,20 +91,20 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 }
 
 type boardRow struct {
-	Rank                                       int
-	ID, Player, Model, Quant, Date, FirstRunID string
-	In, Out, Total, Turns                      int64
-	InText, OutText, TotalText                 string
-	First                                      bool
-	Demo                                       bool
-	TimeText, Hardware                         string
-	TimeEstimate                               bool
-	Think                                      bool // the run used thinking
+	Rank                           int
+	ID, Player, Model, Quant, Date string
+	In, Out, Total, Turns          int64
+	InText, OutText, TotalText     string
+	Color                          int // palette index of the model's dot (see modelColors)
+	Demo                           bool
+	TimeText, Hardware             string
+	TimeEstimate                   bool
+	Think                          bool // the run used thinking
 }
 
 type recordEntry struct {
 	Date, Player, Tokens, TimeText, Improvement string
-	First, Demo                                 bool
+	Demo                                        bool
 	TimeEstimate                                bool
 }
 
@@ -145,7 +145,7 @@ func (a *app) recordHistorySorted(id, mode, model, order string) ([]recordEntry,
 			continue
 		}
 		timeText, estimate := formatInference(ms, source)
-		record := recordEntry{Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, First: len(records) == 0, Demo: demo}
+		record := recordEntry{Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, Demo: demo}
 		if len(records) > 0 {
 			if order == "time" {
 				record.Improvement, _ = formatInference(sql.NullInt64{Int64: best - value, Valid: true}, sql.NullString{String: "measured", Valid: true})
@@ -205,8 +205,11 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid model")
 		return
 	}
-	var firstUser, firstRun string
-	a.db.QueryRow("SELECT user_id,id FROM runs WHERE challenge_id=? AND mode=? AND status='passed' ORDER BY completed_at,submitted_at,id LIMIT 1", id, mode).Scan(&firstUser, &firstRun)
+	colors, e := a.modelColors(id)
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
 	filter := ""
 	userOrder, boardOrder := "r.tokens_total,r.human_turns,r.submitted_at,r.id", "tokens_total,human_turns,submitted_at,id"
 	if order == "time" {
@@ -238,10 +241,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		}
 		x.Rank = len(board) + 1
 		x.InText, x.OutText, x.TotalText = formatCount(x.In), formatCount(x.Out), formatCount(x.Total)
-		x.First = uid == firstUser
-		if x.First {
-			x.FirstRunID = firstRun
-		}
+		x.Color = colors[x.Model]
 		x.Date = time.Unix(0, ts).UTC().Format("2006-01-02")
 		x.TimeText, x.TimeEstimate = formatInference(ms, source)
 		if hardware.Valid {
@@ -268,18 +268,20 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	type tab struct {
 		Name, URL string
 		Selected  bool
+		Dot       bool // a model tag: show its colour dot
+		Color     int
 	}
 	modelParam := ""
 	if model != "" {
 		modelParam = "&model=" + url.QueryEscape(model)
 	}
-	tabs := []tab{{"All models", "/c/" + id + "?board=" + mode + "&sort=" + order, model == ""}}
+	tabs := []tab{{Name: "All models", URL: "/c/" + id + "?board=" + mode + "&sort=" + order, Selected: model == ""}}
 	for models.Next() {
 		var name string
 		if models.Scan(&name) != nil {
 			continue
 		}
-		tabs = append(tabs, tab{name, "/c/" + id + "?board=" + mode + "&sort=" + order + "&model=" + url.QueryEscape(name), model == name})
+		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?board=" + mode + "&sort=" + order + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Color: colors[name]})
 	}
 	var passed, submitted int
 	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN status='passed' THEN 1 ELSE 0 END),0) FROM runs WHERE challenge_id=?", id).Scan(&submitted, &passed); e != nil {
@@ -294,8 +296,8 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if mode == "informed" {
 		explanation = "Informed: prompts used knowledge of the challenge code or other players' solutions."
 	}
-	boardTabs := []tab{{"Blind", "/c/" + id + "?board=blind&sort=" + order + modelParam, mode == "blind"}, {"Informed", "/c/" + id + "?board=informed&sort=" + order + modelParam, mode == "informed"}}
-	sortTabs := []tab{{"Fewest tokens", "/c/" + id + "?board=" + mode + "&sort=tokens" + modelParam, order == "tokens"}, {"Fastest", "/c/" + id + "?board=" + mode + "&sort=time" + modelParam, order == "time"}}
+	boardTabs := []tab{{Name: "Blind", URL: "/c/" + id + "?board=blind&sort=" + order + modelParam, Selected: mode == "blind"}, {Name: "Informed", URL: "/c/" + id + "?board=informed&sort=" + order + modelParam, Selected: mode == "informed"}}
+	sortTabs := []tab{{Name: "Fewest tokens", URL: "/c/" + id + "?board=" + mode + "&sort=tokens" + modelParam, Selected: order == "tokens"}, {Name: "Fastest", URL: "/c/" + id + "?board=" + mode + "&sort=time" + modelParam, Selected: order == "time"}}
 	records, e := a.recordHistorySorted(id, mode, model, order)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -325,4 +327,27 @@ func contextWindowLabel(n int) string {
 		return fmt.Sprintf("%dK tokens", n/1024)
 	}
 	return fmt.Sprintf("%d tokens", n)
+}
+
+// modelColorCount is the size of the dot palette in style.css (.model-dot.c0 to .c11).
+const modelColorCount = 12
+
+// modelColors gives every model with a run on the challenge a palette index, in order of first
+// submission, so a model keeps its dot across boards, sorts and filters and a new model takes the
+// next colour. Colours repeat only once a challenge has more models than the palette.
+func (a *app) modelColors(challengeID string) (map[string]int, error) {
+	rows, err := a.db.Query("SELECT model_name FROM runs WHERE challenge_id=? GROUP BY model_name ORDER BY MIN(submitted_at),model_name", challengeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	colors := map[string]int{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		colors[name] = len(colors) % modelColorCount
+	}
+	return colors, rows.Err()
 }

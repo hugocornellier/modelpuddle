@@ -114,7 +114,7 @@ func TestRecordHistoryAndLedger(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(records) != 3 || !records[0].First || records[0].Tokens != "100" || records[1].Improvement != "10" || records[2].Improvement != "20" {
+	if len(records) != 3 || records[0].Tokens != "100" || records[1].Improvement != "10" || records[2].Improvement != "20" {
 		t.Fatalf("records: %+v", records)
 	}
 	trace := []byte("{\"event\":\"user.msg\",\"text\":\"<script>user</script>\"}\n{\"event\":\"llm.response\",\"text\":\"<b>model</b>\",\"prompt_eval_count\":1200,\"eval_count\":34}\n{\"event\":\"llm.response\",\"text\":\"second\",\"prompt_eval_count\":200,\"eval_count\":6}\n")
