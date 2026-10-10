@@ -183,8 +183,8 @@ func TestRunPresentationFormatting(t *testing.T) {
 	if !strings.Contains(board, "<th>Prompts</th>") || !strings.Contains(board, "9,636</span><span class=\"token-split mono\">8,433 tokens in</span><span class=\"token-split mono\">1,203 tokens out</span>") || strings.Contains(board, "(8,433/1,203)") {
 		t.Fatalf("board token formatting wrong: %s", board)
 	}
-	if !strings.Contains(board, `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span> <span>Q4</span></td>`) {
-		t.Fatal("model and quant need separate wrapping points")
+	if !strings.Contains(board, `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span></td>`) || !strings.Contains(board, `<td class="quant mono">Q4</td>`) {
+		t.Fatal("model cell or quant column wrong")
 	}
 	if !strings.Contains(get("/"), "<th>Best Blind</th>") || !strings.Contains(get("/"), ">9,636<small>·</small></td>") {
 		t.Fatal("home token formatting wrong")

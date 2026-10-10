@@ -55,22 +55,22 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		return string(body)
 	}
 	blind := get("/c/abc-001")
-	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span> <span>Q4</span></td>`
-	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><span>late-model</span> <span>Q4</span></td>`
+	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span></td>`
+	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><span>late-model</span></td>`
 	if !strings.Contains(blind, rowModel) || !strings.Contains(blind, rowLate) || strings.Contains(blind, "model-dot c2") {
 		t.Fatalf("blind board dots wrong: %s", blind)
 	}
 	if !strings.Contains(blind, `<span class="model-dot c1" aria-hidden="true"></span>late-model</a>`) || strings.Contains(blind, `aria-hidden="true"></span>All models</a>`) {
 		t.Fatal("model tags should carry the dot, All models should not")
 	}
-	if strings.Index(blind, "<th>Model + quant</th>") > strings.Index(blind, "<th>Player</th>") || !strings.Contains(blind, "<th>Rank</th><th>Model + quant</th>") {
+	if strings.Index(blind, "<th>Model</th>") > strings.Index(blind, "<th>Player</th>") || !strings.Contains(blind, "<th>Rank</th><th>Model</th>") || !strings.Contains(blind, "<th>Tokens used</th><th>Quant</th><th>Prompts</th>") || !strings.Contains(blind, `<td class="quant mono">Q4</td><td class="mono">`) {
 		t.Fatal("model column must come before the player column")
 	}
 	informed := get("/c/abc-001?board=informed")
 	if !strings.Contains(informed, `<span class="model-dot c2" aria-hidden="true"></span><span>third-model</span>`) || strings.Contains(informed, "model-dot c0") {
 		t.Fatalf("informed board must reuse the per-challenge colours: %s", informed)
 	}
-	if !strings.Contains(get("/c/abc-001?sort=time"), `<th>Rank</th><th>Model + quant</th><th>Inference</th>`) {
+	if !strings.Contains(get("/c/abc-001?sort=time"), `<th>Rank</th><th>Model</th><th>Inference</th><th>Quant</th>`) {
 		t.Fatal("fastest board column order wrong")
 	}
 	for _, path := range []string{"/c/abc-001", "/c/abc-001?board=informed", "/u/Other"} {

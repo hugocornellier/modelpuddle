@@ -37,7 +37,7 @@ submitted run is public. The main value is learning from each other's runs.
 ## 3. State right now
 
 ### Update 2026-10-10 (board layout, decompile-001 model sweep): read this first
-- **Board layout (owner's call, deployed 2026-10-10):** Model + quant column comes before Player; every model has a
+- **Board layout (owner's call, deployed 2026-10-10):** Model column comes before Player, quant in its own column after the token score; every model has a
   colour dot (`modelColors` in `server/leaderboard.go`: 12-colour palette `.model-dot.c0..c11` in style.css, assigned
   per challenge in order of first submission; the model filter tags carry the same dot). **First Solve is gone**
   (board badge, record history, run page, profile stat, API.md). Implemented by the manager directly (auto mode in a
