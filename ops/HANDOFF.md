@@ -11,7 +11,7 @@ Claude session. **Updated 2026-09-23 ~04:30 local** by the third (Blind/Informed
 ModelPuddle is "LeetCode for agent operators": a player picks a challenge (a small broken repo),
 fixes it by prompting a LOCAL Ollama model through the `puddle` CLI/TUI, and when the public
 tests pass, submits the run. The server replays the patch, runs HIDDEN tests in a sandboxed
-Docker container, and ranks passing runs by tokens used (then human turns, then time). Every
+Docker container, and ranks passing runs in three categories: Fastest (measured inference time), Least compute (nominal FLOPs) and Fewest tokens. Every
 submitted run is public. The main value is learning from each other's runs.
 
 ## 2. How we work (the owner set this up; keep it)
@@ -35,6 +35,14 @@ submitted run is public. The main value is learning from each other's runs.
   anything that runs in Docker must be verified for real on the droplet.
 
 ## 3. State right now
+
+### Update 2026-10-11 (Least compute category, CLI 0.3.6): read this first
+- **Three ranking categories, owner's order (deployed 2026-10-11, commit 525d157):** Fastest (default), Least compute, Fewest tokens. `?sort=time|compute|tokens`. Home page columns in the same order (Fastest Blind, Least Compute Blind, Fewest Tokens Blind). Owner said the order "might change later": it is the `rankings` slice in `server/leaderboard.go` plus `defaultRanking`.
+- **Least compute = nominal FLOPs = 2 × active parameters × total tokens** (prompt tokens counted on every request, exactly like the token score; nothing cached; hardware independent; "nominal" because quantization and caching are invisible to it). Shown in TFLOP. Runs carry `total_params`/`active_params` (migration 013; `compute_flops` is a generated column). The CLI measures the counts from the Ollama tensor shapes (`cli/internal/ollama/params.go`: vision tensors skipped, `_exps` tensors scaled by experts used / expert count) and sends them in `model_identity`; `puddle models params [<name>]` prints them. Older traces are completed from `server/model_params.json` (digest, then name) at submit time and by `admin backfill-compute [--yes]`.
+- **Live data:** backfill ran 2026-10-11: 42 of 43 runs filled. The one left is the `devstral:24b` run on webdev-001 (model was not on this Mac; pull in progress). To finish: once `ollama list` shows devstral:24b, regenerate the table (`cli/build/puddle models params` sorted by name into `server/model_params.json`), commit, `sh ops/deploy-server.sh`, then `ssh deploy@146.190.218.146 sudo /usr/local/lib/modelpuddle/admin.sh web backfill-compute --yes`.
+- **CLI 0.3.6 released** (identity params, `models params`, digest match also accepts `<name>:latest`). The run page now shows "Compute · nominal" and the run's rank in each category; the run JSON has `total_params`, `active_params`, `compute_flops`.
+- **Sweep status:** stage 2 (prompt variants) finished; table in `ops/review/model-runs/RESULTS-decompile-001.md`. 20 passing stage 2 runs and the nemotron stage 1 run are NOT imported; the owner has not said whether to import them.
+- Implemented directly by the managing Claude (Codex was not launchable from the session); see LOG.md.
 
 ### Update 2026-10-10 (board layout, decompile-001 model sweep): read this first
 - **Board layout (owner's call, deployed 2026-10-10):** Model column comes before Player, quant in its own column after the token score; every model has a

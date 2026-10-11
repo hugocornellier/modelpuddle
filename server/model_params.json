@@ -7,6 +7,13 @@
   "total_params": 24011361280
  },
  {
+  "active_params": 23572403200,
+  "digest": "9bd74193e93935e9d8564d88607b220a9d341c4a36b748cffcbd9ad4f47a9ca9",
+  "name": "devstral:24b",
+  "quantization_level": "Q4_K_M",
+  "total_params": 23572403200
+ },
+ {
   "active_params": 4187440704,
   "digest": "17052f91a42e97930aa6e28a6c6c06a983e6a58dbb00434885a0cf5313e376f7",
   "name": "gpt-oss:20b",
