@@ -54,7 +54,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		}
 		return string(body)
 	}
-	blind := get("/c/abc-001")
+	blind := get("/c/abc-001?sort=tokens")
 	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span></td>`
 	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><span>late-model</span></td>`
 	if !strings.Contains(blind, rowModel) || !strings.Contains(blind, rowLate) || strings.Contains(blind, "model-dot c2") {
@@ -66,7 +66,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 	if strings.Index(blind, "<th>Model</th>") > strings.Index(blind, "<th>Player</th>") || !strings.Contains(blind, "<th>Rank</th><th>Model</th>") || !strings.Contains(blind, "<th>Tokens used</th><th>Quant</th><th>Prompts</th>") || !strings.Contains(blind, `<td class="quant mono">Q4</td><td class="mono">`) {
 		t.Fatal("model column must come before the player column")
 	}
-	informed := get("/c/abc-001?board=informed")
+	informed := get("/c/abc-001?board=informed&sort=tokens")
 	if !strings.Contains(informed, `<span class="model-dot c2" aria-hidden="true"></span><span>third-model</span>`) || strings.Contains(informed, "model-dot c0") {
 		t.Fatalf("informed board must reuse the per-challenge colours: %s", informed)
 	}

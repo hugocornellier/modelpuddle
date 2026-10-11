@@ -68,8 +68,14 @@ func traceBlocks(b []byte) []traceBlock {
 	return blocks
 }
 
-func (a *app) runRank(challengeID, mode, runID string) (int, error) {
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS player_rank FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed') SELECT id FROM best WHERE player_rank=1 ORDER BY tokens_total,human_turns,submitted_at,id`, challengeID, mode)
+// runRank is the run's position on its board in one ranking category (0 when it is not ranked
+// there: another of the player's runs ranks, or the category cannot measure it).
+func (a *app) runRank(challengeID, mode, runID, order string) (int, error) {
+	category, ok := rankingByKey(order)
+	if !ok {
+		return 0, fmt.Errorf("unknown ranking %q", order)
+	}
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY `+prefixed(category.Order, "r")+`) AS player_rank FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'`+category.Filter+`) SELECT id FROM best WHERE player_rank=1 ORDER BY `+category.Order, challengeID, mode)
 	if e != nil {
 		return 0, e
 	}
@@ -93,10 +99,10 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var name, owner, challengeID, model, quant, status, mode, harness string
 	var demo bool
 	var in, out, total, turns, submitted int64
-	var pp, pt, hp, ht, inferenceMS sql.NullInt64
+	var pp, pt, hp, ht, inferenceMS, totalParams, activeParams, flops sql.NullInt64
 	var inferenceSource, hardware sql.NullString
 	var think bool
-	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think)
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -122,12 +128,20 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "run unavailable")
 		return
 	}
-	rank := 0
+	ranks := map[string]int{}
 	if status == "passed" {
-		rank, e = a.runRank(challengeID, mode, id)
-		if e != nil {
-			fail(w, 500, "run unavailable")
-			return
+		for _, category := range rankings {
+			if ranks[category.Key], e = a.runRank(challengeID, mode, id, category.Key); e != nil {
+				fail(w, 500, "run unavailable")
+				return
+			}
+		}
+	}
+	params := "parameter count not recorded"
+	if activeParams.Valid {
+		params = formatParams(activeParams.Int64) + " active params"
+		if totalParams.Valid && totalParams.Int64 != activeParams.Int64 {
+			params += " of " + formatParams(totalParams.Int64)
 		}
 	}
 	modeTitle := strings.ToUpper(mode[:1]) + mode[1:]
@@ -140,7 +154,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "Rank": rank, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch)})
+	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "RankTime": ranks["time"], "RankCompute": ranks["compute"], "RankTokens": ranks["tokens"], "Compute": formatCompute(flops), "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch)})
 }
 
 // thinkingTotalText is the run's estimated thinking tokens (the llm.response

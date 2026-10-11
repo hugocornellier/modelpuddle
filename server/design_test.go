@@ -126,7 +126,7 @@ func TestRecordHistoryAndLedger(t *testing.T) {
 	}
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
-	for path, wants := range map[string][]string{"/c/abc-001": {"Record history", "(-10)", "(-20)", "<th>Rank</th>"}, "/r/" + id: {"prompt 1,200", "completion 34", "total 1,234", "prompt 200", "completion 6", "total 1,440", "&lt;script&gt;user", "&lt;b&gt;model"}} {
+	for path, wants := range map[string][]string{"/c/abc-001?sort=tokens": {"Record history", "(-10)", "(-20)", "<th>Rank</th>"}, "/r/" + id: {"prompt 1,200", "completion 34", "total 1,234", "prompt 200", "completion 6", "total 1,440", "&lt;script&gt;user", "&lt;b&gt;model"}} {
 		res, e := http.Get(srv.URL + path)
 		if e != nil {
 			t.Fatal(e)
@@ -164,7 +164,7 @@ func TestDesignEscapesPublicNames(t *testing.T) {
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
-	for _, path := range []string{"/", "/c/abc-001", "/r/" + id} {
+	for _, path := range []string{"/", "/c/abc-001?sort=tokens", "/r/" + id} {
 		res, e := http.Get(srv.URL + path)
 		if e != nil {
 			t.Fatal(e)

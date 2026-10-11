@@ -65,9 +65,12 @@ func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 	for _, capability := range show.Capabilities {
 		c.Capabilities = append(c.Capabilities, string(capability))
 	}
-	identity := map[string]any{"name": c.Model, "digest": nil, "quantization_level": nullable(show.Details.QuantizationLevel), "parameter_size": nullable(show.Details.ParameterSize), "family": nullable(show.Details.Family), "capabilities": capabilities, "chat_template_sha256": templateHash}
+	identity := map[string]any{"name": c.Model, "digest": nil, "quantization_level": nullable(show.Details.QuantizationLevel), "parameter_size": nullable(show.Details.ParameterSize), "family": nullable(show.Details.Family), "capabilities": capabilities, "chat_template_sha256": templateHash, "total_params": nil, "active_params": nil}
+	if total, active, ok := Params(show); ok {
+		identity["total_params"], identity["active_params"] = total, active
+	}
 	for _, m := range list.Models {
-		if m.Name == c.Model || m.Model == c.Model {
+		if m.Name == c.Model || m.Model == c.Model || m.Name == c.Model+":latest" {
 			identity["digest"] = m.Digest
 			break
 		}

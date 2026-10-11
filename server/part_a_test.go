@@ -132,14 +132,14 @@ func TestAllModelsChoosesBestAcrossModels(t *testing.T) {
 		}
 		return string(body)
 	}
-	all := get("/c/abc-001")
+	all := get("/c/abc-001?sort=tokens")
 	if strings.Count(all, `<tr><td>`) != 2 || !strings.Contains(all, `href="/r/`+best+`">View</a>`) || strings.Contains(all, `href="/r/`+first+`">View</a></td></tr>`) || strings.Contains(all, "more run") {
 		t.Fatal("All models ranking or row count wrong")
 	}
 	if !strings.Contains(all, `>All models</a>`) || !strings.Contains(all, `>model</a>`) || !strings.Contains(all, `>other-model</a>`) {
 		t.Fatal("model filter tabs missing")
 	}
-	filtered := get("/c/abc-001?model=model")
+	filtered := get("/c/abc-001?sort=tokens&model=model")
 	if !strings.Contains(filtered, `href="/r/`+first+`">View</a>`) || strings.Contains(filtered, `href="/r/`+best+`">View</a>`) {
 		t.Fatal("old model link does not filter")
 	}

@@ -29,6 +29,9 @@ type score struct {
 	Inference                     inferenceTiming
 	Hardware                      sql.NullString
 	Think                         bool // the run used thinking (run.start think), the player\'s choice
+	// TotalParams and ActiveParams are the model's parameter counts from the identity (null when
+	// the CLI could not measure them); nominal compute is 2 × ActiveParams × Total.
+	TotalParams, ActiveParams sql.NullInt64
 }
 
 func field(raw map[string]json.RawMessage, key string) string {
@@ -90,6 +93,10 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 			result.Digest = field(identity, "digest")
 			result.Hardware = displayHardware(v["hardware"])
 			json.Unmarshal(v["think"], &result.Think)
+			var paramsErr error
+			if result.TotalParams, result.ActiveParams, paramsErr = identityParams(identity); paramsErr != nil {
+				return score{}, paramsErr
+			}
 			if result.Model == "" || result.Harness == "" {
 				return score{}, errors.New("missing model or harness")
 			}
@@ -308,6 +315,7 @@ type runResult struct {
 	PublicPassed, PublicTotal, HiddenPassed, HiddenTotal sql.NullInt64
 	InferenceMS                                          sql.NullInt64
 	InferenceSource                                      sql.NullString
+	TotalParams, ActiveParams, ComputeFLOPs              sql.NullInt64
 }
 
 func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
@@ -318,7 +326,7 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var result runResult
-	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total,inference_ms,inference_source FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal, &result.InferenceMS, &result.InferenceSource)
+	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total,inference_ms,inference_source,total_params,active_params,compute_flops FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal, &result.InferenceMS, &result.InferenceSource, &result.TotalParams, &result.ActiveParams, &result.ComputeFLOPs)
 	if e == sql.ErrNoRows {
 		apiError(w, 404, "run_not_found")
 		return
@@ -331,7 +339,10 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	if status == "grading" {
 		status = "queued"
 	}
-	response := map[string]any{"run_id": id, "status": status, "mode": result.Mode, "permalink": a.c.baseURL + "/r/" + id, "inference_ms": nil, "inference_source": nil}
+	response := map[string]any{"run_id": id, "status": status, "mode": result.Mode, "permalink": a.c.baseURL + "/r/" + id, "inference_ms": nil, "inference_source": nil, "total_params": nil, "active_params": nil, "compute_flops": nil}
+	if result.ActiveParams.Valid {
+		response["total_params"], response["active_params"], response["compute_flops"] = result.TotalParams.Int64, result.ActiveParams.Int64, result.ComputeFLOPs.Int64
+	}
 	if result.InferenceMS.Valid {
 		response["inference_ms"] = result.InferenceMS.Int64
 	}

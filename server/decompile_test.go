@@ -248,7 +248,7 @@ func TestRenameChallengeMovesEverything(t *testing.T) {
 	if res.StatusCode != 301 || res.Header.Get("Location") != "/c/webdev-001?board=informed" {
 		t.Fatalf("alias redirect: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
-	res, err = http.Get(srv.URL + "/c/webdev-001?board=informed")
+	res, err = http.Get(srv.URL + "/c/webdev-001?board=informed&sort=tokens")
 	if err != nil {
 		t.Fatal(err)
 	}

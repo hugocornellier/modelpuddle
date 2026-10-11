@@ -46,7 +46,7 @@ func TestBoardShowsOnlyBestRowPerPlayer(t *testing.T) {
 		}
 		return string(body)
 	}
-	board := get("/c/abc-001?model=model")
+	board := get("/c/abc-001?sort=tokens&model=model")
 	if strings.Count(board, `<tr><td>`) != 2 || !strings.Contains(board, "/r/"+best) || !strings.Contains(board, "/r/"+bob) {
 		t.Fatal("expected one ranked row per player")
 	}
@@ -61,7 +61,7 @@ func TestBoardShowsOnlyBestRowPerPlayer(t *testing.T) {
 	if !strings.Contains(board, `<div class="table-scroll" role="region" aria-label="Leaderboard" tabindex="0"><table>`) || !strings.Contains(board, "Record history") {
 		t.Fatal("scroll wrapper or record history missing")
 	}
-	allModels := get("/c/abc-001")
+	allModels := get("/c/abc-001?sort=tokens")
 	if strings.Count(allModels, `<tr><td>`) != 2 || !strings.Contains(allModels, "/r/"+otherModel) {
 		t.Fatal("All models did not choose each player's best run")
 	}

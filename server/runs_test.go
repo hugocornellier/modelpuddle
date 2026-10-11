@@ -192,7 +192,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	second := submit(bob, []byte(fixPatch), 100, 3)
 	readBoard := func() string {
 		t.Helper()
-		res, e := http.Get(srv.URL + "/c/abc-001?board=informed")
+		res, e := http.Get(srv.URL + "/c/abc-001?board=informed&sort=tokens")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -261,7 +261,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Best Blind</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) {
+	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Fewest Tokens Blind</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) {
 		t.Fatal("home challenge list wrong")
 	}
 	var count int

@@ -138,7 +138,7 @@ func TestThinkingRecordedAndShown(t *testing.T) {
 		}
 		return string(body)
 	}
-	boards := get("/c/abc-001?board=blind") + get("/c/abc-001?board=informed")
+	boards := get("/c/abc-001?board=blind&sort=tokens") + get("/c/abc-001?board=informed&sort=tokens")
 	if !strings.Contains(boards, `<span class="tag thinking">thinking</span>`) {
 		t.Fatal("board row is not tagged thinking")
 	}

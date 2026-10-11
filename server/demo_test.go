@@ -165,10 +165,10 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
 	for path, wants := range map[string][]string{
-		"/":            {"<th>Best Blind</th>", `>80<small>`},
-		"/c/abc-001":   {"DemoPlayer", "Record history", "2 of 3 submissions passed"},
-		"/r/" + first:  {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`},
-		"/r/" + second: {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
+		"/":                      {"<th>Fewest Tokens Blind</th>", `>80<small>`},
+		"/c/abc-001?sort=tokens": {"DemoPlayer", "Record history", "2 of 3 submissions passed"},
+		"/r/" + first:            {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`},
+		"/r/" + second:           {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
 	} {
 		res, getErr := http.Get(srv.URL + path)
 		if getErr != nil {
@@ -188,7 +188,7 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 			t.Fatal("internal demo details shown")
 		}
 	}
-	res, err := http.Get(srv.URL + "/c/abc-001")
+	res, err := http.Get(srv.URL + "/c/abc-001?sort=tokens")
 	if err != nil {
 		t.Fatal(err)
 	}

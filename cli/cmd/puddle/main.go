@@ -83,7 +83,7 @@ func usage() string {
 		"  puddle setup [--ollama-url <url>]  (choose existing Ollama or Puddle-managed models)\n" +
 		"  puddle setup --search-key  (optional: search with an Ollama API key instead of DuckDuckGo)\n" +
 		"  puddle work  (general local assistant with resumable sessions and web access)\n" +
-		"  puddle models list | pull <name>\n" +
+		"  puddle models list | pull <name> | params [<name>]  (params: parameter counts as recorded in a run)\n" +
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
 		"  puddle submit [--last | <run-id>] (--blind | --informed) [--server <url>]\n" +
@@ -185,7 +185,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 				} else if modelsName == "" {
 					modelsName = args[i]
 				} else {
-					return fmt.Errorf("usage: puddle models list | pull <name>")
+					return fmt.Errorf("usage: puddle models list | pull <name> | params [<name>]")
 				}
 			default:
 				return fmt.Errorf("unexpected argument %q", args[i])
@@ -219,8 +219,8 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	if command == "submit" && !last && runID == "" {
 		return fmt.Errorf("usage: puddle submit [--last | <run-id>] (--blind | --informed); %s", modeSelectionHelp)
 	}
-	if command == "models" && !((modelsAction == "list" && modelsName == "") || (modelsAction == "pull" && modelsName != "")) {
-		return fmt.Errorf("usage: puddle models list | pull <name>")
+	if command == "models" && !((modelsAction == "list" && modelsName == "") || (modelsAction == "pull" && modelsName != "") || modelsAction == "params") {
+		return fmt.Errorf("usage: puddle models list | pull <name> | params [<name>]")
 	}
 	server, err := account.ResolveServer(serverFlag)
 	if err != nil {
@@ -309,6 +309,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		return tui.Run(tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: tui.LastUsedModel(home), Server: server, InitialWork: true})
 	}
 	if command == "models" {
+		if modelsAction == "params" {
+			return printModelParams(ctx, ollamaURL, modelsName, os.Stdout)
+		}
 		if modelsAction == "pull" {
 			last := ""
 			err := provider.Pull(ctx, ollamaURL, modelsName, func(message string) {
