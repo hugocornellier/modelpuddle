@@ -135,6 +135,32 @@ func TestChallengeOverridesAndLoopGuard(t *testing.T) {
 	}
 }
 
+func TestChallengeTotalTokenCap(t *testing.T) {
+	scaled, err := ForChallenge("0.1.3-dev", Overrides{ContextWindow: 262144})
+	if err != nil || scaled.Caps.MaxTotalTokens != 6400000 {
+		t.Fatalf("window-scaled cap: %d %v", scaled.Caps.MaxTotalTokens, err)
+	}
+	raised, err := ForChallenge("0.1.3-dev", Overrides{ContextWindow: 262144, MaxTotalTokens: 24000000})
+	if err != nil || raised.Caps.MaxTotalTokens != 24000000 || raised.NumCtx != 262144 {
+		t.Fatalf("max_total_tokens must replace the scaled cap: %d %d %v", raised.Caps.MaxTotalTokens, raised.NumCtx, err)
+	}
+	base, _ := LoadDefault()
+	if base.Caps.MaxTotalTokens != 400000 {
+		t.Fatalf("override changed the loaded default: %d", base.Caps.MaxTotalTokens)
+	}
+}
+
+func TestChallengeSampler(t *testing.T) {
+	c, err := ForChallenge("0.1.3-dev", Overrides{Sampler: map[string]any{"temperature": 1.0, "top_k": 20.0}})
+	if err != nil || c.Sampler["temperature"] != 1.0 || c.Sampler["top_k"] != 20.0 || c.Sampler["top_p"] != 1.0 || c.Sampler["seed"] != 42.0 {
+		t.Fatalf("sampler override: %v %v", c.Sampler, err)
+	}
+	plain, _ := ForChallenge("0.1.3-dev", Overrides{})
+	if plain.Sampler["temperature"] != 0.0 || plain.Sampler["top_k"] != 1.0 {
+		t.Fatalf("no override must keep greedy decoding: %v", plain.Sampler)
+	}
+}
+
 func TestThinkSetting(t *testing.T) {
 	for in, want := range map[string]ThinkSetting{"": ThinkAuto, "auto": ThinkAuto, "on": ThinkOn, "TRUE": ThinkOn, "off": ThinkOff, "false": ThinkOff} {
 		if got, err := ParseThink(in); err != nil || got != want {

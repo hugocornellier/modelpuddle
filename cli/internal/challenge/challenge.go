@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"modelpuddle.com/puddle/internal/harness"
 	"os"
 	"path/filepath"
@@ -36,16 +37,37 @@ type Meta struct {
 	MaxRequestsPerTurn int `yaml:"max_requests_per_turn"`
 	// MaxReplyTokens caps one model reply (num_predict); 0 keeps the harness cap.
 	MaxReplyTokens int `yaml:"max_reply_tokens"`
+	// MaxTotalTokens caps one session's tokens (every request's prompt plus its reply,
+	// summed); 0 keeps the harness cap scaled by the context window. It is for long private
+	// runs with a local model, where a cached prompt costs far less than its count.
+	MaxTotalTokens int `yaml:"max_total_tokens"`
+	// Sampler replaces some of the harness's sampler settings (temperature, top_k, top_p,
+	// min_p, seed). The harness decodes greedily; a thinking model whose card advises
+	// against that (greedy thinking can repeat itself without end) may want its own back.
+	Sampler map[string]float64 `yaml:"sampler"`
 }
 
 // HarnessOverrides are the harness settings this challenge pins in its challenge.yaml.
 func (m Meta) HarnessOverrides() harness.Overrides {
-	return harness.Overrides{ContextWindow: m.ContextWindow, MaxRequestsPerTurn: m.MaxRequestsPerTurn, MaxReplyTokens: m.MaxReplyTokens}
+	var sampler map[string]any
+	if len(m.Sampler) > 0 {
+		sampler = make(map[string]any, len(m.Sampler))
+		for k, v := range m.Sampler {
+			sampler[k] = v
+		}
+	}
+	return harness.Overrides{ContextWindow: m.ContextWindow, MaxRequestsPerTurn: m.MaxRequestsPerTurn, MaxReplyTokens: m.MaxReplyTokens, MaxTotalTokens: m.MaxTotalTokens, Sampler: sampler}
 }
+
+// samplerRanges bounds the sampler settings a challenge may set; top_k and seed are whole.
+var samplerRanges = map[string][2]float64{"temperature": {0, 2}, "top_k": {0, 1000}, "top_p": {0, 1}, "min_p": {0, 1}, "seed": {0, 1 << 31}}
 
 // MaxContextWindow bounds context_window: far beyond any local model, small enough that
 // a typo cannot ask Ollama for an absurd allocation.
 const MaxContextWindow = 1 << 20
+
+// MaxTokenCap bounds max_total_tokens, so a typo cannot make a session's cap endless.
+const MaxTokenCap = 1_000_000_000
 
 type Challenge struct {
 	Dir         string
@@ -89,6 +111,15 @@ func Load(dir string) (Challenge, error) {
 	}
 	if m.MaxReplyTokens < 0 || m.MaxReplyTokens > MaxContextWindow {
 		return Challenge{}, fmt.Errorf("max_reply_tokens must be between 0 and %d tokens", MaxContextWindow)
+	}
+	if m.MaxTotalTokens < 0 || m.MaxTotalTokens > MaxTokenCap {
+		return Challenge{}, fmt.Errorf("max_total_tokens must be between 0 and %d tokens", MaxTokenCap)
+	}
+	for k, v := range m.Sampler {
+		r, ok := samplerRanges[k]
+		if !ok || v < r[0] || v > r[1] || ((k == "top_k" || k == "seed") && v != math.Trunc(v)) {
+			return Challenge{}, fmt.Errorf("sampler %s: allowed are temperature (0 to 2), top_k (0 to 1000), top_p and min_p (0 to 1) and seed (whole numbers for top_k and seed)", k)
+		}
 	}
 	if info, err := os.Lstat(filepath.Join(abs, "description.md")); err != nil {
 		return Challenge{}, err

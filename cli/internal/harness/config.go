@@ -50,6 +50,10 @@ type Overrides struct {
 	ContextWindow      int // num_ctx, in tokens
 	MaxRequestsPerTurn int // caps.max_model_requests_per_turn
 	MaxReplyTokens     int // num_predict, in tokens
+	MaxTotalTokens     int // caps.max_total_tokens, in tokens; replaces the window-scaled cap
+	// Sampler replaces these sampler settings (temperature, top_k, top_p, min_p, seed) and
+	// keeps the config's others; nil keeps the config's sampler.
+	Sampler map[string]any
 }
 
 // ForChallenge loads the harness config a challenge pins ("TBD" means the current
@@ -71,6 +75,19 @@ func ForChallenge(version string, o Overrides) (Config, error) {
 	}
 	if o.MaxReplyTokens > 0 {
 		c.NumPredict = o.MaxReplyTokens
+	}
+	if o.MaxTotalTokens > 0 {
+		c.Caps.MaxTotalTokens = o.MaxTotalTokens
+	}
+	if len(o.Sampler) > 0 {
+		s := make(map[string]any, len(c.Sampler)+len(o.Sampler))
+		for k, v := range c.Sampler {
+			s[k] = v
+		}
+		for k, v := range o.Sampler {
+			s[k] = v
+		}
+		c.Sampler = s
 	}
 	return c, nil
 }
