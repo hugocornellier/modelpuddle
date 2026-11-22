@@ -57,8 +57,10 @@ Run the administrative command `modelpuddle-server admin publish <challenge-dir>
 `GET /api/challenges` returns HTTP 200, `Content-Type: application/json`, and `Cache-Control: no-cache`. It lists published challenges in ID order. Without a `kinds` query it lists only `webdev` challenges, which is all that CLIs before 0.3.5 can play; `?kinds=webdev,decompile` or `?kinds=all` lists the others too, each with its `kind` (a `decompile` entry has an empty `node_version`):
 
 ```json
-{"challenges":[{"id":"abc-001","title":"...","difficulty":"easy","node_version":"22.20.0","bundle":"/download/challenges/abc-001-<first 16 hex of sha256>.tar.gz","sha256":"<64 lowercase hex>","size":12345,"context_window":16384}]}
+{"challenges":[{"id":"abc-001","title":"...","difficulty":"easy","node_version":"22.20.0","bundle":"/download/challenges/abc-001-<first 16 hex of sha256>.tar.gz","sha256":"<64 lowercase hex>","size":12345,"context_window":16384,"kind":"webdev","tags":["lang-typescript","domain-web","task-bugfix"]}]}
 ```
+
+`tags` contains tag IDs in the fixed Go vocabulary order (Language, Domain, Task), or `[]` when untagged. CLI 0.3.6 accepts this extra key: `cli/internal/challenge/store.go` decodes the catalog with `json.Unmarshal` into `[]Remote`, which ignores unknown fields; `validateRemote` checks only known fields.
 
 The SHA-256 and size describe the exact compressed bundle bytes. `context_window` is the window the challenge runs with, in tokens (the harness default when the challenge sets none); the challenge page shows it as the "Context window" fact. `GET /download/challenges/<id>-<first 16 hex>.tar.gz` returns those bytes with `Content-Type: application/gzip` and `Cache-Control: public, max-age=31536000, immutable`. Invalid names, encoded paths, unknown challenges, unavailable bundles, and symlinks return a plain 404. If a published challenge has not been backfilled with bundle metadata, the list returns HTTP 503 `bundles_unavailable` until the admin builds bundles.
 
@@ -115,6 +117,14 @@ Submission errors use the same `{"error":{"code","message"}}` shape as slice 1: 
 `modelpuddle-server admin backfill-inference [--yes]` reads stored traces and calculates inference time, source, and hardware for existing rows with no inference time. The default is a dry run. `--yes` writes the results. On the droplet, invoke it through `sudo /usr/local/lib/modelpuddle/admin.sh web backfill-inference` and append `--yes` after reviewing the dry run.
 
 `modelpuddle-server admin set-run-mode <run-id> blind|informed [--yes]` prints the run details and proposed mode change. Without `--yes`, it changes nothing. With `--yes`, it changes the mode in one database transaction and refuses a run currently in `grading`. On the droplet, use `sudo /usr/local/lib/modelpuddle/admin.sh web set-run-mode <run-id> blind` for a dry run and append `--yes` to apply it. Existing runs migrated to this schema are `informed`.
+
+## Challenge tags
+
+`admin set-tags <challenge-id> <tag-id>... [--yes]` replaces the complete tag set in one transaction. Without `--yes`, it prints the current and proposed sets and writes nothing. `admin set-tags <challenge-id> --clear [--yes]` empties the set. Unknown challenge IDs and tag IDs are refused, with the unknown ID in the error. `admin tags [<challenge-id>]` lists tags in vocabulary order for all challenges or the specified one, including untagged challenges as `[]`.
+
+Tags live only in the `challenge_tags` database table (migration 015), never in `challenge.yaml` or published files. They do not affect publishing, grading, bundles, or the content hash; republishing identical content preserves them. The vocabulary is the `challengeTagVocabulary` slice in `server/challenge_tags.go`; adding a tag takes one entry. Several tags from each group are allowed.
+
+`GET /?tag=<tag-id>` filters the challenge list by one tag. Absent, empty, or unknown values select All with HTTP 200. The filter chips show All plus tags used by published challenges, in vocabulary order, and mark the selection. Card chips and the chips beside the difficulty badge on `/c/<id>` link to the filtered list. A known but unused tag gives a short empty message.
 
 ## Renaming a challenge
 

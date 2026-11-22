@@ -15,9 +15,35 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes] | admin tags [<challenge-id>] | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
 	}
 	switch args[1] {
+	case "set-tags":
+		const usage = "usage: admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes]"
+		if len(args) < 4 {
+			return errors.New(usage)
+		}
+		tags := args[3:]
+		apply := tags[len(tags)-1] == "--yes"
+		if apply {
+			tags = tags[:len(tags)-1]
+		}
+		if len(tags) == 0 {
+			return errors.New(usage)
+		}
+		if len(tags) == 1 && tags[0] == "--clear" {
+			tags = nil
+		}
+		return setChallengeTags(ctx, db, args[2], tags, apply, os.Stdout)
+	case "tags":
+		if len(args) > 3 {
+			return errors.New("usage: admin tags [<challenge-id>]")
+		}
+		id := ""
+		if len(args) == 3 {
+			id = args[2]
+		}
+		return listChallengeTags(ctx, db, id, os.Stdout)
 	case "build-bundles":
 		if len(args) != 2 && (len(args) != 3 || args[2] != "--yes") {
 			return errors.New("usage: admin build-bundles [--yes]")

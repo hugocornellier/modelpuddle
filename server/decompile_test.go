@@ -166,6 +166,9 @@ func TestRenameChallengeMovesEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec("INSERT INTO challenge_tags(challenge_id,tag) VALUES(?,'lang-typescript')", m.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES('user','sub','private@example.test','Player',1)"); err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +220,10 @@ func TestRenameChallengeMovesEverything(t *testing.T) {
 	db.QueryRow("SELECT new_id FROM challenge_aliases WHERE old_id=?", m.ID).Scan(&alias)
 	if runChallenge != "webdev-001" || alias != "webdev-001" {
 		t.Fatalf("run %q alias %q", runChallenge, alias)
+	}
+	var tagChallenge string
+	if err := db.QueryRow("SELECT challenge_id FROM challenge_tags WHERE tag='lang-typescript'").Scan(&tagChallenge); err != nil || tagChallenge != "webdev-001" {
+		t.Fatalf("tags not moved: %q %v", tagChallenge, err)
 	}
 	if len(cmds.calls) != 1 || strings.Join(cmds.calls[0], " ") != "docker tag modelpuddle-challenge-abc-001:"+m.ID[:0]+strings.TrimPrefix(image, "modelpuddle-challenge-webdev-001") {
 		// The old image name is the published one; only check the shape.

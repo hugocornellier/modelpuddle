@@ -77,6 +77,8 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 
 | 2026-11-22 | P3-18-model-size-classes | local Codex | feat/model-size-classes | **Implemented locally, awaiting owner review; not committed or deployed.** Cumulative size filter across all three rankings, boards, record history and model tags; size column and run summary/JSON; migration 014; exact sizes for all 13 known models. `admin backfill-model-size [--yes]` follows `admin backfill-compute` safety: preview by default, fill NULLs only with `--yes`. CLI identity and `puddle models params` carry `size_bytes`; versions unchanged. Clean-env vet and full tests pass in server and CLI. Original 67e4609 server accepts the extra identity key, verified with its original parser in an isolated local copy. |
 
+| 2026-11-22 | P4-02-challenge-tags | local Codex | feat/challenge-tags | **Implemented locally; not committed or deployed.** Database-only tags (015), Go vocabulary, preview/apply/clear/list admin commands, linked chips and list filter, ordered catalog arrays. Rename and republish preserve tags. Unchanged CLI 0.3.6 accepts the extra key through `Store.List`'s `json.Unmarshal`, verified with its parser. Clean-env vet and full tests pass in both modules, including CSP tests for the scoped card-chip width rule. Firefox at 390px: no page overflow, all 19 filter choices wrap. No CLI, model-facing, dependency, or version changes. |
+
 ## Lessons (put these in every future brief)
 
 16. **Test inside the real service sandbox.** `grader-selftest.sh` ran the binary with `sudo -u`,

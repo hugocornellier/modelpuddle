@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -48,6 +49,7 @@ func normalizeDescription(description string) string {
 }
 
 type challengeCard struct {
+	Tags                                                                             []challengeTag
 	ID, Title, Difficulty, DifficultyClass, Acceptance, BestShort, BestTime, Fastest string
 	LeastCompute                                                                     string // best Blind nominal compute, "·" when none
 	Passed, Submitted                                                                int
@@ -56,6 +58,10 @@ type challengeCard struct {
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
+	tags, e := loadChallengeTags(context.Background(), a.db, "")
+	if e != nil {
+		return nil, e
+	}
 	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' ORDER BY tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND inference_source='measured' AND inference_ms IS NOT NULL ORDER BY inference_ms,tokens_total,submitted_at,id LIMIT 1) LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND active_params IS NOT NULL ORDER BY compute_flops,tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.created_at,c.id`)
 	if e != nil {
 		return nil, e
@@ -70,6 +76,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 			return nil, e
 		}
 		x.DifficultyClass = strings.ToLower(x.Difficulty)
+		x.Tags = tags[x.ID]
 		if x.DifficultyClass != "easy" && x.DifficultyClass != "medium" && x.DifficultyClass != "hard" {
 			x.DifficultyClass = "other"
 		}
@@ -231,6 +238,11 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	description = normalizeDescription(description)
+	tags, e := loadChallengeTags(r.Context(), a.db, id)
+	if e != nil {
+		fail(w, 500, "challenge unavailable")
+		return
+	}
 	showHarness := strings.TrimSpace(harness) != "" && !strings.EqualFold(strings.TrimSpace(harness), "TBD")
 	mode := r.URL.Query().Get("board")
 	if mode == "" {
@@ -371,7 +383,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
 		difficultyClass = "other"
 	}
-	data := map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {
 		renderLeaderboardFrame(w, data)
 		return

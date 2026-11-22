@@ -12,13 +12,14 @@ import (
 )
 
 type challengeListing struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Difficulty  string `json:"difficulty"`
-	NodeVersion string `json:"node_version"`
-	Bundle      string `json:"bundle"`
-	SHA256      string `json:"sha256"`
-	Size        int64  `json:"size"`
+	Tags        []string `json:"tags"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Difficulty  string   `json:"difficulty"`
+	NodeVersion string   `json:"node_version"`
+	Bundle      string   `json:"bundle"`
+	SHA256      string   `json:"sha256"`
+	Size        int64    `json:"size"`
 	// ContextWindow is the model context window the challenge runs with, in tokens.
 	ContextWindow int `json:"context_window"`
 	// Kind is "webdev" or "decompile".
@@ -37,6 +38,11 @@ func challengeListError(w http.ResponseWriter, status int, code string) {
 
 func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
+	tags, err := loadChallengeTags(r.Context(), a.db, "")
+	if err != nil {
+		challengeListError(w, 500, "server_error")
+		return
+	}
 	// Older CLIs only know Node challenges, so other kinds appear only when asked for:
 	// ?kinds=webdev,decompile or ?kinds=all.
 	wanted := map[string]bool{"webdev": true}
@@ -73,6 +79,7 @@ func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 			v.ContextWindow = defaultContextWindow
 		}
 		v.Bundle = "/download/challenges/" + v.ID + "-" + v.SHA256[:16] + ".tar.gz"
+		v.Tags = challengeTagIDs(tags[v.ID])
 		list = append(list, v)
 	}
 	if rows.Err() != nil {

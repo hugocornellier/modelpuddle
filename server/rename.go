@@ -112,6 +112,9 @@ func renameChallenge(ctx context.Context, c config, db *sql.DB, oldID, newID str
 	if _, e = tx.Exec("UPDATE runs SET challenge_id=? WHERE challenge_id=?", newID, oldID); e != nil {
 		return e
 	}
+	if _, e = tx.Exec("UPDATE challenge_tags SET challenge_id=? WHERE challenge_id=?", newID, oldID); e != nil {
+		return e
+	}
 	if _, e = tx.Exec("DELETE FROM challenges WHERE id=?", oldID); e != nil {
 		return e
 	}
