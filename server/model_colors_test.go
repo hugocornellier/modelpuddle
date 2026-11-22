@@ -63,7 +63,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 	if !strings.Contains(blind, `<span class="model-dot c1" aria-hidden="true"></span>late-model</a>`) || strings.Contains(blind, `aria-hidden="true"></span>All models</a>`) {
 		t.Fatal("model tags should carry the dot, All models should not")
 	}
-	if strings.Index(blind, "<th>Model</th>") > strings.Index(blind, "<th>Player</th>") || !strings.Contains(blind, "<th>Rank</th><th>Model</th>") || !strings.Contains(blind, "<th>Tokens used</th><th>Quant</th><th>Prompts</th>") || !strings.Contains(blind, `<td class="quant mono">Q4</td><td class="mono">`) {
+	if strings.Index(blind, "<th>Model</th>") > strings.Index(blind, "<th>Player</th>") || !strings.Contains(blind, "<th>Rank</th><th>Model</th>") || !strings.Contains(blind, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>Prompts</th>") || !strings.Contains(blind, `<td class="quant mono">Q4</td><td class="mono">`) {
 		t.Fatal("model column must come before the player column")
 	}
 	informed := get("/c/abc-001?board=informed&sort=tokens")

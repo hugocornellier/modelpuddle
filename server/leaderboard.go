@@ -95,6 +95,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 type boardRow struct {
 	Rank                           int
 	ID, Player, Model, Quant, Date string
+	SizeText                       string
 	In, Out, Total, Turns          int64
 	InText, OutText, TotalText     string
 	Color                          int // palette index of the model's dot (see modelColors)
@@ -148,6 +149,9 @@ func (a *app) recordHistory(id, mode, model string) ([]recordEntry, error) {
 	return a.recordHistorySorted(id, mode, model, "tokens")
 }
 func (a *app) recordHistorySorted(id, mode, model, order string) ([]recordEntry, error) {
+	return a.recordHistorySized(id, mode, model, order, 0)
+}
+func (a *app) recordHistorySized(id, mode, model, order string, size int64) ([]recordEntry, error) {
 	filter := ""
 	args := []any{id, mode}
 	if model != "" {
@@ -158,7 +162,7 @@ func (a *app) recordHistorySorted(id, mode, model, order string) ([]recordEntry,
 	if !ok {
 		return nil, fmt.Errorf("unknown ranking %q", order)
 	}
-	filter += category.Filter
+	filter += category.Filter + modelSizeFilter(size)
 	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'`+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
 	if err != nil {
 		return nil, err
@@ -245,6 +249,11 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid sort")
 		return
 	}
+	size := modelSizeClass(r.URL.Query().Get("size"))
+	sizeParam := ""
+	if size != 0 {
+		sizeParam = "&size=" + strconv.FormatInt(size, 10)
+	}
 	model := r.URL.Query().Get("model")
 	if len(model) > 200 {
 		fail(w, 400, "invalid model")
@@ -255,14 +264,14 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	filter := category.Filter
+	filter := category.Filter + modelSizeFilter(size)
 	userOrder, boardOrder := prefixed(category.Order, "r"), category.Order
 	args := []any{id, mode}
 	if model != "" {
 		filter += " AND r.model_name=?"
 		args = append(args, model)
 	}
-	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,r.think,r.active_params,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,think,active_params,compute_flops FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,r.think,r.active_params,r.compute_flops,r.model_bytes,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,think,active_params,compute_flops,model_bytes FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
 	rows, e := a.db.Query(boardQuery, args...)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -274,12 +283,13 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		var x boardRow
 		var uid string
 		var ts int64
-		var ms, active, flops sql.NullInt64
+		var ms, active, flops, modelBytes sql.NullInt64
 		var source, hardware sql.NullString
-		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts, &ms, &source, &hardware, &x.Think, &active, &flops); e != nil {
+		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts, &ms, &source, &hardware, &x.Think, &active, &flops, &modelBytes); e != nil {
 			fail(w, 500, "leaderboard unavailable")
 			return
 		}
+		x.SizeText = formatModelBytes(modelBytes)
 		x.Rank = len(board) + 1
 		x.InText, x.OutText, x.TotalText = formatCount(x.In), formatCount(x.Out), formatCount(x.Total)
 		x.Color = colors[x.Model]
@@ -300,7 +310,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'"+category.Filter+" ORDER BY r.model_name", id, mode)
+	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'"+category.Filter+modelSizeFilter(size)+" ORDER BY r.model_name", id, mode)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -316,13 +326,13 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if model != "" {
 		modelParam = "&model=" + url.QueryEscape(model)
 	}
-	tabs := []tab{{Name: "All models", URL: "/c/" + id + "?board=" + mode + "&sort=" + order, Selected: model == ""}}
+	tabs := []tab{{Name: "All models", URL: "/c/" + id + "?board=" + mode + "&sort=" + order + sizeParam, Selected: model == ""}}
 	for models.Next() {
 		var name string
 		if models.Scan(&name) != nil {
 			continue
 		}
-		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?board=" + mode + "&sort=" + order + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Color: colors[name]})
+		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?board=" + mode + "&sort=" + order + sizeParam + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Color: colors[name]})
 	}
 	var passed, submitted int
 	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN status='passed' THEN 1 ELSE 0 END),0) FROM runs WHERE challenge_id=?", id).Scan(&submitted, &passed); e != nil {
@@ -337,12 +347,20 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if mode == "informed" {
 		explanation = "Informed: prompts used knowledge of the challenge code or other players' solutions."
 	}
-	boardTabs := []tab{{Name: "Blind", URL: "/c/" + id + "?board=blind&sort=" + order + modelParam, Selected: mode == "blind"}, {Name: "Informed", URL: "/c/" + id + "?board=informed&sort=" + order + modelParam, Selected: mode == "informed"}}
+	boardTabs := []tab{{Name: "Blind", URL: "/c/" + id + "?board=blind&sort=" + order + modelParam + sizeParam, Selected: mode == "blind"}, {Name: "Informed", URL: "/c/" + id + "?board=informed&sort=" + order + modelParam + sizeParam, Selected: mode == "informed"}}
 	var sortTabs []tab
 	for _, c := range rankings {
-		sortTabs = append(sortTabs, tab{Name: c.Name, URL: "/c/" + id + "?board=" + mode + "&sort=" + c.Key + modelParam, Selected: order == c.Key})
+		sortTabs = append(sortTabs, tab{Name: c.Name, URL: "/c/" + id + "?board=" + mode + "&sort=" + c.Key + modelParam + sizeParam, Selected: order == c.Key})
 	}
-	records, e := a.recordHistorySorted(id, mode, model, order)
+	sizeTabs := []tab{{Name: "Any size", URL: "/c/" + id + "?board=" + mode + "&sort=" + order + modelParam, Selected: size == 0}}
+	for _, limit := range modelSizeClasses {
+		sizeTabs = append(sizeTabs, tab{Name: fmt.Sprintf("≤ %d GB", limit), URL: "/c/" + id + "?board=" + mode + "&sort=" + order + modelParam + "&size=" + strconv.FormatInt(limit, 10), Selected: size == limit})
+	}
+	sizeExplanation := ""
+	if size != 0 {
+		sizeExplanation = fmt.Sprintf("Models up to %d GB, the model files as Ollama stores them. The context cache is not included.", size)
+	}
+	records, e := a.recordHistorySized(id, mode, model, order, size)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -353,7 +371,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
 		difficultyClass = "other"
 	}
-	data := map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "Fastest": order == "time", "Compute": order == "compute", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
+	data := map[string]any{"ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {
 		renderLeaderboardFrame(w, data)
 		return

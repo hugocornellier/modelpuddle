@@ -2,6 +2,7 @@
  {
   "active_params": 23572403200,
   "digest": "24277f07f62db8f9cb68e9dfc679ea1818a7fbac47a50eff0a701d3f645b63c8",
+  "size_bytes": 15177374099,
   "name": "devstral-small-2:24b",
   "quantization_level": "Q4_K_M",
   "total_params": 24011361280
@@ -9,6 +10,7 @@
  {
   "active_params": 23572403200,
   "digest": "9bd74193e93935e9d8564d88607b220a9d341c4a36b748cffcbd9ad4f47a9ca9",
+  "size_bytes": 14333928046,
   "name": "devstral:24b",
   "quantization_level": "Q4_K_M",
   "total_params": 23572403200
@@ -16,6 +18,7 @@
  {
   "active_params": 4187440704,
   "digest": "17052f91a42e97930aa6e28a6c6c06a983e6a58dbb00434885a0cf5313e376f7",
+  "size_bytes": 13793441244,
   "name": "gpt-oss:20b",
   "quantization_level": "MXFP4",
   "total_params": 20914757184
@@ -23,6 +26,7 @@
  {
   "active_params": 3212749888,
   "digest": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
+  "size_bytes": 2019393189,
   "name": "llama3.2:3b",
   "quantization_level": "Q4_K_M",
   "total_params": 3212749888
@@ -30,6 +34,7 @@
  {
   "active_params": 3698103872,
   "digest": "e7a64ff15fb174c42b4f463e5c888c4f2c7b9cabf9e8d65a1c0874405426c1b2",
+  "size_bytes": 25430749387,
   "name": "nemotron-3.5-lightning:30b",
   "quantization_level": "Q4_K_M",
   "total_params": 32913266240
@@ -37,6 +42,7 @@
  {
   "active_params": 3305213952,
   "digest": "d8b269ad5c7c7144ce104b83ce93bc3efb85e0f74e01be6be5f5d6f7ca90b60f",
+  "size_bytes": 18593967008,
   "name": "north-mini-code-1.0:latest",
   "quantization_level": "Q4_K_M",
   "total_params": 30484303872
@@ -44,6 +50,7 @@
  {
   "active_params": 3353032704,
   "digest": "06c1097efce0431c2045fe7b2e5108366e43bee1b4603a7aded8f21689e90bca",
+  "size_bytes": 18556700761,
   "name": "qwen3-coder:30b",
   "quantization_level": "Q4_K_M",
   "total_params": 30532122624
@@ -51,6 +58,7 @@
  {
   "active_params": 27320697856,
   "digest": "bcbdbd4bcf86f2c4a56cd1698fb31f9434f7dd99752f71b636c750aaa67a49a5",
+  "size_bytes": 17769076933,
   "name": "qwen3.6:27b",
   "quantization_level": "Q4_K_M",
   "total_params": 27320697856
@@ -58,6 +66,7 @@
  {
   "active_params": 3519489152,
   "digest": "a7eb95c53bcf96b4bdd008d0fab4a5dac88047d9c1a7a9ab88ed453423fbd87c",
+  "size_bytes": 22621314381,
   "name": "qwen3.6:35b",
   "quantization_level": "Q4_K_M",
   "total_params": 35505251456
@@ -65,6 +74,7 @@
  {
   "active_params": 27320697856,
   "digest": "aaee06c39dcf2437cde036998d960e1fc1494b8191be7cc9657d01e509097813",
+  "size_bytes": 17741872154,
   "name": "qwen3.8:27b",
   "quantization_level": "Q4_K_M",
   "total_params": 27320697856
@@ -72,6 +82,7 @@
  {
   "active_params": 14768307200,
   "digest": "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8",
+  "size_bytes": 9276198565,
   "name": "qwen3:14b",
   "quantization_level": "Q4_K_M",
   "total_params": 14768307200
@@ -79,6 +90,7 @@
  {
   "active_params": 4022468096,
   "digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+  "size_bytes": 2497293803,
   "name": "qwen3:4b-instruct",
   "quantization_level": "Q4_K_M",
   "total_params": 4022468096
@@ -86,6 +98,7 @@
  {
   "active_params": 8190735360,
   "digest": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
+  "size_bytes": 5225388164,
   "name": "qwen3:8b",
   "quantization_level": "Q4_K_M",
   "total_params": 8190735360

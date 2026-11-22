@@ -15,7 +15,7 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
 	}
 	switch args[1] {
 	case "build-bundles":
@@ -43,6 +43,11 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 			return errors.New("usage: admin assign-demo-names [--yes]")
 		}
 		return assignDemoNames(db, len(args) == 3, os.Stdout)
+	case "backfill-model-size":
+		if len(args) != 2 && (len(args) != 3 || args[2] != "--yes") {
+			return errors.New("usage: admin backfill-model-size [--yes]")
+		}
+		return backfillModelSize(c, db, len(args) == 3, os.Stdout)
 	case "backfill-compute":
 		if len(args) > 3 || (len(args) == 3 && args[2] != "--yes") {
 			return errors.New("usage: admin backfill-compute [--yes]")

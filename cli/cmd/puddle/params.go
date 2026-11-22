@@ -13,7 +13,7 @@ import (
 )
 
 // printModelParams prints one JSON line per model (or for the named model) with the digest and
-// the parameter counts a run would record: total over every tensor, active per generated token.
+// the size in bytes and parameter counts a run would record: total over every tensor, active per generated token.
 // It is how the server's backfill table is generated, so the numbers match submitted runs.
 func printModelParams(ctx context.Context, ollamaURL, name string, out io.Writer) error {
 	u, err := url.Parse(ollamaURL)
@@ -35,7 +35,7 @@ func printModelParams(ctx context.Context, ollamaURL, name string, out io.Writer
 		if err != nil {
 			return fmt.Errorf("%s: %w", m.Name, err)
 		}
-		row := map[string]any{"name": m.Name, "digest": m.Digest, "quantization_level": show.Details.QuantizationLevel, "total_params": nil, "active_params": nil}
+		row := map[string]any{"name": m.Name, "digest": m.Digest, "size_bytes": m.Size, "quantization_level": show.Details.QuantizationLevel, "total_params": nil, "active_params": nil}
 		if total, active, ok := ollama.Params(show); ok {
 			row["total_params"], row["active_params"] = total, active
 		}

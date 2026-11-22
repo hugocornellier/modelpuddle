@@ -16,14 +16,15 @@ import (
 // score does. It depends only on the model and the transcript, never on the hardware. The
 // runs.compute_flops column is generated from active_params and tokens_total.
 
-// knownModel is one row of model_params.json: parameter counts measured from the tensor shapes
-// of an Ollama model (puddle models params), used when a trace does not carry them.
+// knownModel is one row of model_params.json: model bytes and parameter counts reported by
+// puddle models params, used when a trace does not carry them.
 type knownModel struct {
 	Name         string `json:"name"`
 	Digest       string `json:"digest"`
 	Quantization string `json:"quantization_level"`
 	TotalParams  int64  `json:"total_params"`
 	ActiveParams int64  `json:"active_params"`
+	SizeBytes    int64  `json:"size_bytes"`
 }
 
 //go:embed model_params.json
