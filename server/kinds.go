@@ -54,6 +54,20 @@ var challengeKinds = []challengeKind{
 		GradingScript:    decompileGradingScript,
 		CheckInvalidFix:  checkInvalidTranslation,
 	},
+	{
+		Name:             "python",
+		ValidNodeVersion: func(version string) bool { return version == "" },
+		RequiredPaths:    []string{"scripts/run-tests.sh", "tests/public", "secret/tests/grade"},
+		BundleDirs:       []string{},
+		ImageSource:      ".",
+		ImageTarget:      "challenge",
+		ImagePaths:       []string{"challenge.yaml", "description.md", "scripts/run-tests.sh", "repo/", "tests/public/"},
+		BaseImage:        "modelpuddle-python-base:1",
+		Dockerfile:       "deploy/python.Dockerfile",
+		PullBase:         false,
+		GradingScript:    pythonGradingScript,
+		CheckInvalidFix:  checkSeparatingFix,
+	},
 }
 
 //go:embed deploy/*.Dockerfile

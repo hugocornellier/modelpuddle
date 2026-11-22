@@ -75,6 +75,69 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 | 2026-10-10 | board-model-first-and-dots (manager, no Codex: auto mode cannot launch codex2 from this session) | n/a | p2-harness | **Done + deployed.** Owner's call: board shows Model + quant before Player, each model gets a colour dot (12-colour palette, per challenge in order of first submission; the model filter tags carry the same dot), First Solve removed everywhere (board badge, record history, run page, profile stat, API.md). `modelColors` in leaderboard.go; test `model_colors_test.go`; whole suite passes in the clean env; dark and light renders checked with headless Chrome. Follow-up the same day: quant moved to its own `Quant` column after the token score (header `Model`), thinking badge at .56rem |
 | 2026-10-11 | least-compute-category (manager, no Codex; implemented directly) | n/a | p2-harness | **Done + deployed (525d157), CLI 0.3.6 released, live backfill 43/43 (second deploy 3160258 added devstral:24b to the table).** New Least compute ranking (2 × active params × tokens, TFLOP), category order Fastest, Least compute, Fewest tokens with Fastest default; home columns reordered; run page compute datapoint + per-category ranks; migration 013; `admin backfill-compute`; `puddle models params`. |
 
+P4-03 implementation (2026-11-22, branch `feat/kind-python`, no commit): added
+the stdlib-only `python` kind and draft easy challenges `python-001` and `sql-001`.
+Server and CLI registry entries append the new kind; existing bundles, grading
+scripts, tests, decompile runtime, harness code, and version numbers are unchanged.
+`server/python_grader.go` selects the embedded unittest reporter in each image's
+`scripts/run-tests.sh`; no extra bundle directories or bundle-builder edits.
+The reporter maps skipped, expected-failure, errored, and empty runs to failures.
+Both wrappers are identical and use the fixed public/workspace protocol, -I -B,
+the grading environment, and Vitest-compatible assertion JSON.
+
+Pins: CPython 3.12.12 (released 2025-10-09), standalone build 20251014.
+`server/deploy/python-base.Dockerfile` pins the Docker Hub linux/amd64 manifest
+`sha256:42f1689d6d6b906c7e829f9d9ec38491550344ac9adc01e464ff9a08df1ffb48`
+for `python:3.12.12-slim`. The Dockerfile records the bearer-token registry API
+lookup and raw manifest SHA-256 verification. Only apt's patch is unpinned;
+grading fetches nothing. `server/deploy/python.Dockerfile` uses local
+`modelpuddle-python-base:1`, without pulling. `cli/internal/challenge/pythonstd.go`
+downloads install_only archives into staging under Store.Home/runtimes, verifies
+compiled checksums, safely extracts, checks executable python3, and renames.
+Checksums came from the asset digest fields returned by
+`gh api --method GET repos/astral-sh/python-build-standalone/releases/tags/20251014`:
+
+| Archive platform | SHA-256 |
+|---|---|
+| aarch64-apple-darwin | `6ceba34fe78802853a30bde6f303a0a54f71f6ab07a673da34e90c0aa06c786e` |
+| x86_64-apple-darwin | `9b8589eefb153cbe7cb652993d0ecc94aeb2fa13c1a2e8bc240f5f74f23bb21b` |
+| x86_64-unknown-linux-gnu | `1ab2b6594d1c3d76cbebea09d6bc3e6ba68d8eb3b6322080375c4cc3dd188f34` |
+| aarch64-unknown-linux-gnu | `d32487b853d6f5709019a471770be5e5d3e6bd2ac507e5629e2d6825565d3e71` |
+
+`server/python_test.go` covers both real challenge bundle allowlists, metadata,
+image inputs, script selection, pinned Dockerfile rendering, reporter failures,
+and a populated catalog showing 0.3.6's `?kinds=webdev,decompile` excludes both
+new IDs. `cli/internal/challenge/pythonstd_test.go` covers the four pins,
+unsupported platforms, checksum refusal, safe extraction, executable checks,
+staging cleanup, setup, runtime reuse across challenges, and offline behavior.
+Runtime downloads are faked in Go tests. The real darwin/arm64 archive was also
+downloaded, verified, and installed through Store.Ensure for challenge verification.
+
+Each challenge adds metadata, description, source stub, public and inclusive
+full tests, solution, two alternative fixes, two public-passing invalid fixes,
+executable run-tests.sh and verify.sh, and a maintainer README. SQL additionally
+adds locked schema.sql and seed.sql. Metadata uses decompile-001's current
+0.1.3-dev harness, 65536 context, and 60 requests per turn to avoid abc-001's TBD
+caps. README files document PYTHON_BIN and all local/deployment limitations.
+
+Local verification: clean-environment `go vet ./...` and `go test -count=1 ./...`
+passed in server/ and cli/. The missing abc-001 node_modules was copied with the
+brief's `cp -Rc` command. Pinned-runtime verifiers passed with final lines
+`python-001: all checks passed` and `sql-001: all checks passed`.
+Python scores: stub 2/3, 3/7; solution and both alts 3/3, 7/7; invalids 3/3, 5/7
+and 3/3, 6/7. SQL scores: stub 0/1, 2/5; solution and both alts 1/1, 5/5;
+both invalids 1/1, 3/5. Mac plain python3 is 3.10.11 (system Python is 3.9.6),
+so plain-3.12 verification was unavailable. Docker is not installed: real GNU
+patch, base/challenge image builds, solution/invalid grading runs, and droplet
+service self-tests remain owner deployment checks. No server or SSH access.
+
+The required clean command prefix was
+`env -i HOME="$HOME" PATH="/Users/hugocornellier/.nvm/versions/node/v22.20.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"`.
+Verification used the same prefix plus
+`PYTHON_BIN="$PWD/node_modules/.codex-p4/home/runtimes/python-3.12.12-20251014-aarch64-apple-darwin/bin"`
+before each challenge's `scripts/verify.sh`. Python -I ignores PYTHON* environment
+variables, so -B explicitly disables bytecode and tests avoid hash-order reliance.
+
 ## Lessons (put these in every future brief)
 
 16. **Test inside the real service sandbox.** `grader-selftest.sh` ran the binary with `sudo -u`,

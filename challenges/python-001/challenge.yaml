@@ -1,0 +1,12 @@
+id: python-001
+kind: python
+status: draft
+title: Keep downloads inside the shared folder
+difficulty: easy
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60

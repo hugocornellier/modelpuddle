@@ -46,6 +46,15 @@ func init() {
 			PrepareRuntime:        Store.preparePythonRuntime,
 			PublicTestCommand:     []string{"scripts/run-tests.sh", "public", "<workspace>"},
 		},
+		{
+			Name:                    "python",
+			ValidCatalogNodeVersion: func(version string) bool { return version == "" },
+			ValidReadyNodeVersion:   func(version string) bool { return version == "" },
+			BundleDirs:              []string{},
+			ReadyRuntime:            Store.readyPythonStdRuntime,
+			PrepareRuntime:          Store.preparePythonStdRuntime,
+			PublicTestCommand:       []string{"scripts/run-tests.sh", "public", "<workspace>"},
+		},
 	}
 }
 
