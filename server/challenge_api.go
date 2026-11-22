@@ -39,7 +39,7 @@ func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	// Older CLIs only know Node challenges, so other kinds appear only when asked for:
 	// ?kinds=webdev,decompile or ?kinds=all.
-	wanted := map[string]bool{"webdev": true}
+	wanted := map[string]bool{defaultChallengeKind: true}
 	if kinds := r.URL.Query().Get("kinds"); kinds != "" {
 		wanted = map[string]bool{}
 		for _, k := range strings.Split(kinds, ",") {

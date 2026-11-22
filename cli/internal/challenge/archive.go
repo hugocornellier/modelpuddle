@@ -29,13 +29,23 @@ func safeArchivePath(name string) (string, error) {
 }
 
 func safeBundleRoot(rel string) bool {
-	if rel == "challenge.yaml" || rel == "description.md" || rel == "repo" || rel == "tests" || rel == "scripts" || rel == "runner" {
+	if rel == "challenge.yaml" || rel == "description.md" || rel == "repo" || rel == "tests" || rel == "scripts" {
 		return true
 	}
 	if strings.HasPrefix(rel, "repo/") {
 		return rel != "repo/node_modules" && !strings.HasPrefix(rel, "repo/node_modules/")
 	}
-	return strings.HasPrefix(rel, "tests/public/") || strings.HasPrefix(rel, "scripts/") || strings.HasPrefix(rel, "runner/") || rel == "tests/public"
+	if strings.HasPrefix(rel, "tests/public/") || strings.HasPrefix(rel, "scripts/") || rel == "tests/public" {
+		return true
+	}
+	for _, kind := range challengeKinds {
+		for _, dir := range kind.BundleDirs {
+			if rel == dir || strings.HasPrefix(rel, dir+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func checkParents(root, rel string) error {

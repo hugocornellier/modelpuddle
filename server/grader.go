@@ -354,11 +354,11 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 	if g.grade != nil {
 		return g.grade(ctx, dir, image, patch)
 	}
-	script := gradingScript
-	if kind == "decompile" {
-		script = decompileGradingScript
+	definition, e := lookupChallengeKind(kind)
+	if e != nil {
+		return gradingResult{}, gradeError{"invalid_job", e}
 	}
-	return dockerGrade(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id), script)
+	return dockerGrade(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id), definition.GradingScript)
 }
 func (g *grader) processNext(ctx context.Context) (bool, error) {
 	job, ok, e := g.claimNext()

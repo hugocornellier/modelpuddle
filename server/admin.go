@@ -142,10 +142,11 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if e = validatePatch(bad, filepath.Join(dir, "repo")); e != nil {
 			return e
 		}
-		script := gradingScript
-		if kind == "decompile" {
-			script = decompileGradingScript
+		definition, e := lookupChallengeKind(kind)
+		if e != nil {
+			return e
 		}
+		script := definition.GradingScript
 		passing, e := dockerGrade(ctx, dir, image, good, osCommandRunner{}, "", script)
 		if e != nil {
 			return fmt.Errorf("solution grading: %w", e)
@@ -159,14 +160,8 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 			return fmt.Errorf("invalid fix grading: %w", e)
 		}
 		fmt.Printf("invalid fix (%s): public %d/%d hidden %d/%d\n", strings.TrimSuffix(filepath.Base(badPath), ".patch"), invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
-		if kind == "decompile" {
-			// A decompile challenge's included tests already compare every function with the
-			// original, so a wrong translation must fail in both sets.
-			if invalid.PublicPassed == invalid.PublicTotal || invalid.HiddenPassed == invalid.HiddenTotal {
-				return fmt.Errorf("invalid translation passed: public %d/%d hidden %d/%d", invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
-			}
-		} else if invalid.PublicPassed != invalid.PublicTotal || invalid.HiddenPassed == invalid.HiddenTotal {
-			return fmt.Errorf("invalid fix did not separate public from hidden: public %d/%d hidden %d/%d", invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
+		if e = definition.CheckInvalidFix(invalid); e != nil {
+			return e
 		}
 		fmt.Println("grader self-test passed")
 		return nil

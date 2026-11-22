@@ -118,11 +118,13 @@ func (s Store) bundleURL(raw string) (string, error) {
 }
 
 func validateRemote(r Remote) error {
-	nodeOK := safeVersion.MatchString(r.NodeVersion)
-	if r.Kind == "decompile" {
-		nodeOK = r.NodeVersion == ""
+	kind, err := lookupChallengeKind(r.Kind)
+	if err != nil {
+		// Preserve legacy catalog validation: unknown kinds used the Node pin
+		// rule here and were refused by Load, with its existing error text.
+		kind, _ = lookupChallengeKind(defaultChallengeKind)
 	}
-	if !safeID.MatchString(r.ID) || r.Title == "" || r.Difficulty == "" || !nodeOK || !shaPattern.MatchString(r.SHA256) || r.Size <= 0 || r.Size > 50<<20 || r.Bundle == "" {
+	if !safeID.MatchString(r.ID) || r.Title == "" || r.Difficulty == "" || !kind.ValidCatalogNodeVersion(r.NodeVersion) || !shaPattern.MatchString(r.SHA256) || r.Size <= 0 || r.Size > 50<<20 || r.Bundle == "" {
 		return fmt.Errorf("invalid challenge catalog entry")
 	}
 	return nil
@@ -132,7 +134,7 @@ func validateRemote(r Remote) error {
 func (s Store) List(ctx context.Context) ([]Remote, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	b, err := s.get(ctx, strings.TrimRight(s.Server, "/")+"/api/challenges?kinds=webdev,decompile", 2<<20)
+	b, err := s.get(ctx, strings.TrimRight(s.Server, "/")+"/api/challenges?kinds="+strings.Join(challengeKindNames(), ","), 2<<20)
 	if err != nil {
 		local := s.localReady()
 		return local, true, nil
@@ -174,7 +176,11 @@ func (s Store) localReady() []Remote {
 			continue
 		}
 		c, err := Load(path)
-		if err != nil || !safeID.MatchString(c.Meta.ID) || (c.Meta.Kind != "decompile" && !safeVersion.MatchString(c.Meta.NodeVersion)) {
+		if err != nil || !safeID.MatchString(c.Meta.ID) {
+			continue
+		}
+		kind, _ := lookupChallengeKind(c.Meta.Kind) // Load already checked the kind.
+		if !kind.ValidReadyNodeVersion(c.Meta.NodeVersion) {
 			continue
 		}
 		r := Remote{ID: c.Meta.ID, Title: c.Meta.Title, Difficulty: c.Meta.Difficulty, NodeVersion: c.Meta.NodeVersion, Kind: c.Meta.Kind, LocalDir: path}
@@ -204,23 +210,10 @@ func (s Store) LoadReady(r Remote) (Challenge, error) {
 	if c.Meta.ID != r.ID || c.Meta.NodeVersion != r.NodeVersion {
 		return Challenge{}, errors.New("installed challenge metadata does not match catalog")
 	}
-	if c.Meta.Kind == "decompile" {
-		bin := filepath.Join(s.pythonPath(), "bin")
-		if _, err := os.Stat(filepath.Join(bin, "python3")); err != nil {
-			return Challenge{}, os.ErrNotExist
-		}
-		c.RuntimeBin = bin
-		return c, nil
-	}
-	bin := filepath.Join(s.runtimePath(r.NodeVersion), "bin")
-	if info, err := os.Stat(filepath.Join(bin, "node")); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return Challenge{}, errors.New("installed Node runtime is incomplete")
-	}
-	if info, err := os.Stat(filepath.Join(bin, "npm")); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return Challenge{}, errors.New("installed Node runtime is incomplete")
-	}
-	if info, err := os.Stat(filepath.Join(path, "repo", "node_modules")); err != nil || !info.IsDir() {
-		return Challenge{}, os.ErrNotExist
+	kind, _ := lookupChallengeKind(c.Meta.Kind) // Load already checked the kind.
+	bin, err := kind.ReadyRuntime(s, c)
+	if err != nil {
+		return Challenge{}, err
 	}
 	c.RuntimeBin = bin
 	return c, nil
@@ -290,7 +283,7 @@ func lastLines(b []byte, limit int) string {
 	return message
 }
 
-// Ensure prepares the challenge, pinned Node runtime, and dependencies once.
+// Ensure prepares the challenge, its runtime, and dependencies once.
 func (s Store) Ensure(ctx context.Context, r Remote, progress func(string)) (Challenge, error) {
 	if c, err := s.LoadReady(r); err == nil {
 		return c, nil
@@ -346,35 +339,10 @@ func (s Store) Ensure(ctx context.Context, r Remote, progress func(string)) (Cha
 	if c.Meta.ID != r.ID || c.Meta.NodeVersion != r.NodeVersion {
 		return Challenge{}, errors.New("installed challenge metadata does not match catalog")
 	}
-	if c.Meta.Kind == "decompile" {
-		progress("Setting up the PowerPC emulator…")
-		bin, err := s.ensurePython(ctx)
-		if err != nil {
-			return Challenge{}, err
-		}
-		if err := os.WriteFile(filepath.Join(path, ".puddle-ready"), []byte("ready\n"), 0644); err != nil {
-			return Challenge{}, err
-		}
-		c.RuntimeBin = bin
-		progress("Challenge ready.")
-		return c, nil
-	}
-	progress("Setting up Node " + r.NodeVersion + "…")
-	bin, err := s.ensureNode(ctx, r.NodeVersion)
+	kind, _ := lookupChallengeKind(c.Meta.Kind) // Load already checked the kind.
+	bin, err := kind.PrepareRuntime(s, ctx, c, progress)
 	if err != nil {
 		return Challenge{}, err
-	}
-	repo := filepath.Join(path, "repo")
-	progress("Installing challenge dependencies…")
-	out, err := s.npm(ctx, bin, repo)
-	if err != nil {
-		_ = os.RemoveAll(filepath.Join(repo, "node_modules"))
-		_ = os.Remove(filepath.Join(path, ".puddle-ready"))
-		return Challenge{}, fmt.Errorf("npm ci failed: %s", lastLines(out, 8))
-	}
-	if info, err := os.Stat(filepath.Join(repo, "node_modules")); err != nil || !info.IsDir() {
-		_ = os.Remove(filepath.Join(path, ".puddle-ready"))
-		return Challenge{}, errors.New("npm ci did not install challenge dependencies")
 	}
 	if err := os.WriteFile(filepath.Join(path, ".puddle-ready"), []byte("ready\n"), 0644); err != nil {
 		return Challenge{}, err
