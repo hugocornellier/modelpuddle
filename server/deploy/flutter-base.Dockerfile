@@ -132,6 +132,8 @@ FROM debian:bookworm-slim@sha256:c67e92c8099ba22853ab4cfda7cfb494d253d6012ca82de
 # Download stage is mounted, so compressed archives are not retained in layers.
 RUN --mount=from=downloads,source=/pkgs,target=/pkgs DEBIAN_FRONTEND=noninteractive dpkg -i /pkgs/*.deb
 ENV PATH=/opt/flutter/bin:$PATH PUB_CACHE=/opt/flutter/pub-cache FLUTTER_SUPPRESS_ANALYTICS=true CI=true TZ=UTC LC_ALL=C.UTF-8
+# Flutter runs git in its SDK checkout; allow it for root here and the grading UID later.
+RUN git config --system --add safe.directory /opt/flutter
 COPY server/deploy/flutter-prepare.dart /prepare.dart
 COPY challenges/flutter-001/repo/ /warm/flutter/
 COPY challenges/dart-001/repo/ /warm/dart/
@@ -141,10 +143,9 @@ COPY challenges/dart-001/tests/public/ /warm/dart/test/
 # All SDK and cache mutations stay in this layer, including chmod for UID 10001.
 # Both release archives already contain Dart, flutter_tester, ICU and SDK stamps.
 RUN --mount=from=downloads,source=/flutter.tar.xz,target=/flutter.tar.xz \
-    mkdir -p /opt /warm/home && tar -xJf /flutter.tar.xz -C /opt && \
+    mkdir -p /opt /warm/home && tar --no-same-owner -xJf /flutter.tar.xz -C /opt && \
     export HOME=/warm/home FLUTTER_STORAGE_BASE_URL=http://127.0.0.1:9 && \
     flutter config --no-analytics && dart --disable-analytics && flutter --version && \
-    flutter precache --universal --no-linux --no-android --no-ios --no-web --no-macos --no-windows --no-fuchsia && \
     for repo in /warm/flutter /warm/dart; do \
       cd "$repo" && export HOME="$repo/.home" && mkdir -p "$HOME" && \
       flutter config --no-analytics && dart --disable-analytics && flutter pub get --enforce-lockfile && \
@@ -156,7 +157,5 @@ RUN --mount=from=downloads,source=/flutter.tar.xz,target=/flutter.tar.xz \
       cp -R "$repo/build" "/opt/flutter/puddle-build-cache/$package/" || exit 1; \
     done && \
     cd / && rm -rf /warm /prepare.dart && chmod -R a+rX /opt/flutter && chmod -R a+rwX /opt/flutter/bin/cache /opt/flutter/pub-cache
-# Flutter checks git ownership when invoked by the grading UID.
-RUN git config --system --add safe.directory /opt/flutter
 # Expected uncompressed base: about 3.0-3.5 GB. Allow 10 GB free for build/cache.
 # Owner: docker build --platform linux/amd64 -t modelpuddle-flutter-base:1 -f server/deploy/flutter-base.Dockerfile .
