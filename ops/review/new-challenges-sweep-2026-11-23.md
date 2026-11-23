@@ -15,7 +15,7 @@ up to 5 follow-ups, then grade-run.sh with the hidden tests). Raw logs and runs:
 | devstral:24b | 5/8, 5,685 | 2/5, 5,033 | 3/7, 3,374 |
 | devstral-small-2:24b | **8/8, 5,540 live** | 3/5, 5,736 | 7/7, 6,227 |
 | qwen3.8:27b | **8/8, 6,140 live** | **5/5, 4,688 live** | 7/7, 8,299 |
-| qwen3.8:27b-mlx | aborted (mlx runner) | aborted (mlx runner) | 7/7, 8,037 |
+| qwen3.8:27b-mlx | **8/8, 14,227 live** (rerun) | **5/5, 13,780 live** (rerun) | 7/7, 8,037 |
 | qwen3.6:27b | **8/8, 8,412 live** | **5/5, 6,563 live** | 7/7, 15,185 |
 | north-mini-code-1.0 | 5/8, 488,279 | **5/5, 24,316 live** | 7/7, 30,600 |
 | qwen3-coder:30b | **8/8, 15,405 live** | 3/5, 17,875 | 7/7, 470,521 |
@@ -23,7 +23,7 @@ up to 5 follow-ups, then grade-run.sh with the hidden tests). Raw logs and runs:
 | nemotron-3.5-lightning:30b | **8/8, 10,799 live** | **5/5, 19,450 live** | 7/7, 17,072 |
 | gemma4:31b | 8/8, 237,364 (cap_hit) | 5/5, 168,528 (cap_hit) | 7/7, 231,299 |
 | qwen3.6:35b | **8/8, 10,943 live** | 3/5, 8,245 | 7/7, 11,702 |
-| flint | aborted (mlx runner) | aborted (mlx runner) | aborted (mlx runner) |
+| flint | **8/8, 19,677 live** (rerun) | no result (mlx runner, twice) | no result (mlx runner, twice) |
 
 Flutter sweep (2026-11-22 23:16 to 2026-11-23 04:17 CST, Flutter 3.47.9):
 
@@ -49,12 +49,15 @@ Flutter sweep (2026-11-22 23:16 to 2026-11-23 04:17 CST, Flutter 3.47.9):
 
 dart-001 solved by 13 of 16 finished models (12 live), flutter-001 by 12 of 16 (11 live).
 
-Totals: go-001 solved by 12 of 15 finished models (11 live), sql-001 by 8 of 15 (7 live), python-001 by
+Totals after the reruns: go-001 solved by 14 of 17 models (13 live), sql-001 by 9 of 16 (8 live), python-001 by
 10 of 16 (not published, so nothing uploaded).
 
 Notes:
 - "aborted (mlx runner)": Ollama's "timeout waiting for mlx runner to start", an infrastructure error, not the
-  model's. Queued for a rerun (`new5/mlx-rerun.sh`).
+  model's. Rerun once (`new5/mlx-rerun.sh`): qwen3.8:27b-mlx then worked; flint worked only on go-001. On its
+  python-001 and sql-001 reruns every request timed out after about 264 s with no response (0 tokens, empty patch),
+  which the harness did not flag as an abort; those are runner failures too, not model results. flint on dart-001
+  and flutter-001 also aborted and was not rerun.
 - cap_hit: gemma4 fixed the bug but kept going until the request cap. The server accepts only run.end reason
   `done`, so these runs cannot be submitted (same rule as any player).
 - python-001: qwen3:8b and qwen3:14b both added `if not path.startswith(root)`, which lets a sibling directory

@@ -46,8 +46,8 @@ submitted run is public. The main value is learning from each other's runs.
   e92dadc2d9f9 (1.49 GB), `modelpuddle-flutter-base:1` 60d49fb62f2c (4.98 GB on disk). Build Flutter's from a
   context tarball of only the files its Dockerfile copies, made with `COPYFILE_DISABLE=1 tar --no-xattrs`.
 - Live: go-001 (page 2 repeats an item) and sql-001 (COUNT(*) in a LEFT JOIN), self-tests passed. Every passing
-  blind sweep run that ended `done` is uploaded with `ops/import-demo-runs.sh` and passed the live grader: 11 on
-  go-001 (smallest qwen3:4b-instruct), 7 on sql-001 (smallest qwen3:8b). Results per model:
+  blind sweep run that ended `done` is uploaded with `ops/import-demo-runs.sh` and passed the live grader: 13 on
+  go-001 (smallest qwen3:4b-instruct), 8 on sql-001 (smallest qwen3:8b). Results per model:
   `ops/review/new-challenges-sweep-2026-11-23.md`. Two empty demo players were left behind by the two rejected
   gemma4 `cap_hit` uploads (the user is created before submit).
 - Live since 2026-11-23 06:2x UTC: dart-001 (formatDuration) and flutter-001 (missing setState), self-tests passed,
