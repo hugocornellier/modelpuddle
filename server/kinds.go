@@ -23,6 +23,7 @@ type challengeKind struct {
 	PullBase         bool
 	GradingScript    string
 	CheckInvalidFix  func(gradingResult) error
+	EditRoot         string // the one editable directory; empty means src/
 }
 
 var challengeKinds = []challengeKind{
@@ -82,6 +83,28 @@ var challengeKinds = []challengeKind{
 		GradingScript:    goGradingScript,
 		CheckInvalidFix:  checkSeparatingFix,
 	},
+	{
+		Name:             "flutter",
+		ValidNodeVersion: func(version string) bool { return version == "" },
+		RequiredPaths:    []string{"repo/pubspec.yaml", "repo/pubspec.lock", "scripts/run-tests.sh", "tests/public", "secret/tests/grade"},
+		BundleDirs:       []string{},
+		ImageSource:      ".",
+		ImageTarget:      "challenge",
+		ImagePaths:       []string{"challenge.yaml", "description.md", "scripts/run-tests.sh", "repo/", "tests/public/"},
+		BaseImage:        "modelpuddle-flutter-base:1",
+		Dockerfile:       "deploy/flutter.Dockerfile",
+		PullBase:         false,
+		GradingScript:    flutterGradingScript,
+		CheckInvalidFix:  checkSeparatingFix,
+		EditRoot:         "lib/", // Dart packages keep their code in lib/.
+	},
+}
+
+func (k challengeKind) editRoot() string {
+	if k.EditRoot == "" {
+		return "src/"
+	}
+	return k.EditRoot
 }
 
 //go:embed deploy/*.Dockerfile

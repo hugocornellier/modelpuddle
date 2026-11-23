@@ -167,10 +167,10 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 		if e != nil {
 			return e
 		}
-		if e = validatePatch(good, filepath.Join(dir, "repo")); e != nil {
+		if e = validatePatchForKind(good, filepath.Join(dir, "repo"), kind); e != nil {
 			return e
 		}
-		if e = validatePatch(bad, filepath.Join(dir, "repo")); e != nil {
+		if e = validatePatchForKind(bad, filepath.Join(dir, "repo"), kind); e != nil {
 			return e
 		}
 		definition, e := lookupChallengeKind(kind)

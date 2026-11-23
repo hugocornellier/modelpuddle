@@ -12,6 +12,10 @@ import (
 )
 
 func patchPath(header string) (string, error) {
+	return patchPathWithin(header, "src/")
+}
+
+func patchPathWithin(header, root string) (string, error) {
 	name := strings.Fields(header)
 	if len(name) == 0 {
 		return "", errors.New("missing patch path")
@@ -32,12 +36,21 @@ func patchPath(header string) (string, error) {
 			return "", errors.New("unsafe patch segment")
 		}
 	}
-	if path.Clean(p) != p || !strings.HasPrefix(p, "src/") {
-		return "", errors.New("patch touches path outside src/")
+	if path.Clean(p) != p || !strings.HasPrefix(p, root) {
+		return "", fmt.Errorf("patch touches path outside %s", root)
 	}
 	return p, nil
 }
 func validatePatch(b []byte, repo string) error {
+	return validatePatchForKind(b, repo, defaultChallengeKind)
+}
+
+func validatePatchForKind(b []byte, repo, kind string) error {
+	definition, e := lookupChallengeKind(kind)
+	if e != nil {
+		return e
+	}
+	root := definition.editRoot()
 	if len(b) > maxPatch || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return errors.New("invalid patch encoding or size")
 	}
@@ -60,11 +73,11 @@ func validatePatch(b []byte, repo string) error {
 			if len(f) != 4 {
 				return errors.New("invalid git patch header")
 			}
-			a, e := patchPath(f[2])
+			a, e := patchPathWithin(f[2], root)
 			if e != nil {
 				return e
 			}
-			z, e := patchPath(f[3])
+			z, e := patchPathWithin(f[3], root)
 			if e != nil || a != z {
 				return errors.New("invalid git patch paths")
 			}
@@ -75,7 +88,7 @@ func validatePatch(b []byte, repo string) error {
 		}
 		if strings.HasPrefix(line, "--- ") {
 			var e error
-			old, e = patchPath(strings.TrimPrefix(line, "--- "))
+			old, e = patchPathWithin(strings.TrimPrefix(line, "--- "), root)
 			if e != nil {
 				return e
 			}
@@ -86,7 +99,7 @@ func validatePatch(b []byte, repo string) error {
 			if old == "" || paired {
 				return errors.New("unpaired patch header")
 			}
-			newPath, e := patchPath(strings.TrimPrefix(line, "+++ "))
+			newPath, e := patchPathWithin(strings.TrimPrefix(line, "+++ "), root)
 			if e != nil {
 				return e
 			}

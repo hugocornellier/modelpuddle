@@ -101,7 +101,7 @@ func TestGoGradingBuild(t *testing.T) {
 	for _, kind := range challengeKinds {
 		names = append(names, kind.Name)
 	}
-	if !reflect.DeepEqual(names, []string{"webdev", "decompile", "python", "go"}) {
+	if !reflect.DeepEqual(names[:4], []string{"webdev", "decompile", "python", "go"}) {
 		t.Fatalf("registry order: %v", names)
 	}
 	base, err := gradingDockerfiles.ReadFile("deploy/go-base.Dockerfile")

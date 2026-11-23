@@ -184,6 +184,87 @@ checks remain owner actions. No commits, remote server access, or SSH.
 Per-file changes, full pins/sources, commands, and output are recorded in
 `ops/codex-briefs/P4-04-kind-go-report.md` and `challenges/go-001/README.md`.
 
+P4-05 implementation (2026-11-22, branch `feat/kind-flutter`, no commit): added
+the appended `flutter` server/CLI kind and draft easy challenges flutter-001
+(shopping-list repaint) and dart-001 (duration formatting). Both use exactly
+`allowed_paths: [lib/]`. Metadata and patch validation now permit that root only
+for Flutter, including submission, admin self-test and queued grading. Existing
+kinds retain src/. The existing Go registry test now checks its unchanged first
+four entries; the new Flutter test checks the full five-entry order.
+
+Flutter 3.47.9, released 2026-10-29, with Dart 3.13.7 is the latest stable at
+least two weeks old. Official releases_macos.json/releases_linux.json pins are
+compiled into `cli/internal/challenge/flutterstd.go`. macOS arm64 SHA-256:
+`6545b85938745dc5070e9faf2adf70233c1811009d87fe6d27bfcda5a04b7698`;
+macOS x64: `0dc38b4038a0b002a6258696a5b327a58473c175c9e334b9f329ef7d79a4fdcd`;
+Linux x64: `25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a`.
+Both downloaded archives matched their pins. Linux arm64 has no official archive
+and is explicitly unsupported. ZIP extraction uses archive/zip; tar.xz uses
+system xz and archive/tar, with confined paths/links, size limits, and bounded
+draining through the xz checksum after tar end markers. Flutter alone gets a
+3 GiB download bound; other runtime/bundle download limits remain unchanged.
+
+Both archives contain Dart, flutter_tester, ICU and cached host SDK artifacts.
+The arm64 Mac tester is native arm64 despite its darwin-x64 cache directory name.
+Each challenge has a committed-input pubspec.lock; their 24 package versions
+(21 hosted) and content hashes match. Prepare uses flutter pub get
+--enforce-lockfile. Changing PUB_HOSTED_URL changes Pub's cache namespace even
+with --offline, as the real dead-URL run demonstrated. The implemented offline
+equivalent saves the enforced package_config.json and package_graph.json with
+both manifests. Every run compares the manifests byte for byte, checks cached
+package directories, copies that configuration privately, and uses --no-pub.
+Both download URLs stay at http://127.0.0.1:9 throughout every grading run.
+
+The shared embedded Dart reporter handles skips, load/compile errors, zero tests,
+runner failures, Flutter's non-JSON storage notice, and bounded assertion logs.
+Wrappers remove submitted test/ trees, *_test.dart and flutter_test_config.dart
+anywhere, isolate HOME, disable analytics, and set CI/TZ/locale/timeouts. Both
+challenge verifiers passed all stub/solution/two-alternative/invalid cases, dummy
+and config injections, plus real compile-error, zero-test and skipped-test probes:
+
+```text
+flutter stub 0/2 + 2/6; solution and both alternatives 2/2 + 6/6;
+invalid latest-only 2/2 + 4/6; all four injections preserve the stub counts.
+flutter-001: all checks passed
+dart stub 1/2 + 5/10; solution and both alternatives 2/2 + 10/10;
+invalid example-only 2/2 + 6/10; all four injections preserve the stub counts.
+dart-001: all checks passed
+```
+
+The Duration alternative was subsequently bounded to the sub-hour remainder and
+rechecked at 2/2 + 10/10, plus maximum-int arithmetic. The actual CLI provider
+prepared both challenges and reused each without repeating setup. Go fake-only
+runtime tests cover pins, checksum refusal, unsupported platforms, safe ZIP and
+tar.xz extraction (including relative links and tar padding), complete executable
+checks, ready reuse, manifest changes and offline catalog behavior. Server tests
+cover bundle/image allowlists, rendering/scripts, lib patch submission/grading,
+registry names/order, old kind filters, and rejection of editable locks/manifests.
+Clean-environment go vet ./... and go test -count=1 ./... passed in server/ and
+cli/. abc-001 node_modules already existed. No Go dependencies or versions changed.
+
+The base is modelpuddle-flutter-base:1, PullBase false. It pins the Docker Hub
+Debian bookworm-slim linux/amd64 manifest
+`sha256:c67e92c8099ba22853ab4cfda7cfb494d253d6012ca82dee98ba8976772af018`, verified
+against raw registry response bytes. The Dockerfile records the registry API
+procedure and the exact versions/SHA-256 sums of 59 Debian packages from the
+bookworm Packages.xz index. Mounted download stages avoid retaining compressed
+archives. Only universal host-test artifacts are precached; desktop/mobile/web
+are disabled. Both public suites warm pub/build caches with dead download URLs,
+and a build helper asserts their exact baseline counts. Caches are readable or
+copied per run for UID 10001. Expected uncompressed size: 3.0 to 3.5 GB; the owner
+must check at least 10 GB free before a BuildKit build. Docker is unavailable
+locally. Real Linux builds, GNU patch, UID/resource-cap grading, deployment,
+publication and both service sandbox self-tests remain owner actions.
+
+All real Flutter downloads, SDK, homes, pub cache and local runtime state stayed
+under `/Volumes/6TB-2024/puddle-experiments/p405-scratch`. It retains the verified
+Mac/Linux archives, extracted Mac SDK/shared pub cache, runtime symlink and both
+prepared challenges, manifests/registry/index evidence, diagnostic reports and
+the updated alternative's verification workspace. Per-run temporary directories
+were removed. Small orchestration files remain ignored in cli/.puddle/codex-tmp/.
+Both challenge READMEs contain full pins, commands, verifier output and droplet
+handoff. No commits, production server access or SSH.
+
 ## Lessons (put these in every future brief)
 
 16. **Test inside the real service sandbox.** `grader-selftest.sh` ran the binary with `sudo -u`,

@@ -17,7 +17,8 @@ model-facing tools, harness configuration, or version numbers.
   metadata would require a separate schema change in both programs.
 - `RequiredPaths` lists paths that must exist at publish. Common metadata
   rules still require a safe ID, title, harness version, a description file
-  at the challenge root, and exactly `allowed_paths: [src/]`.
+  at the challenge root, and exactly `allowed_paths: [src/]`. Flutter uses
+  exactly `[lib/]`; both metadata and patch validation enforce this exception.
 - The public bundle always contains `challenge.yaml`, `description.md`,
   executable `scripts/run-tests.sh`, `repo/`, and `tests/public/`.
   `BundleDirs` adds whole directory trees, such as decompile's `runner/`.
@@ -95,6 +96,9 @@ model-facing tools, harness configuration, or version numbers.
   It must use the supplied workspace, honor `VITEST_JSON_OUTPUT`, and write
   the same Vitest-compatible report shape. The CLI prepends the returned
   runtime `bin` to PATH. Exit 2 indicates an environment error.
+  Flutter's ZIP and tar.xz archives exceed the shared 128 MiB runtime download
+  default, so its provider uses a separate bounded 3 GiB download. Bundle and
+  existing runtime limits remain unchanged. Linux extraction requires `xz`.
 - `Load` checks registry membership and retains its existing common metadata
   checks. It intentionally does not add Node pin or file-layout checks.
   Catalog validation is stricter for registered kinds. Offline ready-list
@@ -134,7 +138,8 @@ challenges/<kind>-NNN/
 - Set explicit `kind`, `id`, `title`, `difficulty`,
   `description: description.md`, `public_tests: tests/public`,
   `grade_tests: secret/tests/grade`, `allowed_paths: [src/]`, and the current
-  `harness_version` in `challenge.yaml`. Add `node_version` only as required
+  `harness_version` in `challenge.yaml`. Use `[lib/]` and keep patches within
+  `lib/` for Flutter. Add `node_version` only as required
   by the entry. Optional context and request/reply caps retain their current
   meanings; do not bump the harness or CLI for this refactor.
 - Provide a real solution, alternative valid fixes, and invalid fixes.
