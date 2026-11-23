@@ -118,7 +118,7 @@ func TestFlutterGradingBuild(t *testing.T) {
 	for _, want := range []string{
 		"FROM debian:bookworm-slim@sha256:c67e92c8099ba22853ab4cfda7cfb494d253d6012ca82dee98ba8976772af018",
 		"--checksum=sha256:25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a",
-		"flutter_linux_3.47.9-stable.tar.xz", "flutter precache --universal --no-linux --no-android --no-ios --no-web",
+		"flutter_linux_3.47.9-stable.tar.xz", "tar --no-same-owner -xJf", "safe.directory /opt/flutter",
 		"flutter pub get --enforce-lockfile", "dart /prepare.dart",
 		"flutter test --no-pub --machine", "chmod -R a+rwX", "FLUTTER_STORAGE_BASE_URL=http://127.0.0.1:9",
 	} {
