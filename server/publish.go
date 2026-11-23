@@ -123,7 +123,7 @@ func readChallenge(dir string) (challengeMeta, error) {
 		return m, e
 	}
 	m.Kind = kind.Name
-	if !safeID.MatchString(m.ID) || !kind.ValidNodeVersion(m.NodeVersion) || m.Title == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != "src/" {
+	if !safeID.MatchString(m.ID) || !kind.ValidNodeVersion(m.NodeVersion) || m.Title == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != kind.editRoot() {
 		return m, errors.New("invalid or unsupported challenge metadata")
 	}
 	if m.Description == "" || filepath.Base(m.Description) != m.Description {

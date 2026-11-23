@@ -348,7 +348,7 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 	if e != nil {
 		return gradingResult{}, gradeError{"invalid_patch", e}
 	}
-	if e = validatePatch(patch, filepath.Join(dir, "repo")); e != nil {
+	if e = validatePatchForKind(patch, filepath.Join(dir, "repo"), kind); e != nil {
 		return gradingResult{}, gradeError{"invalid_patch", e}
 	}
 	if g.grade != nil {

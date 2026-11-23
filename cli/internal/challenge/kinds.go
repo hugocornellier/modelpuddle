@@ -64,6 +64,15 @@ func init() {
 			PrepareRuntime:          Store.prepareGoStdRuntime,
 			PublicTestCommand:       []string{"scripts/run-tests.sh", "public", "<workspace>"},
 		},
+		{
+			Name:                    "flutter",
+			ValidCatalogNodeVersion: func(version string) bool { return version == "" },
+			ValidReadyNodeVersion:   func(version string) bool { return version == "" },
+			BundleDirs:              []string{},
+			ReadyRuntime:            Store.readyFlutterStdRuntime,
+			PrepareRuntime:          Store.prepareFlutterStdRuntime,
+			PublicTestCommand:       []string{"scripts/run-tests.sh", "public", "<workspace>"},
+		},
 	}
 }
 

@@ -1,0 +1,1 @@
+A 1 hour 5 minute 9 second clip shows as 1:65:9. It should show 1:05:09. Clips under an hour look fine. Use m:ss below one hour and h:mm:ss from one hour up, with two digits for seconds and for minutes in the hour format. Hours keep counting beyond 24. Negative input is treated as zero.

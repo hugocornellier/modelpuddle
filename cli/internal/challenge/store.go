@@ -220,12 +220,17 @@ func (s Store) LoadReady(r Remote) (Challenge, error) {
 }
 
 func (s Store) download(ctx context.Context, address, destination string, size int64, expectedSHA string) error {
+	return s.downloadLimit(ctx, address, destination, size, expectedSHA, 128<<20)
+}
+
+// Runtime archives can opt into a larger bound without enlarging bundle limits.
+func (s Store) downloadLimit(ctx context.Context, address, destination string, size int64, expectedSHA string, runtimeLimit int64) error {
 	if size == 0 || !shaPattern.MatchString(expectedSHA) {
 		return errors.New("invalid download metadata")
 	}
 	max := size
 	if size < 0 {
-		max = 128 << 20
+		max = runtimeLimit
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {

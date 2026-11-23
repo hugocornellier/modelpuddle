@@ -247,8 +247,8 @@ func submitValidated(c config, db *sql.DB, userID, id, mode string, trace, patch
 	if len(trace) > maxTrace || len(patch) > maxPatch {
 		return "", submissionError{code: "too_large", err: errors.New("submission file exceeds size limit")}
 	}
-	var image string
-	if err := db.QueryRow("SELECT image FROM challenges WHERE id=?", id).Scan(&image); err != nil {
+	var image, kind string
+	if err := db.QueryRow("SELECT image,kind FROM challenges WHERE id=?", id).Scan(&image, &kind); err != nil {
 		if err == sql.ErrNoRows {
 			return "", submissionError{code: "challenge_not_found", err: err}
 		}
@@ -259,7 +259,7 @@ func submitValidated(c config, db *sql.DB, userID, id, mode string, trace, patch
 	if err != nil {
 		return "", submissionError{code: "invalid_trace", err: err}
 	}
-	if err = validatePatch(patch, filepath.Join(c.dataDir, "challenges", id, "repo")); err != nil {
+	if err = validatePatchForKind(patch, filepath.Join(c.dataDir, "challenges", id, "repo"), kind); err != nil {
 		return "", submissionError{code: "invalid_patch", err: err}
 	}
 	runID, err := storeRun(c, db, id, userID, "queued", mode, trace, patch, s)
