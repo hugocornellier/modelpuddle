@@ -138,6 +138,49 @@ Verification used the same prefix plus
 before each challenge's `scripts/verify.sh`. Python -I ignores PYTHON* environment
 variables, so -B explicitly disables bytecode and tests avoid hash-order reliance.
 
+P4-04 implementation (2026-11-22, branch `feat/kind-go`, no commit): added
+the fourth kind, `go`, after `python`, and draft easy `go-001`, "Page 2 repeats
+the last item". The module file is locked at `repo/go.mod` outside editable
+`src/`. Existing kinds, tests, harness, dependencies, and version numbers are
+unchanged. New server tests check registry order, shared completeness/name
+checks, metadata, exact bundle/image allowlists, grading-script selection,
+base rendering, failure-report conversion, and 0.3.6 catalog exclusion.
+New CLI tests fake every download and cover four platform pins, checksum
+refusal, safe extraction, executable checks, cleanup, reuse, and offline setup.
+
+Pinned Go 1.27.3 (released 2026-10-19), the latest eligible patch on the newest
+supported line: 1.27.4 (2026-11-10) is under two weeks old. The four official
+archive sums from go.dev/dl/?mode=json&include=all are compiled into gostd.go.
+The local base tag is modelpuddle-go-base:1, PullBase false, with the
+golang:1.27.3-bookworm linux/amd64 manifest pinned to
+sha256:025eefc1e8dbe63201734a72aaa0a55d7a077f2d8410432f8ae2f3e939f32871.
+The Dockerfile records the registry bearer-token lookup, platform selection,
+and raw manifest SHA-256 verification. Conditional installation of Debian
+patch 2.7.6-7 also pins its package checksum from bookworm's Packages index.
+The base warms the standard-library cache; runs copy it into private temp
+caches with network/toolchain downloads disabled and the specified environment.
+
+The wrapper embeds a stdlib Go converter to preserve the bundle allowlist.
+It deletes all submitted *_test.go files before copying trusted suites into
+the package, runs go test -json -count=1 -timeout=10s, and converts skipped,
+incomplete, build-failing, and empty runs into failed Vitest assertions.
+The verifier checks exact public 2 and grade 8 totals on fresh patch copies.
+Observed: stub 1/2 and 5/8; solution and both alts 2/2 and 8/8; both invalids
+2/2 and 6/8; injected passing test plus exit-zero TestMain still 1/2 and 5/8.
+Final verifier line: `go-001: all checks passed`.
+
+Clean-environment vet and uncached tests passed in server/ and cli/.
+abc-001's missing node_modules was copied with the brief's exact cp command.
+The real official darwin/arm64 archive was downloaded, checked, and extracted
+under `/Users/hugocornellier/.claude-home/jobs/ce942df4/tmp/p404-scratch/home/runtimes/`;
+that runtime ran the verifier. Scratch retains the verified archive, Go download
+JSON, Docker index/manifest/config lookup evidence, and the runtime with its
+warmed cache. Docker is unavailable. Real linux/amd64 builds, GNU patch and
+container grading, deployment, publication, sandbox self-test, and catalog/bundle
+checks remain owner actions. No commits, remote server access, or SSH.
+Per-file changes, full pins/sources, commands, and output are recorded in
+`ops/codex-briefs/P4-04-kind-go-report.md` and `challenges/go-001/README.md`.
+
 ## Lessons (put these in every future brief)
 
 16. **Test inside the real service sandbox.** `grader-selftest.sh` ran the binary with `sudo -u`,
