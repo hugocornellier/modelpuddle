@@ -28,9 +28,6 @@ type challengeMeta struct {
 	GradeTests   []string
 }
 
-// decompileBaseImage is built on the droplet from deploy/decompile-base.Dockerfile.
-const decompileBaseImage = "modelpuddle-decompile-base:1"
-
 // maxContextWindow matches the CLI's bound on challenge.yaml context_window.
 const maxContextWindow = 1 << 20
 
@@ -121,17 +118,12 @@ func readChallenge(dir string) (challengeMeta, error) {
 			}
 		}
 	}
-	if m.Kind == "" {
-		m.Kind = "webdev"
+	kind, e := lookupChallengeKind(m.Kind)
+	if e != nil {
+		return m, e
 	}
-	if m.Kind != "webdev" && m.Kind != "decompile" {
-		return m, fmt.Errorf("unsupported challenge kind: %q", m.Kind)
-	}
-	nodeOK := nodePin.MatchString(m.NodeVersion)
-	if m.Kind == "decompile" {
-		nodeOK = m.NodeVersion == ""
-	}
-	if !safeID.MatchString(m.ID) || !nodeOK || m.Title == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != "src/" {
+	m.Kind = kind.Name
+	if !safeID.MatchString(m.ID) || !kind.ValidNodeVersion(m.NodeVersion) || m.Title == "" || m.HarnessVersion == "" || len(m.AllowedPaths) != 1 || m.AllowedPaths[0] != "src/" {
 		return m, errors.New("invalid or unsupported challenge metadata")
 	}
 	if m.Description == "" || filepath.Base(m.Description) != m.Description {
@@ -147,11 +139,7 @@ func readChallenge(dir string) (challengeMeta, error) {
 		return m, e
 	}
 	m.Description = string(description)
-	required := []string{"repo/package.json", "repo/package-lock.json", "tests/public", "secret/tests/grade"}
-	if m.Kind == "decompile" {
-		required = []string{"runner/puddle_report.py", "runner/image.bin", "runner/image.json", "runner/config.json", "scripts/run-tests.sh", "tests/public", "secret/tests/grade"}
-	}
-	for _, path := range required {
+	for _, path := range kind.RequiredPaths {
 		if _, e = os.Stat(filepath.Join(dir, path)); e != nil {
 			return m, fmt.Errorf("missing %s: %w", path, e)
 		}
@@ -253,43 +241,31 @@ func dockerBuild(ctx context.Context, challengeDir, image, version string, comma
 	if e != nil {
 		return e
 	}
-	var dockerfile string
-	if meta.Kind == "decompile" {
-		// The image holds the whole public challenge (runner, tests, scripts, repo); the
-		// grading script applies the patch and runs scripts/run-tests.sh for both sets.
-		paths, e := releaseFiles(challengeDir)
-		if e != nil {
-			return e
-		}
-		var public []string
-		for _, p := range paths {
-			if p == "challenge.yaml" || p == "description.md" || p == "scripts/run-tests.sh" || strings.HasPrefix(p, "repo/") || strings.HasPrefix(p, "runner/") || strings.HasPrefix(p, "tests/public/") {
-				public = append(public, p)
-			}
-		}
-		if e = copyRelease(challengeDir, filepath.Join(buildDir, "challenge"), public); e != nil {
-			return e
-		}
-		dockerfile = "FROM " + decompileBaseImage + "\nCOPY --chown=10001:10001 challenge/ /work/\nRUN chmod 755 /work/scripts/run-tests.sh && chown -R 10001:10001 /work\nUSER 10001:10001\nWORKDIR /work/repo\n"
-	} else {
-		paths, e := releaseFiles(filepath.Join(challengeDir, "repo"))
-		if e != nil {
-			return e
-		}
-		if e = copyRelease(filepath.Join(challengeDir, "repo"), filepath.Join(buildDir, "repo"), paths); e != nil {
-			return e
-		}
-		dockerfile = "FROM node:" + version + "-slim\nRUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*\nWORKDIR /work/repo\nCOPY repo/package.json repo/package-lock.json ./\nRUN npm ci && chown -R 10001:10001 /work\nCOPY --chown=10001:10001 repo/ ./\nUSER 10001:10001\n"
+	kind, e := lookupChallengeKind(meta.Kind)
+	if e != nil {
+		return e
+	}
+	source := filepath.Join(challengeDir, kind.ImageSource)
+	paths, e := releaseFiles(source)
+	if e != nil {
+		return e
+	}
+	if e = copyRelease(source, filepath.Join(buildDir, kind.ImageTarget), kind.imageFiles(paths)); e != nil {
+		return e
+	}
+	dockerfile, e := kind.dockerfile(version)
+	if e != nil {
+		return e
 	}
 	if e = os.WriteFile(filepath.Join(buildDir, "Dockerfile"), []byte(dockerfile), 0600); e != nil {
 		return e
 	}
 	stdout, stderr := &cappedBuffer{limit: 2 * 1024 * 1024}, &cappedBuffer{limit: 2 * 1024 * 1024}
-	args := []string{"build", "--pull", "-t", image, buildDir}
-	if meta.Kind == "decompile" {
-		// The base image is local (deploy/decompile-base.Dockerfile); the grader has no network.
-		args = []string{"build", "-t", image, buildDir}
+	args := []string{"build"}
+	if kind.PullBase {
+		args = append(args, "--pull")
 	}
+	args = append(args, "-t", image, buildDir)
 	e = commands.Run(ctx, "docker", args, nil, stdout, stderr)
 	if e != nil {
 		return fmt.Errorf("Docker image build failed: %w: %s", e, limitedOutput(stderr.Bytes()))

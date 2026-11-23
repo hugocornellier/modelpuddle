@@ -78,6 +78,111 @@ Follow-ups go to the same session: `codex2 exec resume <session-id> "<feedback>"
 | 2026-11-22 | P3-18-model-size-classes | local Codex | feat/model-size-classes | **Implemented locally, awaiting owner review; not committed or deployed.** Cumulative size filter across all three rankings, boards, record history and model tags; size column and run summary/JSON; migration 014; exact sizes for all 13 known models. `admin backfill-model-size [--yes]` follows `admin backfill-compute` safety: preview by default, fill NULLs only with `--yes`. CLI identity and `puddle models params` carry `size_bytes`; versions unchanged. Clean-env vet and full tests pass in server and CLI. Original 67e4609 server accepts the extra identity key, verified with its original parser in an isolated local copy. |
 
 | 2026-11-22 | P4-02-challenge-tags | local Codex | feat/challenge-tags | **Implemented locally; not committed or deployed.** Database-only tags (015), Go vocabulary, preview/apply/clear/list admin commands, linked chips and list filter, ordered catalog arrays. Rename and republish preserve tags. Unchanged CLI 0.3.6 accepts the extra key through `Store.List`'s `json.Unmarshal`, verified with its parser. Clean-env vet and full tests pass in both modules, including CSP tests for the scoped card-chip width rule. Firefox at 390px: no page overflow, all 19 filter choices wrap. No CLI, model-facing, dependency, or version changes. |
+P4-03 implementation (2026-11-22, branch `feat/kind-python`, no commit): added
+the stdlib-only `python` kind and draft easy challenges `python-001` and `sql-001`.
+Server and CLI registry entries append the new kind; existing bundles, grading
+scripts, tests, decompile runtime, harness code, and version numbers are unchanged.
+`server/python_grader.go` selects the embedded unittest reporter in each image's
+`scripts/run-tests.sh`; no extra bundle directories or bundle-builder edits.
+The reporter maps skipped, expected-failure, errored, and empty runs to failures.
+Both wrappers are identical and use the fixed public/workspace protocol, -I -B,
+the grading environment, and Vitest-compatible assertion JSON.
+
+Pins: CPython 3.12.12 (released 2025-10-09), standalone build 20251014.
+`server/deploy/python-base.Dockerfile` pins the Docker Hub linux/amd64 manifest
+`sha256:42f1689d6d6b906c7e829f9d9ec38491550344ac9adc01e464ff9a08df1ffb48`
+for `python:3.12.12-slim`. The Dockerfile records the bearer-token registry API
+lookup and raw manifest SHA-256 verification. Only apt's patch is unpinned;
+grading fetches nothing. `server/deploy/python.Dockerfile` uses local
+`modelpuddle-python-base:1`, without pulling. `cli/internal/challenge/pythonstd.go`
+downloads install_only archives into staging under Store.Home/runtimes, verifies
+compiled checksums, safely extracts, checks executable python3, and renames.
+Checksums came from the asset digest fields returned by
+`gh api --method GET repos/astral-sh/python-build-standalone/releases/tags/20251014`:
+
+| Archive platform | SHA-256 |
+|---|---|
+| aarch64-apple-darwin | `6ceba34fe78802853a30bde6f303a0a54f71f6ab07a673da34e90c0aa06c786e` |
+| x86_64-apple-darwin | `9b8589eefb153cbe7cb652993d0ecc94aeb2fa13c1a2e8bc240f5f74f23bb21b` |
+| x86_64-unknown-linux-gnu | `1ab2b6594d1c3d76cbebea09d6bc3e6ba68d8eb3b6322080375c4cc3dd188f34` |
+| aarch64-unknown-linux-gnu | `d32487b853d6f5709019a471770be5e5d3e6bd2ac507e5629e2d6825565d3e71` |
+
+`server/python_test.go` covers both real challenge bundle allowlists, metadata,
+image inputs, script selection, pinned Dockerfile rendering, reporter failures,
+and a populated catalog showing 0.3.6's `?kinds=webdev,decompile` excludes both
+new IDs. `cli/internal/challenge/pythonstd_test.go` covers the four pins,
+unsupported platforms, checksum refusal, safe extraction, executable checks,
+staging cleanup, setup, runtime reuse across challenges, and offline behavior.
+Runtime downloads are faked in Go tests. The real darwin/arm64 archive was also
+downloaded, verified, and installed through Store.Ensure for challenge verification.
+
+Each challenge adds metadata, description, source stub, public and inclusive
+full tests, solution, two alternative fixes, two public-passing invalid fixes,
+executable run-tests.sh and verify.sh, and a maintainer README. SQL additionally
+adds locked schema.sql and seed.sql. Metadata uses decompile-001's current
+0.1.3-dev harness, 65536 context, and 60 requests per turn to avoid abc-001's TBD
+caps. README files document PYTHON_BIN and all local/deployment limitations.
+
+Local verification: clean-environment `go vet ./...` and `go test -count=1 ./...`
+passed in server/ and cli/. The missing abc-001 node_modules was copied with the
+brief's `cp -Rc` command. Pinned-runtime verifiers passed with final lines
+`python-001: all checks passed` and `sql-001: all checks passed`.
+Python scores: stub 2/3, 3/7; solution and both alts 3/3, 7/7; invalids 3/3, 5/7
+and 3/3, 6/7. SQL scores: stub 0/1, 2/5; solution and both alts 1/1, 5/5;
+both invalids 1/1, 3/5. Mac plain python3 is 3.10.11 (system Python is 3.9.6),
+so plain-3.12 verification was unavailable. Docker is not installed: real GNU
+patch, base/challenge image builds, solution/invalid grading runs, and droplet
+service self-tests remain owner deployment checks. No server or SSH access.
+
+The required clean command prefix was
+`env -i HOME="$HOME" PATH="/Users/hugocornellier/.nvm/versions/node/v22.20.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"`.
+Verification used the same prefix plus
+`PYTHON_BIN="$PWD/node_modules/.codex-p4/home/runtimes/python-3.12.12-20251014-aarch64-apple-darwin/bin"`
+before each challenge's `scripts/verify.sh`. Python -I ignores PYTHON* environment
+variables, so -B explicitly disables bytecode and tests avoid hash-order reliance.
+
+P4-04 implementation (2026-11-22, branch `feat/kind-go`, no commit): added
+the fourth kind, `go`, after `python`, and draft easy `go-001`, "Page 2 repeats
+the last item". The module file is locked at `repo/go.mod` outside editable
+`src/`. Existing kinds, tests, harness, dependencies, and version numbers are
+unchanged. New server tests check registry order, shared completeness/name
+checks, metadata, exact bundle/image allowlists, grading-script selection,
+base rendering, failure-report conversion, and 0.3.6 catalog exclusion.
+New CLI tests fake every download and cover four platform pins, checksum
+refusal, safe extraction, executable checks, cleanup, reuse, and offline setup.
+
+Pinned Go 1.27.3 (released 2026-10-19), the latest eligible patch on the newest
+supported line: 1.27.4 (2026-11-10) is under two weeks old. The four official
+archive sums from go.dev/dl/?mode=json&include=all are compiled into gostd.go.
+The local base tag is modelpuddle-go-base:1, PullBase false, with the
+golang:1.27.3-bookworm linux/amd64 manifest pinned to
+sha256:025eefc1e8dbe63201734a72aaa0a55d7a077f2d8410432f8ae2f3e939f32871.
+The Dockerfile records the registry bearer-token lookup, platform selection,
+and raw manifest SHA-256 verification. Conditional installation of Debian
+patch 2.7.6-7 also pins its package checksum from bookworm's Packages index.
+The base warms the standard-library cache; runs copy it into private temp
+caches with network/toolchain downloads disabled and the specified environment.
+
+The wrapper embeds a stdlib Go converter to preserve the bundle allowlist.
+It deletes all submitted *_test.go files before copying trusted suites into
+the package, runs go test -json -count=1 -timeout=10s, and converts skipped,
+incomplete, build-failing, and empty runs into failed Vitest assertions.
+The verifier checks exact public 2 and grade 8 totals on fresh patch copies.
+Observed: stub 1/2 and 5/8; solution and both alts 2/2 and 8/8; both invalids
+2/2 and 6/8; injected passing test plus exit-zero TestMain still 1/2 and 5/8.
+Final verifier line: `go-001: all checks passed`.
+
+Clean-environment vet and uncached tests passed in server/ and cli/.
+abc-001's missing node_modules was copied with the brief's exact cp command.
+The real official darwin/arm64 archive was downloaded, checked, and extracted
+under `/Users/hugocornellier/.claude-home/jobs/ce942df4/tmp/p404-scratch/home/runtimes/`;
+that runtime ran the verifier. Scratch retains the verified archive, Go download
+JSON, Docker index/manifest/config lookup evidence, and the runtime with its
+warmed cache. Docker is unavailable. Real linux/amd64 builds, GNU patch and
+container grading, deployment, publication, sandbox self-test, and catalog/bundle
+checks remain owner actions. No commits, remote server access, or SSH.
+Per-file changes, full pins/sources, commands, and output are recorded in
+`ops/codex-briefs/P4-04-kind-go-report.md` and `challenges/go-001/README.md`.
 
 ## Lessons (put these in every future brief)
 

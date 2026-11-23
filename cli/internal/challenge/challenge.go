@@ -75,12 +75,11 @@ func Load(dir string) (Challenge, error) {
 	if m.ID == "" || m.Description != "description.md" || len(m.AllowedPaths) == 0 {
 		return Challenge{}, fmt.Errorf("incomplete challenge metadata")
 	}
-	if m.Kind == "" {
-		m.Kind = "webdev"
+	kind, e := lookupChallengeKind(m.Kind)
+	if e != nil {
+		return Challenge{}, e
 	}
-	if m.Kind != "webdev" && m.Kind != "decompile" {
-		return Challenge{}, fmt.Errorf("unsupported challenge kind %q", m.Kind)
-	}
+	m.Kind = kind.Name
 	if m.ContextWindow < 0 || m.ContextWindow > MaxContextWindow {
 		return Challenge{}, fmt.Errorf("context_window must be between 0 and %d tokens", MaxContextWindow)
 	}
