@@ -50,8 +50,12 @@ submitted run is public. The main value is learning from each other's runs.
   go-001 (smallest qwen3:4b-instruct), 7 on sql-001 (smallest qwen3:8b). Results per model:
   `ops/review/new-challenges-sweep-2026-11-23.md`. Two empty demo players were left behind by the two rejected
   gemma4 `cap_hit` uploads (the user is created before submit).
-- Not published, waiting on calibration (a small model must solve it blind): python-001 (qwen3:8b fell into the
-  startswith-prefix trap, which the hidden tests caught), dart-001, flutter-001. Flutter grading works on the
+- Live since 2026-11-23 06:2x UTC: dart-001 (formatDuration) and flutter-001 (missing setState), self-tests passed,
+  tags set. qwen3:8b solved both blind (dart 10/10 in 27,602 tokens, flutter 6/6 in 53,025); both runs uploaded and
+  passed the live grader. qwen3:4b-instruct and llama3.2:3b failed both.
+- Not published: python-001. No model of 14B or less solves it; qwen3:8b and qwen3:14b both wrote
+  `startswith(root)`, which lets a sibling directory through, and the hidden test catches it. The owner decides:
+  publish as a medium challenge (smallest solver gpt-oss:20b) or leave it. Flutter grading works on the
   1 vCPU / 2 GB droplet under the real grader limits (768 MB, 128 pids, no network): 46 to 56 s per grade against
   the 120 s limit; stub, solution, both alt fixes and the invalid fix all give the README counts.
 - CLI 0.4.0 (plays the new kinds) is NOT released yet: `sh ops/release.sh 0.4.0` needs the owner. Released

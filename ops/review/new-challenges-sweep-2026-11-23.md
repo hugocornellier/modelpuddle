@@ -25,6 +25,14 @@ up to 5 follow-ups, then grade-run.sh with the hidden tests). Raw logs and runs:
 | qwen3.6:35b | **8/8, 10,943 live** | 3/5, 8,245 | 7/7, 11,702 |
 | flint | aborted (mlx runner) | aborted (mlx runner) | aborted (mlx runner) |
 
+Flutter sweep (small models first; the rest of the table is filled in when the sweep ends):
+
+| Model | dart-001 | flutter-001 |
+|---|---|---|
+| qwen3:4b-instruct | 5/10, 233,995 | 2/6, 186,747 |
+| llama3.2:3b | 5/10, 4,246 | 2/6, 508,603 |
+| qwen3:8b | **10/10, 27,602 live** | **6/6, 53,025 live** |
+
 Totals: go-001 solved by 12 of 15 finished models (11 live), sql-001 by 8 of 15 (7 live), python-001 by
 10 of 16 (not published, so nothing uploaded).
 
