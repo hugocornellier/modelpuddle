@@ -62,7 +62,9 @@ submitted run is public. The main value is learning from each other's runs.
 - CLI 0.4.0 (plays the new kinds) is NOT released yet: `sh ops/release.sh 0.4.0` needs the owner. Released
   0.3.6 still sees only webdev-001 and decompile-001 (it asks for `?kinds=webdev,decompile`).
 - Model sweeps (blind layman protocol) live in `/Volumes/6TB-2024/puddle-experiments/new5`: `calib.log`,
-  `overnight.log`, `flutter-sweep.log`, per run logs in `logs/`, runs in `ph/runs/`.
+  `overnight.log`, `flutter-sweep.log`, `mlx-rerun.log`, per run logs in `logs/`, runs in `ph/runs/`. The P4-05
+  Flutter scratch (`p405-scratch`, 8 GB of re-downloadable SDK archives) is deleted; its small evidence files
+  (release JSON, Debian manifest, bundles) are kept in `new5/p405-evidence/`.
 
 ### Worktree update 2026-11-22 (P3-18, deployed 2026-11-23, see above)
 - Model size classes are a cumulative board filter, shared by all three rankings and model tags: Any size, 4, 8, 16, 24, 32 decimal GB. Migration 014 adds nullable `runs.model_bytes`. The CLI adds `model_identity.size_bytes` from the matched Ollama list entry; `puddle models params` also prints the exact byte count. No CLI or harness version change.
