@@ -51,8 +51,9 @@ submitted run is public. The main value is learning from each other's runs.
   `ops/review/new-challenges-sweep-2026-11-23.md`. Two empty demo players were left behind by the two rejected
   gemma4 `cap_hit` uploads (the user is created before submit).
 - Live since 2026-11-23 06:2x UTC: dart-001 (formatDuration) and flutter-001 (missing setState), self-tests passed,
-  tags set. qwen3:8b solved both blind (dart 10/10 in 27,602 tokens, flutter 6/6 in 53,025); both runs uploaded and
-  passed the live grader. qwen3:4b-instruct and llama3.2:3b failed both.
+  tags set. qwen3:8b solved both blind (dart 10/10 in 27,602 tokens, flutter 6/6 in 53,025); qwen3:4b-instruct and
+  llama3.2:3b failed both. After the full Flutter sweep, 12 runs are live on dart-001 and 11 on flutter-001, all
+  passed by the live grader.
 - Not published: python-001. No model of 14B or less solves it; qwen3:8b and qwen3:14b both wrote
   `startswith(root)`, which lets a sibling directory through, and the hidden test catches it. The owner decides:
   publish as a medium challenge (smallest solver gpt-oss:20b) or leave it. Flutter grading works on the

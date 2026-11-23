@@ -25,13 +25,29 @@ up to 5 follow-ups, then grade-run.sh with the hidden tests). Raw logs and runs:
 | qwen3.6:35b | **8/8, 10,943 live** | 3/5, 8,245 | 7/7, 11,702 |
 | flint | aborted (mlx runner) | aborted (mlx runner) | aborted (mlx runner) |
 
-Flutter sweep (small models first; the rest of the table is filled in when the sweep ends):
+Flutter sweep (2026-11-22 23:16 to 2026-11-23 04:17 CST, Flutter 3.47.9):
 
 | Model | dart-001 | flutter-001 |
 |---|---|---|
+| llama3.2:3b | 5/10, 4,246 | 2/6, 508,603 (cap_hit) |
 | qwen3:4b-instruct | 5/10, 233,995 | 2/6, 186,747 |
-| llama3.2:3b | 5/10, 4,246 | 2/6, 508,603 |
 | qwen3:8b | **10/10, 27,602 live** | **6/6, 53,025 live** |
+| qwen3:14b | **10/10, 37,119 live** | **6/6, 12,768 live** |
+| gpt-oss:20b | **10/10, 5,849 live** | **6/6, 5,440 live** |
+| devstral:24b | 0/1, 11,471 (compile error) | 2/6, 4,650 |
+| devstral-small-2:24b | **10/10, 8,187 live** | **6/6, 4,508 live** |
+| qwen3.8:27b | **10/10, 6,024 live** | **6/6, 5,613 live** |
+| qwen3.8:27b-mlx | **10/10, 5,769 live** | **6/6, 5,537 live** |
+| qwen3.6:27b | **10/10, 17,158 live** | **6/6, 6,460 live** |
+| north-mini-code-1.0 | **10/10, 25,371 live** | 2/6, 532,829 (cap_hit) |
+| qwen3-coder:30b | **10/10, 12,797 live** | **6/6, 22,852 live** |
+| laguna-xs-2.1:q4_K_M | **10/10, 14,561 live** | **6/6, 9,286 live** |
+| nemotron-3.5-lightning:30b | **10/10, 44,465 live** | **6/6, 8,995 live** |
+| gemma4:31b | 10/10, 272,755 (cap_hit) | 6/6, 192,794 (cap_hit) |
+| qwen3.6:35b | **10/10, 16,574 live** | **6/6, 14,639 live** |
+| flint | aborted (mlx runner) | aborted (mlx runner) |
+
+dart-001 solved by 13 of 16 finished models (12 live), flutter-001 by 12 of 16 (11 live).
 
 Totals: go-001 solved by 12 of 15 finished models (11 live), sql-001 by 8 of 15 (7 live), python-001 by
 10 of 16 (not published, so nothing uploaded).
