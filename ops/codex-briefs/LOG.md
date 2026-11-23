@@ -265,6 +265,18 @@ were removed. Small orchestration files remain ignored in cli/.puddle/codex-tmp/
 Both challenge READMEs contain full pins, commands, verifier output and droplet
 handoff. No commits, production server access or SSH.
 
+P4-05 review and droplet check (2026-11-23, lead): committed as 5bc0164. The editable
+root moved into the kind registry (`EditRoot`, empty means src/) instead of
+`kind == "flutter"` checks in publish.go and patch.go. The first real droplet build
+failed twice: root tar kept the archive uid (git: dubious ownership in /opt/flutter)
+and `precache --universal` fetched iOS USB artifacts from the dead URL. Fixed in
+7e5025f and b7a8c9b (extract with `--no-same-owner`, `safe.directory` first, no
+precache). Image 60d49fb62f2c, 4.98 GB on disk. Graded in that image under the
+grader's exact limits (no network, uid 10001, 768 MB, 1 CPU, 128 pids, cap-drop
+ALL): stub, solution, both alternatives and the invalid fix give the verifier
+counts for both challenges, 46 to 56 s per grade (limit 120 s). Not yet published:
+waiting for a small model to solve each blind.
+
 ## Lessons (put these in every future brief)
 
 16. **Test inside the real service sandbox.** `grader-selftest.sh` ran the binary with `sudo -u`,

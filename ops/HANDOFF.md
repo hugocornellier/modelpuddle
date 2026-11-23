@@ -36,7 +36,27 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
-### Worktree update 2026-11-22 (P3-18, not deployed)
+### Update 2026-11-22/23 (five new easy challenges, tags, model sizes): read this first
+- Deployed from `release/new-challenges` (head e1cf681, pushed; not in main yet). It merges P3-18 model sizes,
+  P4-02 tags, and the python, go and flutter kinds. Migrations 014 and 015 ran; `admin backfill-model-size --yes`
+  filled 43 runs; tags are set on every published challenge.
+- DB backups (integrity checked): `/var/backups/modelpuddle/20261123T004932Z-pre-new-challenges` and
+  `20261123T005902Z-pre-flutter`.
+- Base images on the droplet: `modelpuddle-python-base:1` 201969c245c4 (178 MB), `modelpuddle-go-base:1`
+  e92dadc2d9f9 (1.49 GB), `modelpuddle-flutter-base:1` 60d49fb62f2c (4.98 GB on disk). Build Flutter's from a
+  context tarball of only the files its Dockerfile copies, made with `COPYFILE_DISABLE=1 tar --no-xattrs`.
+- Live: go-001 (page 2 repeats an item) and sql-001 (COUNT(*) in a LEFT JOIN), self-tests passed. Demo blind runs
+  uploaded with `ops/import-demo-runs.sh`: qwen3:4b-instruct and qwen3:8b on go-001, qwen3:8b on sql-001.
+- Not published, waiting on calibration (a small model must solve it blind): python-001 (qwen3:8b fell into the
+  startswith-prefix trap, which the hidden tests caught), dart-001, flutter-001. Flutter grading works on the
+  1 vCPU / 2 GB droplet under the real grader limits (768 MB, 128 pids, no network): 46 to 56 s per grade against
+  the 120 s limit; stub, solution, both alt fixes and the invalid fix all give the README counts.
+- CLI 0.4.0 (plays the new kinds) is NOT released yet: `sh ops/release.sh 0.4.0` needs the owner. Released
+  0.3.6 still sees only webdev-001 and decompile-001 (it asks for `?kinds=webdev,decompile`).
+- Model sweeps (blind layman protocol) live in `/Volumes/6TB-2024/puddle-experiments/new5`: `calib.log`,
+  `overnight.log`, `flutter-sweep.log`, per run logs in `logs/`, runs in `ph/runs/`.
+
+### Worktree update 2026-11-22 (P3-18, deployed 2026-11-23, see above)
 - Model size classes are a cumulative board filter, shared by all three rankings and model tags: Any size, 4, 8, 16, 24, 32 decimal GB. Migration 014 adds nullable `runs.model_bytes`. The CLI adds `model_identity.size_bytes` from the matched Ollama list entry; `puddle models params` also prints the exact byte count. No CLI or harness version change.
 - Submit and `admin backfill-model-size [--yes]` use a positive trace size, else `server/model_params.json` by digest, then name. Unknown sizes appear only under Any size. Backfill previews changes by default and fills only NULL values with `--yes`, following `backfill-compute`.
 - The pre-change server accepts extra identity keys, so the CLI can ship first. To populate existing boards after deploying migration 014, review `admin backfill-model-size` and then run it with `--yes`. No deployment or production access was performed in this worktree.
@@ -287,6 +307,12 @@ accept a single well-formed JSON tool call in the reply text as a tool call.
   `~/.claude/settings.json` (plain `claude` sessions; `~/.claude-home/settings.json` does not have it). A blanket `Bash(*)`
   rule does not count in auto mode. Launch form that works with the rule: `cd <server|cli>` as its own call, then the bare
   `codex2 exec resume <id> -c ... - < <prompt file> > <log> 2>&1` (prompt read from stdin).
+- **Flutter SDK in Docker (2026-11-23):** tar run as root keeps the archive's uid, and then git inside the SDK refuses
+  `/opt/flutter` as "dubious ownership"; extract with `--no-same-owner` and set `safe.directory` before the first
+  `flutter` call. `flutter precache --universal` tries to fetch iOS USB artifacts even on Linux, so it fails against the
+  dead download URL; the release archive already holds everything `flutter test` needs. The Flutter tool writes stamp
+  files into `bin/cache` on every start, so the SDK cache must stay writable for uid 10001 (never `--read-only`).
+- **Ollama model sweeps:** never run two at once. Queue each sweep behind the last with a `pgrep -f` wait loop.
 
 ## 7. The owner
 
