@@ -217,8 +217,9 @@ func TestKindCatalogJSONCompatibility(t *testing.T) {
 		}
 	}
 	a := &app{db: db}
-	webdev := `{"id":"webdev-001","title":"Example","difficulty":"easy","node_version":"22.20.0","bundle":"/download/challenges/webdev-001-aaaaaaaaaaaaaaaa.tar.gz","sha256":"` + strings.Repeat("a", 64) + `","size":10,"context_window":16384,"kind":"webdev"}`
-	decompile := `{"id":"decompile-001","title":"Example","difficulty":"easy","node_version":"","bundle":"/download/challenges/decompile-001-aaaaaaaaaaaaaaaa.tar.gz","sha256":"` + strings.Repeat("a", 64) + `","size":10,"context_window":65536,"kind":"decompile"}`
+	// The tags array (P4-02) is the only addition; released 0.3.6 CLIs ignore unknown keys.
+	webdev := `{"tags":[],"id":"webdev-001","title":"Example","difficulty":"easy","node_version":"22.20.0","bundle":"/download/challenges/webdev-001-aaaaaaaaaaaaaaaa.tar.gz","sha256":"` + strings.Repeat("a", 64) + `","size":10,"context_window":16384,"kind":"webdev"}`
+	decompile := `{"tags":[],"id":"decompile-001","title":"Example","difficulty":"easy","node_version":"","bundle":"/download/challenges/decompile-001-aaaaaaaaaaaaaaaa.tar.gz","sha256":"` + strings.Repeat("a", 64) + `","size":10,"context_window":65536,"kind":"decompile"}`
 	for _, tc := range []struct{ query, entries string }{
 		{"", webdev}, {"?kinds=webdev,decompile", decompile + "," + webdev},
 		{"?kinds=decompile", decompile}, {"?kinds=all", decompile + "," + webdev}, {"?kinds=future", ""},
