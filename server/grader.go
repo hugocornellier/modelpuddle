@@ -257,10 +257,13 @@ type claimedRun struct {
 
 var safeRunID = regexp.MustCompile(`^[A-Za-z0-9_-]{24}$`)
 
+// claimNext claims the next queued run. Freestyle runs go before benchmark runs, and within a
+// track users take turns: the next run is the oldest one of the user whose last claim on that
+// track is the oldest, so one benchmark sweep does not hold up everyone else's runs for hours.
 func (g *grader) claimNext() (claimedRun, bool, error) {
 	var job claimedRun
 	job.at = time.Now().UnixNano()
-	e := g.db.QueryRow(`UPDATE runs SET status='grading',claimed_at=? WHERE id=(SELECT id FROM runs WHERE status='queued' ORDER BY submitted_at,id LIMIT 1) AND status='queued' RETURNING id,challenge_id,track`, job.at).Scan(&job.id, &job.challengeID, &job.track)
+	e := g.db.QueryRow(`UPDATE runs SET status='grading',claimed_at=? WHERE id=(SELECT r.id FROM runs r WHERE r.status='queued' ORDER BY r.track='benchmark',COALESCE((SELECT MAX(q.claimed_at) FROM runs q WHERE q.user_id=r.user_id AND q.track=r.track),0),r.submitted_at,r.id LIMIT 1) AND status='queued' RETURNING id,challenge_id,track`, job.at).Scan(&job.id, &job.challengeID, &job.track)
 	if e == sql.ErrNoRows {
 		return claimedRun{}, false, nil
 	}

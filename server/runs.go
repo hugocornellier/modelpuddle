@@ -300,6 +300,9 @@ type submissionError struct {
 
 func (e submissionError) Error() string { return e.code + ": " + e.err.Error() }
 
+// maxQueuedBench is how many benchmark runs one user may have waiting for the grader.
+var maxQueuedBench = 200
+
 func submitValidated(c config, db *sql.DB, userID, id, mode string, trace, patch []byte) (string, error) {
 	return submitValidatedTrack(c, db, userID, id, mode, trace, patch, false)
 }
@@ -343,6 +346,15 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 	if bench && len(patch) == 0 {
 		// Nothing to grade: the run changed no file, so it is a failed attempt as it stands.
 		status = "failed"
+	}
+	if bench && status == "queued" {
+		var queued int
+		if err = db.QueryRow("SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued'", userID).Scan(&queued); err != nil {
+			return "", submissionError{code: "server_error", stage: "bench queue", err: err}
+		}
+		if queued >= maxQueuedBench {
+			return "", submissionError{code: "bench_queue_full", err: errors.New("bench queue full"), message: fmt.Sprintf("you already have %d benchmark runs waiting to be graded; upload the rest later with puddle submit --bench --all-unsubmitted", queued)}
+		}
 	}
 	runID, err := storeRun(c, db, id, userID, status, mode, trace, patch, s)
 	if errors.Is(err, errDuplicateRun) {
@@ -389,6 +401,8 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 413, se.code)
 		case "duplicate_run":
 			apiErrorMessage(w, 409, se.code, se.message)
+		case "bench_queue_full":
+			apiErrorMessage(w, 429, se.code, se.message)
 		case "server_error":
 			log.Printf("submit run %s: %v", se.stage, se.err)
 			apiError(w, 500, se.code)

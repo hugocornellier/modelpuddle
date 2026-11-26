@@ -589,6 +589,59 @@ func TestProfileSeparatesBenchRuns(t *testing.T) {
 	}
 }
 
+// The grader takes freestyle runs first and lets users take turns, and one user can have only
+// maxQueuedBench benchmark runs waiting.
+func TestGraderClaimOrderAndBenchQueueCap(t *testing.T) {
+	env := newBenchEnv(t)
+	defer func(n int) { maxQueuedBench = n }(maxQueuedBench)
+	maxQueuedBench = 3
+	upload := func(token string, bench bool) string {
+		t.Helper()
+		var status int
+		var v map[string]any
+		if bench {
+			o := benchOpts{patch: []byte(fixPatch)}
+			status, v = env.post(token, "abc-001", benchTrace(o), o.patch, "bench", "1")
+		} else {
+			status, v = postRun(t, env.srv.URL, token, "abc-001", makeTrace("abc-001", []byte(fixPatch), 50, 1, "m"), []byte(fixPatch))
+		}
+		if status != 202 {
+			t.Fatalf("upload: %d %v", status, v)
+		}
+		return v["run_id"].(string)
+	}
+	aliceB1, aliceB2, aliceB3 := upload(env.alice, true), upload(env.alice, true), upload(env.alice, true)
+	bobB1 := upload(env.bob, true)
+	aliceF, bobF := upload(env.alice, false), upload(env.bob, false)
+	// Alice's fourth queued bench run is over the cap; an empty-patch bench run needs no grading.
+	o := benchOpts{patch: []byte(fixPatch)}
+	status, v := env.post(env.alice, "abc-001", benchTrace(o), o.patch, "bench", "1")
+	if errorBody, _ := v["error"].(map[string]any); status != 429 || errorBody["code"] != "bench_queue_full" || !strings.Contains(errorBody["message"].(string), "puddle submit --bench --all-unsubmitted") {
+		t.Fatalf("over the cap: %d %v, want 429 bench_queue_full", status, v)
+	}
+	if status, v = env.post(env.alice, "abc-001", benchTrace(benchOpts{reason: "timeout"}), nil, "bench", "1"); status != 202 {
+		t.Fatalf("empty-patch bench run: %d %v", status, v)
+	}
+	var order []string
+	for {
+		job, ok, e := env.g.claimNext()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !ok {
+			break
+		}
+		order = append(order, job.id)
+	}
+	if want := []string{aliceF, bobF, aliceB1, bobB1, aliceB2, aliceB3}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("claim order %v, want %v", order, want)
+	}
+	// Claimed runs are no longer waiting, so Alice can upload again.
+	if status, v = env.post(env.alice, "abc-001", benchTrace(o), o.patch, "bench", "1"); status != 202 {
+		t.Fatalf("upload after the queue drained: %d %v", status, v)
+	}
+}
+
 func TestBenchBoardOneRowPerModel(t *testing.T) {
 	env := newBenchEnv(t)
 	other := "sha256:" + strings.Repeat("9", 64)
