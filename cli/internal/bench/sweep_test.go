@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
-	"modelpuddle.com/puddle/internal/ollama"
 )
 
 func chal(id string) challenge.Challenge {
@@ -288,96 +286,6 @@ func TestSweepHandlesDuplicateAndFullQueue(t *testing.T) {
 	left, err := Unsubmitted(home, opts.Server)
 	if err != nil || len(left) != 1 || left[0].RunID != "a-2" {
 		t.Fatalf("unsubmitted: %+v %v", left, err)
-	}
-}
-
-// With --think off, a model that thinks anyway loses its other think-off runs after the first,
-// which stays a local harness error; a model Ollama shows as always thinking runs none; the
-// others run as usual.
-func TestSweepSkipsThinkOffRunsOfAModelThatThinks(t *testing.T) {
-	home := t.TempDir()
-	log := &sweepLog{}
-	jobs := Plan([]string{"thinker", "gptoss", "plain"}, []challenge.Challenge{chal("x")}, 3, 1, RunsFirst)
-	for i := range jobs {
-		jobs[i].Think = harness.ThinkOff
-	}
-	opts := fakeSweep(home, log, jobs, func(Job) string { return "done" })
-	run := opts.Run
-	opts.Run = func(ctx context.Context, j Job, w *Watch) (Line, error) {
-		if j.Think != harness.ThinkOff {
-			t.Errorf("job %+v lost its thinking setting", j)
-		}
-		l, err := run(ctx, j, w)
-		l.Think = string(j.Think)
-		if j.Model == "thinker" {
-			err = fmt.Errorf("%w: a reply carried thinking text with thinking off", ollama.ErrThinkingNotDisabled)
-			l.Reason, l.Solved = "error", false
-		}
-		return l, err
-	}
-	var checked []string
-	opts.CheckThinkOff = func(ctx context.Context, model string) error {
-		checked = append(checked, model)
-		if model == "gptoss" {
-			return fmt.Errorf("gptoss: %w (Ollama runs it with gpt-oss reasoning, which has no off setting)", ollama.ErrThinkingNotDisabled)
-		}
-		return nil
-	}
-	opts.Server = "https://example.test"
-	var uploaded []string
-	var mu sync.Mutex
-	opts.Submit = func(ctx context.Context, runDir string) (account.Verdict, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		uploaded = append(uploaded, runDir)
-		return account.Verdict{Status: "passed"}, nil
-	}
-	var out strings.Builder
-	opts.Out = &out
-	lines, err := Sweep(context.Background(), opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := log.String(); !strings.HasPrefix(got, "run:thinker/1 unload:thinker unload:gptoss run:plain/1 ") || strings.Count(got, "run:thinker") != 1 || strings.Count(got, "run:gptoss") != 0 || strings.Count(got, "run:plain") != 3 {
-		t.Fatalf("runs: %s", got)
-	}
-	if strings.Join(checked, ",") != "thinker,gptoss,plain" {
-		t.Fatalf("each model is checked once up front: %v", checked)
-	}
-	text := out.String()
-	for want, n := range map[string]int{
-		"thinker cannot disable thinking: it replied with thinking text although thinking is off. This run is kept as a harness error and not uploaded; its other runs with this thinking setting are skipped.\n": 1,
-		"gptoss: the model cannot disable thinking (Ollama runs it with gpt-oss reasoning, which has no off setting); its think-off runs are skipped\n":                                                           1,
-		"thinker x seed 2: skipped, the model cannot disable thinking": 1,
-		"gptoss x seed 3: skipped, the model cannot disable thinking":  1,
-		": skipped, the model cannot disable thinking":                 5,
-	} {
-		if got := strings.Count(text, want); got != n {
-			t.Fatalf("%d of %q, want %d, in:\n%s", got, want, n, text)
-		}
-	}
-	if len(lines) != 4 || lines[0].Reason != "error" || lines[0].Think != "off" {
-		t.Fatalf("lines: %+v", lines)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(uploaded) != 3 || slices.Contains(uploaded, "/runs/thinker") {
-		t.Fatalf("uploaded: %v", uploaded)
-	}
-	summary, err := ReadSummary(home)
-	if err != nil || len(summary) != 4 || summary[0].Model != "thinker" || summary[0].Reason != "error" || !strings.Contains(summary[0].Error, "cannot disable thinking") {
-		t.Fatalf("summary: %+v %v", summary, err)
-	}
-}
-
-// --resume tells a think-off run from the same combination with thinking auto; a line from
-// before --think ran with auto.
-func TestKeySeparatesThinkingSettings(t *testing.T) {
-	l := Line{Model: "m", ChallengeID: "x", Preset: "minimal", PromptSHA256: "abc", Seed: 1}
-	auto, off := l, l
-	auto.Think, off.Think = "auto", "off"
-	if l.Key() != auto.Key() || l.Key() == off.Key() {
-		t.Fatalf("keys: %q %q %q", l.Key(), auto.Key(), off.Key())
 	}
 }
 

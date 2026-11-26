@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/agent"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
@@ -58,7 +57,6 @@ type Line struct {
 	Preset         string   `json:"preset"`
 	PromptSHA256   string   `json:"prompt_sha256"`
 	Seed           int      `json:"seed"`
-	Think          string   `json:"think,omitempty"`
 	HarnessVersion string   `json:"harness_version"`
 	Reason         string   `json:"reason"`
 	Timeout        string   `json:"timeout,omitempty"`
@@ -75,32 +73,9 @@ type Line struct {
 	FinishedAt     string   `json:"finished_at"`
 }
 
-// Key identifies a combination for --resume; a line without a thinking setting (from before
-// --think) ran with auto.
+// Key identifies a combination for --resume.
 func (l Line) Key() string {
-	return strings.Join([]string{l.Model, l.ChallengeID, l.Preset, l.PromptSHA256, fmt.Sprint(l.Seed), string(thinkSetting(l.Think))}, "\x00")
-}
-
-func thinkSetting(s string) harness.ThinkSetting {
-	if s == "" {
-		return harness.ThinkAuto
-	}
-	return harness.ThinkSetting(s)
-}
-
-// CheckThinkOff refuses thinking off for a model whose thinking cannot be turned off, when
-// Ollama's show reply says so. Any other model, or one Ollama cannot show yet, passes: its
-// first reply with thinking text stops the run instead.
-func CheckThinkOff(ctx context.Context, ollamaURL, model string) error {
-	c, err := apiClient(ollamaURL)
-	if err != nil {
-		return nil
-	}
-	show, err := c.Show(ctx, &api.ShowRequest{Model: model})
-	if err != nil || !ollama.ThinkingAlwaysOn(show) {
-		return nil
-	}
-	return fmt.Errorf("%s: %w (Ollama runs it with gpt-oss reasoning, which has no off setting)", model, ollama.ErrThinkingNotDisabled)
+	return strings.Join([]string{l.Model, l.ChallengeID, l.Preset, l.PromptSHA256, fmt.Sprint(l.Seed)}, "\x00")
 }
 
 // Finished reports whether the run is a result of the model (any end reason except an
@@ -162,13 +137,11 @@ func appendLine(path string, v any) error {
 	return err
 }
 
-// Job is one run of a sweep: one model on one challenge with one seed, with the player's
-// thinking setting ("" is auto).
+// Job is one run of a sweep: one model on one challenge with one seed.
 type Job struct {
 	Model     string
 	Challenge challenge.Challenge
 	Seed      int
-	Think     harness.ThinkSetting
 }
 
 // Orders of a sweep. RunsFirst (the default) is seed-major: every model and challenge gets
@@ -187,7 +160,7 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 		for _, m := range models {
 			for _, c := range challenges {
 				for s := 0; s < runs; s++ {
-					jobs = append(jobs, Job{Model: m, Challenge: c, Seed: seedStart + s})
+					jobs = append(jobs, Job{m, c, seedStart + s})
 				}
 			}
 		}
@@ -196,7 +169,7 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 	for s := 0; s < runs; s++ {
 		for _, m := range models {
 			for _, c := range challenges {
-				jobs = append(jobs, Job{Model: m, Challenge: c, Seed: seedStart + s})
+				jobs = append(jobs, Job{m, c, seedStart + s})
 			}
 		}
 	}
@@ -205,13 +178,10 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 
 // RunOne runs one benchmark run to its end and always writes final.patch and run.end
 // (unless the run could not start at all). A non-nil watch samples the machine while the
-// model works and records it as run.end "machine". A run with thinking off whose model
-// thinks anyway stops at that reply, ends as a harness error and returns
-// ollama.ErrThinkingNotDisabled with its line.
+// model works and records it as run.end "machine".
 func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness.Preset, watch *Watch) (Line, error) {
 	c := job.Challenge
-	think := thinkSetting(string(job.Think))
-	line := Line{Model: job.Model, ChallengeID: c.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: job.Seed, Think: string(think), HarnessVersion: harness.BenchVersion}
+	line := Line{Model: job.Model, ChallengeID: c.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}
 	cfg, err := harness.ForBench(c.Meta.HarnessOverrides())
 	if err != nil {
 		return line, err
@@ -220,8 +190,7 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 	if err != nil {
 		return line, err
 	}
-	client.Setting = think
-	client.StopOnThinking = true
+	client.Setting = harness.ThinkAuto
 	a, err := agent.NewBench(ctx, c, cfg, client, home, agent.Bench{Preset: preset, Seed: job.Seed})
 	if err != nil {
 		return line, ollama.FriendlyError(err)
@@ -258,9 +227,6 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 	line.TotalTokens, line.InferenceMS = a.Total(), a.InferenceMS
 	line.WallMS = time.Since(a.Start).Milliseconds()
 	line.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	if errors.Is(turnErr, ollama.ErrThinkingNotDisabled) {
-		return line, turnErr
-	}
 	return line, nil
 }
 

@@ -16,7 +16,6 @@ import (
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
-	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/provider"
 )
 
@@ -47,16 +46,14 @@ type Options struct {
 	WatchInterval time.Duration
 
 	// Test hooks; nil uses Ollama, the filesystem and the clock.
-	Run   func(ctx context.Context, job Job, w *Watch) (Line, error)
-	Check func(ctx context.Context, c challenge.Challenge) error
-	// CheckThinkOff refuses a model's think-off runs before they start (CheckThinkOff).
-	CheckThinkOff func(ctx context.Context, model string) error
-	Installed     func(ctx context.Context, model string) (bool, error)
-	Pull          func(ctx context.Context, model string, progress func(api.ProgressResponse)) error
-	Unload        func(ctx context.Context, model string) error
-	FreeBytes     func(path string) (uint64, error)
-	Sleep         func(ctx context.Context, d time.Duration) error
-	Now           func() time.Time
+	Run       func(ctx context.Context, job Job, w *Watch) (Line, error)
+	Check     func(ctx context.Context, c challenge.Challenge) error
+	Installed func(ctx context.Context, model string) (bool, error)
+	Pull      func(ctx context.Context, model string, progress func(api.ProgressResponse)) error
+	Unload    func(ctx context.Context, model string) error
+	FreeBytes func(path string) (uint64, error)
+	Sleep     func(ctx context.Context, d time.Duration) error
+	Now       func() time.Time
 
 	clock *quietClock
 }
@@ -124,16 +121,13 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 	var lines []Line
 	current, unavailable := "", map[string]error{}
 	broken := map[string]error{}
-	// thinks holds, per model and thinking setting, why those runs are skipped: the model
-	// thinks although thinking is off (nil: they run).
-	thinks := map[string]error{}
 	var sweepErr error
 	for i, job := range o.Jobs {
 		if ctx.Err() != nil {
 			sweepErr = ctx.Err()
 			break
 		}
-		key := Line{Model: job.Model, ChallengeID: job.Challenge.Meta.ID, Preset: o.Preset.ID, PromptSHA256: o.Preset.SHA256, Seed: job.Seed, Think: string(job.Think)}.Key()
+		key := Line{Model: job.Model, ChallengeID: job.Challenge.Meta.ID, Preset: o.Preset.ID, PromptSHA256: o.Preset.SHA256, Seed: job.Seed}.Key()
 		if l, ok := finished[key]; ok {
 			out.printf("[%d/%d] %s %s seed %d: already done (%s), skipped\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, l.Reason)
 			lines = append(lines, l)
@@ -171,17 +165,6 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 			out.printf("[%d/%d] %s %s seed %d: skipped, model unavailable: %v\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, err)
 			continue
 		}
-		thinkKey := job.Model + "\x00" + string(thinkSetting(string(job.Think)))
-		if _, checked := thinks[thinkKey]; !checked && job.Think == harness.ThinkOff {
-			thinks[thinkKey] = o.CheckThinkOff(ctx, job.Model)
-			if err := thinks[thinkKey]; err != nil {
-				out.printf("%v; its think-off runs are skipped\n", err)
-			}
-		}
-		if thinks[thinkKey] != nil {
-			out.printf("[%d/%d] %s %s seed %d: skipped, the model cannot disable thinking\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed)
-			continue
-		}
 		if next := nextModel(o.Jobs, i, finished, o.Preset); next != "" && o.Download {
 			fetch(next, true)
 		}
@@ -207,10 +190,6 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 		}
 		lines = append(lines, l)
 		out.printf("[%d/%d] %s %s seed %d: %s\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, describe(l))
-		if errors.Is(err, ollama.ErrThinkingNotDisabled) {
-			thinks[thinkKey] = err
-			out.printf("%s cannot disable thinking: it replied with thinking text although thinking is off. This run is kept as a harness error and not uploaded; its other runs with this thinking setting are skipped.\n", job.Model)
-		}
 		if o.Submit != nil && l.Finished() {
 			uploads <- l
 		}
@@ -260,7 +239,7 @@ func nextModel(jobs []Job, i int, finished map[string]Line, preset harness.Prese
 		if j.Model == jobs[i].Model {
 			continue
 		}
-		key := Line{Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed, Think: string(j.Think)}.Key()
+		key := Line{Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed}.Key()
 		if _, done := finished[key]; !done {
 			return j.Model
 		}
@@ -390,11 +369,6 @@ func (o *Options) defaults() {
 		}
 	}
 	o.clock = &quietClock{}
-	if o.CheckThinkOff == nil {
-		o.CheckThinkOff = func(ctx context.Context, model string) error {
-			return CheckThinkOff(ctx, o.OllamaURL, model)
-		}
-	}
 	if o.Check == nil {
 		o.Check = func(ctx context.Context, c challenge.Challenge) error {
 			return CheckEnvironment(ctx, o.Home, c)

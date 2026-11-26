@@ -31,8 +31,7 @@ const (
 )
 
 // fakeOllama answers chat request i (from 1) with reply(i); a reply of "" blocks until the
-// request is cancelled, and "partial:" followed by a message streams that one chunk, not
-// done, then blocks. It records each chat request's options and user messages.
+// request is cancelled. It records each chat request's options and user messages.
 type fakeOllama struct {
 	*httptest.Server
 	mu       sync.Mutex
@@ -69,12 +68,6 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			i := len(f.options)
 			f.mu.Unlock()
 			msg := reply(i)
-			if chunk, ok := strings.CutPrefix(msg, "partial:"); ok {
-				fmt.Fprintf(w, `{"message":%s,"done":false}`+"\n", chunk)
-				w.(http.Flusher).Flush()
-				<-r.Context().Done()
-				return
-			}
 			if msg == "" {
 				<-r.Context().Done()
 				return
@@ -338,44 +331,6 @@ func assertBenchOrder(t *testing.T, evs []map[string]any) {
 		}
 	}
 	t.Fatal("no preset harness.msg")
-}
-
-// A think-off run whose model thinks anyway stops at the first thinking text, without
-// waiting for the reply to end, and is a harness error, not a result to upload.
-func TestThinkOffRunStopsAtFirstThinking(t *testing.T) {
-	f := newFakeOllama(t, func(int) string {
-		return `partial:{"role":"assistant","thinking":"The user wants"}`
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	start := time.Now()
-	line, err := RunOne(ctx, t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 2, Think: harness.ThinkOff}, minimal(t), nil)
-	if !errors.Is(err, ollama.ErrThinkingNotDisabled) || ctx.Err() != nil || time.Since(start) > 10*time.Second {
-		t.Fatalf("err %v after %s", err, time.Since(start))
-	}
-	if line.Reason != "error" || line.Finished() || line.Think != "off" || line.RunDir == "" || !strings.Contains(line.Error, "cannot disable thinking") {
-		t.Fatalf("line: %+v", line)
-	}
-	if len(f.options) != 1 {
-		t.Fatalf("%d chat requests, want the first only", len(f.options))
-	}
-	evs := events(t, line.RunDir)
-	start2, end := evs[1], evs[len(evs)-1]
-	if start2["think"] != false || start2["think_setting"] != "off" || end["event"] != "run.end" || end["reason"] != "error" {
-		t.Fatalf("run.start %v, run.end %v", start2, end)
-	}
-	var reply map[string]any
-	for _, e := range evs {
-		if e["event"] == "llm.response" {
-			reply = e
-		}
-	}
-	if count(evs, "llm.request") != 1 || count(evs, "llm.response") != 1 || reply["thinking"] != "The user wants" || reply["cancelled"] != true || count(evs, "user.interrupt") != 0 {
-		t.Fatalf("events: %v", evs)
-	}
-	if err := trace.CheckBenchSubmission(line.RunDir); err == nil {
-		t.Fatal("a harness error run must not be uploadable")
-	}
 }
 
 func TestAbandonedBenchRunWritesNoInterrupt(t *testing.T) {
