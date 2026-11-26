@@ -187,8 +187,13 @@ func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, 
 		if strings.Contains(stderr.String(), "Cannot connect to the Docker daemon") || strings.Contains(stderr.String(), "permission denied") {
 			return internalError("docker_unavailable", errors.New("Docker daemon unavailable to grader user"))
 		}
-		if exit, ok := e.(interface{ ExitCode() int }); ok && exit.ExitCode() == 42 {
+		exit, ok := e.(interface{ ExitCode() int })
+		if ok && exit.ExitCode() == 42 {
 			return gradingResult{}, gradeError{"patch_apply_failed", errors.New("patch did not apply to pristine repo")}
+		}
+		if ok && exit.ExitCode() == 125 {
+			// docker run itself failed (a missing image, a daemon error): no test ran.
+			return internalError("docker_unavailable", fmt.Errorf("docker run failed: %w", e))
 		}
 		return internalError("grading_failed", fmt.Errorf("container exited: %w", e))
 	}
@@ -246,8 +251,8 @@ type grader struct {
 	grade    graderFunc
 }
 type claimedRun struct {
-	id, challengeID string
-	at              int64
+	id, challengeID, track string
+	at                     int64
 }
 
 var safeRunID = regexp.MustCompile(`^[A-Za-z0-9_-]{24}$`)
@@ -255,7 +260,7 @@ var safeRunID = regexp.MustCompile(`^[A-Za-z0-9_-]{24}$`)
 func (g *grader) claimNext() (claimedRun, bool, error) {
 	var job claimedRun
 	job.at = time.Now().UnixNano()
-	e := g.db.QueryRow(`UPDATE runs SET status='grading',claimed_at=? WHERE id=(SELECT id FROM runs WHERE status='queued' ORDER BY submitted_at,id LIMIT 1) AND status='queued' RETURNING id,challenge_id`, job.at).Scan(&job.id, &job.challengeID)
+	e := g.db.QueryRow(`UPDATE runs SET status='grading',claimed_at=? WHERE id=(SELECT id FROM runs WHERE status='queued' ORDER BY submitted_at,id LIMIT 1) AND status='queued' RETURNING id,challenge_id,track`, job.at).Scan(&job.id, &job.challengeID, &job.track)
 	if e == sql.ErrNoRows {
 		return claimedRun{}, false, nil
 	}
@@ -360,12 +365,24 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 	}
 	return dockerGrade(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id), definition.GradingScript)
 }
+
+// patchGradeErrors are the grading errors the patch itself causes: the tests hung, flooded the
+// output, crashed the container or wrote no report, or the patch did not apply. Every other
+// code (Docker down, a tampered challenge, an invalid job, grader_error for the grader's own
+// failures) is the server's fault.
+var patchGradeErrors = map[string]bool{"grading_timeout": true, "output_limit": true, "grading_failed": true, "invalid_test_report": true, "patch_apply_failed": true}
+
 func (g *grader) processNext(ctx context.Context) (bool, error) {
 	job, ok, e := g.claimNext()
 	if e != nil || !ok {
 		return false, e
 	}
 	result, gradeErr := g.gradeClaim(ctx, job)
+	if gradeErr != nil && ctx.Err() != nil {
+		// The grader is stopping, so the run was cut short, not graded: queue it again.
+		_, e = g.db.Exec("UPDATE runs SET status='queued',claimed_at=NULL WHERE id=? AND status='grading' AND claimed_at=?", job.id, job.at)
+		return false, e
+	}
 	status, code := "failed", ""
 	if gradeErr != nil {
 		status = "rejected"
@@ -373,9 +390,14 @@ func (g *grader) processNext(ctx context.Context) (bool, error) {
 		if errors.As(gradeErr, &ge) {
 			code = ge.code
 		} else {
-			code = "grading_failed"
+			code = "grader_error"
 		}
 		log.Printf("grading run %s: %v", job.id, gradeErr)
+		if job.track == "benchmark" && patchGradeErrors[code] {
+			// On the benchmark a patch that breaks grading is a failed attempt: it stays in
+			// the solve rate's denominator instead of disappearing from it.
+			status = "failed"
+		}
 	} else if result.passed() {
 		status = "passed"
 	}

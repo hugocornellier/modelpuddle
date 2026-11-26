@@ -422,6 +422,86 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 	}
 }
 
+// A patch that breaks grading (the tests hang, flood the output, crash) is a failed attempt on
+// the benchmark, while a server fault (Docker down, the grader's own error) is not counted.
+func TestBenchGradingErrorsCountAsFailed(t *testing.T) {
+	env := newBenchEnv(t)
+	pass := env.g.grade
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch)})
+	var failed []string
+	for _, code := range []string{"grading_timeout", "grading_timeout", "output_limit", "grading_failed", "invalid_test_report", "patch_apply_failed"} {
+		code := code
+		env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
+			return gradingResult{}, gradeError{code, io.EOF}
+		}
+		failed = append(failed, env.bench(env.alice, benchOpts{patch: []byte(almostPatch)}))
+	}
+	var rejected []string
+	for _, err := range []error{gradeError{"docker_unavailable", io.EOF}, gradeError{"image_tampered", io.EOF}, io.ErrUnexpectedEOF} {
+		err := err
+		env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) { return gradingResult{}, err }
+		rejected = append(rejected, env.bench(env.alice, benchOpts{patch: []byte(almostPatch)}))
+	}
+	env.g.grade = pass
+	for _, id := range failed {
+		var status string
+		env.db.QueryRow("SELECT status FROM runs WHERE id=?", id).Scan(&status)
+		if status != "failed" {
+			t.Fatalf("patch-caused grading error on run %s: %s, want failed", id, status)
+		}
+	}
+	for i, want := range []string{"docker_unavailable", "image_tampered", "grader_error"} {
+		var status, code string
+		env.db.QueryRow("SELECT status,COALESCE(error_code,'') FROM runs WHERE id=?", rejected[i]).Scan(&status, &code)
+		if status != "rejected" || code != want {
+			t.Fatalf("server fault: %s %s, want rejected %s", status, code, want)
+		}
+	}
+	if rows := benchRows(t, env.get("/c/abc-001")); len(rows) != 1 || rows[0].rate != "1/7" {
+		t.Fatalf("1 pass + 6 grading errors must show 1/7: %+v", rows)
+	}
+	if run := env.get("/r/" + failed[0]); !strings.Contains(run, "The tests did not finish within the grading time limit.") {
+		t.Fatal("run page does not say why grading failed")
+	}
+	// A freestyle run keeps the old rule: any grading error is rejected.
+	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
+		return gradingResult{}, gradeError{"grading_timeout", io.EOF}
+	}
+	if status, v := postRun(t, env.srv.URL, env.alice, "abc-001", makeTrace("abc-001", []byte(almostPatch), 50, 1, "freestyle-model"), []byte(almostPatch)); status != 202 {
+		t.Fatalf("freestyle upload: %d %v", status, v)
+	}
+	env.g.processNext(context.Background())
+	var status string
+	env.db.QueryRow("SELECT status FROM runs WHERE model_name='freestyle-model'").Scan(&status)
+	if status != "rejected" {
+		t.Fatalf("freestyle grading timeout: %s, want rejected", status)
+	}
+}
+
+// A grader stopped mid-run puts the run back in the queue instead of recording a timeout.
+func TestGraderShutdownRequeuesRun(t *testing.T) {
+	env := newBenchEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	env.g.grade = func(ctx context.Context, _, _ string, _ []byte) (gradingResult, error) {
+		cancel()
+		<-ctx.Done()
+		return gradingResult{}, gradeError{"grading_timeout", ctx.Err()}
+	}
+	status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: []byte(almostPatch)}), []byte(almostPatch), "bench", "1")
+	if status != 202 {
+		t.Fatalf("upload: %d %v", status, v)
+	}
+	if _, e := env.g.processNext(ctx); e != nil {
+		t.Fatal(e)
+	}
+	var runStatus string
+	var claimed sql.NullInt64
+	env.db.QueryRow("SELECT status,claimed_at FROM runs WHERE id=?", v["run_id"]).Scan(&runStatus, &claimed)
+	if runStatus != "queued" || claimed.Valid {
+		t.Fatalf("interrupted run: %s %v, want queued", runStatus, claimed)
+	}
+}
+
 func TestBenchBoardOneRowPerModel(t *testing.T) {
 	env := newBenchEnv(t)
 	other := "sha256:" + strings.Repeat("9", 64)

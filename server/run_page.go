@@ -168,6 +168,9 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	if status == "failed" && errorCode == "no_patch" {
 		result = "No patch: the run changed no file"
 	}
+	if status == "failed" && patchGradeErrors[errorCode] {
+		resultDetail = patchGradeErrorText[errorCode]
+	}
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
 	verdictClass := "wait"
 	if status == "passed" {
@@ -176,6 +179,15 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		verdictClass = "fail"
 	}
 	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "RankTime": ranks["time"], "RankCompute": ranks["compute"], "RankTokens": ranks["tokens"], "ModelSize": formatModelBytes(modelBytes), "Compute": formatCompute(flops), "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+}
+
+// patchGradeErrorText explains a bench run that failed because its patch broke grading.
+var patchGradeErrorText = map[string]string{
+	"grading_timeout":     "The tests did not finish within the grading time limit.",
+	"output_limit":        "The tests printed more output than the grader keeps.",
+	"grading_failed":      "The test container exited with an error.",
+	"invalid_test_report": "The tests wrote no usable report.",
+	"patch_apply_failed":  "The patch did not apply to the challenge repo.",
 }
 
 // thinkingTotalText is the run's estimated thinking tokens (the llm.response

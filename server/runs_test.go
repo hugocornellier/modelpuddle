@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -346,6 +347,32 @@ func TestPatchValidation(t *testing.T) {
 		linkPatch := "--- a/src/link.js\n+++ b/src/link.js\n@@ -1 +1 @@\n-bug\n+fixed\n"
 		if validatePatch([]byte(linkPatch), repo) == nil {
 			t.Fatal("symlink patch accepted")
+		}
+	}
+}
+
+type exitStatus int
+
+func (s exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(s)) }
+func (s exitStatus) ExitCode() int { return int(s) }
+
+// exitRunner finds Docker and makes every docker run exit with one status.
+type exitRunner struct{ status int }
+
+func (exitRunner) LookPath(string) error { return nil }
+func (r exitRunner) Run(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
+	return exitStatus(r.status)
+}
+
+// A failing docker run is told apart from a failing patch: only the patch's own failures are
+// grading_failed or patch_apply_failed, which the benchmark counts as failed attempts.
+func TestDockerExitCodes(t *testing.T) {
+	dir := fixtureChallenge(t)
+	for status, want := range map[int]string{42: "patch_apply_failed", 125: "docker_unavailable", 1: "grading_failed"} {
+		_, e := dockerGrade(context.Background(), dir, "image", []byte(fixPatch), exitRunner{status}, "", gradingScript)
+		var ge gradeError
+		if !errors.As(e, &ge) || ge.code != want {
+			t.Errorf("docker exit %d: %v, want %s", status, e, want)
 		}
 	}
 }
