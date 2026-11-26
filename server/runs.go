@@ -413,6 +413,7 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 		status = "failed"
 	}
 	if bench && status == "queued" {
+		// A quick check before the files are written; storeRun's insert enforces the cap.
 		var queued int
 		if err = db.QueryRow("SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued'", userID).Scan(&queued); err != nil {
 			return "", submissionError{code: "server_error", stage: "bench queue", err: err}
@@ -422,6 +423,9 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 		}
 	}
 	runID, err := storeRun(c, db, id, userID, status, mode, trace, patch, s)
+	if errors.Is(err, errBenchQueueFull) {
+		return "", submissionError{code: "bench_queue_full", err: err, message: fmt.Sprintf("you already have %d benchmark runs waiting to be graded; upload the rest later with puddle submit --bench --all-unsubmitted", maxQueuedBench)}
+	}
 	if errors.Is(err, errDuplicateRun) {
 		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting and prompt"}
 	}

@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -1095,4 +1096,41 @@ func TestBenchMaxReplyTokensOverride(t *testing.T) {
 	}
 	long := map[string]any{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 4000, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
 	env.bench(env.alice, benchOpts{challenge: "abc-003", patch: patch, start: map[string]any{"num_predict": 4096, "reply_cap": 4096}, late: []map[string]any{long}})
+}
+
+// Parallel uploads cannot pass the bench queue cap: the count and the insert are one statement.
+func TestBenchQueueCapHoldsUnderParallelUploads(t *testing.T) {
+	env := newBenchEnv(t)
+	defer func(n int) { maxQueuedBench = n }(maxQueuedBench)
+	maxQueuedBench = 3
+	patch := []byte(fixPatch)
+	traces := make([][]byte, 30)
+	for i := range traces {
+		traces[i] = benchTrace(benchOpts{patch: patch})
+	}
+	statuses := make([]int, len(traces))
+	var wg sync.WaitGroup
+	for i, trace := range traces {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses[i], _ = env.post(env.alice, "abc-001", trace, patch, "bench", "1")
+		}()
+	}
+	wg.Wait()
+	counts := map[int]int{}
+	for _, status := range statuses {
+		counts[status]++
+	}
+	var queued int
+	if e := env.db.QueryRow("SELECT COUNT(*) FROM runs WHERE user_id=(SELECT user_id FROM runs LIMIT 1) AND status='queued'").Scan(&queued); e != nil {
+		t.Fatal(e)
+	}
+	if counts[202] != 3 || counts[429] != 27 || queued != 3 {
+		t.Fatalf("30 parallel uploads with a cap of 3: statuses %v, %d queued; want 3 accepted and 3 queued", counts, queued)
+	}
+	entries, e := os.ReadDir(filepath.Join(env.c.dataDir, "runs"))
+	if e != nil || len(entries) != 3 {
+		t.Fatalf("refused uploads must leave no run directory: %d entries, %v", len(entries), e)
+	}
 }
