@@ -1205,3 +1205,32 @@ func TestGraderRequeuesWhenDockerIsDown(t *testing.T) {
 		}
 	}
 }
+
+// The home page's best and fastest subqueries read the freestyle-only indexes of migration 019
+// and need no sort, however many benchmark runs the table holds.
+func TestChallengeCardsUseFreestyleIndexes(t *testing.T) {
+	env := newBenchEnv(t)
+	rows, e := env.db.Query("EXPLAIN QUERY PLAN " + challengeCardsQuery)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if e = rows.Scan(&id, &parent, &unused, &detail); e != nil {
+			t.Fatal(e)
+		}
+		plan = append(plan, detail)
+	}
+	text := strings.Join(plan, "\n")
+	for _, want := range []string{
+		"SEARCH runs USING COVERING INDEX runs_freestyle_board (challenge_id=? AND mode=? AND status=?)",
+		"SEARCH runs USING COVERING INDEX runs_freestyle_fastest (challenge_id=? AND mode=? AND status=? AND inference_source=? AND inference_ms>?)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("card query plan does not use %q:\n%s", want, text)
+		}
+	}
+}
