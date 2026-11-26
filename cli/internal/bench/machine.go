@@ -18,25 +18,43 @@ import (
 )
 
 // Quiet rules for speed measurements. Before each run the sweep waits until, for QuietHold
-// in a row, no model runner other than the bench's own engine is running and the 1-minute
-// load average is below QuietLoad (checked every GatePoll, at most MaxWait). During the run
-// the machine is sampled every WatchInterval; the run is quiet when no foreign runner was
-// seen and the median load stayed below QuietLoad. The server uses only quiet runs for its
-// speed medians.
+// in a row, no busy model runner other than the bench's own engine is running and the
+// 1-minute load average is below QuietLoad (checked every GatePoll, at most MaxWait). During
+// the run the machine is sampled every WatchInterval; the run is quiet when no busy foreign
+// runner was seen and the median load stayed below QuietLoad. A foreign runner is busy when
+// it used more than BusyCPU percent of a core since the previous sample, or holds more than
+// BusyRSSKB of memory (a loaded model); an idle one, such as an orphan with no model in
+// memory, slows nothing and is only counted. The server uses only quiet runs for its speed
+// medians.
 const (
 	QuietLoad      = 6.0
 	QuietHold      = 60 * time.Second
 	GatePoll       = 15 * time.Second
 	WatchInterval  = 10 * time.Second
 	DefaultMaxWait = 2 * time.Hour
+	BusyCPU        = 2.0
+	BusyRSSKB      = 1 << 20
 )
 
 // Reading is one look at the machine.
 type Reading struct {
 	Load1 float64
-	// Foreign lists the PIDs of model runners outside the bench's own engine.
-	Foreign []int
+	// Busy lists the busy model runners outside the bench's own engine, Idle the PIDs of
+	// the idle ones.
+	Busy []Runner
+	Idle []int
 }
+
+// Runner is a foreign model runner as one reading saw it: CPU in percent of one core,
+// averaged since the previous reading, and its resident memory.
+type Runner struct {
+	PID   int
+	CPU   float64
+	RSSKB int64
+}
+
+// IsBusy reports whether the runner is doing work or holding a model in memory.
+func (r Runner) IsBusy() bool { return r.CPU > BusyCPU || r.RSSKB > BusyRSSKB }
 
 // Gate is how a run's quiet gate went (run.end quiet_gate).
 type Gate struct {
@@ -52,11 +70,13 @@ type Machine struct {
 	LoadMax    float64 `json:"load_max"`
 	LoadMedian float64 `json:"load_median"`
 	Samples    int     `json:"samples"`
-	// ForeignGPUProcs is how many distinct foreign model runners were seen during the run.
-	ForeignGPUProcs int  `json:"foreign_gpu_procs"`
-	Quiet           bool `json:"quiet"`
+	// ForeignGPUProcs is how many distinct busy foreign model runners were seen during the
+	// run, ForeignIdleProcs how many others were seen only idle.
+	ForeignGPUProcs  int  `json:"foreign_gpu_procs"`
+	ForeignIdleProcs int  `json:"foreign_idle_procs"`
+	Quiet            bool `json:"quiet"`
 	// Gate is recorded beside machine (run.end and summary quiet_gate), since the server
-	// takes machine as exactly the five fields above.
+	// takes machine as exactly the fields above.
 	Gate Gate `json:"-"`
 }
 
@@ -66,12 +86,12 @@ func busyReason(r Reading, err error) string {
 		return "machine check failed: " + err.Error()
 	}
 	var why []string
-	if n := len(r.Foreign); n > 0 {
+	if n := len(r.Busy); n > 0 {
 		pids := make([]string, n)
-		for i, p := range r.Foreign {
-			pids[i] = strconv.Itoa(p)
+		for i, p := range r.Busy {
+			pids[i] = fmt.Sprintf("%d: cpu %.1f%%, rss %s", p.PID, p.CPU, formatKB(p.RSSKB))
 		}
-		why = append(why, fmt.Sprintf("%d other model runner(s) running (pid %s)", n, strings.Join(pids, ", ")))
+		why = append(why, fmt.Sprintf("%d other busy model runner(s) (pid %s)", n, strings.Join(pids, "; pid ")))
 	}
 	if r.Load1 >= QuietLoad {
 		why = append(why, fmt.Sprintf("load average %.1f, needs below %.0f", r.Load1, QuietLoad))
@@ -169,7 +189,7 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 	ctx, cancel := context.WithCancel(ctx)
 	var mu sync.Mutex
 	var loads []float64
-	foreign := map[int]bool{}
+	busy, idle := map[int]bool{}, map[int]bool{}
 	take := func() {
 		r, err := w.Sample(ctx)
 		if err != nil {
@@ -184,8 +204,11 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 		mu.Lock()
 		defer mu.Unlock()
 		loads = append(loads, r.Load1)
-		for _, p := range r.Foreign {
-			foreign[p] = true
+		for _, p := range r.Busy {
+			busy[p.PID] = true
+		}
+		for _, p := range r.Idle {
+			idle[p] = true
 		}
 	}
 	take()
@@ -208,7 +231,10 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 		<-done
 		mu.Lock()
 		defer mu.Unlock()
-		m := &Machine{Samples: len(loads), ForeignGPUProcs: len(foreign), Gate: w.Gate}
+		for p := range busy {
+			delete(idle, p)
+		}
+		m := &Machine{Samples: len(loads), ForeignGPUProcs: len(busy), ForeignIdleProcs: len(idle), Gate: w.Gate}
 		if len(loads) > 0 {
 			sorted := append([]float64(nil), loads...)
 			sort.Float64s(sorted)
@@ -219,7 +245,7 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 				med = (sorted[mid-1] + sorted[mid]) / 2
 			}
 			m.LoadMedian = round2(med)
-			m.Quiet = len(foreign) == 0 && med < QuietLoad
+			m.Quiet = len(busy) == 0 && med < QuietLoad
 		}
 		return m
 	}
@@ -227,9 +253,19 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 
 func round2(f float64) float64 { return math.Round(f*100) / 100 }
 
-// Proc is one process of the machine.
+func formatKB(kb int64) string {
+	if kb >= 1<<20 {
+		return fmt.Sprintf("%.1f GiB", float64(kb)/(1<<20))
+	}
+	return fmt.Sprintf("%.0f MiB", float64(kb)/(1<<10))
+}
+
+// Proc is one process of the machine: ps's %cpu, resident memory in KiB and CPU time used.
 type Proc struct {
 	PID, PPID int
+	CPU       float64
+	RSSKB     int64
+	CPUSec    float64
 	Command   string
 }
 
@@ -251,7 +287,7 @@ func IsRunner(command string) bool {
 }
 
 // ForeignRunners lists the runners that are not the engine roots in own or below them.
-func ForeignRunners(procs []Proc, own []int) []int {
+func ForeignRunners(procs []Proc, own []int) []Proc {
 	parent := map[int]int{}
 	for _, p := range procs {
 		parent[p.PID] = p.PPID
@@ -273,38 +309,86 @@ func ForeignRunners(procs []Proc, own []int) []int {
 		}
 		return false
 	}
-	var out []int
+	var out []Proc
 	for _, p := range procs {
 		if IsRunner(p.Command) && !mine(p.PID) {
-			out = append(out, p.PID)
+			out = append(out, p)
 		}
 	}
-	sort.Ints(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
 	return out
 }
 
+// cpuMeter averages each runner's CPU over the time since the previous reading saw it, from
+// its CPU time. A runner seen for the first time (or a reused PID) falls back to ps's own
+// %cpu, which the next reading corrects.
+type cpuMeter struct {
+	mu   sync.Mutex
+	last map[int]cpuMark
+}
+
+type cpuMark struct {
+	cpuSec float64
+	at     time.Time
+}
+
+func (m *cpuMeter) classify(runners []Proc, at time.Time) (busy []Runner, idle []int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := map[int]cpuMark{}
+	for _, p := range runners {
+		cpu := p.CPU
+		if mark, ok := m.last[p.PID]; ok && at.After(mark.at) && p.CPUSec >= mark.cpuSec {
+			cpu = 100 * (p.CPUSec - mark.cpuSec) / at.Sub(mark.at).Seconds()
+		}
+		next[p.PID] = cpuMark{p.CPUSec, at}
+		r := Runner{PID: p.PID, CPU: round2(cpu), RSSKB: p.RSSKB}
+		if r.IsBusy() {
+			busy = append(busy, r)
+		} else {
+			idle = append(idle, p.PID)
+		}
+	}
+	m.last = next
+	return busy, idle
+}
+
+// machineSys is what a sampler reads from the system; tests replace it.
+type machineSys struct {
+	load      func(context.Context) (float64, error)
+	procs     func(context.Context) ([]Proc, error)
+	listeners func(context.Context, string) []int
+	now       func() time.Time
+}
+
 // MachineSampler reads the 1-minute load average and the model runners outside the engine
-// that serves ollamaURL. That engine is the process listening on the URL's port on this
-// machine, and its runners are its descendants; for a remote URL every local runner is
-// foreign.
+// that serves ollamaURL, split into busy and idle. That engine is the process listening on
+// the URL's port on this machine, and its runners are its descendants; for a remote URL
+// every local runner is foreign.
 func MachineSampler(ollamaURL string) func(context.Context) (Reading, error) {
+	return machineSampler(ollamaURL, machineSys{load: loadAverage, procs: listProcs, listeners: listeners, now: time.Now})
+}
+
+func machineSampler(ollamaURL string, sys machineSys) func(context.Context) (Reading, error) {
 	port := localPort(ollamaURL)
+	meter := &cpuMeter{}
 	return func(ctx context.Context) (Reading, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		load, err := loadAverage(ctx)
+		load, err := sys.load(ctx)
 		if err != nil {
 			return Reading{}, err
 		}
-		procs, err := listProcs(ctx)
+		procs, err := sys.procs(ctx)
 		if err != nil {
 			return Reading{}, err
 		}
 		var own []int
 		if port != "" {
-			own = listeners(ctx, port)
+			own = sys.listeners(ctx, port)
 		}
-		return Reading{Load1: load, Foreign: ForeignRunners(procs, own)}, nil
+		busy, idle := meter.classify(ForeignRunners(procs, own), sys.now())
+		return Reading{Load1: load, Busy: busy, Idle: idle}, nil
 	}
 }
 
@@ -355,32 +439,58 @@ func ParseLoad(s string) (float64, error) {
 }
 
 func listProcs(ctx context.Context) ([]Proc, error) {
-	b, err := exec.CommandContext(ctx, "ps", "-A", "-ww", "-o", "pid=,ppid=,command=").Output()
+	b, err := exec.CommandContext(ctx, "ps", "-A", "-ww", "-o", "pid=,ppid=,pcpu=,rss=,time=,command=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("list processes: %w", err)
 	}
 	return ParsePS(string(b)), nil
 }
 
-// ParsePS reads `ps -o pid=,ppid=,command=` output.
+// ParsePS reads `ps -o pid=,ppid=,pcpu=,rss=,time=,command=` output.
 func ParsePS(s string) []Proc {
 	var out []Proc
 	for _, line := range strings.Split(s, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 {
+		if len(fields) < 6 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(fields[0])
 		ppid, err2 := strconv.Atoi(fields[1])
-		if err1 != nil || err2 != nil {
+		cpu, err3 := strconv.ParseFloat(fields[2], 64)
+		rss, err4 := strconv.ParseInt(fields[3], 10, 64)
+		cpuSec, err5 := ParseCPUTime(fields[4])
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil {
 			continue
 		}
 		rest := strings.TrimSpace(line)
-		rest = strings.TrimSpace(rest[len(fields[0]):])
-		rest = strings.TrimSpace(rest[len(fields[1]):])
-		out = append(out, Proc{PID: pid, PPID: ppid, Command: rest})
+		for _, f := range fields[:5] {
+			rest = strings.TrimSpace(rest[len(f):])
+		}
+		out = append(out, Proc{PID: pid, PPID: ppid, CPU: cpu, RSSKB: rss, CPUSec: cpuSec, Command: rest})
 	}
 	return out
+}
+
+// ParseCPUTime reads ps's time column in seconds: "0:32.33" or "123:45.67" (macOS, minutes
+// and seconds) and "00:00:32" or "2-03:04:05" (Linux, optional days).
+func ParseCPUTime(s string) (float64, error) {
+	days := 0
+	if d, rest, ok := strings.Cut(s, "-"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil {
+			return 0, fmt.Errorf("cpu time: cannot read %q", s)
+		}
+		days, s = n, rest
+	}
+	total := 0.0
+	for _, part := range strings.Split(s, ":") {
+		v, err := strconv.ParseFloat(part, 64)
+		if err != nil || v < 0 {
+			return 0, fmt.Errorf("cpu time: cannot read %q", s)
+		}
+		total = total*60 + v
+	}
+	return float64(days)*86400 + total, nil
 }
 
 // listeners are the PIDs listening on a TCP port; none when lsof is missing or finds none.
