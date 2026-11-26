@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/ollama/ollama/api"
 	"math"
@@ -48,13 +49,46 @@ type Agent struct {
 	OnReplyCut    func(int)
 	OnContextFull func(int)
 	edits         map[string]int // applied edit_file calls (loop guard), by request index
+	// HarnessTurns counts the turns the harness opened itself in a benchmark run; they are
+	// not human turns.
+	HarnessTurns int
+	// RequestTimeout ends a model request that runs longer; 0 means no limit.
+	RequestTimeout time.Duration
+	// Bench is set on autonomous benchmark runs.
+	Bench *Bench
 }
+
+// Bench describes an autonomous benchmark run: the harness sends every message, so every
+// model gets the same conversation.
+type Bench struct {
+	Preset harness.Preset
+	Seed   int
+}
+
+// TimeoutError ends a run that ran past a time limit: "request" (one model request) or
+// "run" (the run's wall clock).
+type TimeoutError struct{ Limit string }
+
+func (e *TimeoutError) Error() string { return e.Limit + " timeout reached" }
 
 func New(c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string) (*Agent, error) {
 	return NewContext(context.Background(), c, cfg, client, home)
 }
 
 func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string) (*Agent, error) {
+	return newAgent(ctx, c, cfg, client, home, nil)
+}
+
+// NewBench starts a benchmark run: the model's own default sampler plus the run's seed,
+// the bench rules' request timeout, and the preset and seed recorded in run.start.
+func NewBench(ctx context.Context, c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string, bench Bench) (*Agent, error) {
+	if cfg.Bench == nil {
+		return nil, fmt.Errorf("harness %s has no bench rules", cfg.Version)
+	}
+	return newAgent(ctx, c, cfg, client, home, &bench)
+}
+
+func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string, bench *Bench) (*Agent, error) {
 	run, ws, e := c.CreateRun(home)
 	if e != nil {
 		return nil, e
@@ -78,6 +112,11 @@ func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, 
 		tw.Close()
 		return nil, e
 	}
+	if bench != nil {
+		client.Sampler = ollama.ModelDefaults(client.Parameters, bench.Seed)
+		a.Bench = bench
+		a.RequestTimeout = time.Duration(cfg.Bench.RequestTimeoutSeconds) * time.Second
+	}
 	resetCtx, cancelReset := context.WithTimeout(ctx, time.Duration(cfg.Caps.CommandTimeoutSeconds)*time.Second)
 	e = client.ResetCache(resetCtx)
 	cancelReset()
@@ -95,7 +134,16 @@ func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, 
 		nodeVersion = strings.TrimSpace(string(node))
 	}
 	promptHash := sha256.Sum256([]byte(makePrompt))
-	e = tw.Event("run.start", map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": cfg.Sampler, "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware()})
+	start := map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": client.EffectiveSampler(), "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware()}
+	if bench != nil {
+		start["bench"] = true
+		start["preset"] = bench.Preset
+		start["seed"] = bench.Seed
+		start["sampler_source"] = cfg.Bench.SamplerSource
+		start["bench_rules"] = map[string]any{"nudge": cfg.Bench.Nudge, "max_nudges": cfg.Bench.MaxNudges, "run_timeout_seconds": cfg.Bench.RunTimeoutSeconds, "request_timeout_seconds": cfg.Bench.RequestTimeoutSeconds}
+		start["challenge_harness_version"] = c.Meta.HarnessVersion
+	}
+	e = tw.Event("run.start", start)
 	return a, e
 }
 func (a *Agent) Total() int { return a.PromptTokens + a.EvalTokens }
@@ -191,13 +239,33 @@ func (a *Agent) noteContext(resp api.ChatResponse) {
 	}
 }
 func (a *Agent) Turn(ctx context.Context, input string) error {
-	if a.Turns >= a.Config.Caps.MaxTurns {
+	if a.Turns+a.HarnessTurns >= a.Config.Caps.MaxTurns {
 		return fmt.Errorf("turn cap reached")
 	}
 	a.Turns++
 	a.Messages = append(a.Messages, api.Message{Role: "user", Content: input})
 	a.Trace.Event("user.msg", map[string]any{"text": input, "turn": a.Turns})
+	return a.work(ctx)
+}
+
+// HarnessTurn opens a turn with a message the harness sends itself (kind "preset" or
+// "nudge"); it is recorded as harness.msg and never counts as a human turn.
+func (a *Agent) HarnessTurn(ctx context.Context, kind, input string) error {
+	if a.Turns+a.HarnessTurns >= a.Config.Caps.MaxTurns {
+		return fmt.Errorf("turn cap reached")
+	}
+	a.HarnessTurns++
+	a.Messages = append(a.Messages, api.Message{Role: "user", Content: input})
+	a.Trace.Event("harness.msg", map[string]any{"kind": kind, "text": input, "turn": a.Turns + a.HarnessTurns})
+	return a.work(ctx)
+}
+
+// work runs model requests and their tool calls until the model ends its turn.
+func (a *Agent) work(ctx context.Context) error {
 	for n := 0; n < a.Config.Caps.MaxModelRequestsPerTurn; n++ {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return &TimeoutError{Limit: "run"}
+		}
 		if a.Total() >= a.Config.Caps.MaxTotalTokens {
 			return fmt.Errorf("token cap reached")
 		}
@@ -208,8 +276,22 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		a.Requests++
 		h := sha256.Sum256([]byte(serialized))
 		a.Trace.Event("llm.request", map[string]any{"index": a.Requests, "sha256": hex.EncodeToString(h[:])})
-		resp, latency, chunks, e := a.Client.Chat(ctx, req, a.OnText)
+		reqCtx, cancelReq := ctx, context.CancelFunc(func() {})
+		if a.RequestTimeout > 0 {
+			reqCtx, cancelReq = context.WithTimeout(ctx, a.RequestTimeout)
+		}
+		resp, latency, chunks, e := a.Client.Chat(reqCtx, req, a.OnText)
+		timedOut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
+		cancelReq()
 		if e != nil {
+			if timedOut {
+				limit := "request"
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					limit = "run"
+				}
+				a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "cancelled": true, "timed_out": limit})
+				return &TimeoutError{Limit: limit}
+			}
 			if ctx.Err() != nil {
 				a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "cancelled": true})
 				a.Trace.Event("user.interrupt", map[string]any{"turn": a.Turns, "streamed_chunks": chunks})
@@ -230,6 +312,9 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 		a.noteContext(resp)
 		if a.OnReply != nil {
 			a.OnReply()
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return &TimeoutError{Limit: "run"}
 		}
 		calls := resp.Message.ToolCalls
 		if len(calls) == 0 && malformedCallText(resp.Message.Content) {
@@ -373,7 +458,11 @@ func (a *Agent) Patch() (string, error) {
 	}
 	return out.String(), nil
 }
-func (a *Agent) End(reason string) (string, error) {
+func (a *Agent) End(reason string) (string, error) { return a.EndWith(reason, nil) }
+
+// EndWith ends the run like End, adding extra fields to run.end. Benchmark runs also record
+// their harness turns in the totals.
+func (a *Agent) EndWith(reason string, extra map[string]any) (string, error) {
 	if reason == "done" {
 		sum, e := a.Tools.RunTests(context.Background())
 		if e != nil {
@@ -392,7 +481,16 @@ func (a *Agent) End(reason string) (string, error) {
 		return "", e
 	}
 	h := sha256.Sum256([]byte(patch))
-	a.Trace.Event("run.end", map[string]any{"reason": reason, "totals": map[string]any{"prompt_tokens": a.PromptTokens, "completion_tokens": a.EvalTokens, "total_tokens": a.Total(), "human_turns": a.Turns, "inference_ms": a.InferenceMS}, "final_patch_sha256": hex.EncodeToString(h[:])})
+	totals := map[string]any{"prompt_tokens": a.PromptTokens, "completion_tokens": a.EvalTokens, "total_tokens": a.Total(), "human_turns": a.Turns, "inference_ms": a.InferenceMS}
+	end := map[string]any{"reason": reason, "totals": totals, "final_patch_sha256": hex.EncodeToString(h[:])}
+	if a.Bench != nil {
+		totals["harness_turns"] = a.HarnessTurns
+		end["wall_ms"] = time.Since(a.Start).Milliseconds()
+	}
+	for k, v := range extra {
+		end[k] = v
+	}
+	a.Trace.Event("run.end", end)
 	return path, a.Trace.Close()
 }
 func DecodeArgs(raw []byte) (map[string]any, error) {

@@ -15,7 +15,13 @@ var ErrIncompleteUsage = errors.New("This run was cut off mid-reply, so its toke
 var ErrIncompleteInference = errors.New("This run is missing inference time for a model reply and cannot be submitted.")
 
 // CheckSubmission reads the trace that will be uploaded and rejects unknown reply usage.
-func CheckSubmission(runDir string) error {
+func CheckSubmission(runDir string) error { return checkSubmission(runDir, false) }
+
+// CheckBenchSubmission is CheckSubmission for a benchmark run: a reply that a time limit
+// cut off (marked timed_out) has no usage, and is allowed.
+func CheckBenchSubmission(runDir string) error { return checkSubmission(runDir, true) }
+
+func checkSubmission(runDir string, bench bool) error {
 	data, err := os.ReadFile(filepath.Join(runDir, "trace.jsonl"))
 	if err != nil {
 		return fmt.Errorf("read trace: %w", err)
@@ -38,6 +44,9 @@ func CheckSubmission(runDir string) error {
 			if err := json.Unmarshal(event["harness_version"], &version); err == nil {
 				requireDurations = recordsDurations(version)
 			}
+		}
+		if kind == "llm.response" && bench && !unknownCount(event["timed_out"]) {
+			continue
 		}
 		if kind == "llm.response" && (unknownCount(event["prompt_eval_count"]) || unknownCount(event["eval_count"])) {
 			return ErrIncompleteUsage

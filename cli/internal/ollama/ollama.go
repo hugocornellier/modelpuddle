@@ -34,6 +34,11 @@ type Client struct {
 	Setting      harness.ThinkSetting
 	Think        bool
 	Capabilities []string
+	// Parameters is the model's own parameter block from the show request (Identity).
+	Parameters string
+	// Sampler, when set, replaces the harness config's sampler (benchmark runs use the
+	// model's shipped defaults plus the run's seed).
+	Sampler map[string]any
 }
 
 func New(raw, model string, c harness.Config) (*Client, error) {
@@ -61,6 +66,7 @@ func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 	if show.Capabilities != nil {
 		capabilities = show.Capabilities
 	}
+	c.Parameters = show.Parameters
 	c.Capabilities = nil
 	for _, capability := range show.Capabilities {
 		c.Capabilities = append(c.Capabilities, string(capability))
@@ -104,6 +110,16 @@ func (c *Client) ResetCache(ctx context.Context) error {
 	zero := api.Duration{}
 	return c.API.Generate(ctx, &api.GenerateRequest{Model: c.Model, Prompt: "", Stream: &stream, KeepAlive: &zero}, func(api.GenerateResponse) error { return nil })
 }
+
+// EffectiveSampler is the sampler sent with every request: the override when set, else the
+// harness config's.
+func (c *Client) EffectiveSampler() map[string]any {
+	if c.Sampler != nil {
+		return c.Sampler
+	}
+	return c.Config.Sampler
+}
+
 func nullable(s string) any {
 	if s == "" {
 		return nil
@@ -112,7 +128,7 @@ func nullable(s string) any {
 }
 func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, error) {
 	opts := map[string]any{}
-	for k, v := range c.Config.Sampler {
+	for k, v := range c.EffectiveSampler() {
 		opts[k] = v
 	}
 	opts["num_ctx"] = c.Config.NumCtx

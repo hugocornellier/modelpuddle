@@ -309,7 +309,7 @@ func TestLocalRunReadsInferenceTime(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "trace.jsonl"), trace, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, score, err := localRun(dir)
+	_, _, _, score, err := localRun(dir, false)
 	if err != nil || score.InferenceMS != 12_400 || !score.InferenceKnown {
 		t.Fatalf("score: %+v, %v", score, err)
 	}
@@ -317,7 +317,7 @@ func TestLocalRunReadsInferenceTime(t *testing.T) {
 
 func TestLegacyVerdictDoesNotInventInferenceTime(t *testing.T) {
 	dir, _, _ := testRun(t)
-	_, _, _, score, err := localRun(dir)
+	_, _, _, score, err := localRun(dir, false)
 	if err != nil || score.InferenceKnown || !strings.Contains(FormatVerdict(Verdict{Score: score}), "1 turn, inference time unavailable") {
 		t.Fatalf("legacy score: %+v, %v", score, err)
 	}

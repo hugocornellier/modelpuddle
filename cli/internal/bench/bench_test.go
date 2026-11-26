@@ -1,0 +1,338 @@
+package bench
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"modelpuddle.com/puddle/internal/agent"
+	"modelpuddle.com/puddle/internal/challenge"
+	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/ollama"
+	"modelpuddle.com/puddle/internal/testutil"
+	"modelpuddle.com/puddle/internal/trace"
+)
+
+const (
+	readCall  = `{"role":"assistant","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/useProfile.ts"}}}]}`
+	fixCall   = `{"role":"assistant","tool_calls":[{"function":{"name":"edit_file","arguments":{"path":"src/useProfile.ts","old_text":"[options]","new_text":"[userId]"}}}]}`
+	testCall  = `{"role":"assistant","tool_calls":[{"function":{"name":"run_tests","arguments":{}}}]}`
+	stopReply = `{"role":"assistant","content":"Done."}`
+)
+
+// fakeOllama answers chat request i (from 1) with reply(i); a reply of "" blocks until the
+// request is cancelled. It records each chat request's options and user messages.
+type fakeOllama struct {
+	*httptest.Server
+	mu       sync.Mutex
+	options  []map[string]any
+	messages [][]string
+}
+
+func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
+	f := &fakeOllama{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest","digest":"abc"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"details":{"family":"fake"},"capabilities":["completion","tools"],"parameters":"temperature 0.7\ntop_k 20\ntop_p 0.8\nmin_p 0\nrepeat_penalty 1.05\nstop \"<|im_end|>\""}`)
+		case "/api/chat":
+			req, err := testutil.ValidateChatRequest(r.Body)
+			if err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			f.mu.Lock()
+			f.options = append(f.options, req["options"].(map[string]any))
+			var users []string
+			for _, m := range req["messages"].([]any) {
+				if msg := m.(map[string]any); msg["role"] == "user" {
+					users = append(users, msg["content"].(string))
+				}
+			}
+			f.messages = append(f.messages, users)
+			i := len(f.options)
+			f.mu.Unlock()
+			msg := reply(i)
+			if msg == "" {
+				<-r.Context().Done()
+				return
+			}
+			fmt.Fprintf(w, `{"message":%s,"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2,"prompt_eval_duration":2000000,"eval_duration":3000000}`+"\n", msg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func loadABC(t *testing.T) challenge.Challenge {
+	t.Helper()
+	c, err := challenge.Load("../../../challenges/abc-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func minimal(t *testing.T) harness.Preset {
+	t.Helper()
+	cfg, err := harness.ForBench(harness.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cfg.Bench.ResolvePreset("minimal", os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func events(t *testing.T, runDir string) []map[string]any {
+	t.Helper()
+	f, err := os.Open(filepath.Join(runDir, "trace.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []map[string]any
+	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 4096), 1<<20)
+	for s.Scan() {
+		var e map[string]any
+		if err := json.Unmarshal(s.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func count(evs []map[string]any, kind string) int {
+	n := 0
+	for _, e := range evs {
+		if e["event"] == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		return []string{readCall, fixCall, testCall, stopReply}[min(i, 4)-1]
+	})
+	home := t.TempDir()
+	preset := minimal(t)
+	line, err := RunOne(context.Background(), home, f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 3}, preset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "done" || !line.Solved || line.Nudges != 0 || line.Passed != 3 || line.Total != 3 || line.TotalTokens != 48 || line.Preset != "minimal" || line.Seed != 3 {
+		t.Fatalf("line: %+v", line)
+	}
+	want := map[string]any{"seed": float64(3), "temperature": 0.7, "top_k": float64(20), "top_p": 0.8, "min_p": float64(0), "repeat_penalty": 1.05}
+	for _, opts := range f.options {
+		for k, v := range want {
+			if opts[k] != v {
+				t.Fatalf("option %s = %v, want %v (all: %v)", k, opts[k], v, opts)
+			}
+		}
+		if _, ok := opts["stop"]; ok || opts["num_ctx"] != float64(16384) {
+			t.Fatalf("options: %v", opts)
+		}
+	}
+	if users := f.messages[0]; len(users) != 1 || users[0] != preset.Text {
+		t.Fatalf("opening message: %q", users)
+	}
+	evs := events(t, line.RunDir)
+	start, end := evs[1], evs[len(evs)-1]
+	p := start["preset"].(map[string]any)
+	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.0-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
+		t.Fatalf("run.start: %v", start)
+	}
+	if s := start["sampler"].(map[string]any); s["temperature"] != 0.7 || s["seed"] != float64(3) {
+		t.Fatalf("recorded sampler: %v", s)
+	}
+	rules := start["bench_rules"].(map[string]any)
+	if rules["max_nudges"] != float64(3) || rules["run_timeout_seconds"] != float64(900) {
+		t.Fatalf("bench_rules: %v", rules)
+	}
+	totals := end["totals"].(map[string]any)
+	if end["event"] != "run.end" || end["reason"] != "done" || end["nudges"] != float64(0) || totals["human_turns"] != float64(0) || totals["harness_turns"] != float64(1) {
+		t.Fatalf("run.end: %v", end)
+	}
+	if count(evs, "user.msg") != 0 || count(evs, "harness.msg") != 1 {
+		t.Fatalf("messages: %d user, %d harness", count(evs, "user.msg"), count(evs, "harness.msg"))
+	}
+	if _, err := os.Stat(filepath.Join(line.RunDir, "final.patch")); err != nil {
+		t.Fatal(err)
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func benchAgent(t *testing.T, url string) (*agent.Agent, harness.BenchRules) {
+	t.Helper()
+	cfg, err := harness.ForBench(harness.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := ollama.New(url, "fake:latest", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := agent.NewBench(context.Background(), loadABC(t), cfg, client, t.TempDir(), agent.Bench{Preset: minimal(t), Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, *cfg.Bench
+}
+
+func TestFailingTestsNudgeThreeTimesThenEnd(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		if i%2 == 1 {
+			return testCall
+		}
+		return stopReply
+	})
+	a, rules := benchAgent(t, f.URL)
+	nudges, err := Converse(context.Background(), a, minimal(t), rules)
+	if err != nil || nudges != 3 {
+		t.Fatalf("nudges %d, err %v", nudges, err)
+	}
+	reason, extra := EndReason(context.Background(), err)
+	extra["nudges"] = nudges
+	if _, err := a.EndWith(reason, extra); err != nil {
+		t.Fatal(err)
+	}
+	last := f.messages[len(f.messages)-1]
+	if len(f.options) != 8 || len(last) != 4 || last[1] != rules.Nudge || last[3] != rules.Nudge {
+		t.Fatalf("requests %d, user messages of the last: %q", len(f.options), last)
+	}
+	evs := events(t, a.RunDir)
+	end := evs[len(evs)-1]
+	totals := end["totals"].(map[string]any)
+	if end["reason"] != "done" || end["nudges"] != float64(3) || totals["human_turns"] != float64(0) || totals["harness_turns"] != float64(4) || count(evs, "harness.msg") != 4 || count(evs, "user.msg") != 0 {
+		t.Fatalf("run.end %v; harness.msg %d", end, count(evs, "harness.msg"))
+	}
+	kinds := []string{}
+	for _, e := range evs {
+		if e["event"] == "harness.msg" {
+			kinds = append(kinds, e["kind"].(string))
+		}
+	}
+	if strings.Join(kinds, ",") != "preset,nudge,nudge,nudge" {
+		t.Fatalf("harness messages: %v", kinds)
+	}
+}
+
+func TestNudgeStopsOnceTestsPass(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		return []string{testCall, stopReply, fixCall, testCall, stopReply}[min(i, 5)-1]
+	})
+	a, rules := benchAgent(t, f.URL)
+	nudges, err := Converse(context.Background(), a, minimal(t), rules)
+	if err != nil || nudges != 1 || !a.LastTest.AllPassed() || len(f.options) != 5 {
+		t.Fatalf("nudges %d, err %v, tests %+v, requests %d", nudges, err, a.LastTest, len(f.options))
+	}
+}
+
+func TestTimeoutsEndAsTimeout(t *testing.T) {
+	for _, limit := range []string{"request", "run"} {
+		t.Run(limit, func(t *testing.T) {
+			f := newFakeOllama(t, func(i int) string {
+				if i == 1 {
+					return readCall
+				}
+				return ""
+			})
+			a, rules := benchAgent(t, f.URL)
+			ctx := context.Background()
+			if limit == "request" {
+				a.RequestTimeout = 100 * time.Millisecond
+			} else {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
+				defer cancel()
+			}
+			_, err := Converse(ctx, a, minimal(t), rules)
+			reason, extra := EndReason(context.Background(), err)
+			if reason != "timeout" || extra["timeout"] != limit {
+				t.Fatalf("reason %s %v (err %v)", reason, extra, err)
+			}
+			if _, err := a.EndWith(reason, extra); err != nil {
+				t.Fatal(err)
+			}
+			evs := events(t, a.RunDir)
+			end := evs[len(evs)-1]
+			if end["event"] != "run.end" || end["reason"] != "timeout" || end["timeout"] != limit || count(evs, "user.interrupt") != 0 {
+				t.Fatalf("run.end: %v", end)
+			}
+			cut := evs[len(evs)-2]
+			if cut["event"] != "llm.response" || cut["timed_out"] != limit {
+				t.Fatalf("cut reply: %v", cut)
+			}
+			if _, err := os.Stat(filepath.Join(a.RunDir, "final.patch")); err != nil {
+				t.Fatal(err)
+			}
+			if err := trace.CheckBenchSubmission(a.RunDir); err != nil {
+				t.Fatalf("timed-out bench run must stay submittable: %v", err)
+			}
+		})
+	}
+}
+
+func TestEndReasons(t *testing.T) {
+	ctx := context.Background()
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, tc := range []struct {
+		ctx  context.Context
+		err  error
+		want string
+	}{
+		{ctx, nil, "done"},
+		{ctx, &agent.TimeoutError{Limit: "run"}, "timeout"},
+		{ctx, fmt.Errorf("model request cap reached"), "cap_hit"},
+		{ctx, fmt.Errorf("token cap reached"), "cap_hit"},
+		{cancelled, context.Canceled, "abandoned"},
+		{ctx, fmt.Errorf("model failed to load"), "error"},
+	} {
+		if got, _ := EndReason(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("EndReason(%v) = %s, want %s", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestTableMediansAndSolved(t *testing.T) {
+	rows := Table([]Line{
+		{Model: "a", ChallengeID: "c", Solved: true, TotalTokens: 100, InferenceMS: 1000, WallMS: 3000},
+		{Model: "b", ChallengeID: "c", TotalTokens: 7},
+		{Model: "a", ChallengeID: "c", TotalTokens: 300, InferenceMS: 3000, WallMS: 9000},
+		{Model: "a", ChallengeID: "c", Solved: true, TotalTokens: 200, InferenceMS: 2000, WallMS: 4000},
+	})
+	if len(rows) != 2 || rows[0] != (Row{Model: "a", Challenge: "c", Runs: 3, Solved: 2, MedianTokens: 200, MedianInferenceMS: 2000, MedianWallMS: 4000}) || rows[1].Model != "b" || rows[1].Runs != 1 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	var b strings.Builder
+	PrintTable(&b, rows)
+	if !strings.Contains(b.String(), "solved/N") || !strings.Contains(b.String(), "2/3") {
+		t.Fatalf("table:\n%s", b.String())
+	}
+}

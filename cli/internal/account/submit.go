@@ -63,6 +63,15 @@ func Submit(ctx context.Context, server, runDir string, mode SubmissionMode) (Ve
 	return (&Client{}).Submit(ctx, server, runDir, mode)
 }
 
+// SubmitBench uploads a benchmark run (any end reason except error) in blind mode.
+func SubmitBench(ctx context.Context, server, runDir string) (Verdict, error) {
+	return (&Client{}).SubmitBench(ctx, server, runDir)
+}
+
+// BenchEndReasons are the end reasons of benchmark runs that can be submitted; a run that
+// ended on an infrastructure error is not the model's result and is rerun instead.
+var BenchEndReasons = map[string]bool{"done": true, "cap_hit": true, "timeout": true}
+
 // SelectRun chooses an explicit local run ID, or the newest run when last is true.
 func SelectRun(home, runID string, last bool) (string, error) {
 	root := filepath.Join(home, "runs")
@@ -109,7 +118,7 @@ func SelectRun(home, runID string, last bool) (string, error) {
 	return filepath.Join(root, runs[0].name), nil
 }
 
-func localRun(runDir string) (string, []byte, []byte, Score, error) {
+func localRun(runDir string, bench bool) (string, []byte, []byte, Score, error) {
 	trace, err := os.ReadFile(filepath.Join(runDir, "trace.jsonl"))
 	if err != nil {
 		return "", nil, nil, Score{}, fmt.Errorf("read trace: %w", err)
@@ -136,6 +145,7 @@ func localRun(runDir string) (string, []byte, []byte, Score, error) {
 		Event          string `json:"event"`
 		ChallengeID    string `json:"challenge_id"`
 		HarnessVersion string `json:"harness_version"`
+		Bench          bool   `json:"bench"`
 		ModelIdentity  struct {
 			Name string `json:"name"`
 		} `json:"model_identity"`
@@ -158,8 +168,17 @@ func localRun(runDir string) (string, []byte, []byte, Score, error) {
 	if json.Unmarshal(lines[1], &start) != nil || start.Event != "run.start" || start.ChallengeID == "" || len(start.ChallengeID) > 64 || start.HarnessVersion == "" || start.ModelIdentity.Name == "" {
 		return "", nil, nil, Score{}, errors.New("invalid run.start event")
 	}
-	if json.Unmarshal(lines[len(lines)-1], &end) != nil || end.Event != "run.end" || end.Reason != "done" {
+	if start.Bench != bench {
+		if bench {
+			return "", nil, nil, Score{}, errors.New("not a benchmark run; submit it with --blind or --informed")
+		}
+		return "", nil, nil, Score{}, errors.New("this is a benchmark run; submit it with puddle submit --bench")
+	}
+	if json.Unmarshal(lines[len(lines)-1], &end) != nil || end.Event != "run.end" || (!bench && end.Reason != "done") {
 		return "", nil, nil, Score{}, errors.New("run is not finished (reason must be done)")
+	}
+	if bench && !BenchEndReasons[end.Reason] {
+		return "", nil, nil, Score{}, fmt.Errorf("benchmark run ended with %q and cannot be submitted; rerun it", end.Reason)
 	}
 	hash := sha256.Sum256(patch)
 	if end.PatchHash != hex.EncodeToString(hash[:]) {
@@ -168,6 +187,9 @@ func localRun(runDir string) (string, []byte, []byte, Score, error) {
 	t := end.Totals
 	if t.Prompt < 0 || t.Completion < 0 || t.Total < 0 || t.Turns < 0 || t.Inference != nil && *t.Inference < 0 || t.Prompt > t.Total || t.Completion != t.Total-t.Prompt {
 		return "", nil, nil, Score{}, errors.New("invalid run token totals")
+	}
+	if bench && t.Turns != 0 {
+		return "", nil, nil, Score{}, errors.New("benchmark run has human turns")
 	}
 	score := Score{PromptTokens: t.Prompt, CompletionTokens: t.Completion, TotalTokens: t.Total, HumanTurns: t.Turns}
 	if t.Inference != nil {
@@ -178,6 +200,15 @@ func localRun(runDir string) (string, []byte, []byte, Score, error) {
 }
 
 func (c *Client) Submit(ctx context.Context, server, runDir string, mode SubmissionMode) (Verdict, error) {
+	return c.submit(ctx, server, runDir, mode, false)
+}
+
+// SubmitBench uploads a benchmark run in blind mode with the multipart field bench=1.
+func (c *Client) SubmitBench(ctx context.Context, server, runDir string) (Verdict, error) {
+	return c.submit(ctx, server, runDir, ModeBlind, true)
+}
+
+func (c *Client) submit(ctx context.Context, server, runDir string, mode SubmissionMode, bench bool) (Verdict, error) {
 	if mode != ModeBlind && mode != ModeInformed {
 		return Verdict{}, errors.New("choose Blind or Informed for this submission")
 	}
@@ -192,7 +223,7 @@ func (c *Client) Submit(ctx context.Context, server, runDir string, mode Submiss
 	if token == "" {
 		return Verdict{}, ErrNotSignedIn
 	}
-	id, trace, patch, score, err := localRun(runDir)
+	id, trace, patch, score, err := localRun(runDir, bench)
 	if err != nil {
 		return Verdict{}, err
 	}
@@ -203,6 +234,11 @@ func (c *Client) Submit(ctx context.Context, server, runDir string, mode Submiss
 	}
 	if err := writer.WriteField("mode", string(mode)); err != nil {
 		return Verdict{}, err
+	}
+	if bench {
+		if err := writer.WriteField("bench", "1"); err != nil {
+			return Verdict{}, err
+		}
 	}
 	for _, file := range []struct {
 		name string
