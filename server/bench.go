@@ -353,6 +353,12 @@ func (r benchRecord) quiet() any {
 
 const maxMachineRecord = 4096
 
+// jsonNull is a field sent as null, which Go's json would read as a zero number or an empty
+// string without an error.
+func jsonNull(raw json.RawMessage) bool {
+	return string(bytes.TrimSpace(raw)) == "null"
+}
+
 // parseMachine reads run.end machine and quiet_gate. Either may be missing; one that is
 // present must be well formed, and a quiet machine cannot have seen a busy foreign model
 // runner or have no samples. Unknown fields are kept.
@@ -369,7 +375,7 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 			return nil, errors.New("bench run: run.end machine quiet must be a JSON boolean")
 		}
 		for key, out := range map[string]*float64{"load_max": &m.LoadMax, "load_median": &m.LoadMedian} {
-			if json.Unmarshal(fields[key], out) != nil || *out < 0 {
+			if jsonNull(fields[key]) || json.Unmarshal(fields[key], out) != nil || *out < 0 {
 				return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative number", key)
 			}
 		}
@@ -379,7 +385,7 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 			if !present && key == "foreign_idle_procs" {
 				continue
 			}
-			if json.Unmarshal(raw, out) != nil || *out < 0 {
+			if jsonNull(raw) || json.Unmarshal(raw, out) != nil || *out < 0 {
 				return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative integer", key)
 			}
 			if key == "foreign_idle_procs" {
@@ -394,10 +400,10 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 	if raw, ok := end["quiet_gate"]; ok && string(raw) != "null" {
 		var fields map[string]json.RawMessage
 		gate := &machineGate{}
-		if json.Unmarshal(raw, &fields) != nil || fields == nil || json.Unmarshal(fields["waited_ms"], &gate.WaitedMS) != nil || gate.WaitedMS < 0 || !isJSONBool(fields["timed_out"], &gate.TimedOut) {
+		if json.Unmarshal(raw, &fields) != nil || fields == nil || jsonNull(fields["waited_ms"]) || json.Unmarshal(fields["waited_ms"], &gate.WaitedMS) != nil || gate.WaitedMS < 0 || !isJSONBool(fields["timed_out"], &gate.TimedOut) {
 			return nil, errors.New("bench run: run.end quiet_gate must be an object with a non-negative integer waited_ms and a JSON boolean timed_out")
 		}
-		if reason, present := fields["reason"]; present && json.Unmarshal(reason, &gate.Reason) != nil {
+		if reason, present := fields["reason"]; present && (jsonNull(reason) || json.Unmarshal(reason, &gate.Reason) != nil) {
 			return nil, errors.New("bench run: run.end quiet_gate reason must be a string")
 		}
 		record.Gate, stored.QuietGate = gate, raw

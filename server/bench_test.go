@@ -1077,10 +1077,17 @@ func TestBenchMachineRecord(t *testing.T) {
 		{"gate timed_out a string", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": "true"}}, "quiet_gate must be an object"},
 		{"gate waited_ms not an integer", map[string]any{"quiet_gate": map[string]any{"waited_ms": 1.5, "timed_out": false}}, "quiet_gate must be an object"},
 		{"gate reason not a string", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": true, "reason": 7}}, "quiet_gate reason must be a string"},
+		{"gate reason null", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": true, "reason": nil}}, "quiet_gate reason must be a string"},
+		{"gate waited_ms null", map[string]any{"quiet_gate": map[string]any{"waited_ms": nil, "timed_out": false}}, "quiet_gate must be an object"},
+		{"idle runners null", machine(map[string]any{"foreign_idle_procs": json.RawMessage("null")}), "machine foreign_idle_procs must be a non-negative integer"},
+		{"busy runners null", machine(map[string]any{"foreign_gpu_procs": json.RawMessage("null")}), "machine foreign_gpu_procs must be a non-negative integer"},
+		{"samples null", machine(map[string]any{"samples": json.RawMessage("null")}), "machine samples must be a non-negative integer"},
+		{"load median null", machine(map[string]any{"load_median": json.RawMessage("null")}), "machine load_median must be a non-negative number"},
 		{"record too large", machine(map[string]any{"note": strings.Repeat("x", 5000)}), "are over 4096 bytes"},
 	} {
 		status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch, endFields: tc.fields}), patch, "bench", "1")
-		message, _ := v["error"].(map[string]any)["message"].(string)
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
 		if status != 400 || !strings.Contains(message, tc.want) {
 			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
 		}
