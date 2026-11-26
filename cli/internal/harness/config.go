@@ -1,9 +1,12 @@
 package harness
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/ollama/ollama/api"
@@ -30,6 +33,70 @@ type Config struct {
 	ToolOutputByteCaps   map[string]int `json:"tool_output_byte_caps"`
 	// LoopGuard refuses an edit_file call that repeats an earlier applied edit exactly.
 	LoopGuard bool `json:"loop_guard"`
+	// Bench holds the frozen rules of autonomous benchmark runs; only bench harnesses set it.
+	Bench *BenchRules `json:"bench,omitempty"`
+}
+
+// BenchRules are the frozen parts of a benchmark run: every model gets the same opening
+// message (a preset), the same nudge while the tests fail, and the same time limits.
+type BenchRules struct {
+	Presets               map[string]string `json:"presets"`
+	Nudge                 string            `json:"nudge"`
+	MaxNudges             int               `json:"max_nudges"`
+	RunTimeoutSeconds     int               `json:"run_timeout_seconds"`
+	RequestTimeoutSeconds int               `json:"request_timeout_seconds"`
+	SamplerSource         string            `json:"sampler_source"`
+}
+
+// BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
+const BenchVersion = "0.2.0-dev"
+
+// Preset is the opening message of a benchmark run.
+type Preset struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"prompt_sha256"`
+	Text   string `json:"text"`
+}
+
+// ForBench loads the benchmark harness with a challenge's own overrides applied.
+func ForBench(o Overrides) (Config, error) {
+	c, e := ForChallenge(BenchVersion, o)
+	if e != nil {
+		return Config{}, e
+	}
+	if c.Bench == nil || c.Bench.Nudge == "" || c.Bench.MaxNudges < 0 || c.Bench.RunTimeoutSeconds <= 0 || c.Bench.RequestTimeoutSeconds <= 0 {
+		return Config{}, fmt.Errorf("harness %s has no complete bench rules", c.Version)
+	}
+	return c, nil
+}
+
+// ResolvePreset turns --preset into the opening message: a preset name from the bench
+// rules, or the path of a text file whose trimmed contents become a "custom" preset.
+func (r BenchRules) ResolvePreset(arg string, readFile func(string) ([]byte, error)) (Preset, error) {
+	var p Preset
+	if text, ok := r.Presets[arg]; ok {
+		p = Preset{ID: arg, Text: text}
+	} else {
+		if arg == "" || !strings.ContainsAny(arg, `/\.`) {
+			names := make([]string, 0, len(r.Presets))
+			for name := range r.Presets {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			return Preset{}, fmt.Errorf("preset must be %s, or the path of a text file; not %q", strings.Join(names, ", "), arg)
+		}
+		b, e := readFile(arg)
+		if e != nil {
+			return Preset{}, fmt.Errorf("read preset: %w", e)
+		}
+		p = Preset{ID: "custom", Text: strings.TrimSpace(string(b))}
+		if p.Text == "" {
+			return Preset{}, fmt.Errorf("preset file %s is empty", arg)
+		}
+	}
+	sum := sha256.Sum256([]byte(p.Text))
+	p.SHA256 = hex.EncodeToString(sum[:])
+	return p, nil
 }
 
 func LoadDefault() (Config, error) { return Load("0.1.2-dev") }

@@ -38,10 +38,23 @@ type accountCalls struct {
 	logout func(string) error
 	whoami func(context.Context, string) (account.Identity, error)
 	submit func(context.Context, string, string, account.SubmissionMode) (account.Verdict, error)
+	// submitBench uploads a benchmark run (blind, bench=1).
+	submitBench func(context.Context, string, string) (account.Verdict, error)
 }
 
 func defaultAccountCalls() accountCalls {
-	return accountCalls{account.Login, account.Logout, account.WhoAmI, account.Submit}
+	return accountCalls{account.Login, account.Logout, account.WhoAmI, account.Submit, account.SubmitBench}
+}
+
+func puddleHome() (string, error) {
+	if home := os.Getenv("PUDDLE_HOME"); home != "" {
+		return home, nil
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(userHome, ".puddle"), nil
 }
 
 func main() {
@@ -88,6 +101,9 @@ func usage() string {
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
 		"  puddle submit [--last | <run-id>] (--blind | --informed) [--server <url>]\n" +
+		"  puddle bench --preset <minimal|guided|file.txt> (--challenge <id> | --challenges all) [--models <a,b>|all] [--runs N] [--seed-start N]\n" +
+		"               [--order runs-first|model-first] [--resume] [--submit] [--no-download] [--ollama-url <url>]  (autonomous model comparison)\n" +
+		"  puddle submit --bench [--last | <run-id> | --all-unsubmitted] [--server <url>]  (benchmark runs, always blind)\n" +
 		"  puddle update [--check] [--server <url>]\n" +
 		"  puddle --update [--check] [--server <url>]\n" +
 		"  puddle version | --version\n\n" +
@@ -110,6 +126,13 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		fmt.Print(usage())
 		return nil
 	}
+	if len(args) > 0 && args[0] == "bench" {
+		home, err := puddleHome()
+		if err != nil {
+			return err
+		}
+		return runBench(ctx, args[1:], home, calls)
+	}
 	command := ""
 	if len(args) > 0 {
 		switch args[0] {
@@ -125,6 +148,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	model, script, ollamaURL, challengesDir, serverFlag := "", "", "", "", ""
 	dir, runID, modelsAction, modelsName := "", "", "", ""
 	plain, last, updateCheck, searchKey := false, false, false, false
+	benchSubmit, allUnsubmitted := false, false
 	blindFlags, informedFlags := 0, 0
 	think := ""
 	for i := 0; i < len(args); i++ {
@@ -136,6 +160,10 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 			plain = true
 		case "--last":
 			last = true
+		case "--bench":
+			benchSubmit = true
+		case "--all-unsubmitted":
+			allUnsubmitted = true
 		case "--check":
 			updateCheck = true
 		case "--search-key":
@@ -208,6 +236,15 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	if command != "submit" && last {
 		return fmt.Errorf("--last requires puddle submit")
 	}
+	if command != "submit" && (benchSubmit || allUnsubmitted) {
+		return fmt.Errorf("--bench and --all-unsubmitted require puddle submit")
+	}
+	if allUnsubmitted && !benchSubmit {
+		return fmt.Errorf("--all-unsubmitted requires --bench")
+	}
+	if benchSubmit && informedFlags > 0 {
+		return fmt.Errorf("benchmark runs are always submitted blind")
+	}
 	if command != "update" && updateCheck {
 		return fmt.Errorf("--check requires puddle update")
 	}
@@ -217,7 +254,10 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	if command == "play" && dir == "" {
 		return fmt.Errorf("usage: puddle play <challenge-dir-or-id> [--model <name>]")
 	}
-	if command == "submit" && !last && runID == "" {
+	if command == "submit" && benchSubmit && !last && runID == "" && !allUnsubmitted {
+		return fmt.Errorf("usage: puddle submit --bench [--last | <run-id> | --all-unsubmitted]")
+	}
+	if command == "submit" && !benchSubmit && !last && runID == "" {
 		return fmt.Errorf("usage: puddle submit [--last | <run-id>] (--blind | --informed); %s", modeSelectionHelp)
 	}
 	if command == "models" && !((modelsAction == "list" && modelsName == "") || (modelsAction == "pull" && modelsName != "") || modelsAction == "params") {
@@ -247,13 +287,12 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		fmt.Printf("Signed in to %s as %s (%s)\n", server, id.Name, id.Email)
 		return nil
 	}
-	home := os.Getenv("PUDDLE_HOME")
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		home = filepath.Join(userHome, ".puddle")
+	home, err := puddleHome()
+	if err != nil {
+		return err
+	}
+	if command == "submit" && benchSubmit {
+		return submitBench(ctx, calls, home, server, runID, last, allUnsubmitted)
 	}
 	if command == "submit" {
 		runDir, err := account.SelectRun(home, runID, last)

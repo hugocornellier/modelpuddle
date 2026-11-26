@@ -15,13 +15,25 @@ var ErrIncompleteUsage = errors.New("This run was cut off mid-reply, so its toke
 var ErrIncompleteInference = errors.New("This run is missing inference time for a model reply and cannot be submitted.")
 
 // CheckSubmission reads the trace that will be uploaded and rejects unknown reply usage.
-func CheckSubmission(runDir string) error {
+func CheckSubmission(runDir string) error { return checkSubmission(runDir, false) }
+
+// CheckBenchSubmission is CheckSubmission for a benchmark run: a reply that a time limit
+// cut off (marked timed_out) has no usage, and is allowed.
+func CheckBenchSubmission(runDir string) error { return checkSubmission(runDir, true) }
+
+func checkSubmission(runDir string, bench bool) error {
 	data, err := os.ReadFile(filepath.Join(runDir, "trace.jsonl"))
 	if err != nil {
 		return fmt.Errorf("read trace: %w", err)
 	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	if bench {
+		if err := checkBenchOrder(lines); err != nil {
+			return err
+		}
+	}
 	requireDurations := false
-	for i, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+	for i, line := range lines {
 		var event map[string]json.RawMessage
 		if err := json.Unmarshal(line, &event); err != nil {
 			return fmt.Errorf("invalid trace line %d: %w", i+1, err)
@@ -39,11 +51,76 @@ func CheckSubmission(runDir string) error {
 				requireDurations = recordsDurations(version)
 			}
 		}
+		if kind == "llm.response" && bench && !unknownCount(event["timed_out"]) {
+			continue
+		}
 		if kind == "llm.response" && (unknownCount(event["prompt_eval_count"]) || unknownCount(event["eval_count"])) {
 			return ErrIncompleteUsage
 		}
 		if kind == "llm.response" && requireDurations && (unknownCount(event["prompt_eval_duration_ms"]) || unknownCount(event["eval_duration_ms"])) {
 			return ErrIncompleteInference
+		}
+	}
+	return nil
+}
+
+// checkBenchOrder holds a benchmark trace to the server's bench rules: schema, run.start
+// first and run.end last; the preset harness.msg before any model request or reply; a
+// non-empty sampler whose seed is run.start's and which leaves num_ctx and num_predict to the
+// pins; and user.interrupt only in a run that ended on a timeout.
+func checkBenchOrder(lines [][]byte) error {
+	var kinds []string
+	var start, end map[string]json.RawMessage
+	interrupted, presetSeen := false, false
+	for i, line := range lines {
+		var event map[string]json.RawMessage
+		var kind string
+		if json.Unmarshal(line, &event) != nil || json.Unmarshal(event["event"], &kind) != nil {
+			return fmt.Errorf("invalid trace line %d", i+1)
+		}
+		kinds = append(kinds, kind)
+		switch kind {
+		case "run.start":
+			start = event
+		case "run.end":
+			end = event
+		case "user.interrupt":
+			interrupted = true
+		case "harness.msg":
+			var k string
+			if json.Unmarshal(event["kind"], &k) == nil && k == "preset" {
+				presetSeen = true
+			}
+		case "llm.request", "llm.response":
+			if !presetSeen {
+				return fmt.Errorf("trace line %d: %s before the preset harness.msg", i+1, kind)
+			}
+		}
+	}
+	if len(kinds) < 3 || kinds[0] != "schema" || kinds[1] != "run.start" || kinds[len(kinds)-1] != "run.end" {
+		return errors.New("benchmark trace must run schema, run.start, ..., run.end")
+	}
+	for i, kind := range kinds[2 : len(kinds)-1] {
+		if kind == "schema" || kind == "run.start" || kind == "run.end" {
+			return fmt.Errorf("trace line %d: %s inside the run", i+3, kind)
+		}
+	}
+	var reason string
+	json.Unmarshal(end["reason"], &reason)
+	if interrupted && reason != "timeout" {
+		return errors.New("benchmark trace has user.interrupt but did not end on a timeout")
+	}
+	var sampler map[string]json.RawMessage
+	if json.Unmarshal(start["sampler"], &sampler) != nil || len(sampler) == 0 {
+		return errors.New("benchmark run.start has no sampler")
+	}
+	var seed, samplerSeed int64
+	if json.Unmarshal(start["seed"], &seed) != nil || json.Unmarshal(sampler["seed"], &samplerSeed) != nil || seed != samplerSeed {
+		return errors.New("benchmark sampler seed must equal run.start seed")
+	}
+	for _, pin := range []string{"num_ctx", "num_predict"} {
+		if v, ok := sampler[pin]; ok && !bytes.Equal(bytes.TrimSpace(v), bytes.TrimSpace(start[pin])) {
+			return fmt.Errorf("benchmark sampler %s differs from the pinned %s", pin, pin)
 		}
 	}
 	return nil
