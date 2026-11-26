@@ -375,6 +375,21 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 // failures) is the server's fault.
 var patchGradeErrors = map[string]bool{"grading_timeout": true, "output_limit": true, "grading_failed": true, "invalid_test_report": true, "patch_apply_failed": true}
 
+// errDockerDown is processNext's error when Docker did not answer. The run is back in the
+// queue, since the fault is the server's, and the loop waits before it tries again.
+var errDockerDown = errors.New("docker unavailable, run requeued")
+
+// dockerBackoffStart and dockerBackoffMax bound the loop's wait while Docker is down: it
+// starts at dockerBackoffStart and doubles up to dockerBackoffMax.
+var dockerBackoffStart, dockerBackoffMax = 30 * time.Second, 5 * time.Minute
+
+func nextDockerBackoff(previous time.Duration) time.Duration {
+	if previous <= 0 {
+		return dockerBackoffStart
+	}
+	return min(2*previous, dockerBackoffMax)
+}
+
 func (g *grader) processNext(ctx context.Context) (bool, error) {
 	job, ok, e := g.claimNext()
 	if e != nil || !ok {
@@ -385,6 +400,12 @@ func (g *grader) processNext(ctx context.Context) (bool, error) {
 		// The grader is stopping, so the run was cut short, not graded: queue it again.
 		_, e = g.db.Exec("UPDATE runs SET status='queued',claimed_at=NULL WHERE id=? AND status='grading' AND claimed_at=?", job.id, job.at)
 		return false, e
+	}
+	if ge := (gradeError{}); errors.As(gradeErr, &ge) && ge.code == "docker_unavailable" {
+		if _, e = g.db.Exec("UPDATE runs SET status='queued',claimed_at=NULL WHERE id=? AND status='grading' AND claimed_at=?", job.id, job.at); e != nil {
+			return false, e
+		}
+		return false, fmt.Errorf("%w: run %s: %v", errDockerDown, job.id, gradeErr)
 	}
 	status, code := "failed", ""
 	if gradeErr != nil {
@@ -415,11 +436,16 @@ func (g *grader) loop(ctx context.Context) {
 	if _, e := g.db.Exec("UPDATE runs SET status='queued',claimed_at=NULL WHERE status='grading' AND (claimed_at IS NULL OR claimed_at<?)", time.Now().Add(-5*time.Minute).UnixNano()); e != nil {
 		log.Printf("grader recovery: %v", e)
 	}
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	var backoff time.Duration
 	for {
 		for {
 			done, e := g.processNext(ctx)
+			if errors.Is(e, errDockerDown) {
+				backoff = nextDockerBackoff(backoff)
+				log.Printf("grader queue: %v; trying again in %s", e, backoff)
+				break
+			}
+			backoff = 0
 			if e != nil {
 				log.Printf("grader queue: %v", e)
 			}
@@ -427,10 +453,14 @@ func (g *grader) loop(ctx context.Context) {
 				break
 			}
 		}
+		wait := time.Second
+		if backoff > 0 {
+			wait = backoff
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(wait):
 		}
 	}
 }

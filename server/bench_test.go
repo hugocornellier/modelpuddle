@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 var minimalPrompt = benchHarnesses["0.2.0-dev"].Presets["minimal"]
@@ -495,7 +497,7 @@ func TestBenchGradingErrorsCountAsFailed(t *testing.T) {
 		failed = append(failed, env.bench(env.alice, benchOpts{patch: []byte(almostPatch)}))
 	}
 	var rejected []string
-	for _, err := range []error{gradeError{"docker_unavailable", io.EOF}, gradeError{"image_tampered", io.EOF}, io.ErrUnexpectedEOF} {
+	for _, err := range []error{gradeError{"challenge_tampered", io.EOF}, gradeError{"image_tampered", io.EOF}, io.ErrUnexpectedEOF} {
 		err := err
 		env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) { return gradingResult{}, err }
 		rejected = append(rejected, env.bench(env.alice, benchOpts{patch: []byte(almostPatch)}))
@@ -508,7 +510,7 @@ func TestBenchGradingErrorsCountAsFailed(t *testing.T) {
 			t.Fatalf("patch-caused grading error on run %s: %s, want failed", id, status)
 		}
 	}
-	for i, want := range []string{"docker_unavailable", "image_tampered", "grader_error"} {
+	for i, want := range []string{"challenge_tampered", "image_tampered", "grader_error"} {
 		var status, code string
 		env.db.QueryRow("SELECT status,COALESCE(error_code,'') FROM runs WHERE id=?", rejected[i]).Scan(&status, &code)
 		if status != "rejected" || code != want {
@@ -578,7 +580,7 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	// A rejected run (a server fault) does not use up its seed.
 	pass := env.g.grade
 	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
-		return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
+		return gradingResult{}, gradeError{"image_tampered", io.EOF}
 	}
 	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 44})
 	env.g.grade = pass
@@ -1132,5 +1134,74 @@ func TestBenchQueueCapHoldsUnderParallelUploads(t *testing.T) {
 	entries, e := os.ReadDir(filepath.Join(env.c.dataDir, "runs"))
 	if e != nil || len(entries) != 3 {
 		t.Fatalf("refused uploads must leave no run directory: %d entries, %v", len(entries), e)
+	}
+}
+
+// When Docker does not answer, the run goes back to the queue (not rejected, so a Docker outage
+// does not reject the whole queue in milliseconds) and the grader waits longer each time.
+func TestGraderRequeuesWhenDockerIsDown(t *testing.T) {
+	env := newBenchEnv(t)
+	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
+		return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
+	}
+	status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: []byte(fixPatch)}), []byte(fixPatch), "bench", "1")
+	if status != 202 {
+		t.Fatalf("upload: %d %v", status, v)
+	}
+	id := v["run_id"].(string)
+	if done, e := env.g.processNext(context.Background()); done || !errors.Is(e, errDockerDown) {
+		t.Fatalf("processNext with Docker down: %v %v, want errDockerDown", done, e)
+	}
+	var runStatus string
+	var claimed, completed sql.NullInt64
+	var code sql.NullString
+	env.db.QueryRow("SELECT status,claimed_at,completed_at,error_code FROM runs WHERE id=?", id).Scan(&runStatus, &claimed, &completed, &code)
+	if runStatus != "queued" || claimed.Valid || completed.Valid || code.String != "" {
+		t.Fatalf("run after Docker was down: %s claimed %v completed %v code %q, want queued", runStatus, claimed, completed, code.String)
+	}
+	var waits []time.Duration
+	for wait := time.Duration(0); len(waits) < 6; {
+		wait = nextDockerBackoff(wait)
+		waits = append(waits, wait)
+	}
+	if want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}; !reflect.DeepEqual(waits, want) {
+		t.Fatalf("backoff %v, want %v", waits, want)
+	}
+	// The loop backs off between attempts and grades the run once Docker answers.
+	defer func(start, max time.Duration) { dockerBackoffStart, dockerBackoffMax = start, max }(dockerBackoffStart, dockerBackoffMax)
+	dockerBackoffStart, dockerBackoffMax = 20*time.Millisecond, 80*time.Millisecond
+	var mu sync.Mutex
+	var attempts []time.Time
+	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts = append(attempts, time.Now())
+		if len(attempts) <= 4 {
+			return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
+		}
+		return gradingResult{3, 3, 6, 6}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { env.g.loop(ctx); close(stopped) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for runStatus != "passed" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		env.db.QueryRow("SELECT status FROM runs WHERE id=?", id).Scan(&runStatus)
+	}
+	cancel()
+	<-stopped
+	if runStatus != "passed" {
+		t.Fatalf("run %s once Docker answered, want passed", runStatus)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(attempts) != 5 {
+		t.Fatalf("%d grading attempts, want 5", len(attempts))
+	}
+	for i, want := range []time.Duration{20, 40, 80, 80} {
+		if gap := attempts[i+1].Sub(attempts[i]); gap < want*time.Millisecond {
+			t.Fatalf("attempt %d came %s after the one before, want at least %dms", i+2, gap, want)
+		}
 	}
 }
