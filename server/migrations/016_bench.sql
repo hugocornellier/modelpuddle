@@ -1,0 +1,13 @@
+ALTER TABLE runs ADD COLUMN track TEXT NOT NULL DEFAULT 'freestyle' CHECK (track IN ('benchmark','freestyle'));
+ALTER TABLE runs ADD COLUMN bench INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN preset_id TEXT;
+ALTER TABLE runs ADD COLUMN preset_sha256 TEXT;
+ALTER TABLE runs ADD COLUMN seed INTEGER;
+ALTER TABLE runs ADD COLUMN end_reason TEXT;
+ALTER TABLE runs ADD COLUMN engine_version TEXT;
+ALTER TABLE runs ADD COLUMN cli_version TEXT;
+ALTER TABLE runs ADD COLUMN think_setting TEXT;
+ALTER TABLE runs ADD COLUMN sampler TEXT;
+UPDATE runs SET end_reason='done' WHERE end_reason IS NULL;
+CREATE TABLE bench_presets (sha256 TEXT PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX runs_bench_board ON runs(track,challenge_id,preset_id,preset_sha256,status);

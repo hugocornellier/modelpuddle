@@ -62,7 +62,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 	if e != nil {
 		return nil, e
 	}
-	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' ORDER BY tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND inference_source='measured' AND inference_ms IS NOT NULL ORDER BY inference_ms,tokens_total,submitted_at,id LIMIT 1) LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND active_params IS NOT NULL ORDER BY compute_flops,tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.created_at,c.id`)
+	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND r.track='freestyle'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.track='freestyle'),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' ORDER BY tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' AND inference_source='measured' AND inference_ms IS NOT NULL ORDER BY inference_ms,tokens_total,submitted_at,id LIMIT 1) LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' AND active_params IS NOT NULL ORDER BY compute_flops,tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.created_at,c.id`)
 	if e != nil {
 		return nil, e
 	}
@@ -170,7 +170,7 @@ func (a *app) recordHistorySized(id, mode, model, order string, size int64) ([]r
 		return nil, fmt.Errorf("unknown ranking %q", order)
 	}
 	filter += category.Filter + modelSizeFilter(size)
-	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'`+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
+	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed' AND r.track='freestyle'`+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +244,54 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	showHarness := strings.TrimSpace(harness) != "" && !strings.EqualFold(strings.TrimSpace(harness), "TBD")
+	var publicTests sql.NullInt64
+	a.db.QueryRow("SELECT max(public_total) FROM runs WHERE challenge_id=?", id).Scan(&publicTests)
+	difficultyClass := strings.ToLower(difficulty)
+	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
+		difficultyClass = "other"
+	}
+	// The Benchmark board is the default. The Freestyle board (the archive of runs with human
+	// prompts) is ?track=freestyle; its old links (?board=, ?sort=, ?size=, ?model=) still
+	// open it.
+	query := r.URL.Query()
+	track := query.Get("track")
+	if track == "" {
+		track = "benchmark"
+		for _, key := range []string{"board", "sort", "size", "model"} {
+			if query.Has(key) {
+				track = "freestyle"
+			}
+		}
+	}
+	if track != "benchmark" && track != "freestyle" {
+		fail(w, 400, "invalid track")
+		return
+	}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "TrackTabs": []benchTab{{Name: "Benchmark", URL: "/c/" + id, Selected: track == "benchmark"}, {Name: "Freestyle (archived, early harness)", URL: "/c/" + id + "?track=freestyle", Selected: track == "freestyle"}}}
+	if track == "benchmark" {
+		if e = a.challengeBenchBoard(r, id, data); e == errBadBenchQuery {
+			fail(w, 400, "invalid preset")
+			return
+		} else if e != nil {
+			fail(w, 500, "leaderboard unavailable")
+			return
+		}
+		var solved, graded int
+		if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN status='passed' THEN 1 ELSE 0 END),0) FROM runs WHERE challenge_id=? AND track='benchmark' AND status IN ('passed','failed')", id).Scan(&graded, &solved); e != nil {
+			fail(w, 500, "leaderboard unavailable")
+			return
+		}
+		data["Acceptance"] = "No benchmark runs"
+		if graded > 0 {
+			data["Acceptance"] = fmt.Sprintf("%d of %d benchmark runs solved (%.1f%%)", solved, graded, 100*float64(solved)/float64(graded))
+		}
+		if r.Header.Get("Turbo-Frame") == "leaderboard" {
+			renderLeaderboardFrame(w, data)
+			return
+		}
+		a.renderPage(w, r, title, challengeBody, data)
+		return
+	}
 	mode := r.URL.Query().Get("board")
 	if mode == "" {
 		mode = "blind"
@@ -283,7 +331,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		filter += " AND r.model_name=?"
 		args = append(args, model)
 	}
-	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,r.think,r.active_params,r.compute_flops,r.model_bytes,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,think,active_params,compute_flops,model_bytes FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,r.think,r.active_params,r.compute_flops,r.model_bytes,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY ` + userOrder + `) AS user_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.mode=? AND r.status='passed' AND r.track='freestyle'` + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,think,active_params,compute_flops,model_bytes FROM ranked WHERE user_rank=1 ORDER BY ` + boardOrder
 	rows, e := a.db.Query(boardQuery, args...)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -322,7 +370,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'"+category.Filter+modelSizeFilter(size)+" ORDER BY r.model_name", id, mode)
+	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed' AND r.track='freestyle'"+category.Filter+modelSizeFilter(size)+" ORDER BY r.model_name", id, mode)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -347,7 +395,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?board=" + mode + "&sort=" + order + sizeParam + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Color: colors[name]})
 	}
 	var passed, submitted int
-	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN status='passed' THEN 1 ELSE 0 END),0) FROM runs WHERE challenge_id=?", id).Scan(&submitted, &passed); e != nil {
+	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN status='passed' THEN 1 ELSE 0 END),0) FROM runs WHERE challenge_id=? AND track='freestyle'", id).Scan(&submitted, &passed); e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
@@ -377,13 +425,9 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	var publicTests sql.NullInt64
-	a.db.QueryRow("SELECT max(public_total) FROM runs WHERE challenge_id=?", id).Scan(&publicTests)
-	difficultyClass := strings.ToLower(difficulty)
-	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
-		difficultyClass = "other"
+	for key, value := range map[string]any{"Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records} {
+		data[key] = value
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Acceptance": acceptance, "BoardTabs": boardTabs, "SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Explanation": explanation, "Tabs": tabs, "Board": board, "Records": records}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {
 		renderLeaderboardFrame(w, data)
 		return

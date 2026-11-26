@@ -184,6 +184,9 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 func apiError(w http.ResponseWriter, status int, code string) {
 	jsonReply(w, status, map[string]any{"error": map[string]string{"code": code, "message": strings.ReplaceAll(code, "_", " ")}})
 }
+func apiErrorMessage(w http.ResponseWriter, status int, code, message string) {
+	jsonReply(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
 func jsonReply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

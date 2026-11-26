@@ -158,6 +158,8 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("POST /api/runs", a.submitRun)
 	m.HandleFunc("GET /api/runs/{id}", a.getRun)
 	m.HandleFunc("GET /c/{id}", a.challengePage)
+	m.HandleFunc("GET /bench", a.benchPage)
+	m.HandleFunc("GET /bench/custom", a.benchCustomPage)
 	m.HandleFunc("GET /r/{id}", a.runPage)
 	m.HandleFunc("GET /u/{name}", a.profile)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
