@@ -884,14 +884,24 @@ func TestNewestBenchHarness(t *testing.T) {
 			t.Errorf("%s must be older than %s", tc.a, tc.b)
 		}
 	}
-	if versionLess("0.2.0-dev", "0.2.0") || versionLess("0.2.0", "0.2.0-dev") {
-		t.Error("a suffix must not change the order")
+	if !versionLess("0.2.0-dev", "0.2.0") || versionLess("0.2.0", "0.2.0-dev") || !versionLess("0.2-dev", "0.2.0") {
+		t.Error("a release must be newer than the same version with a suffix")
+	}
+	if versionLess("0.2.0-dev", "0.2.0-test") || versionLess("0.2.0-test", "0.2.0-dev") || versionLess("0.2.0", "0.2.0") {
+		t.Error("two suffixes, or two equal releases, must tie")
 	}
 	rules := benchHarnesses["0.2.0-dev"]
 	benchHarnesses["0.10.0-test"], benchHarnesses["0.9.0-test"] = rules, rules
 	defer func() { delete(benchHarnesses, "0.10.0-test"); delete(benchHarnesses, "0.9.0-test") }()
 	if got := newestBenchHarness(); got != "0.10.0-test" {
 		t.Fatalf("newest bench harness %q", got)
+	}
+	benchHarnesses["0.10.0"] = rules
+	defer delete(benchHarnesses, "0.10.0")
+	for range 20 { // map order varies; the release must win every time
+		if got := newestBenchHarness(); got != "0.10.0" {
+			t.Fatalf("newest bench harness %q, want the release 0.10.0 over 0.10.0-test", got)
+		}
 	}
 }
 

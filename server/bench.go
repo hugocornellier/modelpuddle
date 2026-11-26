@@ -683,8 +683,8 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	return board, nil
 }
 
-// newestBenchHarness is the highest version in benchHarnesses, compared as
-// major.minor.patch with any "-suffix" ignored.
+// newestBenchHarness is the highest version in benchHarnesses, compared by versionLess;
+// between two equal versions that both have a suffix, the larger string wins.
 func newestBenchHarness() string {
 	newest := ""
 	for version := range benchHarnesses {
@@ -695,8 +695,12 @@ func newestBenchHarness() string {
 	return newest
 }
 
+// versionLess compares major.minor.patch numerically; on equal numbers a release ("0.2.0")
+// is newer than a version with a "-suffix" ("0.2.0-dev"), and two suffixes tie.
 func versionLess(a, b string) bool {
-	pa, pb := strings.Split(strings.SplitN(a, "-", 2)[0], "."), strings.Split(strings.SplitN(b, "-", 2)[0], ".")
+	coreA, _, preA := strings.Cut(a, "-")
+	coreB, _, preB := strings.Cut(b, "-")
+	pa, pb := strings.Split(coreA, "."), strings.Split(coreB, ".")
 	for i := 0; i < len(pa) || i < len(pb); i++ {
 		var x, y int
 		if i < len(pa) {
@@ -709,7 +713,7 @@ func versionLess(a, b string) bool {
 			return x < y
 		}
 	}
-	return false
+	return preA && !preB
 }
 
 // currentPresetSHA is the current prompt version of a built-in preset: the SHA-256 of its
