@@ -729,10 +729,14 @@ type presetVersion struct {
 }
 
 // presetVersions lists a built-in preset's prompt versions on a challenge: the current one
-// first (even before it has runs), then every older version with graded runs, newest first.
+// first (even before it has runs; none when the newest harness drops the preset), then every
+// older version with graded runs, newest first.
 func (a *app) presetVersions(challengeID, presetID string) ([]presetVersion, error) {
 	current := currentPresetSHA(presetID)
-	versions := []presetVersion{{SHA: current, Short: current[:12], Date: "current"}}
+	var versions []presetVersion
+	if current != "" {
+		versions = append(versions, presetVersion{SHA: current, Short: shortSHA(current), Date: "current"})
+	}
 	rows, e := a.db.Query(`SELECT preset_sha256,MIN(submitted_at) FROM runs WHERE track='benchmark' AND challenge_id=? AND preset_id=? AND status IN ('passed','failed') AND preset_sha256!=? GROUP BY preset_sha256 ORDER BY MAX(submitted_at) DESC,preset_sha256`, challengeID, presetID, current)
 	if e != nil {
 		return nil, e
@@ -744,11 +748,16 @@ func (a *app) presetVersions(challengeID, presetID string) ([]presetVersion, err
 		if e = rows.Scan(&v.SHA, &first); e != nil {
 			return nil, e
 		}
-		v.Short = v.SHA[:12]
+		v.Short = shortSHA(v.SHA)
 		v.Date = time.Unix(0, first).UTC().Format("2006-01-02")
 		versions = append(versions, v)
 	}
 	return versions, rows.Err()
+}
+
+// shortSHA is the first 12 characters of a hash, or all of a shorter one.
+func shortSHA(sha string) string {
+	return sha[:min(12, len(sha))]
 }
 
 func (a *app) presetText(sha string) string {
@@ -792,7 +801,7 @@ func (a *app) customPrompts(challengeID string) ([]customPrompt, error) {
 		if e = rows.Scan(&p.SHA, &p.Text, &p.Runs, &p.Models, &challenges); e != nil {
 			return nil, e
 		}
-		p.Short = p.SHA[:12]
+		p.Short = shortSHA(p.SHA)
 		p.URL = "/bench?preset=custom&prompt=" + p.SHA
 		ids := strings.Split(challenges, ",")
 		sort.Strings(ids)
@@ -864,7 +873,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 		if e != nil {
 			return e
 		}
-		if prompt == "" {
+		if prompt == "" && len(versions) > 0 {
 			prompt = versions[0].SHA
 		}
 		for i := range versions {
@@ -881,7 +890,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 	}
 	data["BenchBoard"] = board
 	if prompt != "" {
-		data["PromptText"], data["PromptShort"] = a.presetText(prompt), prompt[:12]
+		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	}
 	return nil
 }
@@ -911,7 +920,7 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		return
 	case preset == "custom":
 		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, map[string]int{})
-		data["PromptText"], data["PromptShort"] = a.presetText(prompt), prompt[:12]
+		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	default:
 		data["Builtin"] = true
 		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, map[string]int{})

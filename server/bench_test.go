@@ -845,6 +845,39 @@ func TestBenchPromptVersionsNotMixed(t *testing.T) {
 	}
 }
 
+// A newest harness without a preset leaves that preset with no current version: the board
+// lists only the older versions that have runs, and never slices an empty hash.
+func TestPresetDroppedByNewestHarness(t *testing.T) {
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{preset: "guided", text: guidedPrompt, patch: []byte(fixPatch)})
+	rules := benchHarnesses["0.2.0-dev"]
+	rules.Presets = map[string]string{"minimal": rules.Presets["minimal"]}
+	benchHarnesses["0.3.0-test"] = rules
+	defer delete(benchHarnesses, "0.3.0-test")
+	a := &app{db: env.db}
+	versions, e := a.presetVersions("abc-001", "guided")
+	if e != nil {
+		t.Fatal(e)
+	}
+	sum := sha256.Sum256([]byte(guidedPrompt))
+	old := hex.EncodeToString(sum[:])
+	if len(versions) != 1 || versions[0].SHA != old || versions[0].Short != old[:12] || versions[0].Date == "current" {
+		t.Fatalf("versions %+v, want only the old guided prompt", versions)
+	}
+	if rows := benchRows(t, env.get("/c/abc-001?preset=guided")); len(rows) != 1 {
+		t.Fatalf("guided board without a current version: %+v", rows)
+	}
+	if !strings.Contains(env.get("/bench?preset=guided"), "No benchmark runs for this prompt yet.") || !strings.Contains(env.get("/c/abc-002?preset=guided"), "No benchmark runs for this prompt yet.") {
+		t.Fatal("a guided board without a current version is not empty")
+	}
+	if versions, e = a.presetVersions("abc-002", "guided"); e != nil || len(versions) != 0 {
+		t.Fatalf("guided versions on a challenge with no guided runs: %+v %v", versions, e)
+	}
+	if shortSHA("abc") != "abc" || shortSHA("") != "" {
+		t.Fatal("shortSHA must not slice past the end")
+	}
+}
+
 func TestNewestBenchHarness(t *testing.T) {
 	for _, tc := range []struct{ a, b string }{{"0.2.0-dev", "0.2.1-test"}, {"0.9.0", "0.10.0"}, {"0.2.0", "1.0.0-dev"}, {"0.2", "0.2.1"}} {
 		if !versionLess(tc.a, tc.b) || versionLess(tc.b, tc.a) {
