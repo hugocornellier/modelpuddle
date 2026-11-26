@@ -326,18 +326,14 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 		return nil, err
 	}
 	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
+	engine, err := startEngineProcess(cmd, func() { log.Close() })
+	if err != nil {
 		log.Close()
 		return nil, err
 	}
 	url := "http://" + addr
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait(); log.Close() }()
 	stop := func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-		<-done
+		engine.stop(engineStopGrace)
 		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		lock.Close()
 	}
@@ -352,15 +348,14 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 			return &Session{URL: url, stop: stop}, nil
 		}
 		select {
-		case err := <-done:
-			return nil, fmt.Errorf("Puddle's model engine stopped: %v (see %s)", err, filepath.Join(logDir, "ollama.log"))
+		case <-engine.exited:
+			engine.stop(engineStopGrace)
+			return nil, fmt.Errorf("Puddle's model engine stopped: %v (see %s)", engine.err, filepath.Join(logDir, "ollama.log"))
 		case <-ctx.Done():
-			cmd.Process.Kill()
-			<-done
+			engine.stop(engineStopGrace)
 			return nil, ctx.Err()
 		case <-startupDeadline.C:
-			cmd.Process.Kill()
-			<-done
+			engine.stop(engineStopGrace)
 			return nil, fmt.Errorf("Puddle's model engine did not start within one minute (see %s)", filepath.Join(logDir, "ollama.log"))
 		case <-time.After(300 * time.Millisecond):
 		}
