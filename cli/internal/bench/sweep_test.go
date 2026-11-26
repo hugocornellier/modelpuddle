@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,7 @@ func fakeSweep(home string, log *sweepLog, jobs []Job, reason func(Job) string) 
 			return Line{RunID: fmt.Sprintf("%s-%d", j.Model, j.Seed), RunDir: "/runs/" + j.Model, Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed, Reason: r, Solved: r == "done"}, nil
 		},
 		Installed: func(ctx context.Context, m string) (bool, error) { return true, nil },
+		Check:     func(context.Context, challenge.Challenge) error { return nil },
 		Unload: func(ctx context.Context, m string) error {
 			log.add("unload:%s", m)
 			return nil
@@ -230,5 +232,48 @@ func TestSweepStopsWhenAbandoned(t *testing.T) {
 	start := time.Now()
 	if _, err := Sweep(ctx, opts); !errors.Is(err, context.Canceled) || log.String() != "run:a/1 unload:a" || time.Since(start) > 5*time.Second {
 		t.Fatalf("abandon: %v %s", err, log.String())
+	}
+}
+
+func TestCheckEnvironmentCatchesMissingToolchain(t *testing.T) {
+	home := t.TempDir()
+	c := loadABC(t)
+	if err := CheckEnvironment(context.Background(), home, c); err != nil {
+		t.Fatalf("abc-001 with its pinned node on PATH: %v", err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	err := CheckEnvironment(context.Background(), home, c)
+	if err == nil || !strings.Contains(err.Error(), "harness environment error") {
+		t.Fatalf("no node on PATH: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(Dir(home), "envcheck-*")); len(left) != 0 {
+		t.Fatalf("check left %v behind", left)
+	}
+}
+
+func TestSweepSkipsChallengeWhoseEnvironmentIsBroken(t *testing.T) {
+	home := t.TempDir()
+	log := &sweepLog{}
+	jobs := Plan([]string{"a"}, []challenge.Challenge{chal("x"), chal("y")}, 2, 1, RunsFirst)
+	opts := fakeSweep(home, log, jobs, func(Job) string { return "done" })
+	checks := 0
+	opts.Check = func(_ context.Context, c challenge.Challenge) error {
+		checks++
+		if c.Meta.ID == "x" {
+			return errors.New("the tests cannot run here: harness environment error: Go 1.27.3 is required")
+		}
+		return nil
+	}
+	var out strings.Builder
+	opts.Out = &out
+	lines, err := Sweep(context.Background(), opts)
+	if err != nil || checks != 2 || len(lines) != 2 || lines[0].ChallengeID != "y" || strings.Count(log.String(), "run:") != 2 {
+		t.Fatalf("lines %+v, checks %d, events %s, err %v", lines, checks, log.String(), err)
+	}
+	if !strings.Contains(out.String(), "challenge x: its runs are skipped (for a local challenge folder, put the pinned runtime on PATH): the tests cannot run here") || strings.Count(out.String(), "challenge environment not ready") != 2 {
+		t.Fatalf("output:\n%s", out.String())
+	}
+	if summary, _ := ReadSummary(home); len(summary) != 2 {
+		t.Fatalf("skipped runs must not reach the summary: %+v", summary)
 	}
 }

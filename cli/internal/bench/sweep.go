@@ -14,6 +14,7 @@ import (
 
 	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/account"
+	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/provider"
 )
@@ -41,6 +42,7 @@ type Options struct {
 
 	// Test hooks; nil uses Ollama and the filesystem.
 	Run       func(ctx context.Context, job Job) (Line, error)
+	Check     func(ctx context.Context, c challenge.Challenge) error
 	Installed func(ctx context.Context, model string) (bool, error)
 	Pull      func(ctx context.Context, model string, progress func(api.ProgressResponse)) error
 	Unload    func(ctx context.Context, model string) error
@@ -103,6 +105,7 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 	}
 	var lines []Line
 	current, unavailable := "", map[string]error{}
+	broken := map[string]error{}
 	var sweepErr error
 	for i, job := range o.Jobs {
 		if ctx.Err() != nil {
@@ -113,6 +116,21 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 		if l, ok := finished[key]; ok {
 			out.printf("[%d/%d] %s %s seed %d: already done (%s), skipped\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, l.Reason)
 			lines = append(lines, l)
+			continue
+		}
+		id := job.Challenge.Meta.ID
+		if _, checked := broken[id]; !checked {
+			broken[id] = o.Check(ctx, job.Challenge)
+			if broken[id] != nil && ctx.Err() == nil {
+				out.printf("challenge %s: its runs are skipped (for a local challenge folder, put the pinned runtime on PATH): %v\n", id, broken[id])
+			}
+		}
+		if err := broken[id]; err != nil {
+			if ctx.Err() != nil {
+				sweepErr = ctx.Err()
+				break
+			}
+			out.printf("[%d/%d] %s %s seed %d: skipped, challenge environment not ready\n", i+1, len(o.Jobs), job.Model, id, job.Seed)
 			continue
 		}
 		if job.Model != current {
@@ -279,6 +297,11 @@ func (o *Options) defaults() {
 	if o.Run == nil {
 		o.Run = func(ctx context.Context, job Job) (Line, error) {
 			return RunOne(ctx, o.Home, o.OllamaURL, job, o.Preset)
+		}
+	}
+	if o.Check == nil {
+		o.Check = func(ctx context.Context, c challenge.Challenge) error {
+			return CheckEnvironment(ctx, o.Home, c)
 		}
 	}
 	if o.Installed == nil {

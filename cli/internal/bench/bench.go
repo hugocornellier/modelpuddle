@@ -19,7 +19,34 @@ import (
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
+	"modelpuddle.com/puddle/internal/tools"
 )
+
+// CheckEnvironment runs the challenge's public tests once on a fresh copy of its starting
+// repo, outside any run, so a missing toolchain stops that challenge's runs instead of
+// scoring each of them as unsolved.
+func CheckEnvironment(ctx context.Context, home string, c challenge.Challenge) error {
+	cfg, err := harness.ForBench(c.Meta.HarnessOverrides())
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(Dir(home), 0700); err != nil {
+		return err
+	}
+	scratch, err := os.MkdirTemp(Dir(home), "envcheck-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	run, ws, err := c.CreateRun(scratch)
+	if err != nil {
+		return err
+	}
+	if _, err := (tools.Runner{Challenge: c, Workspace: ws, RunDir: run, Config: cfg}).RunTests(ctx); err != nil {
+		return fmt.Errorf("the tests cannot run here: %w", err)
+	}
+	return nil
+}
 
 // Line is one finished run in the sweep summary ($PUDDLE_HOME/bench/summary.jsonl).
 type Line struct {

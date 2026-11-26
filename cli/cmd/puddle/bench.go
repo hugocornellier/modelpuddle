@@ -259,6 +259,9 @@ func runBench(ctx context.Context, args []string, home string, calls accountCall
 	fmt.Println()
 	bench.PrintTable(os.Stdout, bench.Table(lines))
 	fmt.Printf("summary: %s\n", bench.SummaryPath(home))
+	if sweepErr == nil && len(lines) == 0 {
+		return errors.New("no benchmark run finished; see the skipped runs above")
+	}
 	return sweepErr
 }
 
