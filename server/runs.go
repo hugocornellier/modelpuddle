@@ -53,8 +53,8 @@ type score struct {
 	// a reply carried thinking text, which bench validation checks against run.start.
 	MaxPromptEval, MaxEval int64
 	ThinkingSeen           bool
-	// Machine is a bench run's run.end machine record (nil when the CLI sent none).
-	Machine *benchMachine
+	// Machine is a bench run's run.end machine and quiet_gate (nil when the CLI sent neither).
+	Machine *benchRecord
 }
 
 // harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's,

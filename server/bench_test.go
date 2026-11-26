@@ -937,14 +937,20 @@ func quietMachine(quiet bool) map[string]any {
 func TestBenchMachineRecord(t *testing.T) {
 	env := newBenchEnv(t)
 	patch := []byte(fixPatch)
-	quietA := env.bench(env.alice, benchOpts{model: "quiet-model", patch: patch, tokens: 1000, ms: 2000, endFields: quietMachine(true)})
+	withExtra := quietMachine(true)
+	withExtra["machine"].(map[string]any)["future_field"] = "kept"
+	withExtra["future_end_field"] = 1
+	quietA := env.bench(env.alice, benchOpts{model: "quiet-model", patch: patch, tokens: 1000, ms: 2000, endFields: withExtra})
 	env.bench(env.alice, benchOpts{model: "quiet-model", patch: patch, tokens: 2000, ms: 4000, endFields: quietMachine(true)})
 	busy := map[string]any{"machine": map[string]any{"load_max": 14.0, "load_median": 9.5, "samples": 30, "foreign_gpu_procs": 1, "foreign_idle_procs": 0, "quiet": false}, "quiet_gate": map[string]any{"waited_ms": 1800000, "timed_out": true, "reason": "load average 9.5, needs below 6"}}
 	busyRun := env.bench(env.bob, benchOpts{model: "quiet-model", patch: []byte(almostPatch), tokens: 3000, ms: 100000, endFields: busy})
 	unknown := env.bench(env.bob, benchOpts{model: "quiet-model", patch: patch, tokens: 4000, ms: 50000})
+	timedOut := map[string]any{"machine": map[string]any{"load_max": 3.0, "load_median": 1.0, "samples": 5, "foreign_gpu_procs": 0, "quiet": true}, "quiet_gate": map[string]any{"waited_ms": 1800000, "timed_out": true, "reason": "gpu busy"}}
+	gateTimedOut := env.bench(env.bob, benchOpts{model: "quiet-model", patch: patch, tokens: 5000, ms: 90000, endFields: timedOut})
 	env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000})
+	gateOnly := env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000, endFields: map[string]any{"quiet_gate": map[string]any{"waited_ms": 0, "timed_out": false}}})
 	rows := benchRows(t, env.get("/c/abc-001"))
-	if len(rows) != 2 || rows[1].model != "quiet-model" || rows[1].rate != "3/4" || rows[1].tokens != "2,500" || rows[1].time != "3.0 s" || rows[1].quiet != "2" {
+	if len(rows) != 2 || rows[1].model != "quiet-model" || rows[1].rate != "4/5" || rows[1].tokens != "3,000" || rows[1].time != "3.0 s" || rows[1].quiet != "2" {
 		t.Fatalf("speed must use quiet runs only, solve rate and tokens every run: %+v", rows)
 	}
 	if rows[0].model != "unknown-model" || rows[0].time != "·" || rows[0].quiet != "0" {
@@ -954,9 +960,11 @@ func TestBenchMachineRecord(t *testing.T) {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	for id, want := range map[string]string{
-		quietA:  `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · 0 busy and 1 idle foreign model runners · waited 1m1s for a quiet machine</dd>`,
-		busyRun: `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · 1 busy and 0 idle foreign model runners · waited 30m0s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
-		unknown: `<dd class="big">unknown</dd><dd>not recorded</dd>`,
+		quietA:       `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · 0 busy and 1 idle foreign model runners · waited 1m1s for a quiet machine</dd>`,
+		busyRun:      `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · 1 busy and 0 idle foreign model runners · waited 30m0s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
+		unknown:      `<dd class="big">unknown</dd><dd>not recorded</dd>`,
+		gateTimedOut: `<dd class="big">not quiet</dd><dd>load median 1.0 · max 3.0 · 5 samples · 0 busy foreign model runners · waited 30m0s for a quiet machine and ran anyway (gpu busy)</dd>`,
+		gateOnly:     `<dd class="big">unknown</dd><dd>machine not sampled · waited 0 s for a quiet machine</dd>`,
 	} {
 		if page := env.get("/r/" + id); !strings.Contains(page, want) {
 			t.Errorf("run %s page lacks %s", id, want)
@@ -967,8 +975,14 @@ func TestBenchMachineRecord(t *testing.T) {
 	if e := env.db.QueryRow("SELECT machine_quiet,machine FROM runs WHERE id=?", unknown).Scan(&quiet, &record); e != nil || quiet.Valid || record.Valid {
 		t.Fatalf("run without a machine record: %v %v %v", quiet, record, e)
 	}
-	if e := env.db.QueryRow("SELECT machine_quiet,machine FROM runs WHERE id=?", quietA).Scan(&quiet, &record); e != nil || !quiet.Valid || !quiet.Bool || record.String != `{"load_max":2,"load_median":1.2,"samples":30,"foreign_gpu_procs":0,"foreign_idle_procs":1,"quiet":true,"gate":{"waited_ms":61000,"timed_out":false}}` {
+	if e := env.db.QueryRow("SELECT machine_quiet,machine FROM runs WHERE id=?", quietA).Scan(&quiet, &record); e != nil || !quiet.Valid || !quiet.Bool || record.String != `{"machine":{"foreign_gpu_procs":0,"foreign_idle_procs":1,"future_field":"kept","load_max":2,"load_median":1.2,"quiet":true,"samples":30},"quiet_gate":{"timed_out":false,"waited_ms":61000}}` {
 		t.Fatalf("stored machine record: %v %v %v", quiet, record, e)
+	}
+	if e := env.db.QueryRow("SELECT machine_quiet FROM runs WHERE id=?", gateTimedOut).Scan(&quiet); e != nil || !quiet.Valid || quiet.Bool {
+		t.Fatalf("a quiet machine whose gate timed out must be stored as not quiet: %v %v", quiet, e)
+	}
+	if e := env.db.QueryRow("SELECT machine_quiet,machine FROM runs WHERE id=?", gateOnly).Scan(&quiet, &record); e != nil || quiet.Valid || record.String != `{"quiet_gate":{"timed_out":false,"waited_ms":0}}` {
+		t.Fatalf("a gate without a machine record: %v %v %v", quiet, record, e)
 	}
 	machine := func(fields map[string]any) map[string]any {
 		m := map[string]any{"load_max": 2.0, "load_median": 1.2, "samples": 30, "foreign_gpu_procs": 0, "quiet": true}
@@ -994,6 +1008,11 @@ func TestBenchMachineRecord(t *testing.T) {
 		{"quiet with a busy runner", machine(map[string]any{"foreign_gpu_procs": 1}), "says quiet, but"},
 		{"quiet with no samples", machine(map[string]any{"samples": 0}), "says quiet, but"},
 		{"gate not an object", map[string]any{"machine": machine(nil)["machine"], "quiet_gate": "waited"}, "quiet_gate must be an object"},
+		{"gate without timed_out", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5}}, "quiet_gate must be an object"},
+		{"gate timed_out a string", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": "true"}}, "quiet_gate must be an object"},
+		{"gate waited_ms not an integer", map[string]any{"quiet_gate": map[string]any{"waited_ms": 1.5, "timed_out": false}}, "quiet_gate must be an object"},
+		{"gate reason not a string", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": true, "reason": 7}}, "quiet_gate reason must be a string"},
+		{"record too large", machine(map[string]any{"note": strings.Repeat("x", 5000)}), "are over 4096 bytes"},
 	} {
 		status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch, endFields: tc.fields}), patch, "bench", "1")
 		message, _ := v["error"].(map[string]any)["message"].(string)
