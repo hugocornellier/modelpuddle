@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -17,8 +19,11 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 var minimalPrompt = benchHarnesses["0.2.0-dev"].Presets["minimal"]
@@ -251,9 +256,9 @@ func (env *benchEnv) get(path string) string {
 	return string(b)
 }
 
-type parsedRow struct{ model, digest, rate, tokens, challenges, time, quiet, hardware string }
+type parsedRow struct{ model, digest, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string }
 
-var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><span>([^<]+)</span>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span></td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
+var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><span>([^<]+)</span>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span>(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -266,7 +271,7 @@ func benchRows(t *testing.T, page string) []parsedRow {
 	page = page[:strings.Index(page, "</table>")]
 	var rows []parsedRow
 	for _, m := range benchRowPattern.FindAllStringSubmatch(page, -1) {
-		rows = append(rows, parsedRow{model: m[2], digest: m[3], rate: m[4], tokens: m[5], challenges: m[6], time: m[7], quiet: m[8], hardware: m[9]})
+		rows = append(rows, parsedRow{model: m[2], digest: m[3], samplerTitle: m[4], sampler: m[5], rate: m[6], tokens: m[7], challenges: m[8], time: m[9], quiet: m[10], hardware: m[11]})
 	}
 	return rows
 }
@@ -372,6 +377,9 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"human.msg event", benchOpts{late: []map[string]any{{"event": "human.msg", "text": "look in src/a.js"}}}, `event "human.msg" looks like human input`},
 		{"user.message event", benchOpts{late: []map[string]any{{"event": "user.message", "text": "look in src/a.js"}}}, `event "user.message" looks like human input`},
 		{"capitalised User.msg", benchOpts{late: []map[string]any{{"event": "User.msg", "text": "look in src/a.js"}}}, `event "User.msg" looks like human input`},
+		{"user.msg with a leading space", benchOpts{late: []map[string]any{{"event": " user.msg", "text": "look in src/a.js"}}}, `event " user.msg" looks like human input`},
+		{"HUMAN.msg with spaces", benchOpts{late: []map[string]any{{"event": "\tHUMAN.msg ", "text": "look in src/a.js"}}}, `event "\tHUMAN.msg " looks like human input`},
+		{"user.interrupt with a trailing space", benchOpts{reason: "timeout", late: []map[string]any{{"event": "user.interrupt "}}}, `event "user.interrupt " looks like human input`},
 		{"preset after a reply", benchOpts{early: []map[string]any{{"event": "llm.response", "text": "Hi.", "prompt_eval_count": 10, "eval_count": 5, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "preset message must come before the first model reply"},
 		{"interrupt without timeout", benchOpts{late: []map[string]any{{"event": "user.interrupt"}}}, "user.interrupt is allowed only in a run that ended on timeout"},
 		{"bench as a string", benchOpts{start: map[string]any{"bench": "true"}}, `run.start bench must be a JSON boolean, not "true"`},
@@ -388,14 +396,21 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"prompt over num_ctx", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 65537, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "prompt_eval_count 65537 is over num_ctx 65536"},
 		{"reply over num_predict", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 2049, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "eval_count 2049 is over the reply cap 2048"},
 		{"thinking reply over the think cap", benchOpts{think: true, late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 8193, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "eval_count 8193 is over the reply cap 8192"},
-		{"thinking text with think off", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": "Let me look."}}}, "think is false but a reply has thinking text"},
+		{"thinking text with think off", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": "Let me look."}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as an object", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": map[string]any{"text": "Let me look."}}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as an array", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": []any{"Let me look."}}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as a number", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": 1}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as true", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": true}}}, "think is false but a reply has thinking or reasoning"},
+		{"reasoning text with think off", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "reasoning": "Let me look."}}}, "think is false but a reply has thinking or reasoning"},
+		{"reasoning as an object", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "reasoning": map[string]any{"summary": "look"}}}}, "think is false but a reply has thinking or reasoning"},
 		{"wrong reply cap", benchOpts{start: map[string]any{"reply_cap": 8192}}, "reply_cap 8192 does not match 2048"},
 		{"wrong reply cap with thinking", benchOpts{think: true, start: map[string]any{"reply_cap": 2048}}, "reply_cap 2048 does not match 8192"},
 	}
 	for _, tc := range cases {
 		tc.o.patch = patch
 		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), patch, "bench", "1")
-		message, _ := v["error"].(map[string]any)["message"].(string)
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
 		if status != 400 || !strings.Contains(message, tc.want) {
 			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
 		}
@@ -411,6 +426,13 @@ func TestBenchUploadValidation(t *testing.T) {
 	}
 	if status, _ := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "yes"); status != 400 {
 		t.Fatalf("bench=yes accepted: %d", status)
+	}
+	// With think off, a reply whose thinking or reasoning is null, "", [] or {} is accepted.
+	for _, empty := range []any{nil, "", []any{}, map[string]any{}} {
+		trace := benchTrace(benchOpts{patch: patch, late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": empty, "reasoning": empty}}})
+		if status, v := env.post(env.alice, "abc-001", trace, patch, "bench", "1"); status != 202 {
+			t.Fatalf("empty thinking %#v with think off: %d %v", empty, status, v)
+		}
 	}
 	// A reply as long as the cap, a prompt as long as num_ctx and a reply_cap the CLI reports pass;
 	// with thinking on the cap is raised to 8192, and thinking text is allowed.
@@ -442,7 +464,7 @@ func TestBenchUploadValidation(t *testing.T) {
 	}
 	var count int
 	env.db.QueryRow("SELECT count(*) FROM runs").Scan(&count)
-	if count != 8 {
+	if count != 12 { // 8 accepted above and the 4 empty-thinking runs
 		t.Fatalf("rejected uploads created runs: %d rows", count)
 	}
 }
@@ -494,7 +516,7 @@ func TestBenchGradingErrorsCountAsFailed(t *testing.T) {
 		failed = append(failed, env.bench(env.alice, benchOpts{patch: []byte(almostPatch)}))
 	}
 	var rejected []string
-	for _, err := range []error{gradeError{"docker_unavailable", io.EOF}, gradeError{"image_tampered", io.EOF}, io.ErrUnexpectedEOF} {
+	for _, err := range []error{gradeError{"challenge_tampered", io.EOF}, gradeError{"image_tampered", io.EOF}, io.ErrUnexpectedEOF} {
 		err := err
 		env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) { return gradingResult{}, err }
 		rejected = append(rejected, env.bench(env.alice, benchOpts{patch: []byte(almostPatch)}))
@@ -507,7 +529,7 @@ func TestBenchGradingErrorsCountAsFailed(t *testing.T) {
 			t.Fatalf("patch-caused grading error on run %s: %s, want failed", id, status)
 		}
 	}
-	for i, want := range []string{"docker_unavailable", "image_tampered", "grader_error"} {
+	for i, want := range []string{"challenge_tampered", "image_tampered", "grader_error"} {
 		var status, code string
 		env.db.QueryRow("SELECT status,COALESCE(error_code,'') FROM runs WHERE id=?", rejected[i]).Scan(&status, &code)
 		if status != "rejected" || code != want {
@@ -577,7 +599,7 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	// A rejected run (a server fault) does not use up its seed.
 	pass := env.g.grade
 	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
-		return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
+		return gradingResult{}, gradeError{"image_tampered", io.EOF}
 	}
 	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 44})
 	env.g.grade = pass
@@ -841,20 +863,63 @@ func TestBenchPromptVersionsNotMixed(t *testing.T) {
 	}
 }
 
+// A newest harness without a preset leaves that preset with no current version: the board
+// lists only the older versions that have runs, and never slices an empty hash.
+func TestPresetDroppedByNewestHarness(t *testing.T) {
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{preset: "guided", text: guidedPrompt, patch: []byte(fixPatch)})
+	rules := benchHarnesses["0.2.0-dev"]
+	rules.Presets = map[string]string{"minimal": rules.Presets["minimal"]}
+	benchHarnesses["0.3.0-test"] = rules
+	defer delete(benchHarnesses, "0.3.0-test")
+	a := &app{db: env.db}
+	versions, e := a.presetVersions("abc-001", "guided")
+	if e != nil {
+		t.Fatal(e)
+	}
+	sum := sha256.Sum256([]byte(guidedPrompt))
+	old := hex.EncodeToString(sum[:])
+	if len(versions) != 1 || versions[0].SHA != old || versions[0].Short != old[:12] || versions[0].Date == "current" {
+		t.Fatalf("versions %+v, want only the old guided prompt", versions)
+	}
+	if rows := benchRows(t, env.get("/c/abc-001?preset=guided")); len(rows) != 1 {
+		t.Fatalf("guided board without a current version: %+v", rows)
+	}
+	if !strings.Contains(env.get("/bench?preset=guided"), "No benchmark runs for this prompt yet.") || !strings.Contains(env.get("/c/abc-002?preset=guided"), "No benchmark runs for this prompt yet.") {
+		t.Fatal("a guided board without a current version is not empty")
+	}
+	if versions, e = a.presetVersions("abc-002", "guided"); e != nil || len(versions) != 0 {
+		t.Fatalf("guided versions on a challenge with no guided runs: %+v %v", versions, e)
+	}
+	if shortSHA("abc") != "abc" || shortSHA("") != "" {
+		t.Fatal("shortSHA must not slice past the end")
+	}
+}
+
 func TestNewestBenchHarness(t *testing.T) {
 	for _, tc := range []struct{ a, b string }{{"0.2.0-dev", "0.2.1-test"}, {"0.9.0", "0.10.0"}, {"0.2.0", "1.0.0-dev"}, {"0.2", "0.2.1"}} {
 		if !versionLess(tc.a, tc.b) || versionLess(tc.b, tc.a) {
 			t.Errorf("%s must be older than %s", tc.a, tc.b)
 		}
 	}
-	if versionLess("0.2.0-dev", "0.2.0") || versionLess("0.2.0", "0.2.0-dev") {
-		t.Error("a suffix must not change the order")
+	if !versionLess("0.2.0-dev", "0.2.0") || versionLess("0.2.0", "0.2.0-dev") || !versionLess("0.2-dev", "0.2.0") {
+		t.Error("a release must be newer than the same version with a suffix")
+	}
+	if versionLess("0.2.0-dev", "0.2.0-test") || versionLess("0.2.0-test", "0.2.0-dev") || versionLess("0.2.0", "0.2.0") {
+		t.Error("two suffixes, or two equal releases, must tie")
 	}
 	rules := benchHarnesses["0.2.0-dev"]
 	benchHarnesses["0.10.0-test"], benchHarnesses["0.9.0-test"] = rules, rules
 	defer func() { delete(benchHarnesses, "0.10.0-test"); delete(benchHarnesses, "0.9.0-test") }()
 	if got := newestBenchHarness(); got != "0.10.0-test" {
 		t.Fatalf("newest bench harness %q", got)
+	}
+	benchHarnesses["0.10.0"] = rules
+	defer delete(benchHarnesses, "0.10.0")
+	for range 20 { // map order varies; the release must win every time
+		if got := newestBenchHarness(); got != "0.10.0" {
+			t.Fatalf("newest bench harness %q, want the release 0.10.0 over 0.10.0-test", got)
+		}
 	}
 }
 
@@ -1012,13 +1077,34 @@ func TestBenchMachineRecord(t *testing.T) {
 		{"gate timed_out a string", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": "true"}}, "quiet_gate must be an object"},
 		{"gate waited_ms not an integer", map[string]any{"quiet_gate": map[string]any{"waited_ms": 1.5, "timed_out": false}}, "quiet_gate must be an object"},
 		{"gate reason not a string", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": true, "reason": 7}}, "quiet_gate reason must be a string"},
+		{"gate reason null", map[string]any{"quiet_gate": map[string]any{"waited_ms": 5, "timed_out": true, "reason": nil}}, "quiet_gate reason must be a string"},
+		{"gate waited_ms null", map[string]any{"quiet_gate": map[string]any{"waited_ms": nil, "timed_out": false}}, "quiet_gate must be an object"},
+		{"idle runners null", machine(map[string]any{"foreign_idle_procs": json.RawMessage("null")}), "machine foreign_idle_procs must be a non-negative integer"},
+		{"busy runners null", machine(map[string]any{"foreign_gpu_procs": json.RawMessage("null")}), "machine foreign_gpu_procs must be a non-negative integer"},
+		{"samples null", machine(map[string]any{"samples": json.RawMessage("null")}), "machine samples must be a non-negative integer"},
+		{"load median null", machine(map[string]any{"load_median": json.RawMessage("null")}), "machine load_median must be a non-negative number"},
 		{"record too large", machine(map[string]any{"note": strings.Repeat("x", 5000)}), "are over 4096 bytes"},
 	} {
 		status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch, endFields: tc.fields}), patch, "bench", "1")
-		message, _ := v["error"].(map[string]any)["message"].(string)
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
 		if status != 400 || !strings.Contains(message, tc.want) {
 			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
 		}
+	}
+	// Field names match exactly on the run page as at upload: a case variant such as
+	// "Timed_Out" is an unknown field there too, so the page agrees with machine_quiet. Raw
+	// JSON keeps each variant after its exact key, where Go's json would let it win.
+	variant := map[string]any{
+		"machine":    json.RawMessage(`{"load_max":2,"load_median":1.2,"samples":30,"foreign_gpu_procs":0,"quiet":true,"Quiet":false}`),
+		"quiet_gate": json.RawMessage(`{"waited_ms":5000,"timed_out":false,"Timed_Out":true,"Reason":"gpu busy"}`),
+	}
+	variantRun := env.bench(env.alice, benchOpts{model: "variant-model", patch: patch, ms: 3000, endFields: variant})
+	if e := env.db.QueryRow("SELECT machine_quiet FROM runs WHERE id=?", variantRun).Scan(&quiet); e != nil || !quiet.Valid || !quiet.Bool {
+		t.Fatalf("case-variant keys changed machine_quiet: %v %v", quiet, e)
+	}
+	if page := env.get("/r/" + variantRun); !strings.Contains(page, `<dd class="big">quiet</dd>`) || !strings.Contains(page, "waited 5s for a quiet machine</dd>") || strings.Contains(page, "ran anyway") {
+		t.Errorf("run page reads case-variant keys: %s", page)
 	}
 }
 
@@ -1095,4 +1181,223 @@ func TestBenchMaxReplyTokensOverride(t *testing.T) {
 	}
 	long := map[string]any{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 4000, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
 	env.bench(env.alice, benchOpts{challenge: "abc-003", patch: patch, start: map[string]any{"num_predict": 4096, "reply_cap": 4096}, late: []map[string]any{long}})
+}
+
+// Parallel uploads cannot pass the bench queue cap: the count and the insert are one statement.
+func TestBenchQueueCapHoldsUnderParallelUploads(t *testing.T) {
+	env := newBenchEnv(t)
+	defer func(n int) { maxQueuedBench = n }(maxQueuedBench)
+	maxQueuedBench = 3
+	patch := []byte(fixPatch)
+	traces := make([][]byte, 30)
+	for i := range traces {
+		traces[i] = benchTrace(benchOpts{patch: patch})
+	}
+	statuses := make([]int, len(traces))
+	var wg sync.WaitGroup
+	for i, trace := range traces {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses[i], _ = env.post(env.alice, "abc-001", trace, patch, "bench", "1")
+		}()
+	}
+	wg.Wait()
+	counts := map[int]int{}
+	for _, status := range statuses {
+		counts[status]++
+	}
+	var queued int
+	if e := env.db.QueryRow("SELECT COUNT(*) FROM runs WHERE user_id=(SELECT user_id FROM runs LIMIT 1) AND status='queued'").Scan(&queued); e != nil {
+		t.Fatal(e)
+	}
+	if counts[202] != 3 || counts[429] != 27 || queued != 3 {
+		t.Fatalf("30 parallel uploads with a cap of 3: statuses %v, %d queued; want 3 accepted and 3 queued", counts, queued)
+	}
+	entries, e := os.ReadDir(filepath.Join(env.c.dataDir, "runs"))
+	if e != nil || len(entries) != 3 {
+		t.Fatalf("refused uploads must leave no run directory: %d entries, %v", len(entries), e)
+	}
+}
+
+// When Docker does not answer, the run goes back to the queue (not rejected, so a Docker outage
+// does not reject the whole queue in milliseconds) and the grader waits longer each time.
+func TestGraderRequeuesWhenDockerIsDown(t *testing.T) {
+	env := newBenchEnv(t)
+	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
+		return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
+	}
+	status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: []byte(fixPatch)}), []byte(fixPatch), "bench", "1")
+	if status != 202 {
+		t.Fatalf("upload: %d %v", status, v)
+	}
+	id := v["run_id"].(string)
+	if done, e := env.g.processNext(context.Background()); done || !errors.Is(e, errDockerDown) {
+		t.Fatalf("processNext with Docker down: %v %v, want errDockerDown", done, e)
+	}
+	var runStatus string
+	var claimed, completed sql.NullInt64
+	var code sql.NullString
+	env.db.QueryRow("SELECT status,claimed_at,completed_at,error_code FROM runs WHERE id=?", id).Scan(&runStatus, &claimed, &completed, &code)
+	if runStatus != "queued" || claimed.Valid || completed.Valid || code.String != "" {
+		t.Fatalf("run after Docker was down: %s claimed %v completed %v code %q, want queued", runStatus, claimed, completed, code.String)
+	}
+	var waits []time.Duration
+	for wait := time.Duration(0); len(waits) < 6; {
+		wait = nextDockerBackoff(wait)
+		waits = append(waits, wait)
+	}
+	if want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}; !reflect.DeepEqual(waits, want) {
+		t.Fatalf("backoff %v, want %v", waits, want)
+	}
+	// The loop backs off between attempts and grades the run once Docker answers.
+	defer func(start, max time.Duration) { dockerBackoffStart, dockerBackoffMax = start, max }(dockerBackoffStart, dockerBackoffMax)
+	dockerBackoffStart, dockerBackoffMax = 20*time.Millisecond, 80*time.Millisecond
+	var mu sync.Mutex
+	var attempts []time.Time
+	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts = append(attempts, time.Now())
+		if len(attempts) <= 4 {
+			return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
+		}
+		return gradingResult{3, 3, 6, 6}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { env.g.loop(ctx); close(stopped) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for runStatus != "passed" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		env.db.QueryRow("SELECT status FROM runs WHERE id=?", id).Scan(&runStatus)
+	}
+	cancel()
+	<-stopped
+	if runStatus != "passed" {
+		t.Fatalf("run %s once Docker answered, want passed", runStatus)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(attempts) != 5 {
+		t.Fatalf("%d grading attempts, want 5", len(attempts))
+	}
+	for i, want := range []time.Duration{20, 40, 80, 80} {
+		if gap := attempts[i+1].Sub(attempts[i]); gap < want*time.Millisecond {
+			t.Fatalf("attempt %d came %s after the one before, want at least %dms", i+2, gap, want)
+		}
+	}
+}
+
+// The home page's best and fastest subqueries read the freestyle-only indexes of migration 019
+// and need no sort, however many benchmark runs the table holds.
+func TestChallengeCardsUseFreestyleIndexes(t *testing.T) {
+	env := newBenchEnv(t)
+	rows, e := env.db.Query("EXPLAIN QUERY PLAN " + challengeCardsQuery)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if e = rows.Scan(&id, &parent, &unused, &detail); e != nil {
+			t.Fatal(e)
+		}
+		plan = append(plan, detail)
+	}
+	text := strings.Join(plan, "\n")
+	for _, want := range []string{
+		"SEARCH runs USING COVERING INDEX runs_freestyle_board (challenge_id=? AND mode=? AND status=?)",
+		"SEARCH runs USING COVERING INDEX runs_freestyle_fastest (challenge_id=? AND mode=? AND status=? AND inference_source=? AND inference_ms>?)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("card query plan does not use %q:\n%s", want, text)
+		}
+	}
+}
+
+// Runs whose sampler settings differ (the seed aside) never share a board row, and the rows of
+// a model with more than one sampler carry a short sampler marker.
+func TestBenchSamplerSplitsRows(t *testing.T) {
+	env := newBenchEnv(t)
+	sampler := func(seed int64, settings map[string]any) map[string]any {
+		out := map[string]any{"seed": seed}
+		for k, v := range settings {
+			out[k] = v
+		}
+		return out
+	}
+	for i := range 2 {
+		seed := int64(7000 + i)
+		// Key order and number spelling do not matter, only the settings.
+		env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: seed, start: map[string]any{"sampler": json.RawMessage(fmt.Sprintf(`{"top_k":20,"seed":%d,"temperature":0.60}`, seed))}})
+	}
+	env.bench(env.bob, benchOpts{patch: []byte(almostPatch), tokens: 9000, seed: 7002, start: map[string]any{"sampler": sampler(7002, map[string]any{"temperature": 1.0, "top_k": 20})}})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), model: "other-model", seed: 7003})
+	rows := benchRows(t, env.get("/c/abc-001"))
+	if len(rows) != 3 {
+		t.Fatalf("rows %+v, want 3 (two samplers of qwen3:8b, one other-model)", rows)
+	}
+	var defaults, warm parsedRow
+	for _, r := range rows {
+		switch {
+		case r.model == "other-model":
+			if r.sampler != "" {
+				t.Fatalf("a model with one sampler shows a marker: %+v", r)
+			}
+		case r.rate == "2/2":
+			defaults = r
+		case r.rate == "0/1":
+			warm = r
+		default:
+			t.Fatalf("unexpected row %+v", r)
+		}
+	}
+	want := func(settings string) string {
+		sum := sha256.Sum256([]byte(settings))
+		return "sampler " + hex.EncodeToString(sum[:])[:6]
+	}
+	if defaults.sampler != want(`{"temperature":0.6,"top_k":20}`) || defaults.samplerTitle != "temperature 0.60 · top_k 20" {
+		t.Fatalf("default sampler row %+v", defaults)
+	}
+	if warm.sampler != want(`{"temperature":1,"top_k":20}`) || warm.samplerTitle != "temperature 1 · top_k 20" {
+		t.Fatalf("second sampler row %+v", warm)
+	}
+	var stored []string
+	rowsDB, e := env.db.Query("SELECT sampler_sha256 FROM runs WHERE model_name='qwen3:8b' ORDER BY seed")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for rowsDB.Next() {
+		var sha string
+		rowsDB.Scan(&sha)
+		stored = append(stored, sha)
+	}
+	rowsDB.Close()
+	if len(stored) != 3 || stored[0] != stored[1] || stored[0] == stored[2] || len(stored[0]) != 64 {
+		t.Fatalf("stored sampler hashes %v", stored)
+	}
+	// A run stored before migration 020 has no hash; the board hashes its sampler instead.
+	if _, e = env.db.Exec("UPDATE runs SET sampler_sha256=NULL WHERE model_name='qwen3:8b' AND seed=7000"); e != nil {
+		t.Fatal(e)
+	}
+	if again := benchRows(t, env.get("/c/abc-001")); !reflect.DeepEqual(again, rows) {
+		t.Fatalf("rows after clearing a stored hash %+v, want %+v", again, rows)
+	}
+}
+
+// A long quiet-gate reason is cut on a character boundary: 200 characters and "...", never
+// half of a multi-byte character.
+func TestMachineTextCutsReasonByCharacter(t *testing.T) {
+	record := `{"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 300) + `"}}`
+	text := machineText(sql.NullString{String: record, Valid: true})
+	if !utf8.ValidString(text) || !strings.Contains(text, "("+strings.Repeat("€", 200)+"...)") || strings.Count(text, "€") != 200 {
+		t.Fatalf("reason cut badly: %q", text)
+	}
+	short := `{"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 200) + `"}}`
+	if text = machineText(sql.NullString{String: short, Valid: true}); !strings.HasSuffix(text, "("+strings.Repeat("€", 200)+")") {
+		t.Fatalf("a 200-character reason must be shown whole: %q", text)
+	}
 }

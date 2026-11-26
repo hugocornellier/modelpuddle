@@ -143,7 +143,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 		case almostPatch:
 			return gradingResult{3, 3, 5, 6}, nil
 		case rejectPatch:
-			return gradingResult{}, gradeError{"docker_unavailable", os.ErrNotExist}
+			return gradingResult{}, gradeError{"image_tampered", os.ErrNotExist}
 		default:
 			t.Errorf("unexpected patch: %q", patch)
 			return gradingResult{}, nil
@@ -244,7 +244,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	poll = map[string]any{}
 	json.NewDecoder(res.Body).Decode(&poll)
 	res.Body.Close()
-	if poll["status"] != "rejected" || poll["error"].(map[string]any)["code"] != "docker_unavailable" {
+	if poll["status"] != "rejected" || poll["error"].(map[string]any)["code"] != "image_tampered" {
 		t.Fatalf("grader error not reported clearly: %v", poll)
 	}
 	res, e = http.Get(srv.URL + "/r/" + first)

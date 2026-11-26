@@ -43,6 +43,10 @@ func mkdirSharedTemp(parent, prefix string) (string, error) {
 // a run already stored and not rejected (the runs_bench_seed index).
 var errDuplicateRun = errors.New("duplicate bench run")
 
+// errBenchQueueFull is a queued bench run whose user already has maxQueuedBench benchmark runs
+// waiting. The count and the insert are one statement, so parallel uploads cannot pass the cap.
+var errBenchQueueFull = errors.New("bench queue full")
+
 func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, trace, patch []byte, s score) (string, error) {
 	runID := random(18)
 	root := filepath.Join(c.dataDir, "runs")
@@ -94,12 +98,18 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, tr
 	if s.EndReason != "" {
 		endReason = s.EndReason
 	}
-	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,completed_at,error_code,machine_quiet,machine) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, completed, errorCode, b.machineQuiet, b.machine)
+	result, e := tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,sampler_sha256,completed_at,error_code,machine_quiet,machine) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT ? OR (SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued')<?", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, b.samplerSHA, completed, errorCode, b.machineQuiet, b.machine, s.Bench && status == "queued", userID, maxQueuedBench)
 	if e != nil && s.Bench && strings.Contains(e.Error(), "UNIQUE constraint failed: runs.user_id") {
 		return "", errDuplicateRun
 	}
 	if e != nil {
 		return "", fmt.Errorf("insert run: %w", e)
+	}
+	if n, e := result.RowsAffected(); e != nil || n != 1 {
+		if e == nil {
+			e = errBenchQueueFull
+		}
+		return "", e
 	}
 	if s.Bench {
 		if _, e = tx.Exec("INSERT OR IGNORE INTO bench_presets(sha256,text,created_at) VALUES(?,?,?)", b.presetSHA, b.presetText, now()); e != nil {

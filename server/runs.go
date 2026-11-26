@@ -50,7 +50,8 @@ type score struct {
 	HumanLike  []string
 	Interrupts int
 	// MaxPromptEval and MaxEval are the largest llm.response counts, and ThinkingSeen whether
-	// a reply carried thinking text, which bench validation checks against run.start.
+	// a reply carried thinking or reasoning (any non-empty JSON value), which bench validation
+	// checks against run.start.
 	MaxPromptEval, MaxEval int64
 	ThinkingSeen           bool
 	// Machine is a bench run's run.end machine and quiet_gate (nil when the CLI sent neither).
@@ -74,11 +75,26 @@ func isJSONBool(raw json.RawMessage, out *bool) bool {
 	return true
 }
 
-// humanLikeEvent is an event name that looks like human input: human.* or a user.* event other
-// than user.msg (counted as a human message) and user.interrupt (counted on its own).
+// humanLikeEvent is an event name that looks like human input: human.* or user.* in any case
+// and with surrounding spaces, other than the exact names user.msg (counted as a human message)
+// and user.interrupt (counted on its own), so " user.msg" or "User.msg" is refused, not ignored.
 func humanLikeEvent(event string) bool {
-	name := strings.ToLower(event)
-	return strings.HasPrefix(name, "human") || strings.HasPrefix(name, "user") && event != "user.msg" && event != "user.interrupt"
+	name := strings.ToLower(strings.TrimSpace(event))
+	return (strings.HasPrefix(name, "human") || strings.HasPrefix(name, "user")) && event != "user.msg" && event != "user.interrupt"
+}
+
+// nonEmptyJSON is a value that carries something: anything but a missing field, null, "",
+// [] or {}. A number or a boolean counts, so thinking sent in any JSON type is seen.
+func nonEmptyJSON(raw json.RawMessage) bool {
+	var out bytes.Buffer
+	if len(raw) == 0 || json.Compact(&out, raw) != nil {
+		return false
+	}
+	switch out.String() {
+	case "null", `""`, "[]", "{}":
+		return false
+	}
+	return true
 }
 
 func field(raw map[string]json.RawMessage, key string) string {
@@ -233,7 +249,7 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			if json.Unmarshal(v["eval_count"], &out) == nil && out > result.MaxEval {
 				result.MaxEval = out
 			}
-			if field(v, "thinking") != "" {
+			if nonEmptyJSON(v["thinking"]) || nonEmptyJSON(v["reasoning"]) {
 				result.ThinkingSeen = true
 			}
 		} else if event == "user.interrupt" {
@@ -413,6 +429,7 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 		status = "failed"
 	}
 	if bench && status == "queued" {
+		// A quick check before the files are written; storeRun's insert enforces the cap.
 		var queued int
 		if err = db.QueryRow("SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued'", userID).Scan(&queued); err != nil {
 			return "", submissionError{code: "server_error", stage: "bench queue", err: err}
@@ -422,6 +439,9 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 		}
 	}
 	runID, err := storeRun(c, db, id, userID, status, mode, trace, patch, s)
+	if errors.Is(err, errBenchQueueFull) {
+		return "", submissionError{code: "bench_queue_full", err: err, message: fmt.Sprintf("you already have %d benchmark runs waiting to be graded; upload the rest later with puddle submit --bench --all-unsubmitted", maxQueuedBench)}
+	}
 	if errors.Is(err, errDuplicateRun) {
 		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting and prompt"}
 	}

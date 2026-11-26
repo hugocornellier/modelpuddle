@@ -57,12 +57,16 @@ type challengeCard struct {
 	BestDemo, BestEstimate, FastestDemo, LeastComputeDemo                            bool
 }
 
+// challengeCardsQuery reads the home page's cards. Its best and fastest subqueries use the
+// freestyle-only indexes of migration 019, so benchmark rows do not slow the page down.
+const challengeCardsQuery = `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND r.track='freestyle'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.track='freestyle'),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' ORDER BY tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' AND inference_source='measured' AND inference_ms IS NOT NULL ORDER BY inference_ms,tokens_total,submitted_at,id LIMIT 1) LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' AND active_params IS NOT NULL ORDER BY compute_flops,tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.created_at,c.id`
+
 func (a *app) challengeCards() ([]challengeCard, error) {
 	tags, e := loadChallengeTags(context.Background(), a.db, "")
 	if e != nil {
 		return nil, e
 	}
-	rows, e := a.db.Query(`SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND r.track='freestyle'),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.track='freestyle'),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' ORDER BY tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' AND inference_source='measured' AND inference_ms IS NOT NULL ORDER BY inference_ms,tokens_total,submitted_at,id LIMIT 1) LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=(SELECT id FROM runs WHERE challenge_id=c.id AND status='passed' AND mode='blind' AND track='freestyle' AND active_params IS NOT NULL ORDER BY compute_flops,tokens_total,human_turns,submitted_at,id LIMIT 1) LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.created_at,c.id`)
+	rows, e := a.db.Query(challengeCardsQuery)
 	if e != nil {
 		return nil, e
 	}

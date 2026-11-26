@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -293,7 +294,7 @@ func validateBench(s score, pins benchPins) error {
 		return fmt.Errorf("bench run: a reply's eval_count %d is over the reply cap %d", s.MaxEval, replyCap)
 	}
 	if !s.Think && s.ThinkingSeen {
-		return errors.New("bench run: think is false but a reply has thinking text")
+		return errors.New("bench run: think is false but a reply has thinking or reasoning")
 	}
 	if s.Digest == "" || s.Quant == "" {
 		return errors.New("bench run: model_identity needs digest and quantization_level")
@@ -352,6 +353,12 @@ func (r benchRecord) quiet() any {
 
 const maxMachineRecord = 4096
 
+// jsonNull is a field sent as null, which Go's json would read as a zero number or an empty
+// string without an error.
+func jsonNull(raw json.RawMessage) bool {
+	return string(bytes.TrimSpace(raw)) == "null"
+}
+
 // parseMachine reads run.end machine and quiet_gate. Either may be missing; one that is
 // present must be well formed, and a quiet machine cannot have seen a busy foreign model
 // runner or have no samples. Unknown fields are kept.
@@ -368,7 +375,7 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 			return nil, errors.New("bench run: run.end machine quiet must be a JSON boolean")
 		}
 		for key, out := range map[string]*float64{"load_max": &m.LoadMax, "load_median": &m.LoadMedian} {
-			if json.Unmarshal(fields[key], out) != nil || *out < 0 {
+			if jsonNull(fields[key]) || json.Unmarshal(fields[key], out) != nil || *out < 0 {
 				return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative number", key)
 			}
 		}
@@ -378,7 +385,7 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 			if !present && key == "foreign_idle_procs" {
 				continue
 			}
-			if json.Unmarshal(raw, out) != nil || *out < 0 {
+			if jsonNull(raw) || json.Unmarshal(raw, out) != nil || *out < 0 {
 				return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative integer", key)
 			}
 			if key == "foreign_idle_procs" {
@@ -393,10 +400,10 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 	if raw, ok := end["quiet_gate"]; ok && string(raw) != "null" {
 		var fields map[string]json.RawMessage
 		gate := &machineGate{}
-		if json.Unmarshal(raw, &fields) != nil || fields == nil || json.Unmarshal(fields["waited_ms"], &gate.WaitedMS) != nil || gate.WaitedMS < 0 || !isJSONBool(fields["timed_out"], &gate.TimedOut) {
+		if json.Unmarshal(raw, &fields) != nil || fields == nil || jsonNull(fields["waited_ms"]) || json.Unmarshal(fields["waited_ms"], &gate.WaitedMS) != nil || gate.WaitedMS < 0 || !isJSONBool(fields["timed_out"], &gate.TimedOut) {
 			return nil, errors.New("bench run: run.end quiet_gate must be an object with a non-negative integer waited_ms and a JSON boolean timed_out")
 		}
-		if reason, present := fields["reason"]; present && json.Unmarshal(reason, &gate.Reason) != nil {
+		if reason, present := fields["reason"]; present && (jsonNull(reason) || json.Unmarshal(reason, &gate.Reason) != nil) {
 			return nil, errors.New("bench run: run.end quiet_gate reason must be a string")
 		}
 		record.Gate, stored.QuietGate = gate, raw
@@ -416,25 +423,30 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 	return &record, nil
 }
 
-// machineText is the run page's line for a stored machine record.
+// machineText is the run page's line for a stored machine record. It reads the record with
+// parseMachine, so the page matches field names exactly as the upload check did (Go's json
+// would also take "Timed_Out" for timed_out) and shows what machine_quiet was computed from.
 func machineText(raw sql.NullString) string {
-	var stored machineRecord
-	if !raw.Valid || json.Unmarshal([]byte(raw.String), &stored) != nil {
+	var fields map[string]json.RawMessage
+	if !raw.Valid || json.Unmarshal([]byte(raw.String), &fields) != nil {
+		return "not recorded"
+	}
+	record, e := parseMachine(fields)
+	if e != nil || record == nil {
 		return "not recorded"
 	}
 	var parts []string
-	var m benchMachine
-	if len(stored.Machine) == 0 || json.Unmarshal(stored.Machine, &m) != nil {
+	if record.Machine == nil {
 		parts = append(parts, "machine not sampled")
 	} else {
+		m := record.Machine
 		runners := fmt.Sprintf("%d busy", m.ForeignGPUProcs)
 		if m.ForeignIdleProcs != nil {
 			runners += fmt.Sprintf(" and %d idle", *m.ForeignIdleProcs)
 		}
 		parts = append(parts, fmt.Sprintf("load median %.1f · max %.1f · %d samples · %s foreign model runners", m.LoadMedian, m.LoadMax, m.Samples, runners))
 	}
-	var gate machineGate
-	if len(stored.QuietGate) != 0 && json.Unmarshal(stored.QuietGate, &gate) == nil {
+	if gate := record.Gate; gate != nil {
 		text := fmt.Sprintf("waited %s for a quiet machine", formatWait(gate.WaitedMS))
 		if gate.TimedOut {
 			text += " and ran anyway"
@@ -460,7 +472,7 @@ func formatWait(ms int64) string {
 type benchStored struct {
 	track                                  string
 	presetID, presetSHA, engine, cli, seed any
-	sampler                                any
+	sampler, samplerSHA                    any
 	presetText                             string
 	machineQuiet, machine                  any // null when the run has no machine record
 }
@@ -488,11 +500,31 @@ func benchColumns(s score) benchStored {
 		if json.Compact(&out, raw) == nil {
 			b.sampler = out.String()
 		}
+		if sha, ok := samplerSHA256(raw); ok {
+			b.samplerSHA = sha
+		}
 	}
 	if s.Machine != nil {
 		b.machineQuiet, b.machine = s.Machine.quiet(), s.Machine.Stored
 	}
 	return b
+}
+
+// samplerSHA256 hashes a run's sampler settings without the seed: the canonical JSON (keys
+// sorted at every level, numbers in Go's shortest form) of the sampler object minus "seed".
+// Two runs share a board row only when their hashes match.
+func samplerSHA256(raw []byte) (string, bool) {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return "", false
+	}
+	delete(m, "seed")
+	canonical, e := json.Marshal(m)
+	if e != nil {
+		return "", false
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:]), true
 }
 
 // Boards.
@@ -504,6 +536,7 @@ type benchRun struct {
 	ms                                                sql.NullInt64
 	source, hardware                                  sql.NullString
 	quiet                                             sql.NullBool
+	sampler, samplerSHA                               sql.NullString
 }
 
 type benchRow struct {
@@ -515,6 +548,7 @@ type benchRow struct {
 	MedianTokens, MedianTime          string
 	QuietRuns                         int
 	Hardware, HardwareTitle           string
+	SamplerShort, Sampler             string // set only when the model has rows with different samplers
 	RunID                             string
 	Color                             int
 	medianTokens                      int64
@@ -535,13 +569,14 @@ func median(values []int64) int64 {
 }
 
 // benchBoard groups graded bench runs (passed or failed; queued and rejected runs are not
-// counted) into one row per model configuration: name, digest, quantization and thinking.
+// counted) into one row per model configuration: name, digest, quantization, thinking and
+// sampler settings (sampler_sha256, which leaves out the seed).
 // Solve rate is solved runs over all graded runs and median tokens are over every graded
 // run; median time is over quiet runs with measured inference only (a run with no machine
 // record counts as not quiet). Rows rank by solve rate, then median tokens, then more runs,
 // then name.
 func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]benchRow, error) {
-	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
+	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256 FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -553,18 +588,22 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 		hardware          []string
 		seenHardware      map[string]bool
 		latest            string
+		samplerSHA        string
 	}
 	groups := map[string]*group{}
 	var order []string
 	for rows.Next() {
 		var x benchRun
-		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet); e != nil {
+		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet, &x.sampler, &x.samplerSHA); e != nil {
 			return nil, e
 		}
-		key := x.model + "\x00" + x.digest + "\x00" + x.quant + "\x00" + strconv.FormatBool(x.think)
+		if !x.samplerSHA.Valid && x.sampler.Valid { // a run stored before migration 020
+			x.samplerSHA.String, _ = samplerSHA256([]byte(x.sampler.String))
+		}
+		key := x.model + "\x00" + x.digest + "\x00" + x.quant + "\x00" + strconv.FormatBool(x.think) + "\x00" + x.samplerSHA.String
 		g := groups[key]
 		if g == nil {
-			g = &group{row: benchRow{Model: x.model, Digest: x.digest, Quant: x.quant, Think: x.think, Color: colors[x.model]}, users: map[string]bool{}, challenges: map[string]bool{}, seenHardware: map[string]bool{}}
+			g = &group{row: benchRow{Model: x.model, Digest: x.digest, Quant: x.quant, Think: x.think, Color: colors[x.model], Sampler: samplerText(x.sampler)}, users: map[string]bool{}, challenges: map[string]bool{}, seenHardware: map[string]bool{}, samplerSHA: x.samplerSHA.String}
 			groups[key] = g
 			order = append(order, key)
 		}
@@ -593,10 +632,22 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
+	samplers := map[string]map[string]bool{} // model name -> its rows' sampler hashes
+	for _, g := range groups {
+		if samplers[g.row.Model] == nil {
+			samplers[g.row.Model] = map[string]bool{}
+		}
+		samplers[g.row.Model][g.samplerSHA] = true
+	}
 	board := make([]benchRow, 0, len(order))
 	for _, key := range order {
 		g := groups[key]
 		x := g.row
+		if len(samplers[x.Model]) > 1 {
+			x.SamplerShort = "sampler " + cmp.Or(g.samplerSHA[:min(6, len(g.samplerSHA))], "unknown")
+		} else {
+			x.Sampler = ""
+		}
 		if x.RunID == "" {
 			x.RunID = g.latest
 		}
@@ -643,8 +694,8 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	return board, nil
 }
 
-// newestBenchHarness is the highest version in benchHarnesses, compared as
-// major.minor.patch with any "-suffix" ignored.
+// newestBenchHarness is the highest version in benchHarnesses, compared by versionLess;
+// between two equal versions that both have a suffix, the larger string wins.
 func newestBenchHarness() string {
 	newest := ""
 	for version := range benchHarnesses {
@@ -655,8 +706,12 @@ func newestBenchHarness() string {
 	return newest
 }
 
+// versionLess compares major.minor.patch numerically; on equal numbers a release ("0.2.0")
+// is newer than a version with a "-suffix" ("0.2.0-dev"), and two suffixes tie.
 func versionLess(a, b string) bool {
-	pa, pb := strings.Split(strings.SplitN(a, "-", 2)[0], "."), strings.Split(strings.SplitN(b, "-", 2)[0], ".")
+	coreA, _, preA := strings.Cut(a, "-")
+	coreB, _, preB := strings.Cut(b, "-")
+	pa, pb := strings.Split(coreA, "."), strings.Split(coreB, ".")
 	for i := 0; i < len(pa) || i < len(pb); i++ {
 		var x, y int
 		if i < len(pa) {
@@ -669,7 +724,7 @@ func versionLess(a, b string) bool {
 			return x < y
 		}
 	}
-	return false
+	return preA && !preB
 }
 
 // currentPresetSHA is the current prompt version of a built-in preset: the SHA-256 of its
@@ -689,10 +744,14 @@ type presetVersion struct {
 }
 
 // presetVersions lists a built-in preset's prompt versions on a challenge: the current one
-// first (even before it has runs), then every older version with graded runs, newest first.
+// first (even before it has runs; none when the newest harness drops the preset), then every
+// older version with graded runs, newest first.
 func (a *app) presetVersions(challengeID, presetID string) ([]presetVersion, error) {
 	current := currentPresetSHA(presetID)
-	versions := []presetVersion{{SHA: current, Short: current[:12], Date: "current"}}
+	var versions []presetVersion
+	if current != "" {
+		versions = append(versions, presetVersion{SHA: current, Short: shortSHA(current), Date: "current"})
+	}
 	rows, e := a.db.Query(`SELECT preset_sha256,MIN(submitted_at) FROM runs WHERE track='benchmark' AND challenge_id=? AND preset_id=? AND status IN ('passed','failed') AND preset_sha256!=? GROUP BY preset_sha256 ORDER BY MAX(submitted_at) DESC,preset_sha256`, challengeID, presetID, current)
 	if e != nil {
 		return nil, e
@@ -704,11 +763,16 @@ func (a *app) presetVersions(challengeID, presetID string) ([]presetVersion, err
 		if e = rows.Scan(&v.SHA, &first); e != nil {
 			return nil, e
 		}
-		v.Short = v.SHA[:12]
+		v.Short = shortSHA(v.SHA)
 		v.Date = time.Unix(0, first).UTC().Format("2006-01-02")
 		versions = append(versions, v)
 	}
 	return versions, rows.Err()
+}
+
+// shortSHA is the first 12 characters of a hash, or all of a shorter one.
+func shortSHA(sha string) string {
+	return sha[:min(12, len(sha))]
 }
 
 func (a *app) presetText(sha string) string {
@@ -752,7 +816,7 @@ func (a *app) customPrompts(challengeID string) ([]customPrompt, error) {
 		if e = rows.Scan(&p.SHA, &p.Text, &p.Runs, &p.Models, &challenges); e != nil {
 			return nil, e
 		}
-		p.Short = p.SHA[:12]
+		p.Short = shortSHA(p.SHA)
 		p.URL = "/bench?preset=custom&prompt=" + p.SHA
 		ids := strings.Split(challenges, ",")
 		sort.Strings(ids)
@@ -791,7 +855,7 @@ func benchQuery(r *http.Request) (string, string, bool) {
 	return preset, prompt, true
 }
 
-const benchExplanation = `Benchmark: every model gets the same preset prompt, the same frozen nudge while the tests fail, and no human messages, over several seeded runs with the model's own sampler defaults. Every graded run counts, including runs that hit a cap or timed out. One row per model (name, digest, quantization, thinking), whoever ran it. Ranked by solve rate, then median tokens. The runs are self-reported: each uploader runs the model on their own machine and chooses which runs to upload; the server grades every uploaded patch and takes each seed once per model and prompt.`
+const benchExplanation = `Benchmark: every model gets the same preset prompt, the same frozen nudge while the tests fail, and no human messages, over several seeded runs with the model's own sampler defaults. Every graded run counts, including runs that hit a cap or timed out. One row per model (name, digest, quantization, thinking, sampler settings), whoever ran it. Ranked by solve rate, then median tokens. The runs are self-reported: each uploader runs the model on their own machine and chooses which runs to upload; the server grades every uploaded patch and takes each seed once per model and prompt.`
 
 // challengeBenchBoard fills the challenge page's Benchmark board.
 func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]any) error {
@@ -824,7 +888,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 		if e != nil {
 			return e
 		}
-		if prompt == "" {
+		if prompt == "" && len(versions) > 0 {
 			prompt = versions[0].SHA
 		}
 		for i := range versions {
@@ -841,14 +905,14 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 	}
 	data["BenchBoard"] = board
 	if prompt != "" {
-		data["PromptText"], data["PromptShort"] = a.presetText(prompt), prompt[:12]
+		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	}
 	return nil
 }
 
 var errBadBenchQuery = errors.New("invalid preset")
 
-const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span></td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and a low load average on the machine, and did not start after giving up waiting for a quiet machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
+const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span>{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and a low load average on the machine, and did not start after giving up waiting for a quiet machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
 
 const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p class="muted">A person wrote each custom prompt, so these boards are labeled custom prompt, not Blind.</p><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
 
@@ -871,7 +935,7 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		return
 	case preset == "custom":
 		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, map[string]int{})
-		data["PromptText"], data["PromptShort"] = a.presetText(prompt), prompt[:12]
+		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	default:
 		data["Builtin"] = true
 		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, map[string]int{})
