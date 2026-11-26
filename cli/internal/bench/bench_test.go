@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +48,7 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 		case "/api/tags":
 			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest","digest":"abc"}]}`)
 		case "/api/show":
-			fmt.Fprint(w, `{"details":{"family":"fake"},"capabilities":["completion","tools"],"parameters":"temperature 0.7\ntop_k 20\ntop_p 0.8\nmin_p 0\nrepeat_penalty 1.05\nstop \"<|im_end|>\""}`)
+			fmt.Fprint(w, `{"details":{"family":"fake"},"capabilities":["completion","tools"],"parameters":"temperature 0.7\ntop_k 20\ntop_p 0.8\nmin_p 0\nrepeat_penalty 1.05\nstop \"<|im_end|>\"\nnum_ctx 4096\nnum_predict 64\nseed 9"}`)
 		case "/api/chat":
 			req, err := testutil.ValidateChatRequest(r.Body)
 			if err != nil {
@@ -152,7 +153,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 				t.Fatalf("option %s = %v, want %v (all: %v)", k, opts[k], v, opts)
 			}
 		}
-		if _, ok := opts["stop"]; ok || opts["num_ctx"] != float64(16384) {
+		if _, ok := opts["stop"]; ok || opts["num_ctx"] != float64(16384) || opts["num_predict"] != float64(2048) {
 			t.Fatalf("options: %v", opts)
 		}
 	}
@@ -165,9 +166,17 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.0-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
 		t.Fatalf("run.start: %v", start)
 	}
-	if s := start["sampler"].(map[string]any); s["temperature"] != 0.7 || s["seed"] != float64(3) {
+	s := start["sampler"].(map[string]any)
+	if s["temperature"] != 0.7 || s["seed"] != start["seed"] {
 		t.Fatalf("recorded sampler: %v", s)
 	}
+	if _, ok := s["num_ctx"]; ok {
+		t.Fatalf("sampler carries num_ctx: %v", s)
+	}
+	if _, ok := s["num_predict"]; ok {
+		t.Fatalf("sampler carries num_predict: %v", s)
+	}
+	assertBenchOrder(t, evs)
 	rules := start["bench_rules"].(map[string]any)
 	if rules["max_nudges"] != float64(3) || rules["run_timeout_seconds"] != float64(900) {
 		t.Fatalf("bench_rules: %v", rules)
@@ -237,6 +246,10 @@ func TestFailingTestsNudgeThreeTimesThenEnd(t *testing.T) {
 			kinds = append(kinds, e["kind"].(string))
 		}
 	}
+	assertBenchOrder(t, evs)
+	if err := trace.CheckBenchSubmission(a.RunDir); err != nil {
+		t.Fatal(err)
+	}
 	if strings.Join(kinds, ",") != "preset,nudge,nudge,nudge" {
 		t.Fatalf("harness messages: %v", kinds)
 	}
@@ -284,6 +297,7 @@ func TestTimeoutsEndAsTimeout(t *testing.T) {
 			if end["event"] != "run.end" || end["reason"] != "timeout" || end["timeout"] != limit || count(evs, "user.interrupt") != 0 {
 				t.Fatalf("run.end: %v", end)
 			}
+			assertBenchOrder(t, evs)
 			cut := evs[len(evs)-2]
 			if cut["event"] != "llm.response" || cut["timed_out"] != limit {
 				t.Fatalf("cut reply: %v", cut)
@@ -295,6 +309,69 @@ func TestTimeoutsEndAsTimeout(t *testing.T) {
 				t.Fatalf("timed-out bench run must stay submittable: %v", err)
 			}
 		})
+	}
+}
+
+// assertBenchOrder checks the server's bench order rules: schema then run.start first,
+// run.end last and only once, and the preset harness.msg before any model request or reply.
+func assertBenchOrder(t *testing.T, evs []map[string]any) {
+	t.Helper()
+	if len(evs) < 3 || evs[0]["event"] != "schema" || evs[1]["event"] != "run.start" || evs[len(evs)-1]["event"] != "run.end" || count(evs, "run.start") != 1 || count(evs, "run.end") != 1 {
+		t.Fatalf("trace must run schema, run.start, ..., run.end: %v first, %v last", evs[1]["event"], evs[len(evs)-1]["event"])
+	}
+	for _, e := range evs[2:] {
+		if e["event"] == "harness.msg" {
+			if e["kind"] != "preset" {
+				t.Fatalf("first harness.msg is %v, not the preset", e["kind"])
+			}
+			return
+		}
+		if e["event"] == "llm.request" || e["event"] == "llm.response" {
+			t.Fatalf("%v before the preset harness.msg", e["event"])
+		}
+	}
+	t.Fatal("no preset harness.msg")
+}
+
+func TestAbandonedBenchRunWritesNoInterrupt(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		if i == 1 {
+			return readCall
+		}
+		return ""
+	})
+	a, rules := benchAgent(t, f.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for {
+			f.mu.Lock()
+			n := len(f.options)
+			f.mu.Unlock()
+			if n >= 2 {
+				cancel()
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	_, err := Converse(ctx, a, minimal(t), rules)
+	reason, extra := EndReason(ctx, err)
+	if reason != "abandoned" {
+		t.Fatalf("reason %s (err %v)", reason, err)
+	}
+	if _, err := a.EndWith(reason, extra); err != nil {
+		t.Fatal(err)
+	}
+	evs := events(t, a.RunDir)
+	if count(evs, "user.interrupt") != 0 {
+		t.Fatalf("abandoned bench run wrote user.interrupt")
+	}
+	if cut := evs[len(evs)-2]; cut["event"] != "llm.response" || cut["cancelled"] != true {
+		t.Fatalf("cut reply: %v", cut)
+	}
+	assertBenchOrder(t, evs)
+	if err := trace.CheckBenchSubmission(a.RunDir); !errors.Is(err, trace.ErrIncompleteUsage) {
+		t.Fatalf("abandoned run must not be submittable: %v", err)
 	}
 }
 

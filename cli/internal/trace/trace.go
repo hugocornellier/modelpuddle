@@ -2,14 +2,20 @@ package trace
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"time"
 )
 
+// ErrOutOfOrder is returned for an event the server would reject by its place in the trace:
+// anything but the schema header before run.start, or anything after run.end.
+var ErrOutOfOrder = errors.New("trace event outside run.start..run.end")
+
 type Writer struct {
-	mu sync.Mutex
-	f  *os.File
+	mu             sync.Mutex
+	f              *os.File
+	started, ended bool
 }
 
 func New(path string) (*Writer, error) {
@@ -24,6 +30,11 @@ func New(path string) (*Writer, error) {
 func (w *Writer) Event(kind string, fields map[string]any) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.ended || !w.started && kind != "schema" && kind != "run.start" {
+		return ErrOutOfOrder
+	}
+	w.started = w.started || kind == "run.start"
+	w.ended = kind == "run.end"
 	m := map[string]any{"event": kind, "ts": time.Now().UTC().Format(time.RFC3339Nano)}
 	for k, v := range fields {
 		m[k] = v

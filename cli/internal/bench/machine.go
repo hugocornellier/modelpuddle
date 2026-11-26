@@ -38,7 +38,7 @@ type Reading struct {
 	Foreign []int
 }
 
-// Gate is how a run's quiet gate went (run.end machine.gate).
+// Gate is how a run's quiet gate went (run.end quiet_gate).
 type Gate struct {
 	WaitedMS int64 `json:"waited_ms"`
 	// TimedOut means the machine was still busy at --max-wait and the run went anyway.
@@ -55,7 +55,9 @@ type Machine struct {
 	// ForeignGPUProcs is how many distinct foreign model runners were seen during the run.
 	ForeignGPUProcs int  `json:"foreign_gpu_procs"`
 	Quiet           bool `json:"quiet"`
-	Gate            Gate `json:"gate"`
+	// Gate is recorded beside machine (run.end and summary quiet_gate), since the server
+	// takes machine as exactly the five fields above.
+	Gate Gate `json:"-"`
 }
 
 // busyReason is why a reading is not quiet, or "" when it is.

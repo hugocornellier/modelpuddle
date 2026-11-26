@@ -294,7 +294,11 @@ func (a *Agent) work(ctx context.Context) error {
 			}
 			if ctx.Err() != nil {
 				a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "cancelled": true})
-				a.Trace.Event("user.interrupt", map[string]any{"turn": a.Turns, "streamed_chunks": chunks})
+				if a.Bench == nil {
+					// A benchmark run has no user; the server accepts user.interrupt there
+					// only on a timeout, so an abandoned sweep records just the cut reply.
+					a.Trace.Event("user.interrupt", map[string]any{"turn": a.Turns, "streamed_chunks": chunks})
+				}
 				return ctx.Err()
 			}
 			return e

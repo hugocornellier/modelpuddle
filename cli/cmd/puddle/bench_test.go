@@ -51,7 +51,7 @@ func writeBenchRun(t *testing.T, home, id string) bench.Line {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	trace := "{\"event\":\"schema\",\"version\":1}\n{\"event\":\"run.start\",\"challenge_id\":\"abc-001\",\"harness_version\":\"0.2.0-dev\",\"bench\":true,\"seed\":1}\n{\"event\":\"run.end\",\"reason\":\"timeout\",\"totals\":{\"human_turns\":0,\"harness_turns\":1}}\n"
+	trace := "{\"event\":\"schema\",\"version\":1}\n{\"event\":\"run.start\",\"challenge_id\":\"abc-001\",\"harness_version\":\"0.2.0-dev\",\"bench\":true,\"seed\":1,\"sampler\":{\"seed\":1}}\n{\"event\":\"run.end\",\"reason\":\"timeout\",\"totals\":{\"human_turns\":0,\"harness_turns\":1}}\n"
 	if err := os.WriteFile(filepath.Join(dir, "trace.jsonl"), []byte(trace), 0600); err != nil {
 		t.Fatal(err)
 	}

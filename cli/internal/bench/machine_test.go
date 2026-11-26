@@ -188,8 +188,11 @@ func TestQuietGateTimesOutAndFlagsTheRun(t *testing.T) {
 		t.Fatalf("output:\n%s", out.String())
 	}
 	b, _ := json.Marshal(mach)
-	if want := `{"load_max":9.25,"load_median":9.25,"samples":`; !strings.HasPrefix(string(b), want) || !strings.Contains(string(b), `"foreign_gpu_procs":1,"quiet":false,"gate":{"waited_ms":40000,"timed_out":true,"reason":"1 other model runner(s) running (pid 64918); load average 9.2, needs below 6"}}`) {
+	if want := `{"load_max":9.25,"load_median":9.25,"samples":`; !strings.HasPrefix(string(b), want) || !strings.HasSuffix(string(b), `,"foreign_gpu_procs":1,"quiet":false}`) {
 		t.Fatalf("machine JSON: %s", b)
+	}
+	if b, _ := json.Marshal(mach.Gate); string(b) != `{"waited_ms":40000,"timed_out":true,"reason":"1 other model runner(s) running (pid 64918); load average 9.2, needs below 6"}` {
+		t.Fatalf("quiet_gate JSON: %s", b)
 	}
 }
 
@@ -248,11 +251,11 @@ func TestRunOneRecordsMachineInRunEnd(t *testing.T) {
 	evs := events(t, line.RunDir)
 	end := evs[len(evs)-1]
 	m, ok := end["machine"].(map[string]any)
-	if !ok || m["load_max"] != 2.35 || m["load_median"] != 2.35 || m["samples"] != float64(1) || m["foreign_gpu_procs"] != float64(0) || m["quiet"] != true {
-		t.Fatalf("run.end machine: %v", end["machine"])
+	if !ok || len(m) != 5 || m["load_max"] != 2.35 || m["load_median"] != 2.35 || m["samples"] != float64(1) || m["foreign_gpu_procs"] != float64(0) || m["quiet"] != true {
+		t.Fatalf("run.end machine must be exactly the five fields: %v", end["machine"])
 	}
-	if g := m["gate"].(map[string]any); g["waited_ms"] != float64(0) || g["timed_out"] != false {
-		t.Fatalf("gate: %v", g)
+	if g, ok := end["quiet_gate"].(map[string]any); !ok || g["waited_ms"] != float64(0) || g["timed_out"] != false {
+		t.Fatalf("run.end quiet_gate: %v", end["quiet_gate"])
 	}
 	if line.Machine == nil || !line.Machine.Quiet {
 		t.Fatalf("summary line machine: %+v", line.Machine)

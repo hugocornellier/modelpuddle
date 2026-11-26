@@ -69,6 +69,7 @@ type Line struct {
 	Nudges         int      `json:"nudges"`
 	Error          string   `json:"error,omitempty"`
 	Machine        *Machine `json:"machine,omitempty"`
+	QuietGate      *Gate    `json:"quiet_gate,omitempty"`
 	FinishedAt     string   `json:"finished_at"`
 }
 
@@ -206,7 +207,8 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 	extra["nudges"] = nudges
 	if machine != nil {
 		extra["machine"] = machine
-		line.Machine = machine
+		extra["quiet_gate"] = machine.Gate
+		line.Machine, line.QuietGate = machine, &machine.Gate
 	}
 	line.Reason = reason
 	if t, ok := extra["timeout"].(string); ok {
