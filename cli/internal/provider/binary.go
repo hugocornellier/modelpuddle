@@ -21,7 +21,7 @@ import (
 
 // Engine releases are pinned and verified before extraction. Updating this table
 // is a separate, reviewable release change, not a silent runtime upgrade.
-const engineVersion = "v0.34.4"
+const engineVersion = "v0.40.18"
 
 //go:embed OLLAMA_LICENSE
 var ollamaLicense []byte
@@ -33,11 +33,11 @@ type asset struct {
 func engineAsset() (asset, error) {
 	switch runtime.GOOS + "-" + runtime.GOARCH {
 	case "darwin-arm64", "darwin-amd64":
-		return asset{"ollama-darwin.tgz", "e9c8fddaab5f48f47f2c4ae3d23d0732f5182417125353faeed2188e34a22799"}, nil
+		return asset{"ollama-darwin.tgz", "015261f434d31d7f0781f8ba6b59cc8e1f70ecb562a4e6db44dfdd5e02f7e562"}, nil
 	case "linux-amd64":
-		return asset{"ollama-linux-amd64.tar.zst", "c238986e61d40c0cc5f4a9b9e40b9eea104350b77efa34741fc134e105cb9533"}, nil
+		return asset{"ollama-linux-amd64.tar.zst", "b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf"}, nil
 	case "linux-arm64":
-		return asset{"ollama-linux-arm64.tar.zst", "96f50a1192133028cf4e010d8c333f8af14b1505db6be7b2034c11487e7fd7e6"}, nil
+		return asset{"ollama-linux-arm64.tar.zst", "63f01dae3b65641866991e75e2aecb7aed8a4041f4c2c3c7d92862c5a47ebed6"}, nil
 	default:
 		return asset{}, fmt.Errorf("Puddle-managed models are not available on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}

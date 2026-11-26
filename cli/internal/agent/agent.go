@@ -23,6 +23,9 @@ import (
 	"time"
 )
 
+// CLIVersion names this puddle build in run.start; main sets it.
+var CLIVersion = "dev"
+
 type Agent struct {
 	Challenge                                 challenge.Challenge
 	Config                                    harness.Config
@@ -95,7 +98,7 @@ func NewContext(ctx context.Context, c challenge.Challenge, cfg harness.Config, 
 		nodeVersion = strings.TrimSpace(string(node))
 	}
 	promptHash := sha256.Sum256([]byte(makePrompt))
-	e = tw.Event("run.start", map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": cfg.Sampler, "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware()})
+	e = tw.Event("run.start", map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": cfg.Sampler, "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware(), "engine_version": client.EngineVersion(ctx), "cli_version": CLIVersion})
 	return a, e
 }
 func (a *Agent) Total() int { return a.PromptTokens + a.EvalTokens }

@@ -79,6 +79,18 @@ func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 	return identity, nil
 }
 
+// EngineVersion is the connected engine's version from GET /api/version, managed or the
+// player's own Ollama, or nil when the engine does not report one.
+func (c *Client) EngineVersion(ctx context.Context) any {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	v, e := c.API.Version(ctx)
+	if e != nil {
+		return nil
+	}
+	return nullable(v)
+}
+
 // ResolveThink fixes the run's effective thinking from the player's setting and the
 // model's capabilities; Identity must have run first.
 func (c *Client) ResolveThink() error {

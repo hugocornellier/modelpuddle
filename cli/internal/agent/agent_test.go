@@ -63,6 +63,8 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 				t.Errorf("cache reset keep_alive: %v", req["keep_alive"])
 			}
 			fmt.Fprint(w, `{"done":true}`)
+		case "/api/version":
+			fmt.Fprint(w, `{"version":"0.40.18"}`)
 		case "/api/tags":
 			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest","digest":"abc","details":{"family":"fake","parameter_size":"1B","quantization_level":"Q4"}}]}`)
 		case "/api/show":
@@ -145,6 +147,8 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 		var row struct {
 			Event          string         `json:"event"`
 			HarnessVersion string         `json:"harness_version"`
+			EngineVersion  *string        `json:"engine_version"`
+			CLIVersion     *string        `json:"cli_version"`
 			Hardware       map[string]any `json:"hardware"`
 			PromptDuration *int           `json:"prompt_eval_duration_ms"`
 			EvalDuration   *int           `json:"eval_duration_ms"`
@@ -167,6 +171,9 @@ func TestFakeOllamaSolvesABC001(t *testing.T) {
 			}
 			if _, ok := row.Hardware["memory_gb"]; !ok {
 				t.Fatal("memory field missing")
+			}
+			if row.EngineVersion == nil || *row.EngineVersion != "0.40.18" || row.CLIVersion == nil || *row.CLIVersion != CLIVersion {
+				t.Fatalf("trace start: engine %v, cli %v", row.EngineVersion, row.CLIVersion)
 			}
 		}
 		if row.Event == "llm.response" {

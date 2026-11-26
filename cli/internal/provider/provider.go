@@ -316,7 +316,7 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 	addr := listener.Addr().String()
 	listener.Close()
 	cmd := exec.CommandContext(ctx, binary, "serve")
-	cmd.Env = append(os.Environ(), "OLLAMA_HOST="+addr, "OLLAMA_MODELS="+cfg.ModelDir, "OLLAMA_NO_CLOUD=1")
+	cmd.Env = managedEnv(os.Environ(), addr, cfg.ModelDir)
 	logDir := filepath.Join(home, "logs")
 	if err := os.MkdirAll(logDir, 0700); err != nil {
 		return nil, err
@@ -326,18 +326,14 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 		return nil, err
 	}
 	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
+	engine, err := startEngineProcess(cmd, func() { log.Close() })
+	if err != nil {
 		log.Close()
 		return nil, err
 	}
 	url := "http://" + addr
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait(); log.Close() }()
 	stop := func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-		<-done
+		engine.stop(engineStopGrace)
 		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		lock.Close()
 	}
@@ -352,19 +348,32 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 			return &Session{URL: url, stop: stop}, nil
 		}
 		select {
-		case err := <-done:
-			return nil, fmt.Errorf("Puddle's model engine stopped: %v (see %s)", err, filepath.Join(logDir, "ollama.log"))
+		case <-engine.exited:
+			engine.stop(engineStopGrace)
+			return nil, fmt.Errorf("Puddle's model engine stopped: %v (see %s)", engine.err, filepath.Join(logDir, "ollama.log"))
 		case <-ctx.Done():
-			cmd.Process.Kill()
-			<-done
+			engine.stop(engineStopGrace)
 			return nil, ctx.Err()
 		case <-startupDeadline.C:
-			cmd.Process.Kill()
-			<-done
+			engine.stop(engineStopGrace)
 			return nil, fmt.Errorf("Puddle's model engine did not start within one minute (see %s)", filepath.Join(logDir, "ollama.log"))
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// managedEnv is the managed engine's environment: the player's environment without any
+// OLLAMA_* setting or LLAMA_ARG_* setting for the engine's llama-server runner (flash
+// attention, KV cache type and the like would change results unseen), plus the settings
+// Puddle needs.
+func managedEnv(environ []string, addr, modelDir string) []string {
+	env := make([]string, 0, len(environ)+3)
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "OLLAMA_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "OLLAMA_HOST="+addr, "OLLAMA_MODELS="+modelDir, "OLLAMA_NO_CLOUD=1")
 }
 
 func DefaultURL() string { return defaultURL }
