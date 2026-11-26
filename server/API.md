@@ -122,6 +122,32 @@ Results are absent while queued. `inference_ms` and `inference_source` are prese
 
 Submission errors use the same `{"error":{"code","message"}}` shape as slice 1: HTTP 401 `unauthorized`, 400 `invalid_request` / `invalid_trace` / `invalid_bench_run` / `invalid_patch`, 404 `challenge_not_found`, 409 `duplicate_run`, 413 `too_large`, 429 `bench_queue_full`, and 500 `server_error`. Invalid submissions do not create a run.
 
+## Rolling back the benchmark track
+
+A server older than migration 016 does not filter by track. Rolled back as is, it would show every benchmark run, failed ones included, on the Freestyle boards, home cards, acceptance counts and profiles, and its grader would grade queued benchmark runs as freestyle. Migrations 016 to 018 only add columns, indexes and the `bench_presets` table, so the older server starts on the newer schema, and it refuses an upload with a `bench` field (HTTP 400, unknown multipart field), so no benchmark run arrives while it runs. So before starting the older server, with both services stopped and after the usual database backup (step 1 of `ops/deploy-server.sh`), move the benchmark runs out of `runs` into a side table. The droplet has no `sqlite3` command, so use Python:
+
+```sh
+sudo python3 - /var/lib/modelpuddle/modelpuddle.sqlite rollback <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); step = sys.argv[2]
+# compute_flops is a generated column, so name the stored ones
+cols = ",".join(r[1] for r in c.execute("pragma table_xinfo(runs)") if r[6] == 0)
+with c:
+    if step == "rollback":
+        c.execute("CREATE TABLE runs_bench_rollback AS SELECT " + cols + " FROM runs WHERE track='benchmark'")
+        c.execute("DELETE FROM runs WHERE track='benchmark'")
+    elif step == "restore":
+        c.execute("INSERT INTO runs(" + cols + ") SELECT " + cols + " FROM runs_bench_rollback")
+        c.execute("DROP TABLE runs_bench_rollback")
+    else:
+        sys.exit("usage: rollback|restore")
+print(step, "| runs:", c.execute("select count(*) from runs").fetchone()[0],
+      "| benchmark:", c.execute("select count(*) from runs where track='benchmark'").fetchone()[0])
+PY
+```
+
+It must print `benchmark: 0`. Then deploy the older server. To roll forward again, stop both services, run the same script with `restore` in place of `rollback`, and deploy the newer server. The run directories under `runs/<id>` stay on disk, so the restored rows keep their traces and patches. Marking the rows `status='hidden'` is not enough: the older server's home cards and acceptance counts count runs of every status.
+
 ## Public pages
 
 `GET /c/<id>` opens on the Benchmark track, minimal preset. The Track tabs are Benchmark (`/c/<id>`) and Freestyle (archived, early harness) (`/c/<id>?track=freestyle`); a link with `board`, `sort`, `size` or `model` and no `track` (an older link) opens Freestyle, and any other `track` value is HTTP 400. The Benchmark board takes `?preset=minimal|guided|custom&prompt=<sha256>`. It shows one row per model (name, digest, quantization and thinking), whoever ran it: solved over graded runs (`7/10`, counting `passed` and `failed` runs, so cap hits, timeouts and empty patches are in the denominator; `rejected` and queued runs are not), the median total tokens over every graded run, and the median measured inference time over quiet runs only (`machine_quiet` 1; a run with no machine record counts as not quiet), with the number of quiet runs beneath it and the hardware beside it (`N machines` with the list as a tooltip when they differ). Rows rank by solve rate, then median tokens, then more runs. `minimal` and `guided` show the current version of that preset's text, which is the text in the newest bench harness the server knows (highest version, any `-suffix` ignored), whatever the upload times; it is the first version tab, labeled `current`, even before any run uses it, and older versions with graded runs follow as tabs selected by `prompt`. `custom` without `prompt` lists every custom prompt used on the challenge with its text; each `prompt_sha256` has its own board, never mixed with another. A person wrote each custom prompt, so its boards, runs and profile rows are labeled `custom prompt`, never Blind. `GET /bench` is the overall board across challenges with the same `preset` and `prompt` parameters: per model, solved runs and graded runs are summed over every challenge (each challenge counting the current version of a built-in preset), with a Challenges column. `GET /bench/custom` lists every custom prompt, its text, run and model counts, and links to its overall and per-challenge boards; `/bench?preset=custom` without `prompt` redirects there. A `prompt` that is not 64 lowercase hex characters, or an unknown `preset`, is HTTP 400. The run page of a bench run shows a Benchmark section (preset and prompt hash, seed, end reason, sampler, engine and CLI versions, thinking setting, and the machine record: quiet, not quiet or unknown, with load, samples, foreign model runners and the quiet gate wait), labels the harness's preset and nudge messages as HARNESS in the conversation, and shows no freestyle board ranks. Everything below describes the Freestyle track, which only counts freestyle runs.
