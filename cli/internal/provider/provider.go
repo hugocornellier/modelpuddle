@@ -316,7 +316,7 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 	addr := listener.Addr().String()
 	listener.Close()
 	cmd := exec.CommandContext(ctx, binary, "serve")
-	cmd.Env = append(os.Environ(), "OLLAMA_HOST="+addr, "OLLAMA_MODELS="+cfg.ModelDir, "OLLAMA_NO_CLOUD=1")
+	cmd.Env = managedEnv(os.Environ(), addr, cfg.ModelDir)
 	logDir := filepath.Join(home, "logs")
 	if err := os.MkdirAll(logDir, 0700); err != nil {
 		return nil, err
@@ -365,6 +365,19 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// managedEnv is the managed engine's environment: the player's environment without any
+// OLLAMA_* setting (flash attention, KV cache type and the like would change results
+// unseen), plus the settings Puddle needs.
+func managedEnv(environ []string, addr, modelDir string) []string {
+	env := make([]string, 0, len(environ)+3)
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "OLLAMA_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "OLLAMA_HOST="+addr, "OLLAMA_MODELS="+modelDir, "OLLAMA_NO_CLOUD=1")
 }
 
 func DefaultURL() string { return defaultURL }
