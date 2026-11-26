@@ -54,7 +54,8 @@ submitted run is public. The main value is learning from each other's runs.
   tags set. qwen3:8b solved both blind (dart 10/10 in 27,602 tokens, flutter 6/6 in 53,025); qwen3:4b-instruct and
   llama3.2:3b failed both. After the full Flutter sweep, 12 runs are live on dart-001 and 11 on flutter-001, all
   passed by the live grader.
-- Not published: python-001. No model of 14B or less solves it; qwen3:8b and qwen3:14b both wrote
+- Live since 2026-11-26: python-001 as medium (owner's call), self-test passed, tags lang-python domain-web task-bugfix, no runs yet.
+- Was not published until 2026-11-26: python-001. No model of 14B or less solves it; qwen3:8b and qwen3:14b both wrote
   `startswith(root)`, which lets a sibling directory through, and the hidden test catches it. The owner decides:
   publish as a medium challenge (smallest solver gpt-oss:20b) or leave it. Flutter grading works on the
   1 vCPU / 2 GB droplet under the real grader limits (768 MB, 128 pids, no network): 46 to 56 s per grade against
