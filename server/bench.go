@@ -423,25 +423,30 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 	return &record, nil
 }
 
-// machineText is the run page's line for a stored machine record.
+// machineText is the run page's line for a stored machine record. It reads the record with
+// parseMachine, so the page matches field names exactly as the upload check did (Go's json
+// would also take "Timed_Out" for timed_out) and shows what machine_quiet was computed from.
 func machineText(raw sql.NullString) string {
-	var stored machineRecord
-	if !raw.Valid || json.Unmarshal([]byte(raw.String), &stored) != nil {
+	var fields map[string]json.RawMessage
+	if !raw.Valid || json.Unmarshal([]byte(raw.String), &fields) != nil {
+		return "not recorded"
+	}
+	record, e := parseMachine(fields)
+	if e != nil || record == nil {
 		return "not recorded"
 	}
 	var parts []string
-	var m benchMachine
-	if len(stored.Machine) == 0 || json.Unmarshal(stored.Machine, &m) != nil {
+	if record.Machine == nil {
 		parts = append(parts, "machine not sampled")
 	} else {
+		m := record.Machine
 		runners := fmt.Sprintf("%d busy", m.ForeignGPUProcs)
 		if m.ForeignIdleProcs != nil {
 			runners += fmt.Sprintf(" and %d idle", *m.ForeignIdleProcs)
 		}
 		parts = append(parts, fmt.Sprintf("load median %.1f · max %.1f · %d samples · %s foreign model runners", m.LoadMedian, m.LoadMax, m.Samples, runners))
 	}
-	var gate machineGate
-	if len(stored.QuietGate) != 0 && json.Unmarshal(stored.QuietGate, &gate) == nil {
+	if gate := record.Gate; gate != nil {
 		text := fmt.Sprintf("waited %s for a quiet machine", formatWait(gate.WaitedMS))
 		if gate.TimedOut {
 			text += " and ran anyway"

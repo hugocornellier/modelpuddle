@@ -1092,6 +1092,20 @@ func TestBenchMachineRecord(t *testing.T) {
 			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
 		}
 	}
+	// Field names match exactly on the run page as at upload: a case variant such as
+	// "Timed_Out" is an unknown field there too, so the page agrees with machine_quiet. Raw
+	// JSON keeps each variant after its exact key, where Go's json would let it win.
+	variant := map[string]any{
+		"machine":    json.RawMessage(`{"load_max":2,"load_median":1.2,"samples":30,"foreign_gpu_procs":0,"quiet":true,"Quiet":false}`),
+		"quiet_gate": json.RawMessage(`{"waited_ms":5000,"timed_out":false,"Timed_Out":true,"Reason":"gpu busy"}`),
+	}
+	variantRun := env.bench(env.alice, benchOpts{model: "variant-model", patch: patch, ms: 3000, endFields: variant})
+	if e := env.db.QueryRow("SELECT machine_quiet FROM runs WHERE id=?", variantRun).Scan(&quiet); e != nil || !quiet.Valid || !quiet.Bool {
+		t.Fatalf("case-variant keys changed machine_quiet: %v %v", quiet, e)
+	}
+	if page := env.get("/r/" + variantRun); !strings.Contains(page, `<dd class="big">quiet</dd>`) || !strings.Contains(page, "waited 5s for a quiet machine</dd>") || strings.Contains(page, "ran anyway") {
+		t.Errorf("run page reads case-variant keys: %s", page)
+	}
 }
 
 // TestBenchRunsStayOffFreestyle seeds a freestyle pass and a better bench pass (fewer tokens,
