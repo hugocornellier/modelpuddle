@@ -363,12 +363,13 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 }
 
 // managedEnv is the managed engine's environment: the player's environment without any
-// OLLAMA_* setting (flash attention, KV cache type and the like would change results
-// unseen), plus the settings Puddle needs.
+// OLLAMA_* setting or LLAMA_ARG_* setting for the engine's llama-server runner (flash
+// attention, KV cache type and the like would change results unseen), plus the settings
+// Puddle needs.
 func managedEnv(environ []string, addr, modelDir string) []string {
 	env := make([]string, 0, len(environ)+3)
 	for _, kv := range environ {
-		if !strings.HasPrefix(kv, "OLLAMA_") {
+		if !strings.HasPrefix(kv, "OLLAMA_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
 			env = append(env, kv)
 		}
 	}

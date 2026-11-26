@@ -191,10 +191,10 @@ func TestUnavailableExternalProviderDoesNotSwitch(t *testing.T) {
 	}
 }
 
-func TestManagedEngineDropsPlayerOllamaSettings(t *testing.T) {
-	player := []string{"PATH=/usr/bin:/bin", "HOME=/home/player", "OLLAMA_FLASH_ATTENTION=1", "OLLAMA_KV_CACHE_TYPE=q4_0", "OLLAMA_HOST=0.0.0.0:11434", "OLLAMA_MODELS=/elsewhere", "OLLAMA_NO_CLOUD=0", "MY_OLLAMA_NOTE=kept", "CUDA_VISIBLE_DEVICES=0"}
+func TestManagedEngineDropsPlayerEngineSettings(t *testing.T) {
+	player := []string{"PATH=/usr/bin:/bin", "HOME=/home/player", "OLLAMA_FLASH_ATTENTION=1", "OLLAMA_KV_CACHE_TYPE=q4_0", "OLLAMA_HOST=0.0.0.0:11434", "OLLAMA_MODELS=/elsewhere", "OLLAMA_NO_CLOUD=0", "LLAMA_ARG_FLASH_ATTN=on", "LLAMA_ARG_CACHE_TYPE_K=q4_0", "LLAMA_CACHE=/cache", "MY_OLLAMA_NOTE=kept", "CUDA_VISIBLE_DEVICES=0"}
 	got := managedEnv(player, "127.0.0.1:43210", "/models")
-	want := []string{"PATH=/usr/bin:/bin", "HOME=/home/player", "MY_OLLAMA_NOTE=kept", "CUDA_VISIBLE_DEVICES=0", "OLLAMA_HOST=127.0.0.1:43210", "OLLAMA_MODELS=/models", "OLLAMA_NO_CLOUD=1"}
+	want := []string{"PATH=/usr/bin:/bin", "HOME=/home/player", "LLAMA_CACHE=/cache", "MY_OLLAMA_NOTE=kept", "CUDA_VISIBLE_DEVICES=0", "OLLAMA_HOST=127.0.0.1:43210", "OLLAMA_MODELS=/models", "OLLAMA_NO_CLOUD=1"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("managed engine environment:\n%s", strings.Join(got, "\n"))
 	}
