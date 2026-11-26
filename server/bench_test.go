@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -254,9 +255,9 @@ func (env *benchEnv) get(path string) string {
 	return string(b)
 }
 
-type parsedRow struct{ model, digest, rate, tokens, challenges, time, quiet, hardware string }
+type parsedRow struct{ model, digest, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string }
 
-var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><span>([^<]+)</span>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span></td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
+var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><span>([^<]+)</span>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span>(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -269,7 +270,7 @@ func benchRows(t *testing.T, page string) []parsedRow {
 	page = page[:strings.Index(page, "</table>")]
 	var rows []parsedRow
 	for _, m := range benchRowPattern.FindAllStringSubmatch(page, -1) {
-		rows = append(rows, parsedRow{model: m[2], digest: m[3], rate: m[4], tokens: m[5], challenges: m[6], time: m[7], quiet: m[8], hardware: m[9]})
+		rows = append(rows, parsedRow{model: m[2], digest: m[3], samplerTitle: m[4], sampler: m[5], rate: m[6], tokens: m[7], challenges: m[8], time: m[9], quiet: m[10], hardware: m[11]})
 	}
 	return rows
 }
@@ -1232,5 +1233,75 @@ func TestChallengeCardsUseFreestyleIndexes(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("card query plan does not use %q:\n%s", want, text)
 		}
+	}
+}
+
+// Runs whose sampler settings differ (the seed aside) never share a board row, and the rows of
+// a model with more than one sampler carry a short sampler marker.
+func TestBenchSamplerSplitsRows(t *testing.T) {
+	env := newBenchEnv(t)
+	sampler := func(seed int64, settings map[string]any) map[string]any {
+		out := map[string]any{"seed": seed}
+		for k, v := range settings {
+			out[k] = v
+		}
+		return out
+	}
+	for i := range 2 {
+		seed := int64(7000 + i)
+		// Key order and number spelling do not matter, only the settings.
+		env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: seed, start: map[string]any{"sampler": json.RawMessage(fmt.Sprintf(`{"top_k":20,"seed":%d,"temperature":0.60}`, seed))}})
+	}
+	env.bench(env.bob, benchOpts{patch: []byte(almostPatch), tokens: 9000, seed: 7002, start: map[string]any{"sampler": sampler(7002, map[string]any{"temperature": 1.0, "top_k": 20})}})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), model: "other-model", seed: 7003})
+	rows := benchRows(t, env.get("/c/abc-001"))
+	if len(rows) != 3 {
+		t.Fatalf("rows %+v, want 3 (two samplers of qwen3:8b, one other-model)", rows)
+	}
+	var defaults, warm parsedRow
+	for _, r := range rows {
+		switch {
+		case r.model == "other-model":
+			if r.sampler != "" {
+				t.Fatalf("a model with one sampler shows a marker: %+v", r)
+			}
+		case r.rate == "2/2":
+			defaults = r
+		case r.rate == "0/1":
+			warm = r
+		default:
+			t.Fatalf("unexpected row %+v", r)
+		}
+	}
+	want := func(settings string) string {
+		sum := sha256.Sum256([]byte(settings))
+		return "sampler " + hex.EncodeToString(sum[:])[:6]
+	}
+	if defaults.sampler != want(`{"temperature":0.6,"top_k":20}`) || defaults.samplerTitle != "temperature 0.60 · top_k 20" {
+		t.Fatalf("default sampler row %+v", defaults)
+	}
+	if warm.sampler != want(`{"temperature":1,"top_k":20}`) || warm.samplerTitle != "temperature 1 · top_k 20" {
+		t.Fatalf("second sampler row %+v", warm)
+	}
+	var stored []string
+	rowsDB, e := env.db.Query("SELECT sampler_sha256 FROM runs WHERE model_name='qwen3:8b' ORDER BY seed")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for rowsDB.Next() {
+		var sha string
+		rowsDB.Scan(&sha)
+		stored = append(stored, sha)
+	}
+	rowsDB.Close()
+	if len(stored) != 3 || stored[0] != stored[1] || stored[0] == stored[2] || len(stored[0]) != 64 {
+		t.Fatalf("stored sampler hashes %v", stored)
+	}
+	// A run stored before migration 020 has no hash; the board hashes its sampler instead.
+	if _, e = env.db.Exec("UPDATE runs SET sampler_sha256=NULL WHERE model_name='qwen3:8b' AND seed=7000"); e != nil {
+		t.Fatal(e)
+	}
+	if again := benchRows(t, env.get("/c/abc-001")); !reflect.DeepEqual(again, rows) {
+		t.Fatalf("rows after clearing a stored hash %+v, want %+v", again, rows)
 	}
 }
