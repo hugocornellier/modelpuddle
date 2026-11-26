@@ -105,9 +105,10 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var inferenceSource, hardware sql.NullString
 	var think bool
 	var track, errorCode string
-	var presetID, presetSHA, endReason, engine, cliVersion, thinkSetting, sampler sql.NullString
+	var presetID, presetSHA, endReason, engine, cliVersion, thinkSetting, sampler, machine sql.NullString
+	var machineQuiet sql.NullBool
 	var seed sql.NullInt64
-	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler)
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -137,7 +138,10 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var bench *benchRunFacts
 	backURL := "/c/" + challengeID + "?board=" + mode
 	if track == "benchmark" {
-		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "·", Sampler: samplerText(sampler), Engine: orDot(engine), CLI: orDot(cliVersion), EndReason: orDot(endReason), ThinkSetting: orDot(thinkSetting)}
+		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "·", Sampler: samplerText(sampler), Engine: orDot(engine), CLI: orDot(cliVersion), EndReason: orDot(endReason), ThinkSetting: orDot(thinkSetting), Quiet: "unknown", Machine: machineText(machine)}
+		if machineQuiet.Valid {
+			bench.Quiet = map[bool]string{true: "quiet", false: "not quiet"}[machineQuiet.Bool]
+		}
 		if seed.Valid {
 			bench.Seed = fmt.Sprint(seed.Int64)
 		}

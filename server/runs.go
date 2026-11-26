@@ -53,6 +53,8 @@ type score struct {
 	// a reply carried thinking text, which bench validation checks against run.start.
 	MaxPromptEval, MaxEval int64
 	ThinkingSeen           bool
+	// Machine is a bench run's run.end machine record (nil when the CLI sent none).
+	Machine *benchMachine
 }
 
 // harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's,
@@ -180,6 +182,12 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			}
 			if bench && !benchEndReasons[result.EndReason] {
 				return score{}, fmt.Errorf("bench run end reason %q is not done, cap_hit or timeout", result.EndReason)
+			}
+			if bench {
+				var e error
+				if result.Machine, e = parseMachine(v); e != nil {
+					return score{}, e
+				}
 			}
 			seenEnd = true
 			var totals map[string]json.RawMessage

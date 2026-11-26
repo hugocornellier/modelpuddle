@@ -308,12 +308,100 @@ func rawOrMissing(raw json.RawMessage) string {
 	return string(raw)
 }
 
+// benchMachine is a bench run's machine record: how busy the machine was while the model
+// worked (run.end machine, from the CLI's bench.Machine) and how its quiet gate went (run.end
+// quiet_gate). Only these fields are kept. Quiet runs are the only ones whose speed counts.
+type benchMachine struct {
+	LoadMax          float64      `json:"load_max"`
+	LoadMedian       float64      `json:"load_median"`
+	Samples          int64        `json:"samples"`
+	ForeignGPUProcs  int64        `json:"foreign_gpu_procs"`
+	ForeignIdleProcs int64        `json:"foreign_idle_procs"`
+	Quiet            bool         `json:"quiet"`
+	Gate             *machineGate `json:"gate,omitempty"`
+}
+
+type machineGate struct {
+	WaitedMS int64  `json:"waited_ms"`
+	TimedOut bool   `json:"timed_out"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// parseMachine reads run.end machine and quiet_gate. A run with no machine record is stored
+// with quiet unknown; a record that is present must be well formed, and a quiet run cannot
+// have seen a busy foreign model runner or have no samples.
+func parseMachine(end map[string]json.RawMessage) (*benchMachine, error) {
+	raw, ok := end["machine"]
+	if !ok || string(raw) == "null" {
+		return nil, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil, errors.New("bench run: run.end machine must be an object")
+	}
+	var m benchMachine
+	if !isJSONBool(fields["quiet"], &m.Quiet) {
+		return nil, errors.New("bench run: run.end machine quiet must be a JSON boolean")
+	}
+	for key, out := range map[string]*float64{"load_max": &m.LoadMax, "load_median": &m.LoadMedian} {
+		if json.Unmarshal(fields[key], out) != nil || *out < 0 {
+			return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative number", key)
+		}
+	}
+	for key, out := range map[string]*int64{"samples": &m.Samples, "foreign_gpu_procs": &m.ForeignGPUProcs, "foreign_idle_procs": &m.ForeignIdleProcs} {
+		if raw, present := fields[key]; (present || key != "foreign_idle_procs") && (json.Unmarshal(raw, out) != nil || *out < 0) {
+			return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative integer", key)
+		}
+	}
+	if m.Quiet && (m.Samples == 0 || m.ForeignGPUProcs > 0 || m.LoadMedian > m.LoadMax) {
+		return nil, errors.New("bench run: run.end machine says quiet, but it has no samples, a busy foreign model runner or a median load above its maximum")
+	}
+	if raw, present := end["quiet_gate"]; present && string(raw) != "null" {
+		var gate machineGate
+		if json.Unmarshal(raw, &gate) != nil || gate.WaitedMS < 0 {
+			return nil, errors.New("bench run: run.end quiet_gate must be an object with waited_ms and timed_out")
+		}
+		if len(gate.Reason) > 200 {
+			gate.Reason = gate.Reason[:200]
+		}
+		m.Gate = &gate
+	}
+	return &m, nil
+}
+
+// machineText is the run page's line for a machine record.
+func machineText(raw sql.NullString) string {
+	var m benchMachine
+	if !raw.Valid || json.Unmarshal([]byte(raw.String), &m) != nil {
+		return "not recorded"
+	}
+	text := fmt.Sprintf("load median %.1f · max %.1f · %d samples · %d busy and %d idle foreign model runners", m.LoadMedian, m.LoadMax, m.Samples, m.ForeignGPUProcs, m.ForeignIdleProcs)
+	if m.Gate != nil {
+		text += fmt.Sprintf(" · waited %s for a quiet machine", formatWait(m.Gate.WaitedMS))
+		if m.Gate.TimedOut {
+			text += " and ran anyway"
+			if m.Gate.Reason != "" {
+				text += " (" + m.Gate.Reason + ")"
+			}
+		}
+	}
+	return text
+}
+
+func formatWait(ms int64) string {
+	if ms < 1000 {
+		return "0 s"
+	}
+	return (time.Duration(ms/1000) * time.Second).String()
+}
+
 // benchStored is what storeRun writes for a run's track columns (all null for freestyle).
 type benchStored struct {
 	track                                  string
 	presetID, presetSHA, engine, cli, seed any
 	sampler                                any
 	presetText                             string
+	machineQuiet, machine                  any // null when the run has no machine record
 }
 
 func benchColumns(s score) benchStored {
@@ -340,6 +428,11 @@ func benchColumns(s score) benchStored {
 			b.sampler = out.String()
 		}
 	}
+	if s.Machine != nil {
+		if record, e := json.Marshal(s.Machine); e == nil {
+			b.machineQuiet, b.machine = s.Machine.Quiet, string(record)
+		}
+	}
 	return b
 }
 
@@ -351,6 +444,7 @@ type benchRun struct {
 	tokens                                            int64
 	ms                                                sql.NullInt64
 	source, hardware                                  sql.NullString
+	quiet                                             sql.NullBool
 }
 
 type benchRow struct {
@@ -360,6 +454,7 @@ type benchRow struct {
 	Solved, Runs, Players, Challenges int
 	Rate, Percent                     string
 	MedianTokens, MedianTime          string
+	QuietRuns                         int
 	Hardware, HardwareTitle           string
 	RunID                             string
 	Color                             int
@@ -382,11 +477,12 @@ func median(values []int64) int64 {
 
 // benchBoard groups graded bench runs (passed or failed; queued and rejected runs are not
 // counted) into one row per model configuration: name, digest, quantization and thinking.
-// Solve rate is solved runs over all graded runs; tokens and time are medians over every
-// graded run (time over runs with measured inference only). Rows rank by solve rate, then
-// median tokens, then more runs, then name.
+// Solve rate is solved runs over all graded runs and median tokens are over every graded
+// run; median time is over quiet runs with measured inference only (a run with no machine
+// record counts as not quiet). Rows rank by solve rate, then median tokens, then more runs,
+// then name.
 func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]benchRow, error) {
-	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
+	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -403,7 +499,7 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	var order []string
 	for rows.Next() {
 		var x benchRun
-		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware); e != nil {
+		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet); e != nil {
 			return nil, e
 		}
 		key := x.model + "\x00" + x.digest + "\x00" + x.quant + "\x00" + strconv.FormatBool(x.think)
@@ -421,8 +517,11 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 				g.row.RunID, g.row.bestTokens = x.id, x.tokens
 			}
 		}
-		if x.ms.Valid && x.source.String == "measured" {
-			g.ms = append(g.ms, x.ms.Int64)
+		if x.quiet.Valid && x.quiet.Bool {
+			g.row.QuietRuns++
+			if x.ms.Valid && x.source.String == "measured" {
+				g.ms = append(g.ms, x.ms.Int64)
+			}
 		}
 		if x.hardware.Valid && x.hardware.String != "" && !g.seenHardware[x.hardware.String] {
 			g.seenHardware[x.hardware.String] = true
@@ -690,7 +789,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 
 var errBadBenchQuery = errors.New("invalid preset")
 
-const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span></td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}</td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Median tokens are over every graded run. Median time uses measured inference only and depends on the hardware shown beside it.</p>`
+const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span></td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and a low load average on the machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
 
 const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p class="muted">A person wrote each custom prompt, so these boards are labeled custom prompt, not Blind.</p><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
 
@@ -747,6 +846,7 @@ func presetLabel(presetID string) string {
 // benchRunFacts are the run page's benchmark facts (nil for freestyle runs).
 type benchRunFacts struct {
 	Preset, PresetShort, PresetURL, Seed, Sampler, Engine, CLI, EndReason, ThinkSetting string
+	Quiet, Machine                                                                      string
 }
 
 func samplerText(raw sql.NullString) string {

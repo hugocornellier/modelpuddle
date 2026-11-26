@@ -97,6 +97,7 @@ type benchOpts struct {
 	seed                                                  int64            // 0: a seed no other run in this test binary uses
 	early                                                 []map[string]any // events between run.start and the preset
 	late                                                  []map[string]any // events just before run.end
+	endFields                                             map[string]any   // run.end top-level fields (machine, quiet_gate)
 }
 
 // nextSeed gives each bench run its own seed: the server takes each seed once per model and prompt.
@@ -173,7 +174,11 @@ func benchTrace(o benchOpts) []byte {
 	for _, e := range o.late {
 		lines = append(lines, e)
 	}
-	lines = append(lines, map[string]any{"event": "run.end", "reason": o.reason, "totals": totals, "final_patch_sha256": hex.EncodeToString(patchHash[:])})
+	end := map[string]any{"event": "run.end", "reason": o.reason, "totals": totals, "final_patch_sha256": hex.EncodeToString(patchHash[:])}
+	for k, v := range o.endFields {
+		end[k] = v
+	}
+	lines = append(lines, end)
 	var out bytes.Buffer
 	for _, line := range lines {
 		b, _ := json.Marshal(line)
@@ -246,9 +251,9 @@ func (env *benchEnv) get(path string) string {
 	return string(b)
 }
 
-type parsedRow struct{ model, digest, rate, tokens, challenges, hardware string }
+type parsedRow struct{ model, digest, rate, tokens, challenges, time, quiet, hardware string }
 
-var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><span>([^<]+)</span>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span></td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">[^<]*</td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
+var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><span>([^<]+)</span>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span></td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -261,7 +266,7 @@ func benchRows(t *testing.T, page string) []parsedRow {
 	page = page[:strings.Index(page, "</table>")]
 	var rows []parsedRow
 	for _, m := range benchRowPattern.FindAllStringSubmatch(page, -1) {
-		rows = append(rows, parsedRow{model: m[2], digest: m[3], rate: m[4], tokens: m[5], challenges: m[6], hardware: m[7]})
+		rows = append(rows, parsedRow{model: m[2], digest: m[3], rate: m[4], tokens: m[5], challenges: m[6], time: m[7], quiet: m[8], hardware: m[9]})
 	}
 	return rows
 }
@@ -918,6 +923,79 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 		}
 		if c.Bench != nil && (!reflect.DeepEqual(rules.Presets, c.Bench.Presets) || rules.Nudge != c.Bench.Nudge || rules.MaxNudges != c.Bench.MaxNudges || rules.RunTimeoutSeconds != c.Bench.RunTimeoutSeconds || rules.RequestTimeoutSeconds != c.Bench.RequestTimeoutSeconds || c.Bench.SamplerSource != "model-defaults") {
 			t.Errorf("harness %s: server bench rules %+v, CLI %+v", c.Version, rules, *c.Bench)
+		}
+	}
+}
+
+func quietMachine(quiet bool) map[string]any {
+	return map[string]any{"machine": map[string]any{"load_max": 2.0, "load_median": 1.2, "samples": 30, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": quiet}, "quiet_gate": map[string]any{"waited_ms": 61000, "timed_out": false}}
+}
+
+func TestBenchMachineRecord(t *testing.T) {
+	env := newBenchEnv(t)
+	patch := []byte(fixPatch)
+	quietA := env.bench(env.alice, benchOpts{model: "quiet-model", patch: patch, tokens: 1000, ms: 2000, endFields: quietMachine(true)})
+	env.bench(env.alice, benchOpts{model: "quiet-model", patch: patch, tokens: 2000, ms: 4000, endFields: quietMachine(true)})
+	busy := map[string]any{"machine": map[string]any{"load_max": 14.0, "load_median": 9.5, "samples": 30, "foreign_gpu_procs": 1, "foreign_idle_procs": 0, "quiet": false}, "quiet_gate": map[string]any{"waited_ms": 1800000, "timed_out": true, "reason": "load average 9.5, needs below 6"}}
+	busyRun := env.bench(env.bob, benchOpts{model: "quiet-model", patch: []byte(almostPatch), tokens: 3000, ms: 100000, endFields: busy})
+	unknown := env.bench(env.bob, benchOpts{model: "quiet-model", patch: patch, tokens: 4000, ms: 50000})
+	env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000})
+	rows := benchRows(t, env.get("/c/abc-001"))
+	if len(rows) != 2 || rows[1].model != "quiet-model" || rows[1].rate != "3/4" || rows[1].tokens != "2,500" || rows[1].time != "3.0 s" || rows[1].quiet != "2" {
+		t.Fatalf("speed must use quiet runs only, solve rate and tokens every run: %+v", rows)
+	}
+	if rows[0].model != "unknown-model" || rows[0].time != "·" || rows[0].quiet != "0" {
+		t.Fatalf("a run without a machine record must not count as quiet: %+v", rows)
+	}
+	if !strings.Contains(env.get("/c/abc-001"), "Median time is over quiet runs only") {
+		t.Fatal("board explanation does not say speed uses quiet runs")
+	}
+	for id, want := range map[string]string{
+		quietA:  `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · 0 busy and 1 idle foreign model runners · waited 1m1s for a quiet machine</dd>`,
+		busyRun: `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · 1 busy and 0 idle foreign model runners · waited 30m0s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
+		unknown: `<dd class="big">unknown</dd><dd>not recorded</dd>`,
+	} {
+		if page := env.get("/r/" + id); !strings.Contains(page, want) {
+			t.Errorf("run %s page lacks %s", id, want)
+		}
+	}
+	var quiet sql.NullBool
+	var record sql.NullString
+	if e := env.db.QueryRow("SELECT machine_quiet,machine FROM runs WHERE id=?", unknown).Scan(&quiet, &record); e != nil || quiet.Valid || record.Valid {
+		t.Fatalf("run without a machine record: %v %v %v", quiet, record, e)
+	}
+	if e := env.db.QueryRow("SELECT machine_quiet,machine FROM runs WHERE id=?", quietA).Scan(&quiet, &record); e != nil || !quiet.Valid || !quiet.Bool || record.String != `{"load_max":2,"load_median":1.2,"samples":30,"foreign_gpu_procs":0,"foreign_idle_procs":1,"quiet":true,"gate":{"waited_ms":61000,"timed_out":false}}` {
+		t.Fatalf("stored machine record: %v %v %v", quiet, record, e)
+	}
+	machine := func(fields map[string]any) map[string]any {
+		m := map[string]any{"load_max": 2.0, "load_median": 1.2, "samples": 30, "foreign_gpu_procs": 0, "quiet": true}
+		for k, v := range fields {
+			if v == nil {
+				delete(m, k)
+			} else {
+				m[k] = v
+			}
+		}
+		return map[string]any{"machine": m}
+	}
+	for _, tc := range []struct {
+		name   string
+		fields map[string]any
+		want   string
+	}{
+		{"machine not an object", map[string]any{"machine": "quiet"}, "run.end machine must be an object"},
+		{"quiet not a boolean", machine(map[string]any{"quiet": "yes"}), "machine quiet must be a JSON boolean"},
+		{"quiet missing", machine(map[string]any{"quiet": nil}), "machine quiet must be a JSON boolean"},
+		{"load missing", machine(map[string]any{"load_max": nil}), "machine load_max must be a non-negative number"},
+		{"negative samples", machine(map[string]any{"samples": -1}), "machine samples must be a non-negative integer"},
+		{"quiet with a busy runner", machine(map[string]any{"foreign_gpu_procs": 1}), "says quiet, but"},
+		{"quiet with no samples", machine(map[string]any{"samples": 0}), "says quiet, but"},
+		{"gate not an object", map[string]any{"machine": machine(nil)["machine"], "quiet_gate": "waited"}, "quiet_gate must be an object"},
+	} {
+		status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch, endFields: tc.fields}), patch, "bench", "1")
+		message, _ := v["error"].(map[string]any)["message"].(string)
+		if status != 400 || !strings.Contains(message, tc.want) {
+			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
 		}
 	}
 }
