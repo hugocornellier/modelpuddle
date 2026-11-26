@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 var minimalPrompt = benchHarnesses["0.2.0-dev"].Presets["minimal"]
@@ -1363,5 +1364,19 @@ func TestBenchSamplerSplitsRows(t *testing.T) {
 	}
 	if again := benchRows(t, env.get("/c/abc-001")); !reflect.DeepEqual(again, rows) {
 		t.Fatalf("rows after clearing a stored hash %+v, want %+v", again, rows)
+	}
+}
+
+// A long quiet-gate reason is cut on a character boundary: 200 characters and "...", never
+// half of a multi-byte character.
+func TestMachineTextCutsReasonByCharacter(t *testing.T) {
+	record := `{"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 300) + `"}}`
+	text := machineText(sql.NullString{String: record, Valid: true})
+	if !utf8.ValidString(text) || !strings.Contains(text, "("+strings.Repeat("€", 200)+"...)") || strings.Count(text, "€") != 200 {
+		t.Fatalf("reason cut badly: %q", text)
+	}
+	short := `{"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 200) + `"}}`
+	if text = machineText(sql.NullString{String: short, Valid: true}); !strings.HasSuffix(text, "("+strings.Repeat("€", 200)+")") {
+		t.Fatalf("a 200-character reason must be shown whole: %q", text)
 	}
 }
