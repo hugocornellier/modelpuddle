@@ -294,7 +294,7 @@ func validateBench(s score, pins benchPins) error {
 		return fmt.Errorf("bench run: a reply's eval_count %d is over the reply cap %d", s.MaxEval, replyCap)
 	}
 	if !s.Think && s.ThinkingSeen {
-		return errors.New("bench run: think is false but a reply has thinking text")
+		return errors.New("bench run: think is false but a reply has thinking or reasoning")
 	}
 	if s.Digest == "" || s.Quant == "" {
 		return errors.New("bench run: model_identity needs digest and quantization_level")

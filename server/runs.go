@@ -50,7 +50,8 @@ type score struct {
 	HumanLike  []string
 	Interrupts int
 	// MaxPromptEval and MaxEval are the largest llm.response counts, and ThinkingSeen whether
-	// a reply carried thinking text, which bench validation checks against run.start.
+	// a reply carried thinking or reasoning (any non-empty JSON value), which bench validation
+	// checks against run.start.
 	MaxPromptEval, MaxEval int64
 	ThinkingSeen           bool
 	// Machine is a bench run's run.end machine and quiet_gate (nil when the CLI sent neither).
@@ -79,6 +80,20 @@ func isJSONBool(raw json.RawMessage, out *bool) bool {
 func humanLikeEvent(event string) bool {
 	name := strings.ToLower(event)
 	return strings.HasPrefix(name, "human") || strings.HasPrefix(name, "user") && event != "user.msg" && event != "user.interrupt"
+}
+
+// nonEmptyJSON is a value that carries something: anything but a missing field, null, "",
+// [] or {}. A number or a boolean counts, so thinking sent in any JSON type is seen.
+func nonEmptyJSON(raw json.RawMessage) bool {
+	var out bytes.Buffer
+	if len(raw) == 0 || json.Compact(&out, raw) != nil {
+		return false
+	}
+	switch out.String() {
+	case "null", `""`, "[]", "{}":
+		return false
+	}
+	return true
 }
 
 func field(raw map[string]json.RawMessage, key string) string {
@@ -233,7 +248,7 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			if json.Unmarshal(v["eval_count"], &out) == nil && out > result.MaxEval {
 				result.MaxEval = out
 			}
-			if field(v, "thinking") != "" {
+			if nonEmptyJSON(v["thinking"]) || nonEmptyJSON(v["reasoning"]) {
 				result.ThinkingSeen = true
 			}
 		} else if event == "user.interrupt" {

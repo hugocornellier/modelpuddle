@@ -392,14 +392,21 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"prompt over num_ctx", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 65537, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "prompt_eval_count 65537 is over num_ctx 65536"},
 		{"reply over num_predict", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 2049, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "eval_count 2049 is over the reply cap 2048"},
 		{"thinking reply over the think cap", benchOpts{think: true, late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 8193, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "eval_count 8193 is over the reply cap 8192"},
-		{"thinking text with think off", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": "Let me look."}}}, "think is false but a reply has thinking text"},
+		{"thinking text with think off", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": "Let me look."}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as an object", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": map[string]any{"text": "Let me look."}}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as an array", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": []any{"Let me look."}}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as a number", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": 1}}}, "think is false but a reply has thinking or reasoning"},
+		{"thinking as true", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": true}}}, "think is false but a reply has thinking or reasoning"},
+		{"reasoning text with think off", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "reasoning": "Let me look."}}}, "think is false but a reply has thinking or reasoning"},
+		{"reasoning as an object", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "reasoning": map[string]any{"summary": "look"}}}}, "think is false but a reply has thinking or reasoning"},
 		{"wrong reply cap", benchOpts{start: map[string]any{"reply_cap": 8192}}, "reply_cap 8192 does not match 2048"},
 		{"wrong reply cap with thinking", benchOpts{think: true, start: map[string]any{"reply_cap": 2048}}, "reply_cap 2048 does not match 8192"},
 	}
 	for _, tc := range cases {
 		tc.o.patch = patch
 		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), patch, "bench", "1")
-		message, _ := v["error"].(map[string]any)["message"].(string)
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
 		if status != 400 || !strings.Contains(message, tc.want) {
 			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
 		}
@@ -415,6 +422,13 @@ func TestBenchUploadValidation(t *testing.T) {
 	}
 	if status, _ := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "yes"); status != 400 {
 		t.Fatalf("bench=yes accepted: %d", status)
+	}
+	// With think off, a reply whose thinking or reasoning is null, "", [] or {} is accepted.
+	for _, empty := range []any{nil, "", []any{}, map[string]any{}} {
+		trace := benchTrace(benchOpts{patch: patch, late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": empty, "reasoning": empty}}})
+		if status, v := env.post(env.alice, "abc-001", trace, patch, "bench", "1"); status != 202 {
+			t.Fatalf("empty thinking %#v with think off: %d %v", empty, status, v)
+		}
 	}
 	// A reply as long as the cap, a prompt as long as num_ctx and a reply_cap the CLI reports pass;
 	// with thinking on the cap is raised to 8192, and thinking text is allowed.
@@ -446,7 +460,7 @@ func TestBenchUploadValidation(t *testing.T) {
 	}
 	var count int
 	env.db.QueryRow("SELECT count(*) FROM runs").Scan(&count)
-	if count != 8 {
+	if count != 12 { // 8 accepted above and the 4 empty-thinking runs
 		t.Fatalf("rejected uploads created runs: %d rows", count)
 	}
 }
