@@ -537,12 +537,14 @@ type benchRun struct {
 	source, hardware                                  sql.NullString
 	quiet                                             sql.NullBool
 	sampler, samplerSHA                               sql.NullString
+	thinkingSeen                                      sql.NullBool
 }
 
 type benchRow struct {
 	Rank                              int
 	Model, Digest, DigestShort, Quant string
 	Think                             bool
+	ThinkingSeen                      bool // a run in the row has thinking text: the board shows the thinking tag
 	Solved, Runs, Players, Challenges int
 	Rate, Percent                     string
 	MedianTokens, MedianTime          string
@@ -570,13 +572,15 @@ func median(values []int64) int64 {
 
 // benchBoard groups graded bench runs (passed or failed; queued and rejected runs are not
 // counted) into one row per model configuration: name, digest, quantization, thinking and
-// sampler settings (sampler_sha256, which leaves out the seed).
+// sampler settings (sampler_sha256, which leaves out the seed). A row is tagged thinking only
+// when one of its runs has thinking text (thinking_seen): think true alone, which the CLI sets
+// whenever the engine lists the model as able to think, is no sign that it did.
 // Solve rate is solved runs over all graded runs and median tokens are over every graded
 // run; median time is over quiet runs with measured inference only (a run with no machine
 // record counts as not quiet). Rows rank by solve rate, then median tokens, then more runs,
 // then name.
 func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]benchRow, error) {
-	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256 FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
+	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -594,7 +598,7 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	var order []string
 	for rows.Next() {
 		var x benchRun
-		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet, &x.sampler, &x.samplerSHA); e != nil {
+		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet, &x.sampler, &x.samplerSHA, &x.thinkingSeen); e != nil {
 			return nil, e
 		}
 		if !x.samplerSHA.Valid && x.sampler.Valid { // a run stored before migration 020
@@ -607,6 +611,10 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 			groups[key] = g
 			order = append(order, key)
 		}
+		if !x.thinkingSeen.Valid { // a run stored before migration 021 keeps the tag its think gave it
+			x.thinkingSeen.Bool = x.think
+		}
+		g.row.ThinkingSeen = g.row.ThinkingSeen || x.thinkingSeen.Bool
 		g.row.Runs++
 		g.tokens = append(g.tokens, x.tokens)
 		if x.status == "passed" {
@@ -912,7 +920,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 
 var errBadBenchQuery = errors.New("invalid preset")
 
-const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span>{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and a low load average on the machine, and did not start after giving up waiting for a quiet machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
+const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span>{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and a low load average on the machine, and did not start after giving up waiting for a quiet machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
 
 const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p class="muted">A person wrote each custom prompt, so these boards are labeled custom prompt, not Blind.</p><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
 

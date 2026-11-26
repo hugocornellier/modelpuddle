@@ -1154,13 +1154,53 @@ func TestBenchBoardCountsOnlyGradedRuns(t *testing.T) {
 	}
 }
 
+// thoughtReply is an llm.response that carries thinking text and counts nothing.
+var thoughtReply = map[string]any{"event": "llm.response", "text": "Done.", "thinking": "Let me check the tests.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
+
 func TestBenchBoardSplitsThinking(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{patch: []byte(fixPatch)})
-	env.bench(env.alice, benchOpts{patch: []byte(almostPatch), think: true})
+	env.bench(env.alice, benchOpts{patch: []byte(almostPatch), think: true, late: []map[string]any{thoughtReply}})
 	page := env.get("/c/abc-001")
 	if rows := benchRows(t, page); len(rows) != 2 || rows[0].rate != "1/1" || rows[1].rate != "0/1" || strings.Count(page, `<span class="tag thinking">thinking</span>`) != 1 {
 		t.Fatalf("thinking on and off must be separate rows: %+v", rows)
+	}
+}
+
+// think true is what the CLI asked for (the engine listed the model as able to think), not a
+// sign that the model thought: a row is tagged thinking only when one of its runs has thinking
+// text, while think stays in the row key.
+func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
+	env := newBenchEnv(t)
+	quiet := env.bench(env.alice, benchOpts{model: "qwen3:4b-instruct", patch: []byte(fixPatch), think: true})
+	env.bench(env.alice, benchOpts{model: "qwen3:4b-instruct", patch: []byte(almostPatch)})
+	thought := env.bench(env.alice, benchOpts{model: "qwen3:8b", patch: []byte(fixPatch), think: true, late: []map[string]any{thoughtReply}})
+	env.bench(env.alice, benchOpts{model: "qwen3:8b", patch: []byte(almostPatch), think: true})
+	tag := `<span class="tag thinking">thinking</span>`
+	for _, path := range []string{"/c/abc-001", "/bench"} {
+		page := env.get(path)
+		rows := benchRows(t, page)
+		if len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span> "+tag) {
+			t.Fatalf("%s: only the qwen3:8b row, whose runs include thinking text, must be tagged thinking: %+v", path, rows)
+		}
+	}
+	var seen []sql.NullBool
+	for _, id := range []string{quiet, thought} {
+		var v sql.NullBool
+		if e := env.db.QueryRow("SELECT thinking_seen FROM runs WHERE id=?", id).Scan(&v); e != nil {
+			t.Fatal(e)
+		}
+		seen = append(seen, v)
+	}
+	if !seen[0].Valid || seen[0].Bool || !seen[1].Valid || !seen[1].Bool {
+		t.Fatalf("thinking_seen stored as %+v, want 0 then 1", seen)
+	}
+	// A run stored before migration 021 has no thinking_seen and keeps the tag its think gave it.
+	if _, e := env.db.Exec("UPDATE runs SET thinking_seen=NULL WHERE id=?", quiet); e != nil {
+		t.Fatal(e)
+	}
+	if page := env.get("/c/abc-001"); strings.Count(page, tag) != 2 || !strings.Contains(page, "<span>qwen3:4b-instruct</span> "+tag) {
+		t.Fatal("a think run stored before migration 021 must keep its thinking tag")
 	}
 }
 
