@@ -285,7 +285,9 @@ func (c *Client) submit(ctx context.Context, server, runDir string, mode Submiss
 	if err := c.request(ctx, server, http.MethodPost, "/api/runs", token, writer.FormDataContentType(), &body, &verdict); err != nil {
 		return Verdict{}, err
 	}
-	if verdict.RunID == "" || verdict.Status != "queued" {
+	// The server fails a bench upload with an empty patch at once (error no_patch, nothing to
+	// grade); the poll below reads that verdict like any other.
+	if verdict.RunID == "" || (verdict.Status != "queued" && !(bench && verdict.Status == "failed")) {
 		return Verdict{}, errors.New("invalid submission response")
 	}
 	verdict.Score = score

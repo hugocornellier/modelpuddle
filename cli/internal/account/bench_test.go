@@ -102,3 +102,28 @@ func TestSubmitBenchReportsDuplicateAndQueueFull(t *testing.T) {
 		}
 	}
 }
+
+// A bench upload with an empty patch is failed by the server at upload (HTTP 202 with status
+// failed, then error no_patch from GET); a freestyle upload answered that way is still refused.
+func TestSubmitBenchAcceptsNoPatchFailedAtUpload(t *testing.T) {
+	gets := 0
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/runs" {
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"run_id":"r1","status":"failed","mode":"blind","permalink":"http://x/r/r1","track":"benchmark"}`)
+			return
+		}
+		gets++
+		io.WriteString(w, `{"run_id":"r1","status":"failed","mode":"blind","track":"benchmark","end_reason":"done","error":{"code":"no_patch"}}`)
+	}))
+	defer s.Close()
+	c := &Client{Keychain: &memoryKeychain{tokens: map[string]string{s.URL: "pud_secret"}}, PollInterval: time.Millisecond}
+	v, err := c.SubmitBench(context.Background(), s.URL, benchRun(t, "done", "0"))
+	if err != nil || v.Status != "failed" || v.Error == nil || v.Error.Code != "no_patch" || gets != 1 {
+		t.Fatalf("%+v %v (gets %d)", v, err, gets)
+	}
+	plain, _, _ := testRun(t)
+	if _, err := c.Submit(context.Background(), s.URL, plain, ModeBlind); err == nil || err.Error() != "invalid submission response" {
+		t.Fatalf("freestyle upload answered failed: %v", err)
+	}
+}
