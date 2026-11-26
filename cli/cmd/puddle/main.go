@@ -55,6 +55,7 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	web.Version = version
+	agent.CLIVersion = version
 	return runWithAccount(ctx, args, defaultAccountCalls())
 }
 

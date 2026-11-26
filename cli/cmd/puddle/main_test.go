@@ -107,6 +107,8 @@ func TestScriptChallengeIDShowsOneTimeSetupProgress(t *testing.T) {
 			io.WriteString(w, `{"template":"fake"}`)
 		case "/api/generate":
 			io.WriteString(w, `{"done":true}`)
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.40.18"}`)
 		default:
 			t.Errorf("unexpected fake Ollama path %s", r.URL.Path)
 			http.NotFound(w, r)
