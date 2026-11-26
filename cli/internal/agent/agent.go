@@ -301,6 +301,9 @@ func (a *Agent) work(ctx context.Context) error {
 				}
 				return ctx.Err()
 			}
+			if errors.Is(e, ollama.ErrThinkingNotDisabled) {
+				a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "cancelled": true})
+			}
 			return e
 		}
 		for i := range resp.Message.ToolCalls {

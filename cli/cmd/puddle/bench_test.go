@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,8 @@ import (
 
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/bench"
+	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/ollama"
 )
 
 func TestParseBenchArgs(t *testing.T) {
@@ -70,6 +73,45 @@ func writeBenchRun(t *testing.T, home, id string) bench.Line {
 
 // puddle submit --bench --all-unsubmitted marks a duplicate_run as submitted, keeps a run the
 // full queue refused, and waits 60 s before the next upload.
+func TestBenchThinkFlag(t *testing.T) {
+	for value, want := range map[string]harness.ThinkSetting{"": harness.ThinkAuto, "auto": harness.ThinkAuto, "on": harness.ThinkOn, "off": harness.ThinkOff} {
+		args := []string{"--preset", "minimal", "--challenge", "a"}
+		if value != "" {
+			args = append(args, "--think", value)
+		}
+		if b, err := parseBenchArgs(args); err != nil || b.think != want {
+			t.Fatalf("--think %q: %v %v", value, b.think, err)
+		}
+	}
+	if _, err := parseBenchArgs([]string{"--preset", "minimal", "--challenge", "a", "--think", "maybe"}); err == nil || !strings.Contains(err.Error(), "--think must be auto, on or off") {
+		t.Fatalf("bad --think: %v", err)
+	}
+}
+
+// --think off is refused before the sweep starts for a model named in --models that cannot
+// turn thinking off; with --models all that model is left out.
+func TestThinkOffModels(t *testing.T) {
+	check := func(ctx context.Context, model string) error {
+		if strings.HasPrefix(model, "gpt-oss") {
+			return fmt.Errorf("%s: %w (Ollama runs it with gpt-oss reasoning, which has no off setting)", model, ollama.ErrThinkingNotDisabled)
+		}
+		return nil
+	}
+	ctx := context.Background()
+	if _, err := thinkOffModels(ctx, []string{"qwen3:8b", "gpt-oss:20b"}, false, check); err == nil || !strings.Contains(err.Error(), "--think off cannot be honoured: gpt-oss:20b: the model cannot disable thinking") {
+		t.Fatalf("named model: %v", err)
+	}
+	if kept, err := thinkOffModels(ctx, []string{"gpt-oss:20b", "qwen3:8b"}, true, check); err != nil || strings.Join(kept, ",") != "qwen3:8b" {
+		t.Fatalf("all: %v %v", kept, err)
+	}
+	if _, err := thinkOffModels(ctx, []string{"gpt-oss:20b"}, true, check); err == nil {
+		t.Fatal("no model left must refuse the sweep")
+	}
+	if kept, err := thinkOffModels(ctx, []string{"qwen3:8b"}, false, check); err != nil || len(kept) != 1 {
+		t.Fatalf("fine model: %v %v", kept, err)
+	}
+}
+
 func TestSubmitBenchDuplicateAndFullQueue(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PUDDLE_HOME", home)

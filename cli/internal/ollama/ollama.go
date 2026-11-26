@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -23,6 +24,24 @@ func FriendlyError(err error) error {
 		return errors.New(UnavailableMessage)
 	}
 	return err
+}
+
+// ErrThinkingNotDisabled is a model that thinks with thinking off: gpt-oss style models
+// cannot turn it off, and the server refuses a benchmark run whose replies carry thinking
+// text with think false.
+var ErrThinkingNotDisabled = errors.New("the model cannot disable thinking")
+
+// ThinkingAlwaysOn reports a model whose thinking Ollama cannot turn off, from its show
+// reply: a thinking model that Ollama runs with the harmony parser (gpt-oss), whose
+// reasoning is low, medium or high but never none. A reply without capabilities says
+// nothing.
+func ThinkingAlwaysOn(show *api.ShowResponse) bool {
+	thinks := false
+	for _, c := range show.Capabilities {
+		thinks = thinks || c == "thinking"
+	}
+	family := show.Details.Family
+	return thinks && (family == "gptoss" || family == "gpt-oss") && strings.Contains(show.Template, "<|start|>") && strings.Contains(show.Template, "<|end|>")
 }
 
 type Client struct {
@@ -39,6 +58,9 @@ type Client struct {
 	// Sampler, when set, replaces the harness config's sampler (benchmark runs use the
 	// model's shipped defaults plus the run's seed).
 	Sampler map[string]any
+	// StopOnThinking ends a reply at its first thinking text while Think is off, with
+	// ErrThinkingNotDisabled (benchmark runs, which the server would refuse).
+	StopOnThinking bool
 }
 
 func New(raw, model string, c harness.Config) (*Client, error) {
@@ -152,6 +174,9 @@ func (c *Client) Chat(ctx context.Context, req *api.ChatRequest, onText func(str
 			}
 		}
 		msg.Thinking += r.Message.Thinking
+		if c.StopOnThinking && !c.Think && r.Message.Thinking != "" {
+			return fmt.Errorf("%w: a reply carried thinking text with thinking off", ErrThinkingNotDisabled)
+		}
 		if len(r.Message.ToolCalls) > 0 {
 			msg.ToolCalls = append(msg.ToolCalls, r.Message.ToolCalls...)
 		}
