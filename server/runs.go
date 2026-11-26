@@ -43,10 +43,27 @@ type score struct {
 	Start           map[string]json.RawMessage
 	UserMessages    []string
 	HarnessMessages []harnessMessage
+	// FirstReply is the trace line of the first llm.response (0 when there is none),
+	// HumanLike the names of events that look like human input other than user.msg, and
+	// Interrupts the number of user.interrupt events.
+	FirstReply int
+	HumanLike  []string
+	Interrupts int
 }
 
-// harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's.
-type harnessMessage struct{ Kind, Text string }
+// harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's,
+// at trace line Line.
+type harnessMessage struct {
+	Kind, Text string
+	Line       int
+}
+
+// humanLikeEvent is an event name that looks like human input: human.* or a user.* event other
+// than user.msg (counted as a human message) and user.interrupt (counted on its own).
+func humanLikeEvent(event string) bool {
+	name := strings.ToLower(event)
+	return strings.HasPrefix(name, "human") || strings.HasPrefix(name, "user") && event != "user.msg" && event != "user.interrupt"
+}
 
 func field(raw map[string]json.RawMessage, key string) string {
 	var s string
@@ -175,9 +192,17 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 		} else if event == "user.msg" {
 			result.UserMessages = append(result.UserMessages, field(v, "text"))
 		} else if event == "harness.msg" {
-			result.HarnessMessages = append(result.HarnessMessages, harnessMessage{Kind: field(v, "kind"), Text: field(v, "text")})
+			result.HarnessMessages = append(result.HarnessMessages, harnessMessage{Kind: field(v, "kind"), Text: field(v, "text"), Line: i})
+		} else if event == "llm.response" {
+			if result.FirstReply == 0 {
+				result.FirstReply = i
+			}
+		} else if event == "user.interrupt" {
+			result.Interrupts++
 		} else if event == "schema" || event == "" {
 			return score{}, errors.New("invalid trace event")
+		} else if humanLikeEvent(event) {
+			result.HumanLike = append(result.HumanLike, event)
 		}
 	}
 	if !seenStart || !seenEnd {

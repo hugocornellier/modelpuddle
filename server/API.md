@@ -87,7 +87,7 @@ Every run is on one of two tracks, stored in `runs.track`. A run uploaded withou
 - `harness_version` is a benchmark harness the server knows (`0.2.0-dev`), and `challenge_harness_version` equals the challenge's own pin.
 - `preset` is `{id, prompt_sha256, text}`: `id` is `minimal`, `guided` or `custom`; `text` is 1 byte to 64 KiB; `prompt_sha256` is its SHA-256. A `minimal` or `guided` text must be that harness's frozen preset text.
 - `bench_rules` (`nudge`, `max_nudges`, `run_timeout_seconds`, `request_timeout_seconds`) equal the harness's.
-- The conversation has no `user.msg` event and `totals.human_turns` is 0. The first `harness.msg` is `kind:"preset"` with the preset text; every later one is `kind:"nudge"` with the frozen nudge text, at most `max_nudges` of them.
+- The conversation has no `user.msg` event and `totals.human_turns` is 0. The first `harness.msg` is `kind:"preset"` with the preset text; every later one is `kind:"nudge"` with the frozen nudge text, at most `max_nudges` of them. The preset comes before the first `llm.response`. No event looks like human input: an event named `human...`, or `user...` other than `user.msg` and `user.interrupt`, is refused, and `user.interrupt` is allowed only when the run ended on `timeout`. Other unknown events are ignored, as on the freestyle track.
 - `num_ctx`, `num_predict` and `caps` (`max_turns`, `max_model_requests_per_turn`, `max_total_tokens`, `command_timeout_seconds`) equal the bench harness's settings after the challenge's `context_window`, `max_requests_per_turn` and `max_reply_tokens` overrides, computed like the CLI's `harness.ForBench`.
 - `seed` is an integer, `sampler_source` is `model-defaults`, `sampler` is an object, and `model_identity` has `digest` and `quantization_level`.
 

@@ -94,7 +94,9 @@ type benchOpts struct {
 	nudges                                                []string       // harness.msg nudge texts after the preset
 	human                                                 []string       // user.msg texts (a bench run has none)
 	think                                                 bool
-	seed                                                  int64 // 0: a seed no other run in this test binary uses
+	seed                                                  int64            // 0: a seed no other run in this test binary uses
+	early                                                 []map[string]any // events between run.start and the preset
+	late                                                  []map[string]any // events just before run.end
 }
 
 // nextSeed gives each bench run its own seed: the server takes each seed once per model and prompt.
@@ -157,6 +159,9 @@ func benchTrace(o benchOpts) []byte {
 		totals[k] = v
 	}
 	lines := []any{map[string]any{"event": "schema", "version": 1}, start}
+	for _, e := range o.early {
+		lines = append(lines, e)
+	}
 	lines = append(lines, map[string]any{"event": "harness.msg", "kind": "preset", "text": opening, "turn": 1})
 	for i, m := range o.nudges {
 		lines = append(lines, map[string]any{"event": "harness.msg", "kind": "nudge", "text": m, "turn": i + 2})
@@ -164,7 +169,11 @@ func benchTrace(o benchOpts) []byte {
 	for _, m := range o.human {
 		lines = append(lines, map[string]any{"event": "user.msg", "text": m})
 	}
-	lines = append(lines, map[string]any{"event": "llm.response", "text": "Done.", "prompt_eval_count": o.tokens - 100, "eval_count": 100, "prompt_eval_duration_ms": o.ms / 2, "eval_duration_ms": o.ms - o.ms/2}, map[string]any{"event": "run.end", "reason": o.reason, "totals": totals, "final_patch_sha256": hex.EncodeToString(patchHash[:])})
+	lines = append(lines, map[string]any{"event": "llm.response", "text": "Done.", "prompt_eval_count": o.tokens - 100, "eval_count": 100, "prompt_eval_duration_ms": o.ms / 2, "eval_duration_ms": o.ms - o.ms/2})
+	for _, e := range o.late {
+		lines = append(lines, e)
+	}
+	lines = append(lines, map[string]any{"event": "run.end", "reason": o.reason, "totals": totals, "final_patch_sha256": hex.EncodeToString(patchHash[:])})
 	var out bytes.Buffer
 	for _, line := range lines {
 		b, _ := json.Marshal(line)
@@ -352,6 +361,11 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"harness sampler", benchOpts{start: map[string]any{"sampler_source": "harness"}}, "sampler_source must be"},
 		{"abandoned", benchOpts{reason: "abandoned"}, `end reason "abandoned"`},
 		{"not a bench trace", benchOpts{start: map[string]any{"bench": nil}}, "does not say bench: true"},
+		{"human.msg event", benchOpts{late: []map[string]any{{"event": "human.msg", "text": "look in src/a.js"}}}, `event "human.msg" looks like human input`},
+		{"user.message event", benchOpts{late: []map[string]any{{"event": "user.message", "text": "look in src/a.js"}}}, `event "user.message" looks like human input`},
+		{"capitalised User.msg", benchOpts{late: []map[string]any{{"event": "User.msg", "text": "look in src/a.js"}}}, `event "User.msg" looks like human input`},
+		{"preset after a reply", benchOpts{early: []map[string]any{{"event": "llm.response", "text": "Hi.", "prompt_eval_count": 10, "eval_count": 5, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "preset message must come before the first model reply"},
+		{"interrupt without timeout", benchOpts{late: []map[string]any{{"event": "user.interrupt"}}}, "user.interrupt is allowed only in a run that ended on timeout"},
 	}
 	for _, tc := range cases {
 		tc.o.patch = patch
@@ -370,6 +384,9 @@ func TestBenchUploadValidation(t *testing.T) {
 	if status, _ := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "yes"); status != 400 {
 		t.Fatalf("bench=yes accepted: %d", status)
 	}
+	// Unknown events are not human input, and a timed-out run may carry user.interrupt.
+	env.bench(env.bob, benchOpts{patch: patch, late: []map[string]any{{"event": "llm.malformed", "text": "{"}, {"event": "machine.sample", "load": 0.5}}})
+	env.bench(env.bob, benchOpts{patch: patch, reason: "timeout", late: []map[string]any{{"event": "user.interrupt"}}})
 	// engine_version and cli_version are stored when the CLI sends them, never required.
 	env.bench(env.bob, benchOpts{patch: patch, start: map[string]any{"engine_version": nil, "cli_version": nil}})
 	// abc-002 runs on the harness defaults: 16384 tokens, 25 requests per turn.
@@ -393,7 +410,7 @@ func TestBenchUploadValidation(t *testing.T) {
 	}
 	var count int
 	env.db.QueryRow("SELECT count(*) FROM runs").Scan(&count)
-	if count != 4 {
+	if count != 6 {
 		t.Fatalf("rejected uploads created runs: %d rows", count)
 	}
 }

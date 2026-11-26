@@ -204,8 +204,17 @@ func validateBench(s score, pins benchPins) error {
 	if len(s.UserMessages) != 0 {
 		return fmt.Errorf("bench run: has %d human messages; a benchmark run has none", len(s.UserMessages))
 	}
+	if len(s.HumanLike) != 0 {
+		return fmt.Errorf("bench run: event %q looks like human input; a benchmark run has none", s.HumanLike[0])
+	}
+	if s.Interrupts != 0 && s.EndReason != "timeout" {
+		return errors.New("bench run: user.interrupt is allowed only in a run that ended on timeout")
+	}
 	if len(s.HarnessMessages) == 0 || s.HarnessMessages[0].Kind != "preset" || s.HarnessMessages[0].Text != preset.Text {
 		return errors.New("bench run: the opening message is not the preset text")
+	}
+	if s.FirstReply != 0 && s.HarnessMessages[0].Line > s.FirstReply {
+		return errors.New("bench run: the preset message must come before the first model reply")
 	}
 	nudges := s.HarnessMessages[1:]
 	if int64(len(nudges)) > rules.MaxNudges {
