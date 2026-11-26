@@ -552,6 +552,43 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	}
 }
 
+// The profile's freestyle stats and best results ignore bench runs, which are counted on their
+// own, and Recent shows each run's track and stops at 50 runs.
+func TestProfileSeparatesBenchRuns(t *testing.T) {
+	env := newBenchEnv(t)
+	status, v := postRun(t, env.srv.URL, env.alice, "abc-001", makeTrace("abc-001", []byte(fixPatch), 500, 1, "freestyle-model"), []byte(fixPatch))
+	if status != 202 {
+		t.Fatalf("freestyle upload: %d %v", status, v)
+	}
+	env.g.processNext(context.Background())
+	freestyle := v["run_id"].(string)
+	// The bench pass has fewer tokens: unfiltered, it would be Alice's best Blind result.
+	bench := env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(fixPatch), tokens: 300})
+	env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(almostPatch), tokens: 300})
+	page := env.get("/u/Alice")
+	best := page[strings.Index(page, `aria-label="Best freestyle results"`):]
+	best = best[:strings.Index(best, "</table>")]
+	if !strings.Contains(best, "/r/"+freestyle) || strings.Contains(best, "/r/"+bench) || strings.Contains(best, "bench-model") {
+		t.Fatalf("best results must be freestyle only: %s", best)
+	}
+	for _, want := range []string{"<strong>1</strong><span>Runs</span>", "<strong>1</strong><span>Passed</span>", "<strong>1/2</strong><span>Benchmark runs solved</span>", "<td>Benchmark</td><td>minimal</td>", "<td>Freestyle</td><td>informed</td>"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("profile lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "The 50 most recent runs.") {
+		t.Fatal("short profile says it is cut")
+	}
+	for range 50 {
+		env.bench(env.alice, benchOpts{model: "sweep-model", patch: []byte(almostPatch)})
+	}
+	page = env.get("/u/Alice")
+	recent := page[strings.Index(page, `aria-label="Recent runs"`):]
+	if n := strings.Count(recent[:strings.Index(recent, "</table>")], "<tr><td class=\"mono\">"); n != 50 || !strings.Contains(recent, "The 50 most recent runs.") || strings.Contains(recent, "/r/"+freestyle) {
+		t.Fatalf("recent runs: %d rows, want the 50 newest and a note", n)
+	}
+}
+
 func TestBenchBoardOneRowPerModel(t *testing.T) {
 	env := newBenchEnv(t)
 	other := "sha256:" + strings.Repeat("9", 64)
