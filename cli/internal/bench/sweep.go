@@ -39,14 +39,23 @@ type Options struct {
 	Submit func(ctx context.Context, runDir string) (account.Verdict, error)
 	Server string
 	Out    io.Writer
+	// Sample, when set, reads the machine for the quiet gate before each run (waiting at
+	// most MaxWait) and for the machine record of each run (every WatchInterval).
+	Sample        func(ctx context.Context) (Reading, error)
+	MaxWait       time.Duration
+	WatchInterval time.Duration
 
-	// Test hooks; nil uses Ollama and the filesystem.
-	Run       func(ctx context.Context, job Job) (Line, error)
+	// Test hooks; nil uses Ollama, the filesystem and the clock.
+	Run       func(ctx context.Context, job Job, w *Watch) (Line, error)
 	Check     func(ctx context.Context, c challenge.Challenge) error
 	Installed func(ctx context.Context, model string) (bool, error)
 	Pull      func(ctx context.Context, model string, progress func(api.ProgressResponse)) error
 	Unload    func(ctx context.Context, model string) error
 	FreeBytes func(path string) (uint64, error)
+	Sleep     func(ctx context.Context, d time.Duration) error
+	Now       func() time.Time
+
+	clock *quietClock
 }
 
 type lockedWriter struct {
@@ -153,8 +162,18 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 		if next := nextModel(o.Jobs, i, finished, o.Preset); next != "" && o.Download {
 			fetch(next, true)
 		}
-		out.printf("[%d/%d] %s %s seed %d: running\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed)
-		l, err := o.Run(ctx, job)
+		label := fmt.Sprintf("[%d/%d] %s %s seed %d", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed)
+		var watch *Watch
+		if o.Sample != nil {
+			gate, err := o.waitQuiet(ctx, out, label)
+			if err != nil {
+				sweepErr = err
+				break
+			}
+			watch = &Watch{Sample: o.Sample, Interval: o.WatchInterval, Gate: gate, clock: o.clock, now: o.Now}
+		}
+		out.printf("%s: running\n", label)
+		l, err := o.Run(ctx, job, watch)
 		if err != nil {
 			l.Reason, l.Error = "error", err.Error()
 			l.FinishedAt = time.Now().UTC().Format(time.RFC3339)
@@ -194,6 +213,13 @@ func describe(l Line) string {
 	}
 	if l.Error != "" {
 		s += ": " + l.Error
+	}
+	if m := l.Machine; m != nil && !m.Quiet {
+		s += fmt.Sprintf(" (machine not quiet: load median %.1f, %d foreign runners", m.LoadMedian, m.ForeignGPUProcs)
+		if m.Gate.TimedOut {
+			s += ", quiet gate timed out"
+		}
+		s += ")"
 	}
 	if l.RunDir != "" {
 		s += "\n    run: " + l.RunDir
@@ -295,10 +321,29 @@ func (o *Options) defaults() {
 		o.Out = io.Discard
 	}
 	if o.Run == nil {
-		o.Run = func(ctx context.Context, job Job) (Line, error) {
-			return RunOne(ctx, o.Home, o.OllamaURL, job, o.Preset)
+		o.Run = func(ctx context.Context, job Job, w *Watch) (Line, error) {
+			return RunOne(ctx, o.Home, o.OllamaURL, job, o.Preset, w)
 		}
 	}
+	if o.WatchInterval <= 0 {
+		o.WatchInterval = WatchInterval
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Sleep == nil {
+		o.Sleep = func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		}
+	}
+	o.clock = &quietClock{}
 	if o.Check == nil {
 		o.Check = func(ctx context.Context, c challenge.Challenge) error {
 			return CheckEnvironment(ctx, o.Home, c)

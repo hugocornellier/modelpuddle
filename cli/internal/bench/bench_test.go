@@ -138,7 +138,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	})
 	home := t.TempDir()
 	preset := minimal(t)
-	line, err := RunOne(context.Background(), home, f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 3}, preset)
+	line, err := RunOne(context.Background(), home, f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 3}, preset, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

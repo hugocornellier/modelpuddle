@@ -50,25 +50,26 @@ func CheckEnvironment(ctx context.Context, home string, c challenge.Challenge) e
 
 // Line is one finished run in the sweep summary ($PUDDLE_HOME/bench/summary.jsonl).
 type Line struct {
-	RunID          string `json:"run_id"`
-	RunDir         string `json:"run_dir"`
-	Model          string `json:"model"`
-	ChallengeID    string `json:"challenge_id"`
-	Preset         string `json:"preset"`
-	PromptSHA256   string `json:"prompt_sha256"`
-	Seed           int    `json:"seed"`
-	HarnessVersion string `json:"harness_version"`
-	Reason         string `json:"reason"`
-	Timeout        string `json:"timeout,omitempty"`
-	Solved         bool   `json:"solved"`
-	Passed         int    `json:"passed"`
-	Total          int    `json:"total"`
-	TotalTokens    int    `json:"total_tokens"`
-	InferenceMS    int64  `json:"inference_ms"`
-	WallMS         int64  `json:"wall_ms"`
-	Nudges         int    `json:"nudges"`
-	Error          string `json:"error,omitempty"`
-	FinishedAt     string `json:"finished_at"`
+	RunID          string   `json:"run_id"`
+	RunDir         string   `json:"run_dir"`
+	Model          string   `json:"model"`
+	ChallengeID    string   `json:"challenge_id"`
+	Preset         string   `json:"preset"`
+	PromptSHA256   string   `json:"prompt_sha256"`
+	Seed           int      `json:"seed"`
+	HarnessVersion string   `json:"harness_version"`
+	Reason         string   `json:"reason"`
+	Timeout        string   `json:"timeout,omitempty"`
+	Solved         bool     `json:"solved"`
+	Passed         int      `json:"passed"`
+	Total          int      `json:"total"`
+	TotalTokens    int      `json:"total_tokens"`
+	InferenceMS    int64    `json:"inference_ms"`
+	WallMS         int64    `json:"wall_ms"`
+	Nudges         int      `json:"nudges"`
+	Error          string   `json:"error,omitempty"`
+	Machine        *Machine `json:"machine,omitempty"`
+	FinishedAt     string   `json:"finished_at"`
 }
 
 // Key identifies a combination for --resume.
@@ -175,8 +176,9 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 }
 
 // RunOne runs one benchmark run to its end and always writes final.patch and run.end
-// (unless the run could not start at all).
-func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness.Preset) (Line, error) {
+// (unless the run could not start at all). A non-nil watch samples the machine while the
+// model works and records it as run.end "machine".
+func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness.Preset, watch *Watch) (Line, error) {
 	c := job.Challenge
 	line := Line{Model: job.Model, ChallengeID: c.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}
 	cfg, err := harness.ForBench(c.Meta.HarnessOverrides())
@@ -196,10 +198,16 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 	rules := *cfg.Bench
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(rules.RunTimeoutSeconds)*time.Second)
 	defer cancel()
+	stopWatch := watch.Start(ctx)
 	nudges, turnErr := Converse(runCtx, a, preset, rules)
+	machine := stopWatch()
 	line.Nudges = nudges
 	reason, extra := EndReason(ctx, turnErr)
 	extra["nudges"] = nudges
+	if machine != nil {
+		extra["machine"] = machine
+		line.Machine = machine
+	}
 	line.Reason = reason
 	if t, ok := extra["timeout"].(string); ok {
 		line.Timeout = t
@@ -258,8 +266,10 @@ func EndReason(sweep context.Context, err error) (string, map[string]any) {
 
 // Row is one line of the final table.
 type Row struct {
-	Model, Challenge                string
-	Runs, Solved                    int
+	Model, Challenge string
+	Runs, Solved     int
+	// Quiet counts the runs with a machine record that was quiet.
+	Quiet                           int
 	MedianTokens                    int
 	MedianInferenceMS, MedianWallMS int64
 }
@@ -283,6 +293,9 @@ func Table(lines []Line) []Row {
 		for _, l := range g {
 			if l.Solved {
 				r.Solved++
+			}
+			if l.Machine != nil && l.Machine.Quiet {
+				r.Quiet++
 			}
 			tokens = append(tokens, int64(l.TotalTokens))
 			inference = append(inference, l.InferenceMS)
@@ -309,10 +322,10 @@ func median(v []int64) int64 {
 
 // PrintTable writes the final table.
 func PrintTable(w io.Writer, rows []Row) {
-	headers := []string{"model", "challenge", "solved/N", "median tokens", "median inference", "median wall"}
+	headers := []string{"model", "challenge", "solved/N", "quiet/N", "median tokens", "median inference", "median wall"}
 	cells := [][]string{headers}
 	for _, r := range rows {
-		cells = append(cells, []string{r.Model, r.Challenge, fmt.Sprintf("%d/%d", r.Solved, r.Runs), fmt.Sprint(r.MedianTokens), seconds(r.MedianInferenceMS), seconds(r.MedianWallMS)})
+		cells = append(cells, []string{r.Model, r.Challenge, fmt.Sprintf("%d/%d", r.Solved, r.Runs), fmt.Sprintf("%d/%d", r.Quiet, r.Runs), fmt.Sprint(r.MedianTokens), seconds(r.MedianInferenceMS), seconds(r.MedianWallMS)})
 	}
 	widths := make([]int, len(headers))
 	for _, row := range cells {

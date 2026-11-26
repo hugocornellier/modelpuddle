@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/bench"
@@ -22,8 +23,11 @@ func TestParseBenchArgs(t *testing.T) {
 		t.Fatalf("models: %q", got)
 	}
 	b, err = parseBenchArgs([]string{"--preset", "x.txt", "--challenges", "all", "--order", "model-first", "--seed-start", "4", "--resume", "--submit", "--no-download"})
-	if err != nil || b.models != "all" || b.runs != 3 || b.seedStart != 4 || b.order != bench.ModelFirst || b.download || !b.submit || !b.resume {
+	if err != nil || b.models != "all" || b.runs != 3 || b.seedStart != 4 || b.order != bench.ModelFirst || b.download || !b.submit || !b.resume || b.maxWait != bench.DefaultMaxWait {
 		t.Fatalf("%+v %v", b, err)
+	}
+	if b, err = parseBenchArgs([]string{"--preset", "minimal", "--challenge", "a", "--max-wait", "30s"}); err != nil || b.maxWait != 30*time.Second {
+		t.Fatalf("--max-wait: %+v %v", b, err)
 	}
 	for _, args := range [][]string{
 		{"--challenge", "go-001"},
@@ -32,6 +36,8 @@ func TestParseBenchArgs(t *testing.T) {
 		{"--preset", "minimal", "--challenge", "a", "--runs", "0"},
 		{"--preset", "minimal", "--challenge", "a", "--order", "random"},
 		{"--preset", "minimal", "--challenge", "a", "--informed"},
+		{"--preset", "minimal", "--challenge", "a", "--max-wait", "soon"},
+		{"--preset", "minimal", "--challenge", "a", "--max-wait", "-1m"},
 	} {
 		if _, err := parseBenchArgs(args); err == nil {
 			t.Errorf("%q must fail", args)

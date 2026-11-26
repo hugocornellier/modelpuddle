@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/bench"
@@ -18,16 +19,17 @@ import (
 	"modelpuddle.com/puddle/internal/trace"
 )
 
-const benchUsage = "usage: puddle bench --preset <minimal|guided|file.txt> (--challenge <id> | --challenges all|<id,id>) [--models <a,b>|all] [--runs N] [--seed-start N] [--order runs-first|model-first] [--resume] [--submit] [--no-download] [--ollama-url <url>] [--server <url>]"
+const benchUsage = "usage: puddle bench --preset <minimal|guided|file.txt> (--challenge <id> | --challenges all|<id,id>) [--models <a,b>|all] [--runs N] [--seed-start N] [--order runs-first|model-first] [--resume] [--submit] [--no-download] [--max-wait <duration>] [--ollama-url <url>] [--server <url>]"
 
 type benchArgs struct {
 	preset, challenges, models, order, ollamaURL, server string
 	runs, seedStart                                      int
 	resume, submit, download                             bool
+	maxWait                                              time.Duration
 }
 
 func parseBenchArgs(args []string) (benchArgs, error) {
-	b := benchArgs{models: "all", order: bench.RunsFirst, runs: 3, seedStart: 1, download: true}
+	b := benchArgs{models: "all", order: bench.RunsFirst, runs: 3, seedStart: 1, download: true, maxWait: bench.DefaultMaxWait}
 	challengeSet := 0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -39,7 +41,7 @@ func parseBenchArgs(args []string) (benchArgs, error) {
 			b.submit = true
 		case "--no-download":
 			b.download = false
-		case "--preset", "--challenge", "--challenges", "--models", "--runs", "--seed-start", "--order", "--ollama-url", "--server":
+		case "--preset", "--challenge", "--challenges", "--models", "--runs", "--seed-start", "--order", "--ollama-url", "--server", "--max-wait":
 			if i+1 >= len(args) {
 				return b, fmt.Errorf("missing value for %s", args[i])
 			}
@@ -59,6 +61,12 @@ func parseBenchArgs(args []string) (benchArgs, error) {
 				b.ollamaURL = value
 			case "--server":
 				b.server = value
+			case "--max-wait":
+				d, err := time.ParseDuration(value)
+				if err != nil || d < 0 {
+					return b, errors.New("--max-wait must be a duration such as 2h or 30m")
+				}
+				b.maxWait = d
 			case "--runs", "--seed-start":
 				n, err := strconv.Atoi(value)
 				if err != nil || n < 1 || (flag == "--runs" && n > 1000) {
@@ -249,7 +257,7 @@ func runBench(ctx context.Context, args []string, home string, calls accountCall
 	}
 	jobs := bench.Plan(models, challenges, b.runs, b.seedStart, b.order)
 	fmt.Printf("Bench: preset %s (%s) · harness %s · %d models x %d challenges x %d seeds = %d runs · order %s\n", preset.ID, preset.SHA256[:12], harness.BenchVersion, len(models), len(challenges), b.runs, len(jobs), b.order)
-	opts := bench.Options{Home: home, OllamaURL: session.URL, Preset: preset, Jobs: jobs, Resume: b.resume, Download: b.download, ModelDir: modelStore(home), Server: server, Out: os.Stdout}
+	opts := bench.Options{Home: home, OllamaURL: session.URL, Preset: preset, Jobs: jobs, Resume: b.resume, Download: b.download, ModelDir: modelStore(home), Server: server, Out: os.Stdout, Sample: bench.MachineSampler(session.URL), MaxWait: b.maxWait}
 	if b.submit {
 		opts.Submit = func(ctx context.Context, runDir string) (account.Verdict, error) {
 			return submitBenchRun(ctx, calls, server, runDir)

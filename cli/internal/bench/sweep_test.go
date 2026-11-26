@@ -61,7 +61,7 @@ func fakeSweep(home string, log *sweepLog, jobs []Job, reason func(Job) string) 
 	preset := harness.Preset{ID: "minimal", SHA256: "abc"}
 	return Options{
 		Home: home, Preset: preset, Jobs: jobs,
-		Run: func(ctx context.Context, j Job) (Line, error) {
+		Run: func(ctx context.Context, j Job, w *Watch) (Line, error) {
 			log.add("run:%s/%d", j.Model, j.Seed)
 			r := reason(j)
 			if r == "fail" {
