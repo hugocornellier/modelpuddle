@@ -166,6 +166,51 @@ func TestWorkMessagesCarryTheLocalTime(t *testing.T) {
 	}
 }
 
+func TestWorkPromptNamesTheCurrentModel(t *testing.T) {
+	var sent []api.ChatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req api.ChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		sent = append(sent, req)
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		fmt.Fprintln(w, `{"model":"test:latest","message":{"role":"assistant","content":"Done."},"done":true}`)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	s, err := NewSession(home, t.TempDir(), "qwen3:4b-instruct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Turn(context.Background(), home, server.URL, s, "which model are you?", Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	first := sent[0].Messages[0].Content
+	if !strings.Contains(first, "You are running as the local model qwen3:4b-instruct through ModelPuddle. If asked which model you are, say qwen3:4b-instruct.") {
+		t.Fatalf("first prompt does not name the model: %q", first)
+	}
+	loaded, err := Load(home, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Model = "qwen3:8b"
+	if err := Turn(context.Background(), home, server.URL, loaded, "and now?", Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	second := sent[1].Messages[0].Content
+	if !strings.HasSuffix(second, "You are running as the local model qwen3:8b through ModelPuddle. If asked which model you are, say qwen3:8b.") || strings.Contains(second, "4b-instruct") {
+		t.Fatalf("second prompt does not name only the new model: %q", second)
+	}
+	if strings.TrimSuffix(first, "qwen3:4b-instruct through ModelPuddle. If asked which model you are, say qwen3:4b-instruct.") != strings.TrimSuffix(second, "qwen3:8b through ModelPuddle. If asked which model you are, say qwen3:8b.") {
+		t.Fatal("switching models changed more of the prompt than the model note")
+	}
+	saved, err := Load(home, s.ID)
+	if err != nil || saved.Messages[0].Content != second {
+		t.Fatalf("session did not save the updated prompt: %v", err)
+	}
+}
+
 func TestWarmLoadsTheModelWithWorkOptions(t *testing.T) {
 	var sent api.ChatRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
