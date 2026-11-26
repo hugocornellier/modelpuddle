@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -37,6 +38,10 @@ func mkdirSharedTemp(parent, prefix string) (string, error) {
 	}
 	return "", errors.New("could not allocate unique shared directory")
 }
+
+// errDuplicateRun is a bench run whose user, challenge, model, thinking, prompt and seed match
+// a run already stored and not rejected (the runs_bench_seed index).
+var errDuplicateRun = errors.New("duplicate bench run")
 
 func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, trace, patch []byte, s score) (string, error) {
 	runID := random(18)
@@ -90,6 +95,9 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, tr
 		endReason = s.EndReason
 	}
 	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,completed_at,error_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, completed, errorCode)
+	if e != nil && s.Bench && strings.Contains(e.Error(), "UNIQUE constraint failed: runs.user_id") {
+		return "", errDuplicateRun
+	}
 	if e != nil {
 		return "", fmt.Errorf("insert run: %w", e)
 	}

@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -93,7 +94,11 @@ type benchOpts struct {
 	nudges                                                []string       // harness.msg nudge texts after the preset
 	human                                                 []string       // user.msg texts (a bench run has none)
 	think                                                 bool
+	seed                                                  int64 // 0: a seed no other run in this test binary uses
 }
+
+// nextSeed gives each bench run its own seed: the server takes each seed once per model and prompt.
+var nextSeed atomic.Int64
 
 func benchTrace(o benchOpts) []byte {
 	if o.challenge == "" {
@@ -126,6 +131,9 @@ func benchTrace(o benchOpts) []byte {
 	if o.harness == "" {
 		o.harness = "0.2.0-dev"
 	}
+	if o.seed == 0 {
+		o.seed = 1000 + nextSeed.Add(1)
+	}
 	opening := o.text
 	if o.opening != nil {
 		opening = *o.opening
@@ -136,7 +144,7 @@ func benchTrace(o benchOpts) []byte {
 	}
 	textHash := sha256.Sum256([]byte(o.text))
 	patchHash := sha256.Sum256(o.patch)
-	start := map[string]any{"event": "run.start", "challenge_id": o.challenge, "harness_version": o.harness, "challenge_harness_version": "0.1.0-dev", "bench_rules": map[string]any{"nudge": benchNudge, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}, "model_identity": map[string]any{"name": o.model, "quantization_level": o.quant, "digest": o.digest}, "bench": true, "preset": map[string]any{"id": o.preset, "prompt_sha256": hex.EncodeToString(textHash[:]), "text": o.text}, "seed": 7, "sampler": map[string]any{"temperature": 0.6, "top_k": 20}, "sampler_source": "model-defaults", "engine_version": "0.40.0", "cli_version": "0.5.0", "num_ctx": numCtx, "num_predict": 2048, "think": o.think, "think_setting": "auto", "caps": map[string]any{"max_turns": 30, "max_model_requests_per_turn": maxRequests, "max_total_tokens": maxTotal, "command_timeout_seconds": 120}, "hardware": map[string]any{"chip": "Apple M4 Max", "memory_bytes": 48 * 1024 * 1024 * 1024}}
+	start := map[string]any{"event": "run.start", "challenge_id": o.challenge, "harness_version": o.harness, "challenge_harness_version": "0.1.0-dev", "bench_rules": map[string]any{"nudge": benchNudge, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}, "model_identity": map[string]any{"name": o.model, "quantization_level": o.quant, "digest": o.digest}, "bench": true, "preset": map[string]any{"id": o.preset, "prompt_sha256": hex.EncodeToString(textHash[:]), "text": o.text}, "seed": o.seed, "sampler": map[string]any{"temperature": 0.6, "top_k": 20}, "sampler_source": "model-defaults", "engine_version": "0.40.0", "cli_version": "0.5.0", "num_ctx": numCtx, "num_predict": 2048, "think": o.think, "think_setting": "auto", "caps": map[string]any{"max_turns": 30, "max_model_requests_per_turn": maxRequests, "max_total_tokens": maxTotal, "command_timeout_seconds": 120}, "hardware": map[string]any{"chip": "Apple M4 Max", "memory_bytes": 48 * 1024 * 1024 * 1024}}
 	for k, v := range o.start {
 		if v == nil {
 			delete(start, k)
@@ -312,7 +320,7 @@ func TestBenchUploadValidation(t *testing.T) {
 	env := newBenchEnv(t)
 	patch := []byte(fixPatch)
 	customText := "Fix the bug in src/a.js please."
-	good := env.bench(env.alice, benchOpts{patch: patch, nudges: []string{benchNudge, benchNudge}})
+	good := env.bench(env.alice, benchOpts{patch: patch, nudges: []string{benchNudge, benchNudge}, seed: 7})
 	var track, preset, sha, reason, engine, cli, sampler, harness string
 	var seed int64
 	if e := env.db.QueryRow("SELECT track,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,sampler,harness_version FROM runs WHERE id=?", good).Scan(&track, &preset, &sha, &seed, &reason, &engine, &cli, &sampler, &harness); e != nil {
@@ -394,7 +402,7 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 	env := newBenchEnv(t)
 	solved := env.bench(env.alice, benchOpts{patch: []byte(fixPatch), tokens: 1000})
 	capHit := env.bench(env.alice, benchOpts{patch: []byte(almostPatch), reason: "cap_hit", tokens: 9000})
-	timeout := env.bench(env.alice, benchOpts{reason: "timeout", tokens: 5000})
+	timeout := env.bench(env.alice, benchOpts{reason: "timeout", tokens: 5000, seed: 7})
 	capSolved := env.bench(env.alice, benchOpts{patch: []byte(fixPatch), reason: "cap_hit", tokens: 3000})
 	for id, want := range map[string]string{solved: "passed", capHit: "failed", timeout: "failed", capSolved: "passed"} {
 		var status, code string
@@ -499,6 +507,48 @@ func TestGraderShutdownRequeuesRun(t *testing.T) {
 	env.db.QueryRow("SELECT status,claimed_at FROM runs WHERE id=?", v["run_id"]).Scan(&runStatus, &claimed)
 	if runStatus != "queued" || claimed.Valid {
 		t.Fatalf("interrupted run: %s %v, want queued", runStatus, claimed)
+	}
+}
+
+// Uploading one seed twice must not count twice: the second upload is 409 duplicate_run.
+func TestBenchDuplicateSeedRejected(t *testing.T) {
+	env := newBenchEnv(t)
+	o := benchOpts{patch: []byte(fixPatch), seed: 42}
+	env.bench(env.alice, o)
+	status, v := env.post(env.alice, "abc-001", benchTrace(o), o.patch, "bench", "1")
+	if errorBody, _ := v["error"].(map[string]any); status != 409 || errorBody["code"] != "duplicate_run" || !strings.Contains(errorBody["message"].(string), "seed") {
+		t.Fatalf("duplicate upload: %d %v, want 409 duplicate_run", status, v)
+	}
+	// Another seed, another user, another model or another prompt with the same seed is a new run.
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 43})
+	env.bench(env.bob, o)
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 42, model: "other-model"})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 42, think: true})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 42, preset: "guided", text: guidedPrompt})
+	// A rejected run (a server fault) does not use up its seed.
+	pass := env.g.grade
+	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
+		return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
+	}
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 44})
+	env.g.grade = pass
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 44})
+	if rows := benchRows(t, env.get("/c/abc-001")); len(rows) != 3 || rows[0].model != "qwen3:8b" || rows[0].rate != "4/4" {
+		t.Fatalf("duplicate counted: %+v", rows)
+	}
+	var n int
+	env.db.QueryRow("SELECT COUNT(*) FROM runs").Scan(&n)
+	if n != 8 {
+		t.Fatalf("%d runs stored, want 8", n)
+	}
+	if !strings.Contains(env.get("/bench"), "The runs are self-reported") {
+		t.Fatal("/bench does not say the runs are self-reported")
+	}
+	// Freestyle uploads are not deduplicated.
+	for range 2 {
+		if status, v := postRun(t, env.srv.URL, env.alice, "abc-001", makeTrace("abc-001", []byte(fixPatch), 50, 1, "m"), []byte(fixPatch)); status != 202 {
+			t.Fatalf("freestyle upload: %d %v", status, v)
+		}
 	}
 }
 

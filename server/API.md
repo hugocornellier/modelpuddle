@@ -91,7 +91,7 @@ Every run is on one of two tracks, stored in `runs.track`. A run uploaded withou
 - `num_ctx`, `num_predict` and `caps` (`max_turns`, `max_model_requests_per_turn`, `max_total_tokens`, `command_timeout_seconds`) equal the bench harness's settings after the challenge's `context_window`, `max_requests_per_turn` and `max_reply_tokens` overrides, computed like the CLI's `harness.ForBench`.
 - `seed` is an integer, `sampler_source` is `model-defaults`, `sampler` is an object, and `model_identity` has `digest` and `quantization_level`.
 
-The server stores `preset_id`, `preset_sha256`, `seed`, `sampler`, `end_reason`, `think_setting`, and, when present, `engine_version` and `cli_version`; each preset text is kept once in `bench_presets` by its SHA-256. A bench upload's reply adds `"track":"benchmark"`, and `GET /api/runs/<id>` reports `track` and `end_reason` for every run.
+The server stores `preset_id`, `preset_sha256`, `seed`, `sampler`, `end_reason`, `think_setting`, and, when present, `engine_version` and `cli_version`; each preset text is kept once in `bench_presets` by its SHA-256. Each seed counts once: a bench upload whose user, challenge, model name, digest, quantization, thinking, prompt SHA-256 and seed match a stored bench run that is not `rejected` returns HTTP 409 `duplicate_run` and stores nothing (migration 017's unique index `runs_bench_seed`). The counts are self-reported, and the boards say so: an uploader can still run many seeds and upload only some of them. A bench upload's reply adds `"track":"benchmark"`, and `GET /api/runs/<id>` reports `track` and `end_reason` for every run.
 
 Successful validation returns HTTP 202:
 
@@ -118,7 +118,7 @@ The web role stores the run durably and leaves it `queued`. A separate `modelpud
 
 Results are absent while queued. `inference_ms` and `inference_source` are present on every response and are `null` when no time is available. `model_bytes` is present on every response as an integer byte count, or `null` when unknown. `total_params`, `active_params` and `compute_flops` are present on every response and are `null` when the model's parameter count is unknown. The source is `measured` or `wall`. A rejected run also has `"error":{"code":"<machine-code>"}`. Hidden-test feedback includes counts only; no hidden test name, assertion, or log is returned. Unknown or other users' run IDs return HTTP 404 `run_not_found`.
 
-Submission errors use the same `{"error":{"code","message"}}` shape as slice 1: HTTP 401 `unauthorized`, 400 `invalid_request` / `invalid_trace` / `invalid_bench_run` / `invalid_patch`, 404 `challenge_not_found`, 413 `too_large`, and 500 `server_error`. Invalid submissions do not create a run.
+Submission errors use the same `{"error":{"code","message"}}` shape as slice 1: HTTP 401 `unauthorized`, 400 `invalid_request` / `invalid_trace` / `invalid_bench_run` / `invalid_patch`, 404 `challenge_not_found`, 409 `duplicate_run`, 413 `too_large`, and 500 `server_error`. Invalid submissions do not create a run.
 
 ## Public pages
 

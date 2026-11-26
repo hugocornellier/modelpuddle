@@ -345,6 +345,9 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 		status = "failed"
 	}
 	runID, err := storeRun(c, db, id, userID, status, mode, trace, patch, s)
+	if errors.Is(err, errDuplicateRun) {
+		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting and prompt"}
+	}
 	if err != nil {
 		return "", submissionError{code: "server_error", stage: "storage", err: err}
 	}
@@ -384,6 +387,8 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 404, se.code)
 		case "too_large":
 			apiError(w, 413, se.code)
+		case "duplicate_run":
+			apiErrorMessage(w, 409, se.code, se.message)
 		case "server_error":
 			log.Printf("submit run %s: %v", se.stage, se.err)
 			apiError(w, 500, se.code)

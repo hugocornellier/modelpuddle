@@ -539,7 +539,7 @@ func benchQuery(r *http.Request) (string, string, bool) {
 	return preset, prompt, true
 }
 
-const benchExplanation = `Benchmark: every model gets the same preset prompt, the same frozen nudge while the tests fail, and no human messages, over several seeded runs with the model's own sampler defaults. Every graded run counts, including runs that hit a cap or timed out. One row per model (name, digest, quantization, thinking), whoever ran it. Ranked by solve rate, then median tokens.`
+const benchExplanation = `Benchmark: every model gets the same preset prompt, the same frozen nudge while the tests fail, and no human messages, over several seeded runs with the model's own sampler defaults. Every graded run counts, including runs that hit a cap or timed out. One row per model (name, digest, quantization, thinking), whoever ran it. Ranked by solve rate, then median tokens. The runs are self-reported: each uploader runs the model on their own machine and chooses which runs to upload; the server grades every uploaded patch and takes each seed once per model and prompt.`
 
 // challengeBenchBoard fills the challenge page's Benchmark board.
 func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]any) error {
