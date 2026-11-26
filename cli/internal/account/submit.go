@@ -203,6 +203,29 @@ func (c *Client) Submit(ctx context.Context, server, runDir string, mode Submiss
 	return c.submit(ctx, server, runDir, mode, false)
 }
 
+// Codes the server answers a benchmark upload with when it does not queue the run.
+const (
+	CodeDuplicateRun   = "duplicate_run"
+	CodeBenchQueueFull = "bench_queue_full"
+)
+
+// IsDuplicateRun reports a 409 duplicate_run: this seed was already submitted, so the run
+// counts as submitted and is not sent again.
+func IsDuplicateRun(err error) bool {
+	return serverCode(err, http.StatusConflict, CodeDuplicateRun)
+}
+
+// IsBenchQueueFull reports a 429 bench_queue_full: the user has the most benchmark runs the
+// server will hold waiting to be graded, so the run is uploaded later.
+func IsBenchQueueFull(err error) bool {
+	return serverCode(err, http.StatusTooManyRequests, CodeBenchQueueFull)
+}
+
+func serverCode(err error, status int, code string) bool {
+	var se *ServerError
+	return errors.As(err, &se) && se.Status == status && se.Code == code
+}
+
 // SubmitBench uploads a benchmark run in blind mode with the multipart field bench=1.
 func (c *Client) SubmitBench(ctx context.Context, server, runDir string) (Verdict, error) {
 	return c.submit(ctx, server, runDir, ModeBlind, true)

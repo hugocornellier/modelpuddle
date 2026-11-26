@@ -92,8 +92,14 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 		uploaders.Add(1)
 		go func() {
 			defer uploaders.Done()
+			var resume time.Time
 			for l := range uploads {
-				o.upload(ctx, out, l)
+				if wait := resume.Sub(o.Now()); wait > 0 && o.Sleep(ctx, wait) != nil {
+					continue
+				}
+				if o.upload(ctx, out, l) {
+					resume = o.Now().Add(QueueFullBackoff)
+				}
 			}
 		}()
 	}
@@ -241,16 +247,35 @@ func nextModel(jobs []Job, i int, finished map[string]Line, preset harness.Prese
 	return ""
 }
 
-func (o *Options) upload(ctx context.Context, out *lockedWriter, l Line) {
+// QueueFullBackoff is how long uploads pause after the server's bench queue was full.
+const QueueFullBackoff = 60 * time.Second
+
+// DuplicateVerdict is what an upload the server refused as duplicate_run is recorded as: that
+// seed is already on the server, so the run counts as submitted.
+var DuplicateVerdict = account.Verdict{Status: account.CodeDuplicateRun}
+
+// upload sends one finished run and reports whether the server's bench queue was full.
+func (o *Options) upload(ctx context.Context, out *lockedWriter, l Line) (queueFull bool) {
 	v, err := o.Submit(ctx, l.RunDir)
-	if err != nil {
+	switch {
+	case account.IsDuplicateRun(err):
+		if err := MarkSubmitted(o.Home, o.Server, l.RunID, DuplicateVerdict); err != nil {
+			out.printf("upload of %s: %v\n", l.RunID, err)
+		}
+		out.printf("upload of %s: this seed is already on the server (duplicate_run); marked submitted\n", l.RunID)
+		return false
+	case account.IsBenchQueueFull(err):
+		out.printf("upload of %s: the server's benchmark queue is full (bench_queue_full); kept for puddle submit --bench --all-unsubmitted, next upload in %s\n", l.RunID, QueueFullBackoff)
+		return true
+	case err != nil:
 		out.printf("upload of %s failed: %v (retry: puddle submit --bench --all-unsubmitted)\n", l.RunID, err)
-		return
+		return false
 	}
 	if err := MarkSubmitted(o.Home, o.Server, l.RunID, v); err != nil {
 		out.printf("upload of %s: %v\n", l.RunID, err)
 	}
 	out.printf("uploaded %s: %s %s\n", l.RunID, v.Status, v.Permalink)
+	return false
 }
 
 // ensureModel makes the model available, downloading it if allowed.

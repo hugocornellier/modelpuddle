@@ -68,6 +68,51 @@ func writeBenchRun(t *testing.T, home, id string) bench.Line {
 	return l
 }
 
+// puddle submit --bench --all-unsubmitted marks a duplicate_run as submitted, keeps a run the
+// full queue refused, and waits 60 s before the next upload.
+func TestSubmitBenchDuplicateAndFullQueue(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PUDDLE_HOME", home)
+	t.Setenv("PUDDLE_SERVER", "http://127.0.0.1:1")
+	for _, id := range []string{"r1", "r2", "r3"} {
+		writeBenchRun(t, home, id)
+	}
+	var waits []time.Duration
+	saved := benchBackoff
+	benchBackoff = func(ctx context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	}
+	defer func() { benchBackoff = saved }()
+	answers := map[string]error{
+		"r1": &account.ServerError{Status: 409, Code: account.CodeDuplicateRun, Message: "this seed was already submitted"},
+		"r2": &account.ServerError{Status: 429, Code: account.CodeBenchQueueFull, Message: "queue full"},
+	}
+	var sent []string
+	calls := accountCalls{
+		submitBench: func(ctx context.Context, server, dir string) (account.Verdict, error) {
+			id := filepath.Base(dir)
+			sent = append(sent, id)
+			if err := answers[id]; err != nil {
+				return account.Verdict{}, err
+			}
+			return account.Verdict{RunID: "remote-" + id, Status: "passed", Mode: account.ModeBlind}, nil
+		},
+	}
+	err := runWithAccount(context.Background(), []string{"submit", "--bench", "--all-unsubmitted"}, calls)
+	if err == nil || !strings.Contains(err.Error(), "1 of 3") || strings.Join(sent, ",") != "r1,r2,r3" {
+		t.Fatalf("first pass: %v, sent %v", err, sent)
+	}
+	if len(waits) != 1 || waits[0] <= 50*time.Second || waits[0] > bench.QueueFullBackoff {
+		t.Fatalf("want one wait of up to 60 s before r3, got %v", waits)
+	}
+	delete(answers, "r2")
+	sent, waits = nil, nil
+	if err := runWithAccount(context.Background(), []string{"submit", "--bench", "--all-unsubmitted"}, calls); err != nil || strings.Join(sent, ",") != "r2" || len(waits) != 0 {
+		t.Fatalf("retry: %v, sent %v, waits %v", err, sent, waits)
+	}
+}
+
 func TestSubmitBenchAllUnsubmitted(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PUDDLE_HOME", home)

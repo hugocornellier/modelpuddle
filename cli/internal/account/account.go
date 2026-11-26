@@ -298,6 +298,22 @@ type apiError struct {
 	Error struct{ Code, Message string } `json:"error"`
 }
 
+// ServerError is a non-2xx answer from the server, with its error code when it sent one.
+type ServerError struct {
+	Status        int
+	Code, Message string
+}
+
+func (e *ServerError) Error() string {
+	switch {
+	case e.Message != "":
+		return fmt.Sprintf("server rejected request (%s): %s", e.Code, e.Message)
+	case e.Code != "":
+		return fmt.Sprintf("server rejected request: %s", e.Code)
+	}
+	return fmt.Sprintf("server returned HTTP %d", e.Status)
+}
+
 func (c *Client) request(ctx context.Context, server, method, path, token, contentType string, body io.Reader, result any) error {
 	req, err := http.NewRequestWithContext(ctx, method, server+path, body)
 	if err != nil {
@@ -325,17 +341,11 @@ func (c *Client) request(ctx context.Context, server, method, path, token, conte
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var problem apiError
 		_ = json.Unmarshal(data, &problem)
-		if problem.Error.Message != "" {
-			message := problem.Error.Message
-			if token != "" {
-				message = strings.ReplaceAll(message, token, "[redacted]")
-			}
-			return fmt.Errorf("server rejected request (%s): %s", problem.Error.Code, message)
+		message := problem.Error.Message
+		if token != "" {
+			message = strings.ReplaceAll(message, token, "[redacted]")
 		}
-		if problem.Error.Code != "" {
-			return fmt.Errorf("server rejected request: %s", problem.Error.Code)
-		}
-		return fmt.Errorf("server returned HTTP %d", resp.StatusCode)
+		return &ServerError{Status: resp.StatusCode, Code: problem.Error.Code, Message: message}
 	}
 	if result != nil && json.Unmarshal(data, result) != nil {
 		return errors.New("invalid server response")

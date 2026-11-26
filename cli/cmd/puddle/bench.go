@@ -273,6 +273,18 @@ func runBench(ctx context.Context, args []string, home string, calls accountCall
 	return sweepErr
 }
 
+// benchBackoff waits out a full server queue between uploads; tests replace it.
+var benchBackoff = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 func submitBenchRun(ctx context.Context, calls accountCalls, server, runDir string) (account.Verdict, error) {
 	if err := trace.CheckBenchSubmission(runDir); err != nil {
 		return account.Verdict{}, err
@@ -307,9 +319,28 @@ func submitBench(ctx context.Context, calls accountCalls, home, server, runID st
 		dirs = []string{dir}
 	}
 	failed := 0
+	var resume time.Time
 	for _, dir := range dirs {
 		id := filepath.Base(dir)
+		if wait := time.Until(resume); wait > 0 {
+			if err := benchBackoff(ctx, wait); err != nil {
+				return err
+			}
+		}
 		v, err := submitBenchRun(ctx, calls, server, dir)
+		if account.IsDuplicateRun(err) {
+			if err := bench.MarkSubmitted(home, server, id, bench.DuplicateVerdict); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			fmt.Printf("%s: this seed is already on the server (duplicate_run); marked submitted\n", id)
+			continue
+		}
+		if account.IsBenchQueueFull(err) && all {
+			failed++
+			resume = time.Now().Add(bench.QueueFullBackoff)
+			fmt.Printf("%s: the server's benchmark queue is full (bench_queue_full); kept unsubmitted, next upload in %s\n", id, bench.QueueFullBackoff)
+			continue
+		}
 		if err != nil {
 			if !all {
 				return err

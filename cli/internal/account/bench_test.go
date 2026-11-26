@@ -75,3 +75,30 @@ func TestSubmitBenchSendsBenchFieldAndBlindMode(t *testing.T) {
 		t.Fatalf("refused runs were uploaded: %d", len(fields))
 	}
 }
+
+// The server's 409 duplicate_run and 429 bench_queue_full answers reach the caller as errors
+// the sweep and puddle submit --bench can tell apart; other refusals match neither.
+func TestSubmitBenchReportsDuplicateAndQueueFull(t *testing.T) {
+	for _, tc := range []struct {
+		status          int
+		code            string
+		duplicate, full bool
+	}{
+		{http.StatusConflict, CodeDuplicateRun, true, false},
+		{http.StatusTooManyRequests, CodeBenchQueueFull, false, true},
+		{http.StatusBadRequest, "invalid_bench_run", false, false},
+		{http.StatusTooManyRequests, "rate_limited", false, false},
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			io.WriteString(w, `{"error":{"code":"`+tc.code+`","message":"refused for pud_secret"}}`)
+		}))
+		c := &Client{Keychain: &memoryKeychain{tokens: map[string]string{s.URL: "pud_secret"}}, PollInterval: time.Millisecond}
+		_, err := c.SubmitBench(context.Background(), s.URL, benchRun(t, "done", "0"))
+		s.Close()
+		want := "server rejected request (" + tc.code + "): refused for [redacted]"
+		if err == nil || err.Error() != want || IsDuplicateRun(err) != tc.duplicate || IsBenchQueueFull(err) != tc.full {
+			t.Fatalf("%d %s: %v (duplicate %v, full %v)", tc.status, tc.code, err, IsDuplicateRun(err), IsBenchQueueFull(err))
+		}
+	}
+}

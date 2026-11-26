@@ -224,6 +224,71 @@ func TestSweepSubmitsEachFinishedRunAndLeavesFailuresForRetry(t *testing.T) {
 	}
 }
 
+// A 409 duplicate_run counts as submitted; a 429 bench_queue_full keeps the run for
+// puddle submit --bench --all-unsubmitted and holds the next upload for 60 s while the sweep goes on.
+func TestSweepHandlesDuplicateAndFullQueue(t *testing.T) {
+	home := t.TempDir()
+	log := &sweepLog{}
+	opts := fakeSweep(home, log, Plan([]string{"a"}, []challenge.Challenge{chal("x")}, 3, 1, RunsFirst), func(Job) string { return "done" })
+	opts.Server = "https://example.test"
+	answers := []error{
+		&account.ServerError{Status: 409, Code: account.CodeDuplicateRun, Message: "this seed was already submitted"},
+		&account.ServerError{Status: 429, Code: account.CodeBenchQueueFull, Message: "queue full"},
+		nil,
+	}
+	var mu sync.Mutex
+	var calls int
+	var waits []time.Duration
+	opts.Submit = func(ctx context.Context, runDir string) (account.Verdict, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		err := answers[calls]
+		calls++
+		if err != nil {
+			return account.Verdict{}, err
+		}
+		return account.Verdict{RunID: "remote", Status: "passed"}, nil
+	}
+	opts.Sleep = func(ctx context.Context, d time.Duration) error {
+		mu.Lock()
+		defer mu.Unlock()
+		waits = append(waits, d)
+		return nil
+	}
+	var out strings.Builder
+	opts.Out = &out
+	lines, err := Sweep(context.Background(), opts)
+	if err != nil || len(lines) != 3 {
+		t.Fatalf("sweep: %d lines, %v", len(lines), err)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"upload of a-1: this seed is already on the server (duplicate_run); marked submitted\n",
+		"upload of a-2: the server's benchmark queue is full (bench_queue_full); kept for puddle submit --bench --all-unsubmitted, next upload in 1m0s\n",
+		"uploaded a-3: passed",
+	} {
+		if strings.Count(text, want) != 1 {
+			t.Fatalf("want one %q in output:\n%s", want, text)
+		}
+	}
+	if calls != 3 {
+		t.Fatalf("each run is uploaded once, no retry: %d calls", calls)
+	}
+	var backoffs []time.Duration
+	for _, d := range waits {
+		if d > QueueFullBackoff-10*time.Second {
+			backoffs = append(backoffs, d)
+		}
+	}
+	if len(backoffs) != 1 || backoffs[0] > QueueFullBackoff {
+		t.Fatalf("want one wait of up to 60 s before the next upload, got %v", waits)
+	}
+	left, err := Unsubmitted(home, opts.Server)
+	if err != nil || len(left) != 1 || left[0].RunID != "a-2" {
+		t.Fatalf("unsubmitted: %+v %v", left, err)
+	}
+}
+
 func TestSweepStopsWhenAbandoned(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
