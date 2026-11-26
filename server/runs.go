@@ -75,11 +75,12 @@ func isJSONBool(raw json.RawMessage, out *bool) bool {
 	return true
 }
 
-// humanLikeEvent is an event name that looks like human input: human.* or a user.* event other
-// than user.msg (counted as a human message) and user.interrupt (counted on its own).
+// humanLikeEvent is an event name that looks like human input: human.* or user.* in any case
+// and with surrounding spaces, other than the exact names user.msg (counted as a human message)
+// and user.interrupt (counted on its own), so " user.msg" or "User.msg" is refused, not ignored.
 func humanLikeEvent(event string) bool {
-	name := strings.ToLower(event)
-	return strings.HasPrefix(name, "human") || strings.HasPrefix(name, "user") && event != "user.msg" && event != "user.interrupt"
+	name := strings.ToLower(strings.TrimSpace(event))
+	return (strings.HasPrefix(name, "human") || strings.HasPrefix(name, "user")) && event != "user.msg" && event != "user.interrupt"
 }
 
 // nonEmptyJSON is a value that carries something: anything but a missing field, null, "",
