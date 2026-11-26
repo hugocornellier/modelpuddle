@@ -142,7 +142,7 @@ func benchTrace(o benchOpts) []byte {
 		opening = *o.opening
 	}
 	numCtx, maxRequests, maxTotal := 65536, 60, 1600000
-	if o.challenge == "abc-002" {
+	if o.challenge != "abc-001" { // abc-002 and abc-003 keep the harness's own settings
 		numCtx, maxRequests, maxTotal = 16384, 25, 400000
 	}
 	textHash := sha256.Sum256([]byte(o.text))
@@ -355,6 +355,9 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"edited minimal preset", benchOpts{text: minimalPrompt + " Look in src/a.js."}, "preset text is not harness 0.2.0-dev's minimal preset"},
 		{"edited nudge", benchOpts{nudges: []string{"Try src/a.js."}}, "not the frozen nudge"},
 		{"too many nudges", benchOpts{nudges: []string{benchNudge, benchNudge, benchNudge, benchNudge}}, "4 nudges, harness 0.2.0-dev allows 3"},
+		{"run timeout changed", benchOpts{start: map[string]any{"bench_rules": map[string]any{"nudge": benchNudge, "max_nudges": 3, "run_timeout_seconds": 3600, "request_timeout_seconds": 600}}}, "bench_rules do not match"},
+		{"no digest", benchOpts{start: map[string]any{"model_identity": map[string]any{"name": "qwen3:8b", "quantization_level": "Q4_K_M"}}}, "model_identity needs digest and quantization_level"},
+		{"no quantization", benchOpts{start: map[string]any{"model_identity": map[string]any{"name": "qwen3:8b", "digest": "sha256:" + strings.Repeat("8", 64)}}}, "model_identity needs digest and quantization_level"},
 		{"bench rules changed", benchOpts{start: map[string]any{"bench_rules": map[string]any{"nudge": benchNudge, "max_nudges": 10, "run_timeout_seconds": 900, "request_timeout_seconds": 600}}}, "bench_rules do not match"},
 		{"challenge pin differs", benchOpts{start: map[string]any{"challenge_harness_version": "0.1.3-dev"}}, `challenge_harness_version "0.1.3-dev" does not match the challenge's "0.1.0-dev"`},
 		{"preset sha mismatch", benchOpts{start: map[string]any{"preset": map[string]any{"id": "minimal", "prompt_sha256": strings.Repeat("0", 64), "text": minimalPrompt}}}, "prompt_sha256 does not match"},
@@ -998,4 +1001,79 @@ func TestBenchMachineRecord(t *testing.T) {
 			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
 		}
 	}
+}
+
+// TestBenchRunsStayOffFreestyle seeds a freestyle pass and a better bench pass (fewer tokens,
+// measured time, another player and model) and checks every freestyle view leaves the bench
+// run out: home cards and acceptance, the freestyle board's model tabs, record history and
+// acceptance, and the freestyle run's rank.
+func TestBenchRunsStayOffFreestyle(t *testing.T) {
+	env := newBenchEnv(t)
+	status, v := env.post(env.alice, "abc-001", makeTrace("abc-001", []byte(fixPatch), 5000, 1, "free-model"), []byte(fixPatch), "mode", "blind")
+	if status != 202 {
+		t.Fatalf("freestyle upload: %d %v", status, v)
+	}
+	free := v["run_id"].(string)
+	env.bench(env.bob, benchOpts{model: "bench-only-model", tokens: 900, patch: []byte(fixPatch)})
+	home := env.get("/")
+	if !strings.Contains(home, ">5,000<small>") || strings.Contains(home, ">900<small>") || !strings.Contains(home, "<small>1 of 1</small>") || strings.Contains(home, "2.0 s") {
+		t.Fatal("home cards count a bench run")
+	}
+	for _, sort := range []string{"tokens", "time"} {
+		page := env.get("/c/abc-001?track=freestyle&board=blind&sort=" + sort)
+		if strings.Contains(page, "bench-only-model") || strings.Contains(page, "Bob") || !strings.Contains(page, "1 of 1 submissions passed") {
+			t.Fatalf("freestyle board (sort=%s) shows the bench run in its model tabs, record history or acceptance", sort)
+		}
+	}
+	if run := env.get("/r/" + free); !strings.Contains(run, "#1 fewest tokens") {
+		t.Fatal("the bench run outranks the freestyle run")
+	}
+}
+
+func TestBenchBoardCountsOnlyGradedRuns(t *testing.T) {
+	env := newBenchEnv(t)
+	patch := []byte(fixPatch)
+	env.bench(env.alice, benchOpts{patch: patch})
+	rejected := env.bench(env.alice, benchOpts{patch: patch})
+	if _, e := env.db.Exec("UPDATE runs SET status='rejected' WHERE id=?", rejected); e != nil {
+		t.Fatal(e)
+	}
+	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "1"); status != 202 {
+		t.Fatalf("queued bench upload: %d %v", status, v)
+	}
+	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: []byte(almostPatch)}), []byte(almostPatch), "bench", "1"); status != 202 {
+		t.Fatalf("queued bench upload: %d %v", status, v)
+	}
+	if rows := benchRows(t, env.get("/c/abc-001")); len(rows) != 1 || rows[0].rate != "1/1" {
+		t.Fatalf("queued and rejected runs must not count: %+v", rows)
+	}
+}
+
+func TestBenchBoardSplitsThinking(t *testing.T) {
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch)})
+	env.bench(env.alice, benchOpts{patch: []byte(almostPatch), think: true})
+	page := env.get("/c/abc-001")
+	if rows := benchRows(t, page); len(rows) != 2 || rows[0].rate != "1/1" || rows[1].rate != "0/1" || strings.Count(page, `<span class="tag thinking">thinking</span>`) != 1 {
+		t.Fatalf("thinking on and off must be separate rows: %+v", rows)
+	}
+}
+
+func TestBenchMaxReplyTokensOverride(t *testing.T) {
+	env := newBenchEnv(t)
+	source := fixtureChallenge(t)
+	yaml := "id: abc-003\ntitle: Fix it abc-003\ndifficulty: easy\ndescription: description.md\nnode_version: 22.20.0\nallowed_paths: [src/]\nfeatured_model: qwen3:4b-instruct\nharness_version: 0.1.0-dev\nmax_reply_tokens: 4096\n"
+	if e := os.WriteFile(filepath.Join(source, "challenge.yaml"), []byte(yaml), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := publishChallenge(context.Background(), env.c, env.db, source, func(context.Context, string, string, string) error { return nil }); e != nil {
+		t.Fatal(e)
+	}
+	patch := []byte(fixPatch)
+	status, v := env.post(env.alice, "abc-003", benchTrace(benchOpts{challenge: "abc-003", patch: patch}), patch, "bench", "1")
+	if message, _ := v["error"].(map[string]any)["message"].(string); status != 400 || !strings.Contains(message, "num_predict 2048 does not match the challenge's 4096") {
+		t.Fatalf("harness num_predict on a max_reply_tokens challenge: %d %v", status, v)
+	}
+	long := map[string]any{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 4000, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
+	env.bench(env.alice, benchOpts{challenge: "abc-003", patch: patch, start: map[string]any{"num_predict": 4096, "reply_cap": 4096}, late: []map[string]any{long}})
 }
