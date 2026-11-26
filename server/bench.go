@@ -485,26 +485,65 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	return board, nil
 }
 
-// currentPresetSHA is the newest prompt version of a built-in preset on a challenge: the
-// preset text of its most recently submitted graded bench run.
-const currentPresetSQL = `(SELECT x.preset_sha256 FROM runs x WHERE x.track='benchmark' AND x.challenge_id=r.challenge_id AND x.preset_id=r.preset_id AND x.status IN ('passed','failed') ORDER BY x.submitted_at DESC,x.id DESC LIMIT 1)`
+// newestBenchHarness is the highest version in benchHarnesses, compared as
+// major.minor.patch with any "-suffix" ignored.
+func newestBenchHarness() string {
+	newest := ""
+	for version := range benchHarnesses {
+		if newest == "" || versionLess(newest, version) || (!versionLess(version, newest) && version > newest) {
+			newest = version
+		}
+	}
+	return newest
+}
+
+func versionLess(a, b string) bool {
+	pa, pb := strings.Split(strings.SplitN(a, "-", 2)[0], "."), strings.Split(strings.SplitN(b, "-", 2)[0], ".")
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
+}
+
+// currentPresetSHA is the current prompt version of a built-in preset: the SHA-256 of its
+// text in the newest bench harness, whatever the upload times of older versions' runs.
+func currentPresetSHA(presetID string) string {
+	text, ok := benchHarnesses[newestBenchHarness()].Presets[presetID]
+	if !ok {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
 
 type presetVersion struct {
 	SHA, Short, URL, Date string
 	Selected              bool
 }
 
+// presetVersions lists a built-in preset's prompt versions on a challenge: the current one
+// first (even before it has runs), then every older version with graded runs, newest first.
 func (a *app) presetVersions(challengeID, presetID string) ([]presetVersion, error) {
-	rows, e := a.db.Query(`SELECT preset_sha256,MIN(submitted_at),MAX(submitted_at) FROM runs WHERE track='benchmark' AND challenge_id=? AND preset_id=? AND status IN ('passed','failed') GROUP BY preset_sha256 ORDER BY MAX(submitted_at) DESC,preset_sha256`, challengeID, presetID)
+	current := currentPresetSHA(presetID)
+	versions := []presetVersion{{SHA: current, Short: current[:12], Date: "current"}}
+	rows, e := a.db.Query(`SELECT preset_sha256,MIN(submitted_at) FROM runs WHERE track='benchmark' AND challenge_id=? AND preset_id=? AND status IN ('passed','failed') AND preset_sha256!=? GROUP BY preset_sha256 ORDER BY MAX(submitted_at) DESC,preset_sha256`, challengeID, presetID, current)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
-	var versions []presetVersion
 	for rows.Next() {
 		var v presetVersion
-		var first, last int64
-		if e = rows.Scan(&v.SHA, &first, &last); e != nil {
+		var first int64
+		if e = rows.Scan(&v.SHA, &first); e != nil {
 			return nil, e
 		}
 		v.Short = v.SHA[:12]
@@ -516,8 +555,17 @@ func (a *app) presetVersions(challengeID, presetID string) ([]presetVersion, err
 
 func (a *app) presetText(sha string) string {
 	var text string
-	a.db.QueryRow("SELECT text FROM bench_presets WHERE sha256=?", sha).Scan(&text)
-	return text
+	if a.db.QueryRow("SELECT text FROM bench_presets WHERE sha256=?", sha).Scan(&text) == nil {
+		return text
+	}
+	for _, rules := range benchHarnesses { // a current preset with no runs yet
+		for _, preset := range rules.Presets {
+			if sum := sha256.Sum256([]byte(preset)); hex.EncodeToString(sum[:]) == sha {
+				return preset
+			}
+		}
+	}
+	return ""
 }
 
 type customPrompt struct {
@@ -618,7 +666,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 		if e != nil {
 			return e
 		}
-		if prompt == "" && len(versions) > 0 {
+		if prompt == "" {
 			prompt = versions[0].SHA
 		}
 		for i := range versions {
@@ -644,11 +692,11 @@ var errBadBenchQuery = errors.New("invalid preset")
 
 const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span></td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}</td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Median tokens are over every graded run. Median time uses measured inference only and depends on the hardware shown beside it.</p>`
 
-const customListBody = `<section><h2 class="section-label">Custom prompts</h2><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
+const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p class="muted">A person wrote each custom prompt, so these boards are labeled custom prompt, not Blind.</p><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
 
-const promptBody = `{{if .PromptVersions}}<nav class="tabs" aria-label="Prompt version">{{range .PromptVersions}}<a href="{{.URL}}"{{if $.Frame}} data-turbo-frame="leaderboard"{{end}} {{if .Selected}}aria-current="page"{{end}}>{{.Short}} · {{.Date}}</a>{{end}}</nav>{{end}}{{if .PromptText}}<details><summary>Prompt {{.PromptShort}}</summary><pre>{{.PromptText}}</pre></details>{{end}}`
+const promptBody = `{{if .PromptVersions}}<nav class="tabs" aria-label="Prompt version">{{range .PromptVersions}}<a href="{{.URL}}"{{if $.Frame}} data-turbo-frame="leaderboard"{{end}} {{if .Selected}}aria-current="page"{{end}}>{{.Short}} · {{.Date}}</a>{{end}}</nav>{{end}}{{if .PromptText}}<details><summary>{{if eq .Preset "custom"}}Custom prompt{{else}}Prompt{{end}} {{.PromptShort}}</summary><pre>{{.PromptText}}</pre></details>{{end}}`
 
-const benchPageBody = `<div class="run-page"><a class="mono" href="/">← challenges</a><p class="eyebrow">benchmark</p><h1>Benchmark: all challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">{{.BenchExplanation}}<small>Across challenges: solved runs over all graded runs, summed per model.{{if .Builtin}} Each challenge counts its newest version of this prompt.{{end}}</small></p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{end}}<p class="notice"><a href="/">Freestyle boards</a> (archived, early harness) are on each challenge page.</p></div>`
+const benchPageBody = `<div class="run-page"><a class="mono" href="/">← challenges</a><p class="eyebrow">benchmark</p><h1>Benchmark: all challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">{{.BenchExplanation}}<small>Across challenges: solved runs over all graded runs, summed per model.{{if .Builtin}} Every challenge counts the current version of this prompt, from the newest benchmark harness; older versions are on each challenge page.{{end}}</small></p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{end}}<p class="notice"><a href="/">Freestyle boards</a> (archived, early harness) are on each challenge page.</p></div>`
 
 func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 	preset, prompt, ok := benchQuery(r)
@@ -668,7 +716,7 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		data["PromptText"], data["PromptShort"] = a.presetText(prompt), prompt[:12]
 	default:
 		data["Builtin"] = true
-		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256="+currentPresetSQL, []any{preset}, map[string]int{})
+		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, map[string]int{})
 	}
 	if e != nil {
 		fail(w, 500, "benchmark unavailable")
@@ -685,6 +733,15 @@ func (a *app) benchCustomPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.renderPage(w, r, "Custom prompts", benchPageBody, map[string]any{"Overall": true, "BenchExplanation": benchExplanation, "Preset": "custom", "PresetTabs": presetTabs("/bench", "custom", "/bench/custom"), "CustomList": true, "CustomPrompts": prompts})
+}
+
+// presetLabel names a bench run's board: a custom prompt was written by a person, so it is
+// labeled "custom prompt" and never Blind.
+func presetLabel(presetID string) string {
+	if presetID == "custom" {
+		return "custom prompt"
+	}
+	return presetID
 }
 
 // benchRunFacts are the run page's benchmark facts (nil for freestyle runs).

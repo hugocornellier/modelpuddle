@@ -804,16 +804,74 @@ func TestBenchPromptVersionsNotMixed(t *testing.T) {
 	benchHarnesses["0.2.1-test"], harnessBases["0.2.1-test"] = rules, harnessBases["0.2.0-dev"]
 	defer func() { delete(benchHarnesses, "0.2.1-test"); delete(harnessBases, "0.2.1-test") }()
 	env := newBenchEnv(t)
-	env.bench(env.alice, benchOpts{model: "old-text-model", patch: []byte(fixPatch)})
-	env.bench(env.alice, benchOpts{model: "new-text-model", harness: "0.2.1-test", text: revised, patch: []byte(fixPatch)})
+	old, current := sha256.Sum256([]byte(minimalPrompt)), sha256.Sum256([]byte(revised))
+	oldSHA, currentSHA := hex.EncodeToString(old[:]), hex.EncodeToString(current[:])
+	// Before any run uses the newest harness's text, the default board is that text's, empty,
+	// and the older version is one tab away.
+	env.bench(env.alice, benchOpts{model: "early-old-model", patch: []byte(fixPatch)})
 	page := env.get("/c/abc-001")
+	if rows := benchRows(t, page); len(rows) != 0 || !strings.Contains(page, "<pre>"+revised+"</pre>") || !strings.Contains(page, "?preset=minimal&amp;prompt="+oldSHA) {
+		t.Fatalf("current prompt with no runs: %+v", rows)
+	}
+	// The current version comes from the newest harness, not from upload times: an upload with
+	// the older text after the newer one does not make the older text current again.
+	env.bench(env.alice, benchOpts{model: "new-text-model", harness: "0.2.1-test", text: revised, patch: []byte(fixPatch)})
+	env.bench(env.alice, benchOpts{model: "old-text-model", patch: []byte(fixPatch)})
+	page = env.get("/c/abc-001")
 	rows := benchRows(t, page)
 	if len(rows) != 1 || rows[0].model != "new-text-model" || !strings.Contains(page, `aria-label="Prompt version"`) {
 		t.Fatalf("the newest minimal prompt must be the default and versions must not mix: %+v", rows)
 	}
-	old := sha256.Sum256([]byte(minimalPrompt))
-	if rows = benchRows(t, env.get("/c/abc-001?prompt="+hex.EncodeToString(old[:]))); len(rows) != 1 || rows[0].model != "old-text-model" {
+	if first, second := strings.Index(page, "prompt="+currentSHA), strings.Index(page, "prompt="+oldSHA); first < 0 || second < first || !strings.Contains(page, currentSHA[:12]+" · current") {
+		t.Fatal("the current prompt version is not listed first")
+	}
+	if rows = benchRows(t, env.get("/bench")); len(rows) != 1 || rows[0].model != "new-text-model" {
+		t.Fatalf("overall board must count the current prompt version: %+v", rows)
+	}
+	if rows = benchRows(t, env.get("/c/abc-001?prompt="+oldSHA)); len(rows) != 2 || rows[0].model != "early-old-model" || rows[1].model != "old-text-model" {
 		t.Fatalf("old prompt version board: %+v", rows)
+	}
+}
+
+func TestNewestBenchHarness(t *testing.T) {
+	for _, tc := range []struct{ a, b string }{{"0.2.0-dev", "0.2.1-test"}, {"0.9.0", "0.10.0"}, {"0.2.0", "1.0.0-dev"}, {"0.2", "0.2.1"}} {
+		if !versionLess(tc.a, tc.b) || versionLess(tc.b, tc.a) {
+			t.Errorf("%s must be older than %s", tc.a, tc.b)
+		}
+	}
+	if versionLess("0.2.0-dev", "0.2.0") || versionLess("0.2.0", "0.2.0-dev") {
+		t.Error("a suffix must not change the order")
+	}
+	rules := benchHarnesses["0.2.0-dev"]
+	benchHarnesses["0.10.0-test"], benchHarnesses["0.9.0-test"] = rules, rules
+	defer func() { delete(benchHarnesses, "0.10.0-test"); delete(benchHarnesses, "0.9.0-test") }()
+	if got := newestBenchHarness(); got != "0.10.0-test" {
+		t.Fatalf("newest bench harness %q", got)
+	}
+}
+
+func TestBenchRunModeAndCustomLabel(t *testing.T) {
+	env := newBenchEnv(t)
+	custom := "Fix it. Be brief."
+	id := env.bench(env.alice, benchOpts{preset: "custom", text: custom, patch: []byte(fixPatch)})
+	var out bytes.Buffer
+	if e := setRunMode(env.db, id, "informed", true, &out); e == nil || !strings.Contains(e.Error(), "benchmark track") {
+		t.Fatalf("bench run mode change: %v", e)
+	}
+	var mode string
+	if e := env.db.QueryRow("SELECT mode FROM runs WHERE id=?", id).Scan(&mode); e != nil || mode != "blind" {
+		t.Fatalf("bench run mode %q %v", mode, e)
+	}
+	sum := sha256.Sum256([]byte(custom))
+	board := env.get("/bench?preset=custom&prompt=" + hex.EncodeToString(sum[:]))
+	if run := env.get("/r/" + id); !strings.Contains(run, "Benchmark · custom prompt") || strings.Contains(run, "Blind") || !strings.Contains(board, "<summary>Custom prompt ") {
+		t.Fatal("custom prompt run or board not labeled custom prompt")
+	}
+	if list := env.get("/bench/custom"); !strings.Contains(list, "labeled custom prompt, not Blind") {
+		t.Fatal("custom prompt list does not say its boards are not Blind")
+	}
+	if profile := env.get("/u/Alice"); !strings.Contains(profile, "<td>Benchmark</td><td>custom prompt</td>") {
+		t.Fatal("profile does not label the custom prompt run")
 	}
 }
 

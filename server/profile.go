@@ -216,7 +216,7 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 		x.Track = "Freestyle"
 		if track == "benchmark" {
 			// A bench run is always blind; its board is the preset.
-			x.Track, x.Mode = "Benchmark", preset
+			x.Track, x.Mode = "Benchmark", presetLabel(preset)
 		}
 		x.Result, x.ResultDetail = displayResult(status, pp, pt, hp, ht)
 		x.Tokens = formatCount(tokens)

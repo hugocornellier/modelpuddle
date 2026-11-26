@@ -29,9 +29,13 @@ func setRunMode(db *sql.DB, id, mode string, yes bool, out io.Writer) error {
 	if e = printRunInfo(out, info); e != nil {
 		return e
 	}
-	var old string
-	if e = tx.QueryRow("SELECT mode FROM runs WHERE id=?", id).Scan(&old); e != nil {
+	var old, track string
+	if e = tx.QueryRow("SELECT mode,track FROM runs WHERE id=?", id).Scan(&old, &track); e != nil {
 		return e
+	}
+	if track == "benchmark" {
+		// A bench run has no human messages and is Blind by definition; its board is its preset.
+		return errors.New("run is on the benchmark track; mode change refused")
 	}
 	if !yes {
 		_, e = fmt.Fprintf(out, "Dry run: would set mode from %s to %s.\n", old, mode)
@@ -40,7 +44,7 @@ func setRunMode(db *sql.DB, id, mode string, yes bool, out io.Writer) error {
 	if info.status == "grading" {
 		return errors.New("run is grading; mode change refused")
 	}
-	result, e := tx.Exec("UPDATE runs SET mode=? WHERE id=? AND status!='grading'", mode, id)
+	result, e := tx.Exec("UPDATE runs SET mode=? WHERE id=? AND status!='grading' AND track='freestyle'", mode, id)
 	if e != nil {
 		return e
 	}

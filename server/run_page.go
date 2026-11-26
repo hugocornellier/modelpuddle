@@ -137,7 +137,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var bench *benchRunFacts
 	backURL := "/c/" + challengeID + "?board=" + mode
 	if track == "benchmark" {
-		bench = &benchRunFacts{Preset: presetID.String, Seed: "·", Sampler: samplerText(sampler), Engine: orDot(engine), CLI: orDot(cliVersion), EndReason: orDot(endReason), ThinkSetting: orDot(thinkSetting)}
+		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "·", Sampler: samplerText(sampler), Engine: orDot(engine), CLI: orDot(cliVersion), EndReason: orDot(endReason), ThinkSetting: orDot(thinkSetting)}
 		if seed.Valid {
 			bench.Seed = fmt.Sprint(seed.Int64)
 		}
