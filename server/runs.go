@@ -62,6 +62,16 @@ type harnessMessage struct {
 	Line       int
 }
 
+// isJSONBool reports whether raw is true or false, and stores it in out.
+func isJSONBool(raw json.RawMessage, out *bool) bool {
+	t := strings.TrimSpace(string(raw))
+	if t != "true" && t != "false" {
+		return false
+	}
+	*out = t == "true"
+	return true
+}
+
 // humanLikeEvent is an event name that looks like human input: human.* or a user.* event other
 // than user.msg (counted as a human message) and user.interrupt (counted on its own).
 func humanLikeEvent(event string) bool {
@@ -127,7 +137,9 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			seenStart = true
 			result.Harness = field(v, "harness_version")
 			result.Start = v
-			json.Unmarshal(v["bench"], &result.Bench)
+			if raw, present := v["bench"]; present && !isJSONBool(raw, &result.Bench) {
+				return score{}, fmt.Errorf("run.start bench must be a JSON boolean, not %s", raw)
+			}
 			if result.Bench != bench {
 				if bench {
 					return score{}, errors.New("bench upload but run.start does not say bench: true")
@@ -146,7 +158,11 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			result.Digest = field(identity, "digest")
 			result.ModelBytes = identityModelBytes(identity)
 			result.Hardware = displayHardware(v["hardware"])
-			json.Unmarshal(v["think"], &result.Think)
+			if raw, present := v["think"]; bench && (!present || !isJSONBool(raw, &result.Think)) {
+				return score{}, fmt.Errorf("bench run: run.start think must be a JSON boolean, not %s", rawOrMissing(raw))
+			} else if !bench {
+				json.Unmarshal(raw, &result.Think)
+			}
 			var paramsErr error
 			if result.TotalParams, result.ActiveParams, paramsErr = identityParams(identity); paramsErr != nil {
 				return score{}, paramsErr
@@ -365,7 +381,8 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 	s, err := parseTraceTrack(trace, id, hex.EncodeToString(h[:]), bench)
 	if err != nil {
 		se := submissionError{code: "invalid_trace", err: err}
-		if bench {
+		// Freestyle errors stay generic, except the two about the bench flag itself.
+		if bench || strings.HasPrefix(err.Error(), "run.start bench ") || strings.HasPrefix(err.Error(), "bench trace: ") {
 			se.message = err.Error()
 		}
 		return "", se

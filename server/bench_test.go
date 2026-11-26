@@ -366,6 +366,10 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"capitalised User.msg", benchOpts{late: []map[string]any{{"event": "User.msg", "text": "look in src/a.js"}}}, `event "User.msg" looks like human input`},
 		{"preset after a reply", benchOpts{early: []map[string]any{{"event": "llm.response", "text": "Hi.", "prompt_eval_count": 10, "eval_count": 5, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "preset message must come before the first model reply"},
 		{"interrupt without timeout", benchOpts{late: []map[string]any{{"event": "user.interrupt"}}}, "user.interrupt is allowed only in a run that ended on timeout"},
+		{"bench as a string", benchOpts{start: map[string]any{"bench": "true"}}, `run.start bench must be a JSON boolean, not "true"`},
+		{"bench as a number", benchOpts{start: map[string]any{"bench": 1}}, "run.start bench must be a JSON boolean, not 1"},
+		{"think as a string", benchOpts{start: map[string]any{"think": "true"}}, `run.start think must be a JSON boolean, not "true"`},
+		{"think missing", benchOpts{start: map[string]any{"think": nil}}, "run.start think must be a JSON boolean, not missing"},
 		{"negative seed", benchOpts{seed: -5}, "seed -5 is negative"},
 		{"empty sampler", benchOpts{start: map[string]any{"sampler": map[string]any{}}}, "sampler must be a non-empty object"},
 		{"sampler not an object", benchOpts{start: map[string]any{"sampler": "defaults"}}, "sampler must be a non-empty object"},
@@ -391,7 +395,10 @@ func TestBenchUploadValidation(t *testing.T) {
 	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "1", "mode", "informed"); status != 400 || !strings.Contains(v["error"].(map[string]any)["message"].(string), "blind") {
 		t.Fatalf("informed bench accepted: %d %v", status, v)
 	}
-	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch); status != 400 || v["error"].(map[string]any)["code"] != "invalid_trace" {
+	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch, start: map[string]any{"bench": "yes"}}), patch); status != 400 || !strings.Contains(v["error"].(map[string]any)["message"].(string), `bench must be a JSON boolean, not "yes"`) {
+		t.Fatalf("freestyle upload with a string bench: %d %v", status, v)
+	}
+	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch); status != 400 || v["error"].(map[string]any)["code"] != "invalid_trace" || !strings.Contains(v["error"].(map[string]any)["message"].(string), "upload it as a bench run") {
 		t.Fatalf("bench trace accepted without bench=1: %d %v", status, v)
 	}
 	if status, _ := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "yes"); status != 400 {
