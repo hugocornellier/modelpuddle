@@ -39,6 +39,10 @@ type Client struct {
 	// Sampler, when set, replaces the harness config's sampler (benchmark runs use the
 	// model's shipped defaults plus the run's seed).
 	Sampler map[string]any
+	// ThinkingSeen is set by a benchmark run when a reply carries thinking text although
+	// Think is false (a model can think whatever the request says); the run then counts as
+	// a thinking run, with the thinking reply cap from then on.
+	ThinkingSeen bool
 }
 
 func New(raw, model string, c harness.Config) (*Client, error) {
@@ -110,9 +114,9 @@ func (c *Client) ResolveThink() error {
 }
 
 // ReplyCap is the num_predict of this run's requests: the harness cap, raised to
-// harness.ThinkReplyCap when thinking is on.
+// harness.ThinkReplyCap when thinking is on (or was seen, see ThinkingSeen).
 func (c *Client) ReplyCap() int {
-	if c.Think && c.Config.NumPredict < harness.ThinkReplyCap {
+	if (c.Think || c.ThinkingSeen) && c.Config.NumPredict < harness.ThinkReplyCap {
 		return harness.ThinkReplyCap
 	}
 	return c.Config.NumPredict

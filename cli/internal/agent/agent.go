@@ -286,6 +286,9 @@ func (a *Agent) work(ctx context.Context) error {
 		resp, latency, chunks, e := a.Client.Chat(reqCtx, req, a.OnText)
 		timedOut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
 		cancelReq()
+		if a.Bench != nil && !a.Client.Think && resp.Message.Thinking != "" {
+			a.Client.ThinkingSeen = true
+		}
 		if e != nil {
 			if timedOut {
 				limit := "request"
@@ -498,7 +501,12 @@ func (a *Agent) EndWith(reason string, extra map[string]any) (string, error) {
 		end[k] = v
 	}
 	a.Trace.Event("run.end", end)
-	return path, a.Trace.Close()
+	if e = a.Trace.Close(); e != nil || !a.Client.ThinkingSeen {
+		return path, e
+	}
+	// The model thought although the request said think false: record it as the thinking
+	// run it was, which is what the server checks a reply's thinking text against.
+	return path, trace.UpdateStart(filepath.Join(a.RunDir, "trace.jsonl"), map[string]any{"think": true, "reply_cap": a.Client.ReplyCap(), "think_seen": true})
 }
 func DecodeArgs(raw []byte) (map[string]any, error) {
 	var m map[string]any
