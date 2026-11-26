@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -37,6 +38,10 @@ func mkdirSharedTemp(parent, prefix string) (string, error) {
 	}
 	return "", errors.New("could not allocate unique shared directory")
 }
+
+// errDuplicateRun is a bench run whose user, challenge, model, thinking, prompt and seed match
+// a run already stored and not rejected (the runs_bench_seed index).
+var errDuplicateRun = errors.New("duplicate bench run")
 
 func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, trace, patch []byte, s score) (string, error) {
 	runID := random(18)
@@ -78,9 +83,28 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, tr
 	defer tx.Rollback()
 	fillParams(&s)
 	fillModelBytes(&s)
-	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, time.Now().UnixNano(), s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes)
+	b := benchColumns(s)
+	submitted := time.Now().UnixNano()
+	var completed, errorCode any
+	if status == "failed" && s.Bench {
+		// A bench run with an empty patch is failed at upload (submitValidatedTrack).
+		completed, errorCode = submitted, "no_patch"
+	}
+	var endReason any
+	if s.EndReason != "" {
+		endReason = s.EndReason
+	}
+	_, e = tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,completed_at,error_code,machine_quiet,machine) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, completed, errorCode, b.machineQuiet, b.machine)
+	if e != nil && s.Bench && strings.Contains(e.Error(), "UNIQUE constraint failed: runs.user_id") {
+		return "", errDuplicateRun
+	}
 	if e != nil {
 		return "", fmt.Errorf("insert run: %w", e)
+	}
+	if s.Bench {
+		if _, e = tx.Exec("INSERT OR IGNORE INTO bench_presets(sha256,text,created_at) VALUES(?,?,?)", b.presetSHA, b.presetText, now()); e != nil {
+			return "", fmt.Errorf("insert bench preset: %w", e)
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return "", fmt.Errorf("commit run: %w", e)

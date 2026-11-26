@@ -277,7 +277,7 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 		!strings.Contains(page[details:board], `Challenge facts`) ||
 		!strings.Contains(page[details:board], `Play it`) ||
 		!strings.Contains(page[details:board], `This challenge never changes.`) ||
-		!strings.Contains(page[board:], `aria-label="Boards"`) {
+		!strings.Contains(page[board:], `aria-label="Track"`) {
 		t.Fatal("challenge intro, board or details markup missing")
 	}
 	css, err := assets.ReadFile("static/style.css")

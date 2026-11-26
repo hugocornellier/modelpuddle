@@ -34,6 +34,8 @@ func traceBlocks(b []byte) []traceBlock {
 		switch field(v, "event") {
 		case "user.msg":
 			blocks = append(blocks, traceBlock{Kind: "❯ YOU", Text: field(v, "text"), User: true})
+		case "harness.msg":
+			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · " + strings.ToUpper(field(v, "kind")), Text: field(v, "text"), User: true})
 		case "llm.response":
 			block := traceBlock{Kind: "MODEL", Text: field(v, "text"), Detail: field(v, "thinking"), Model: true}
 			timing := replyInference(v)
@@ -75,7 +77,7 @@ func (a *app) runRank(challengeID, mode, runID, order string) (int, error) {
 	if !ok {
 		return 0, fmt.Errorf("unknown ranking %q", order)
 	}
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY `+prefixed(category.Order, "r")+`) AS player_rank FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed'`+category.Filter+`) SELECT id FROM best WHERE player_rank=1 ORDER BY `+category.Order, challengeID, mode)
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.user_id ORDER BY `+prefixed(category.Order, "r")+`) AS player_rank FROM runs r WHERE r.challenge_id=? AND r.mode=? AND r.status='passed' AND r.track='freestyle'`+category.Filter+`) SELECT id FROM best WHERE player_rank=1 ORDER BY `+category.Order, challengeID, mode)
 	if e != nil {
 		return 0, e
 	}
@@ -102,7 +104,11 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var pp, pt, hp, ht, inferenceMS, totalParams, activeParams, flops, modelBytes sql.NullInt64
 	var inferenceSource, hardware sql.NullString
 	var think bool
-	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes)
+	var track, errorCode string
+	var presetID, presetSHA, endReason, engine, cliVersion, thinkSetting, sampler, machine sql.NullString
+	var machineQuiet sql.NullBool
+	var seed sql.NullInt64
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -129,7 +135,23 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ranks := map[string]int{}
-	if status == "passed" {
+	var bench *benchRunFacts
+	backURL := "/c/" + challengeID + "?board=" + mode
+	if track == "benchmark" {
+		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "·", Sampler: samplerText(sampler), Engine: orDot(engine), CLI: orDot(cliVersion), EndReason: orDot(endReason), ThinkSetting: orDot(thinkSetting), Quiet: "unknown", Machine: machineText(machine)}
+		if machineQuiet.Valid {
+			bench.Quiet = map[bool]string{true: "quiet", false: "not quiet"}[machineQuiet.Bool]
+		}
+		if seed.Valid {
+			bench.Seed = fmt.Sprint(seed.Int64)
+		}
+		if len(presetSHA.String) == 64 {
+			bench.PresetShort = presetSHA.String[:12]
+			bench.PresetURL = benchURL(challengeID, presetID.String, presetSHA.String)
+			backURL = bench.PresetURL
+		}
+	}
+	if status == "passed" && track != "benchmark" {
 		for _, category := range rankings {
 			if ranks[category.Key], e = a.runRank(challengeID, mode, id, category.Key); e != nil {
 				fail(w, 500, "run unavailable")
@@ -147,6 +169,12 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	modeTitle := strings.ToUpper(mode[:1]) + mode[1:]
 	inferenceText, estimate := formatInference(inferenceMS, inferenceSource)
 	result, resultDetail := displayResult(status, pp, pt, hp, ht)
+	if status == "failed" && errorCode == "no_patch" {
+		result = "No patch: the run changed no file"
+	}
+	if status == "failed" && patchGradeErrors[errorCode] {
+		resultDetail = patchGradeErrorText[errorCode]
+	}
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
 	verdictClass := "wait"
 	if status == "passed" {
@@ -154,7 +182,16 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "RankTime": ranks["time"], "RankCompute": ranks["compute"], "RankTokens": ranks["tokens"], "ModelSize": formatModelBytes(modelBytes), "Compute": formatCompute(flops), "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch)})
+	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "RankTime": ranks["time"], "RankCompute": ranks["compute"], "RankTokens": ranks["tokens"], "ModelSize": formatModelBytes(modelBytes), "Compute": formatCompute(flops), "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+}
+
+// patchGradeErrorText explains a bench run that failed because its patch broke grading.
+var patchGradeErrorText = map[string]string{
+	"grading_timeout":     "The tests did not finish within the grading time limit.",
+	"output_limit":        "The tests printed more output than the grader keeps.",
+	"grading_failed":      "The test container exited with an error.",
+	"invalid_test_report": "The tests wrote no usable report.",
+	"patch_apply_failed":  "The patch did not apply to the challenge repo.",
 }
 
 // thinkingTotalText is the run's estimated thinking tokens (the llm.response

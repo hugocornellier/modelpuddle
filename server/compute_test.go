@@ -67,7 +67,7 @@ func TestLeastComputeBoardAndRunPage(t *testing.T) {
 		}
 		return string(body)
 	}
-	home := get("/c/abc-001")
+	home := get("/c/abc-001?track=freestyle")
 	nav := home[strings.Index(home, `aria-label="Ranking"`):]
 	nav = nav[:strings.Index(nav, "</nav>")]
 	fastest, compute, tokens := strings.Index(nav, ">Fastest</a>"), strings.Index(nav, ">Least compute</a>"), strings.Index(nav, ">Fewest tokens</a>")

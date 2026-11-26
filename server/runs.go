@@ -33,6 +33,52 @@ type score struct {
 	// the CLI could not measure them); nominal compute is 2 × ActiveParams × Total.
 	TotalParams, ActiveParams sql.NullInt64
 	ModelBytes                sql.NullInt64
+	// EndReason is run.end reason; ThinkSetting is run.start think_setting when present.
+	EndReason    string
+	ThinkSetting sql.NullString
+	// Bench is a run.start with bench: true; Start keeps the raw run.start fields and
+	// UserMessages and HarnessMessages every user.msg and harness.msg event, for bench
+	// validation (bench.go).
+	Bench           bool
+	Start           map[string]json.RawMessage
+	UserMessages    []string
+	HarnessMessages []harnessMessage
+	// FirstReply is the trace line of the first llm.response (0 when there is none),
+	// HumanLike the names of events that look like human input other than user.msg, and
+	// Interrupts the number of user.interrupt events.
+	FirstReply int
+	HumanLike  []string
+	Interrupts int
+	// MaxPromptEval and MaxEval are the largest llm.response counts, and ThinkingSeen whether
+	// a reply carried thinking text, which bench validation checks against run.start.
+	MaxPromptEval, MaxEval int64
+	ThinkingSeen           bool
+	// Machine is a bench run's run.end machine and quiet_gate (nil when the CLI sent neither).
+	Machine *benchRecord
+}
+
+// harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's,
+// at trace line Line.
+type harnessMessage struct {
+	Kind, Text string
+	Line       int
+}
+
+// isJSONBool reports whether raw is true or false, and stores it in out.
+func isJSONBool(raw json.RawMessage, out *bool) bool {
+	t := strings.TrimSpace(string(raw))
+	if t != "true" && t != "false" {
+		return false
+	}
+	*out = t == "true"
+	return true
+}
+
+// humanLikeEvent is an event name that looks like human input: human.* or a user.* event other
+// than user.msg (counted as a human message) and user.interrupt (counted on its own).
+func humanLikeEvent(event string) bool {
+	name := strings.ToLower(event)
+	return strings.HasPrefix(name, "human") || strings.HasPrefix(name, "user") && event != "user.msg" && event != "user.interrupt"
 }
 
 func field(raw map[string]json.RawMessage, key string) string {
@@ -50,6 +96,13 @@ func integer(raw map[string]json.RawMessage, key string) (int64, error) {
 }
 
 func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
+	return parseTraceTrack(b, challengeID, patchHash, false)
+}
+
+// parseTraceTrack parses a trace for the freestyle track (bench false: the run must end with
+// done, exactly as before benchmarks) or the benchmark track (bench true: run.start must say
+// bench: true, and done, cap_hit and timeout are all accepted end reasons).
+func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score, error) {
 	if !utf8.Valid(b) || len(b) == 0 {
 		return score{}, errors.New("trace must be UTF-8 JSON Lines")
 	}
@@ -85,6 +138,19 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 			}
 			seenStart = true
 			result.Harness = field(v, "harness_version")
+			result.Start = v
+			if raw, present := v["bench"]; present && !isJSONBool(raw, &result.Bench) {
+				return score{}, fmt.Errorf("run.start bench must be a JSON boolean, not %s", raw)
+			}
+			if result.Bench != bench {
+				if bench {
+					return score{}, errors.New("bench upload but run.start does not say bench: true")
+				}
+				return score{}, errors.New("bench trace: upload it as a bench run (bench=1)")
+			}
+			if setting := field(v, "think_setting"); setting != "" {
+				result.ThinkSetting = sql.NullString{String: setting, Valid: true}
+			}
 			var identity map[string]json.RawMessage
 			if json.Unmarshal(v["model_identity"], &identity) != nil {
 				return score{}, errors.New("missing model identity")
@@ -94,7 +160,11 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 			result.Digest = field(identity, "digest")
 			result.ModelBytes = identityModelBytes(identity)
 			result.Hardware = displayHardware(v["hardware"])
-			json.Unmarshal(v["think"], &result.Think)
+			if raw, present := v["think"]; bench && (!present || !isJSONBool(raw, &result.Think)) {
+				return score{}, fmt.Errorf("bench run: run.start think must be a JSON boolean, not %s", rawOrMissing(raw))
+			} else if !bench {
+				json.Unmarshal(raw, &result.Think)
+			}
 			var paramsErr error
 			if result.TotalParams, result.ActiveParams, paramsErr = identityParams(identity); paramsErr != nil {
 				return score{}, paramsErr
@@ -103,8 +173,21 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 				return score{}, errors.New("missing model or harness")
 			}
 		} else if event == "run.end" {
-			if !seenStart || field(v, "reason") != "done" || field(v, "final_patch_sha256") != patchHash {
+			result.EndReason = field(v, "reason")
+			if !seenStart || field(v, "final_patch_sha256") != patchHash {
 				return score{}, errors.New("invalid run.end or patch hash")
+			}
+			if !bench && result.EndReason != "done" {
+				return score{}, errors.New("invalid run.end or patch hash")
+			}
+			if bench && !benchEndReasons[result.EndReason] {
+				return score{}, fmt.Errorf("bench run end reason %q is not done, cap_hit or timeout", result.EndReason)
+			}
+			if bench {
+				var e error
+				if result.Machine, e = parseMachine(v); e != nil {
+					return score{}, e
+				}
 			}
 			seenEnd = true
 			var totals map[string]json.RawMessage
@@ -134,8 +217,31 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 				}
 				claimedInference = &value
 			}
+		} else if event == "user.msg" {
+			result.UserMessages = append(result.UserMessages, field(v, "text"))
+		} else if event == "harness.msg" {
+			result.HarnessMessages = append(result.HarnessMessages, harnessMessage{Kind: field(v, "kind"), Text: field(v, "text"), Line: i})
+		} else if event == "llm.response" {
+			if result.FirstReply == 0 {
+				result.FirstReply = i
+			}
+			// A reply cut off by a time limit has null counts, which leave these unchanged.
+			var in, out int64
+			if json.Unmarshal(v["prompt_eval_count"], &in) == nil && in > result.MaxPromptEval {
+				result.MaxPromptEval = in
+			}
+			if json.Unmarshal(v["eval_count"], &out) == nil && out > result.MaxEval {
+				result.MaxEval = out
+			}
+			if field(v, "thinking") != "" {
+				result.ThinkingSeen = true
+			}
+		} else if event == "user.interrupt" {
+			result.Interrupts++
 		} else if event == "schema" || event == "" {
 			return score{}, errors.New("invalid trace event")
+		} else if humanLikeEvent(event) {
+			result.HumanLike = append(result.HumanLike, event)
 		}
 	}
 	if !seenStart || !seenEnd {
@@ -152,8 +258,9 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 	return result, nil
 }
 
-func readSubmission(r *http.Request, mode *string) (string, []byte, []byte, error) {
+func readSubmission(r *http.Request, mode *string, bench *bool) (string, []byte, []byte, error) {
 	*mode = "informed"
+	*bench = false
 	media, params, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if e != nil || media != "multipart/form-data" {
 		return "", nil, nil, errors.New("multipart/form-data required")
@@ -171,7 +278,7 @@ func readSubmission(r *http.Request, mode *string) (string, []byte, []byte, erro
 			return "", nil, nil, e
 		}
 		name := part.FormName()
-		if seen[name] || (name != "challenge_id" && name != "trace.jsonl" && name != "final.patch" && name != "mode") {
+		if seen[name] || (name != "challenge_id" && name != "trace.jsonl" && name != "final.patch" && name != "mode" && name != "bench") {
 			part.Close()
 			return "", nil, nil, errors.New("duplicate or unknown multipart field")
 		}
@@ -196,11 +303,23 @@ func readSubmission(r *http.Request, mode *string) (string, []byte, []byte, erro
 			id = string(b)
 		case "mode":
 			*mode = string(b)
+		case "bench":
+			if string(b) != "1" {
+				return "", nil, nil, errors.New("invalid bench field")
+			}
+			*bench = true
 		case "trace.jsonl":
 			trace = b
 		case "final.patch":
 			patch = b
 		}
+	}
+	if *bench {
+		// A bench run has no human messages, so it is Blind by definition.
+		if seen["mode"] && *mode != "blind" {
+			return "", nil, nil, errors.New("bench runs are blind")
+		}
+		*mode = "blind"
 	}
 	if !seen["challenge_id"] || !seen["trace.jsonl"] || !seen["final.patch"] || !safeID.MatchString(id) || (*mode != "blind" && *mode != "informed") {
 		return "", nil, nil, errors.New("missing or invalid submission field")
@@ -238,12 +357,22 @@ func syncDir(path string) error {
 type submissionError struct {
 	code, stage string
 	err         error
+	// message, when set, is returned to the client as the error message (bench validation
+	// explains exactly which field did not match).
+	message string
 }
 
 func (e submissionError) Error() string { return e.code + ": " + e.err.Error() }
 
+// maxQueuedBench is how many benchmark runs one user may have waiting for the grader.
+var maxQueuedBench = 200
+
 func submitValidated(c config, db *sql.DB, userID, id, mode string, trace, patch []byte) (string, error) {
-	if !safeID.MatchString(id) || (mode != "blind" && mode != "informed") {
+	return submitValidatedTrack(c, db, userID, id, mode, trace, patch, false)
+}
+
+func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, patch []byte, bench bool) (string, error) {
+	if !safeID.MatchString(id) || (mode != "blind" && mode != "informed") || (bench && mode != "blind") {
 		return "", submissionError{code: "invalid_request", err: errors.New("invalid challenge or mode")}
 	}
 	if len(trace) > maxTrace || len(patch) > maxPatch {
@@ -257,14 +386,45 @@ func submitValidated(c config, db *sql.DB, userID, id, mode string, trace, patch
 		return "", submissionError{code: "server_error", stage: "challenge lookup", err: err}
 	}
 	h := sha256.Sum256(patch)
-	s, err := parseTrace(trace, id, hex.EncodeToString(h[:]))
+	s, err := parseTraceTrack(trace, id, hex.EncodeToString(h[:]), bench)
 	if err != nil {
-		return "", submissionError{code: "invalid_trace", err: err}
+		se := submissionError{code: "invalid_trace", err: err}
+		// Freestyle errors stay generic, except the two about the bench flag itself.
+		if bench || strings.HasPrefix(err.Error(), "run.start bench ") || strings.HasPrefix(err.Error(), "bench trace: ") {
+			se.message = err.Error()
+		}
+		return "", se
+	}
+	if bench {
+		pins, pinErr := loadBenchPins(c, db, id, s.Harness)
+		if pinErr != nil {
+			return "", submissionError{code: "server_error", stage: "bench pins", err: pinErr}
+		}
+		if err = validateBench(s, pins); err != nil {
+			return "", submissionError{code: "invalid_bench_run", err: err, message: err.Error()}
+		}
 	}
 	if err = validatePatchForKind(patch, filepath.Join(c.dataDir, "challenges", id, "repo"), kind); err != nil {
 		return "", submissionError{code: "invalid_patch", err: err}
 	}
-	runID, err := storeRun(c, db, id, userID, "queued", mode, trace, patch, s)
+	status := "queued"
+	if bench && len(patch) == 0 {
+		// Nothing to grade: the run changed no file, so it is a failed attempt as it stands.
+		status = "failed"
+	}
+	if bench && status == "queued" {
+		var queued int
+		if err = db.QueryRow("SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued'", userID).Scan(&queued); err != nil {
+			return "", submissionError{code: "server_error", stage: "bench queue", err: err}
+		}
+		if queued >= maxQueuedBench {
+			return "", submissionError{code: "bench_queue_full", err: errors.New("bench queue full"), message: fmt.Sprintf("you already have %d benchmark runs waiting to be graded; upload the rest later with puddle submit --bench --all-unsubmitted", queued)}
+		}
+	}
+	runID, err := storeRun(c, db, id, userID, status, mode, trace, patch, s)
+	if errors.Is(err, errDuplicateRun) {
+		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting and prompt"}
+	}
 	if err != nil {
 		return "", submissionError{code: "server_error", stage: "storage", err: err}
 	}
@@ -279,16 +439,19 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxMultipart)
 	var mode string
-	id, trace, patch, e := readSubmission(r, &mode)
+	var bench bool
+	id, trace, patch, e := readSubmission(r, &mode, &bench)
 	if e != nil {
 		if strings.Contains(e.Error(), "too_large") || strings.Contains(e.Error(), "request body too large") {
 			apiError(w, 413, "too_large")
+		} else if bench || strings.Contains(e.Error(), "bench") {
+			apiErrorMessage(w, 400, "invalid_request", e.Error())
 		} else {
 			apiError(w, 400, "invalid_request")
 		}
 		return
 	}
-	runID, e := submitValidated(a.c, a.db, u.ID, id, mode, trace, patch)
+	runID, e := submitValidatedTrack(a.c, a.db, u.ID, id, mode, trace, patch, bench)
 	if e != nil {
 		var se submissionError
 		if !errors.As(e, &se) {
@@ -301,15 +464,30 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 404, se.code)
 		case "too_large":
 			apiError(w, 413, se.code)
+		case "duplicate_run":
+			apiErrorMessage(w, 409, se.code, se.message)
+		case "bench_queue_full":
+			apiErrorMessage(w, 429, se.code, se.message)
 		case "server_error":
 			log.Printf("submit run %s: %v", se.stage, se.err)
 			apiError(w, 500, se.code)
 		default:
-			apiError(w, 400, se.code)
+			if se.message != "" {
+				apiErrorMessage(w, 400, se.code, se.message)
+			} else {
+				apiError(w, 400, se.code)
+			}
 		}
 		return
 	}
-	jsonReply(w, 202, map[string]any{"run_id": runID, "status": "queued", "mode": mode, "permalink": a.c.baseURL + "/r/" + runID})
+	reply := map[string]any{"run_id": runID, "status": "queued", "mode": mode, "permalink": a.c.baseURL + "/r/" + runID}
+	if bench {
+		reply["track"] = "benchmark"
+		if len(patch) == 0 {
+			reply["status"] = "failed"
+		}
+	}
+	jsonReply(w, 202, reply)
 }
 
 type runResult struct {
@@ -318,6 +496,8 @@ type runResult struct {
 	InferenceMS                                          sql.NullInt64
 	InferenceSource                                      sql.NullString
 	TotalParams, ActiveParams, ComputeFLOPs, ModelBytes  sql.NullInt64
+	Track                                                string
+	EndReason                                            sql.NullString
 }
 
 func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
@@ -328,7 +508,7 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var result runResult
-	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total,inference_ms,inference_source,total_params,active_params,compute_flops,model_bytes FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal, &result.InferenceMS, &result.InferenceSource, &result.TotalParams, &result.ActiveParams, &result.ComputeFLOPs, &result.ModelBytes)
+	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total,inference_ms,inference_source,total_params,active_params,compute_flops,model_bytes,track,end_reason FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal, &result.InferenceMS, &result.InferenceSource, &result.TotalParams, &result.ActiveParams, &result.ComputeFLOPs, &result.ModelBytes, &result.Track, &result.EndReason)
 	if e == sql.ErrNoRows {
 		apiError(w, 404, "run_not_found")
 		return
@@ -341,7 +521,10 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	if status == "grading" {
 		status = "queued"
 	}
-	response := map[string]any{"run_id": id, "status": status, "mode": result.Mode, "permalink": a.c.baseURL + "/r/" + id, "inference_ms": nil, "inference_source": nil, "total_params": nil, "active_params": nil, "compute_flops": nil, "model_bytes": nil}
+	response := map[string]any{"run_id": id, "status": status, "mode": result.Mode, "permalink": a.c.baseURL + "/r/" + id, "inference_ms": nil, "inference_source": nil, "total_params": nil, "active_params": nil, "compute_flops": nil, "model_bytes": nil, "track": result.Track, "end_reason": nil}
+	if result.EndReason.Valid {
+		response["end_reason"] = result.EndReason.String
+	}
 	if result.ModelBytes.Valid {
 		response["model_bytes"] = result.ModelBytes.Int64
 	}
