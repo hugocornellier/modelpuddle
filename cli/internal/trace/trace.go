@@ -1,9 +1,11 @@
 package trace
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -53,4 +55,53 @@ func (w *Writer) Close() error {
 		return e
 	}
 	return w.f.Close()
+}
+
+// UpdateStart sets fields on the run.start event of the closed trace at path, replacing the
+// file whole so a crash leaves either trace and never a mix.
+func UpdateStart(path string, fields map[string]any) error {
+	info, e := os.Stat(path)
+	if e != nil {
+		return e
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return e
+	}
+	lines := bytes.SplitAfter(b, []byte("\n"))
+	for i, line := range lines {
+		var event map[string]json.RawMessage
+		if json.Unmarshal(line, &event) != nil || string(event["event"]) != `"run.start"` {
+			continue
+		}
+		for k, v := range fields {
+			if event[k], e = json.Marshal(v); e != nil {
+				return e
+			}
+		}
+		out, e := json.Marshal(event)
+		if e != nil {
+			return e
+		}
+		lines[i] = append(out, '\n')
+		tmp, e := os.CreateTemp(filepath.Dir(path), ".trace-*")
+		if e != nil {
+			return e
+		}
+		defer os.Remove(tmp.Name())
+		if e = tmp.Chmod(info.Mode().Perm()); e == nil {
+			_, e = tmp.Write(bytes.Join(lines, nil))
+		}
+		if e == nil {
+			e = tmp.Sync()
+		}
+		if e2 := tmp.Close(); e == nil {
+			e = e2
+		}
+		if e != nil {
+			return e
+		}
+		return os.Rename(tmp.Name(), path)
+	}
+	return errors.New("trace has no run.start")
 }

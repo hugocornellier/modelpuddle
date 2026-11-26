@@ -196,6 +196,43 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	}
 }
 
+// A model without the thinking capability runs with think false; if it thinks anyway the
+// run is recorded as a thinking run, so no upload pairs think false with thinking text.
+func TestBenchRunThatThinksAnywayRecordsThinkTrue(t *testing.T) {
+	thinkingRead := strings.Replace(readCall, `"role":"assistant",`, `"role":"assistant","thinking":"Read it first.",`, 1)
+	f := newFakeOllama(t, func(i int) string {
+		return []string{thinkingRead, fixCall, testCall, stopReply}[min(i, 4)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 3}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "done" || !line.Solved {
+		t.Fatalf("line: %+v", line)
+	}
+	if first, later := f.options[0]["num_predict"], f.options[1]["num_predict"]; first != float64(2048) || later != float64(harness.ThinkReplyCap) {
+		t.Fatalf("num_predict: first %v, later %v", first, later)
+	}
+	evs := events(t, line.RunDir)
+	start := evs[1]
+	if start["event"] != "run.start" || start["think"] != true || start["think_setting"] != "auto" || start["think_seen"] != true || start["reply_cap"] != float64(harness.ThinkReplyCap) {
+		t.Fatalf("run.start: %v", start)
+	}
+	thinking := 0
+	for _, e := range evs {
+		if e["event"] == "llm.response" && e["thinking"] != nil {
+			thinking++
+		}
+	}
+	if thinking != 1 {
+		t.Fatalf("%d replies with thinking, want 1", thinking)
+	}
+	assertBenchOrder(t, evs)
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func benchAgent(t *testing.T, url string) (*agent.Agent, harness.BenchRules) {
 	t.Helper()
 	cfg, err := harness.ForBench(harness.Overrides{})
