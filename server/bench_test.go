@@ -146,7 +146,7 @@ func benchTrace(o benchOpts) []byte {
 	}
 	textHash := sha256.Sum256([]byte(o.text))
 	patchHash := sha256.Sum256(o.patch)
-	start := map[string]any{"event": "run.start", "challenge_id": o.challenge, "harness_version": o.harness, "challenge_harness_version": "0.1.0-dev", "bench_rules": map[string]any{"nudge": benchNudge, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}, "model_identity": map[string]any{"name": o.model, "quantization_level": o.quant, "digest": o.digest}, "bench": true, "preset": map[string]any{"id": o.preset, "prompt_sha256": hex.EncodeToString(textHash[:]), "text": o.text}, "seed": o.seed, "sampler": map[string]any{"temperature": 0.6, "top_k": 20}, "sampler_source": "model-defaults", "engine_version": "0.40.0", "cli_version": "0.5.0", "num_ctx": numCtx, "num_predict": 2048, "think": o.think, "think_setting": "auto", "caps": map[string]any{"max_turns": 30, "max_model_requests_per_turn": maxRequests, "max_total_tokens": maxTotal, "command_timeout_seconds": 120}, "hardware": map[string]any{"chip": "Apple M4 Max", "memory_bytes": 48 * 1024 * 1024 * 1024}}
+	start := map[string]any{"event": "run.start", "challenge_id": o.challenge, "harness_version": o.harness, "challenge_harness_version": "0.1.0-dev", "bench_rules": map[string]any{"nudge": benchNudge, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}, "model_identity": map[string]any{"name": o.model, "quantization_level": o.quant, "digest": o.digest}, "bench": true, "preset": map[string]any{"id": o.preset, "prompt_sha256": hex.EncodeToString(textHash[:]), "text": o.text}, "seed": o.seed, "sampler": map[string]any{"seed": o.seed, "temperature": 0.6, "top_k": 20}, "sampler_source": "model-defaults", "engine_version": "0.40.0", "cli_version": "0.5.0", "num_ctx": numCtx, "num_predict": 2048, "think": o.think, "think_setting": "auto", "caps": map[string]any{"max_turns": 30, "max_model_requests_per_turn": maxRequests, "max_total_tokens": maxTotal, "command_timeout_seconds": 120}, "hardware": map[string]any{"chip": "Apple M4 Max", "memory_bytes": 48 * 1024 * 1024 * 1024}}
 	for k, v := range o.start {
 		if v == nil {
 			delete(start, k)
@@ -336,7 +336,7 @@ func TestBenchUploadValidation(t *testing.T) {
 		t.Fatal(e)
 	}
 	sum := sha256.Sum256([]byte(minimalPrompt))
-	if track != "benchmark" || preset != "minimal" || sha != hex.EncodeToString(sum[:]) || seed != 7 || reason != "done" || engine != "0.40.0" || cli != "0.5.0" || sampler != `{"temperature":0.6,"top_k":20}` || harness != "0.2.0-dev" {
+	if track != "benchmark" || preset != "minimal" || sha != hex.EncodeToString(sum[:]) || seed != 7 || reason != "done" || engine != "0.40.0" || cli != "0.5.0" || sampler != `{"seed":7,"temperature":0.6,"top_k":20}` || harness != "0.2.0-dev" {
 		t.Fatalf("bench columns wrong: %s %s %s %d %s %s %s %s", track, preset, sha, seed, reason, engine, cli, sampler)
 	}
 	cases := []struct {
@@ -366,6 +366,19 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"capitalised User.msg", benchOpts{late: []map[string]any{{"event": "User.msg", "text": "look in src/a.js"}}}, `event "User.msg" looks like human input`},
 		{"preset after a reply", benchOpts{early: []map[string]any{{"event": "llm.response", "text": "Hi.", "prompt_eval_count": 10, "eval_count": 5, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "preset message must come before the first model reply"},
 		{"interrupt without timeout", benchOpts{late: []map[string]any{{"event": "user.interrupt"}}}, "user.interrupt is allowed only in a run that ended on timeout"},
+		{"negative seed", benchOpts{seed: -5}, "seed -5 is negative"},
+		{"empty sampler", benchOpts{start: map[string]any{"sampler": map[string]any{}}}, "sampler must be a non-empty object"},
+		{"sampler not an object", benchOpts{start: map[string]any{"sampler": "defaults"}}, "sampler must be a non-empty object"},
+		{"sampler without seed", benchOpts{start: map[string]any{"sampler": map[string]any{"temperature": 0.6}}}, "sampler seed missing does not match"},
+		{"sampler seed differs", benchOpts{seed: 41, start: map[string]any{"sampler": map[string]any{"seed": 42, "temperature": 0.6}}}, "sampler seed 42 does not match run.start's seed 41"},
+		{"sampler sets num_ctx", benchOpts{seed: 43, start: map[string]any{"sampler": map[string]any{"seed": 43, "num_ctx": 1048576}}}, "sampler must not set num_ctx"},
+		{"sampler sets num_predict", benchOpts{seed: 44, start: map[string]any{"sampler": map[string]any{"seed": 44, "num_predict": -1}}}, "sampler must not set num_predict"},
+		{"prompt over num_ctx", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 65537, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "prompt_eval_count 65537 is over num_ctx 65536"},
+		{"reply over num_predict", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 2049, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "eval_count 2049 is over the reply cap 2048"},
+		{"thinking reply over the think cap", benchOpts{think: true, late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 8193, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}}, "eval_count 8193 is over the reply cap 8192"},
+		{"thinking text with think off", benchOpts{late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": "Let me look."}}}, "think is false but a reply has thinking text"},
+		{"wrong reply cap", benchOpts{start: map[string]any{"reply_cap": 8192}}, "reply_cap 8192 does not match 2048"},
+		{"wrong reply cap with thinking", benchOpts{think: true, start: map[string]any{"reply_cap": 2048}}, "reply_cap 2048 does not match 8192"},
 	}
 	for _, tc := range cases {
 		tc.o.patch = patch
@@ -384,6 +397,10 @@ func TestBenchUploadValidation(t *testing.T) {
 	if status, _ := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "yes"); status != 400 {
 		t.Fatalf("bench=yes accepted: %d", status)
 	}
+	// A reply as long as the cap, a prompt as long as num_ctx and a reply_cap the CLI reports pass;
+	// with thinking on the cap is raised to 8192, and thinking text is allowed.
+	env.bench(env.bob, benchOpts{patch: patch, start: map[string]any{"reply_cap": 2048}, late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 65536, "eval_count": 2048, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}}})
+	env.bench(env.bob, benchOpts{patch: patch, think: true, start: map[string]any{"reply_cap": 8192}, late: []map[string]any{{"event": "llm.response", "text": "More.", "prompt_eval_count": 0, "eval_count": 8192, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": "Let me look."}}})
 	// Unknown events are not human input, and a timed-out run may carry user.interrupt.
 	env.bench(env.bob, benchOpts{patch: patch, late: []map[string]any{{"event": "llm.malformed", "text": "{"}, {"event": "machine.sample", "load": 0.5}}})
 	env.bench(env.bob, benchOpts{patch: patch, reason: "timeout", late: []map[string]any{{"event": "user.interrupt"}}})
@@ -410,7 +427,7 @@ func TestBenchUploadValidation(t *testing.T) {
 	}
 	var count int
 	env.db.QueryRow("SELECT count(*) FROM runs").Scan(&count)
-	if count != 6 {
+	if count != 8 {
 		t.Fatalf("rejected uploads created runs: %d rows", count)
 	}
 }

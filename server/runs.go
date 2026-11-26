@@ -49,6 +49,10 @@ type score struct {
 	FirstReply int
 	HumanLike  []string
 	Interrupts int
+	// MaxPromptEval and MaxEval are the largest llm.response counts, and ThinkingSeen whether
+	// a reply carried thinking text, which bench validation checks against run.start.
+	MaxPromptEval, MaxEval int64
+	ThinkingSeen           bool
 }
 
 // harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's,
@@ -196,6 +200,17 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 		} else if event == "llm.response" {
 			if result.FirstReply == 0 {
 				result.FirstReply = i
+			}
+			// A reply cut off by a time limit has null counts, which leave these unchanged.
+			var in, out int64
+			if json.Unmarshal(v["prompt_eval_count"], &in) == nil && in > result.MaxPromptEval {
+				result.MaxPromptEval = in
+			}
+			if json.Unmarshal(v["eval_count"], &out) == nil && out > result.MaxEval {
+				result.MaxEval = out
+			}
+			if field(v, "thinking") != "" {
+				result.ThinkingSeen = true
 			}
 		} else if event == "user.interrupt" {
 			result.Interrupts++

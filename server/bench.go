@@ -162,6 +162,10 @@ func startInt(s score, key string) (int64, bool) {
 	return n, true
 }
 
+// thinkReplyCap is the reply cap of a run with thinking on (the CLI's harness.ThinkReplyCap):
+// num_predict, raised to this when it is lower.
+const thinkReplyCap = 8192
+
 // validateBench checks a bench trace against the challenge's pins. Every message names the
 // field that did not match, because the CLI shows it to the player.
 func validateBench(s score, pins benchPins) error {
@@ -248,15 +252,48 @@ func validateBench(s score, pins benchPins) error {
 			return fmt.Errorf("bench run: caps.%s %s does not match the challenge's %d", c.name, got, c.want)
 		}
 	}
-	if _, ok := startInt(s, "seed"); !ok {
+	seed, ok := startInt(s, "seed")
+	if !ok {
 		return errors.New("bench run: seed missing or not an integer")
+	}
+	if seed < 0 {
+		return fmt.Errorf("bench run: seed %d is negative", seed)
 	}
 	if field(s.Start, "sampler_source") != "model-defaults" {
 		return errors.New(`bench run: sampler_source must be "model-defaults"`)
 	}
 	var sampler map[string]json.RawMessage
-	if raw, ok := s.Start["sampler"]; !ok || json.Unmarshal(raw, &sampler) != nil || sampler == nil {
-		return errors.New("bench run: sampler must be an object (the model's own defaults)")
+	if raw, ok := s.Start["sampler"]; !ok || json.Unmarshal(raw, &sampler) != nil || len(sampler) == 0 {
+		return errors.New("bench run: sampler must be a non-empty object (the model's own defaults and the seed)")
+	}
+	var samplerSeed int64
+	if json.Unmarshal(sampler["seed"], &samplerSeed) != nil || samplerSeed != seed {
+		return fmt.Errorf("bench run: sampler seed %s does not match run.start's seed %d", rawOrMissing(sampler["seed"]), seed)
+	}
+	for _, key := range []string{"num_ctx", "num_predict"} {
+		if _, present := sampler[key]; present {
+			return fmt.Errorf("bench run: sampler must not set %s (run.start reports it)", key)
+		}
+	}
+	// The replies must fit the settings run.start reports: Ollama never evaluates a prompt
+	// longer than num_ctx or a reply longer than the reply cap, and think false has no thinking.
+	replyCap := pins.NumPredict
+	if s.Think && replyCap < thinkReplyCap {
+		replyCap = thinkReplyCap
+	}
+	if _, present := s.Start["reply_cap"]; present {
+		if n, ok := startInt(s, "reply_cap"); !ok || n != replyCap {
+			return fmt.Errorf("bench run: reply_cap %s does not match %d", rawOrMissing(s.Start["reply_cap"]), replyCap)
+		}
+	}
+	if s.MaxPromptEval > pins.NumCtx {
+		return fmt.Errorf("bench run: a reply's prompt_eval_count %d is over num_ctx %d", s.MaxPromptEval, pins.NumCtx)
+	}
+	if s.MaxEval > replyCap {
+		return fmt.Errorf("bench run: a reply's eval_count %d is over the reply cap %d", s.MaxEval, replyCap)
+	}
+	if !s.Think && s.ThinkingSeen {
+		return errors.New("bench run: think is false but a reply has thinking text")
 	}
 	if s.Digest == "" || s.Quant == "" {
 		return errors.New("bench run: model_identity needs digest and quantization_level")
@@ -668,7 +705,12 @@ func samplerText(raw sql.NullString) string {
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
-		keys = append(keys, k)
+		if k != "seed" { // shown as the run's seed
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return "none set"
 	}
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
