@@ -17,6 +17,9 @@ func (m *Model) enterWork() tea.Cmd {
 	m.loading = false
 	m.busy = false
 	m.notice = ""
+	if m.opts.ModelWarning != "" {
+		return nil
+	}
 	if m.modelName == "choose model" {
 		m.notice = "Choose a model with m before starting work."
 		return nil
@@ -159,6 +162,9 @@ func (m *Model) sendWork(raw string) tea.Cmd {
 }
 
 func (m *Model) workKey(k string) (tea.Model, tea.Cmd) {
+	if m.opts.ModelWarning != "" && m.input == "" && k == "s" {
+		return m.requestSetup()
+	}
 	if m.workApproval != nil {
 		decision := work.Declined
 		switch k {

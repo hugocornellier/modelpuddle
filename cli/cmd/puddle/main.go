@@ -300,13 +300,35 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	session, err := provider.Ensure(ctx, home, ollamaURL, os.Stdin, os.Stdout, interactive, command != "models")
+	modelWarning := ""
+	var unavailable *provider.FolderUnavailableError
+	opensTUI := command == "" || command == "work" || (command == "play" && !plain && script == "")
+	if errors.As(err, &unavailable) && interactive && opensTUI {
+		// Open Puddle anyway: it shows the warning in red and s runs setup.
+		session, err, modelWarning = &provider.Session{URL: ollamaURL}, nil, unavailable.Warning()
+	}
 	if err != nil {
 		return err
 	}
-	defer session.Stop()
+	defer func() { session.Stop() }()
 	ollamaURL = session.URL
+	runTUI := func(opts tui.Options) error {
+		opts.ModelWarning = modelWarning
+		err := openBrowser(opts)
+		if !errors.Is(err, tui.ErrSetupRequested) {
+			return err
+		}
+		next, err := provider.Configure(ctx, home, "", os.Stdin, os.Stdout, true)
+		if err != nil {
+			return err
+		}
+		session.Stop()
+		session = next
+		opts.OllamaURL, opts.ModelWarning = next.URL, ""
+		return openBrowser(opts)
+	}
 	if command == "work" {
-		return tui.Run(tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: tui.LastUsedModel(home), Server: server, InitialWork: true})
+		return runTUI(tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: tui.LastUsedModel(home), Server: server, InitialWork: true})
 	}
 	if command == "models" {
 		if modelsAction == "params" {
@@ -368,7 +390,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		}
 	}
 	if command == "" {
-		return openBrowser(tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: strings.TrimSpace(updater.Notice(ctx, home) + " " + session.Notice)})
+		return runTUI(tui.Options{Home: home, Think: think, ChallengesDir: challengesDir, OllamaURL: ollamaURL, Model: model, Server: server, UpdateNotice: strings.TrimSpace(updater.Notice(ctx, home) + " " + session.Notice)})
 	}
 	c, err := challenge.Load(dir)
 	var remote *challenge.Remote
@@ -412,7 +434,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		} else {
 			opts.InitialChallenge = &c
 		}
-		return tui.Run(opts)
+		return runTUI(opts)
 	}
 	if script == "" {
 		if notice := updater.Notice(ctx, home); notice != "" {

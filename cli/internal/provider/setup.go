@@ -68,6 +68,9 @@ func Ensure(ctx context.Context, home, overrideURL string, input io.Reader, outp
 		}
 		session = &Session{URL: url}
 	} else {
+		if err := ValidateStore(cfg); err != nil {
+			return nil, &FolderUnavailableError{Path: cfg.ModelDir, Err: err}
+		}
 		session, err = StartManaged(ctx, home, cfg, lineProgress(output))
 		if err != nil {
 			return nil, err
@@ -132,7 +135,11 @@ func Configure(ctx context.Context, home, existingURL string, input io.Reader, o
 			return session, nil
 		}
 	} else if existingURL == defaultURL && current.Kind != "managed" {
-		if session, models, ok, err := connectStandalone(ctx, defaultURL, output); err != nil {
+		var unavailable *FolderUnavailableError
+		if session, models, ok, err := connectStandalone(ctx, defaultURL, output); errors.As(err, &unavailable) {
+			fmt.Fprintf(output, "Your existing Ollama model folder is unavailable: %s\n", unavailable.Path)
+			fmt.Fprintln(output, "Choose a new model folder below, or reconnect its drive and run puddle again.")
+		} else if err != nil {
 			return nil, err
 		} else if ok {
 			if len(Suitable(models)) == 0 && offerDownload {
@@ -150,7 +157,10 @@ func Configure(ctx context.Context, home, existingURL string, input io.Reader, o
 	}
 	fmt.Fprintln(output, "Puddle can download and run a private local model engine for you.")
 	fmt.Fprintln(output, "Models can take several GB. Challenges and run files stay in Puddle's normal folder.")
-	if current.Kind == "managed" {
+	if current.Kind == "managed" && ValidateStore(current) != nil {
+		fmt.Fprintf(output, "Your current model folder is unavailable: %s\n", current.ModelDir)
+		fmt.Fprintln(output, "Choose a new model folder below, or reconnect its drive and run puddle again.")
+	} else if current.Kind == "managed" {
 		answer, err := ask(in, output, "Keep your current model folder? [Y/n] ")
 		if err != nil {
 			return nil, err
@@ -351,9 +361,27 @@ func missingStandaloneStoreAt(home string) error {
 		target = filepath.Join(filepath.Dir(store), target)
 	}
 	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("your existing model folder is unavailable: %s. Reconnect its drive, then run puddle again. To choose another folder, run puddle setup", target)
+		return &FolderUnavailableError{Path: target}
 	}
 	return nil
+}
+
+// FolderUnavailableError reports a saved model folder Puddle cannot reach,
+// usually because the drive holding it is disconnected.
+type FolderUnavailableError struct {
+	Path string
+	Err  error
+}
+
+func (e *FolderUnavailableError) Error() string {
+	return fmt.Sprintf("your model folder is unavailable: %s. Reconnect its drive, then run puddle again. To choose another folder, run puddle setup", e.Path)
+}
+
+func (e *FolderUnavailableError) Unwrap() error { return e.Err }
+
+// Warning is the in-app text: models cannot run until the folder is back or replaced.
+func (e *FolderUnavailableError) Warning() string {
+	return fmt.Sprintf("Model folder unavailable: %s. Its drive may be disconnected. Models cannot run until Puddle has a model folder it can reach: reconnect the drive, or press s to choose a new model folder.", e.Path)
 }
 
 func appInstalled() bool {

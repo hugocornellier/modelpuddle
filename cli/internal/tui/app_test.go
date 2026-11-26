@@ -493,6 +493,63 @@ func TestModelPickerUnavailable(t *testing.T) {
 		t.Fatal("missing connection error")
 	}
 }
+func TestMissingModelFolderOpensWithWarningAndSetupKey(t *testing.T) {
+	warning := "Model folder unavailable: /Volumes/Gone/models. press s to choose a new model folder."
+	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", OllamaURL: "http://127.0.0.1:1", Model: "fake:latest", ModelWarning: warning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	red := m.theme.bad("⚠")
+	if red == "⚠" || !strings.Contains(m.render(), red[:strings.Index(red, "⚠")]+"  ⚠ Model folder unavailable:") {
+		t.Fatalf("home has no red warning: %q", m.render())
+	}
+	if !strings.Contains(ansi.Strip(m.render()), "s new model folder") {
+		t.Fatal("home footer does not offer the setup key")
+	}
+	special(m, tea.KeyEnter)
+	if cmd := special(m, tea.KeyEnter); cmd != nil || m.screen != challengeScreen || m.loading || !strings.Contains(ansi.Strip(m.render()), "/Volumes/Gone/models") {
+		t.Fatalf("a challenge started without a model folder: screen %d, loading %v", m.screen, m.loading)
+	}
+	if cmd := press(m, 'm'); cmd != nil || m.modelError != warning {
+		t.Fatal("the model list probed an engine while the folder is missing")
+	}
+	special(m, tea.KeyEscape)
+	m.screen = homeScreen
+	if cmd := press(m, 's'); cmd == nil || !m.setupRequested {
+		t.Fatal("s did not request setup")
+	}
+	plain, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", Model: "fake:latest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd := press(plain, 's'); cmd != nil || plain.setupRequested {
+		t.Fatal("s quit Puddle with a working model folder")
+	}
+	c, err := challenge.Load("../../../challenges/abc-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", Model: "fake:latest", InitialChallenge: &c, ModelWarning: warning})
+	if err != nil || direct.screen != challengeScreen || direct.loading {
+		t.Fatalf("play opened without a model folder: %v", err)
+	}
+	unchosen, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", ModelWarning: warning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	special(unchosen, tea.KeyEnter)
+	special(unchosen, tea.KeyEnter)
+	if unchosen.screen != challengeScreen || !strings.Contains(unchosen.notice, "Press s") {
+		t.Fatalf("enter without a model left the challenge screen: %d %q", unchosen.screen, unchosen.notice)
+	}
+	work, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", Model: "fake:latest", InitialWork: true, ModelWarning: warning})
+	if err != nil || work.loading || !strings.Contains(ansi.Strip(work.render()), "/Volumes/Gone/models") {
+		t.Fatalf("work mode without a model folder: %v", err)
+	}
+	if cmd := press(work, 's'); cmd == nil || !work.setupRequested {
+		t.Fatal("s on the work screen did not request setup")
+	}
+}
 func TestBrowserShowsModelSourceSetupMessage(t *testing.T) {
 	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", OllamaURL: "http://127.0.0.1:1"})
 	if err != nil {

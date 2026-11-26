@@ -39,6 +39,7 @@ type Options struct {
 	Think            string // the player's thinking choice from the command line; "" uses the saved one
 	Server           string
 	UpdateNotice     string
+	ModelWarning     string // set when the saved model folder cannot be reached; models stay off until setup
 	InitialChallenge *challenge.Challenge
 	InitialRemote    *challenge.Remote
 	Store            *challenge.Store
@@ -57,6 +58,7 @@ type Model struct {
 	entries              []entry
 	store                challenge.Store
 	offline              bool
+	setupRequested       bool
 	preparingChallenge   bool
 	records              []runRecord
 	selected             int
@@ -265,8 +267,20 @@ func New(opts Options) (*Model, error) {
 		m.screen = workScreen
 		m.loading = true
 	}
+	if opts.ModelWarning != "" {
+		m.modelError = opts.ModelWarning
+		if m.screen == playScreen {
+			m.screen = challengeScreen
+		}
+		m.loading = false
+	}
 	return m, nil
 }
+
+// ErrSetupRequested is returned by Run when the player pressed s to choose a
+// new model folder; the caller runs puddle setup and opens Puddle again.
+var ErrSetupRequested = errors.New("model setup requested")
+
 func Run(opts Options) error {
 	m, err := New(opts)
 	if err != nil {
@@ -275,10 +289,26 @@ func Run(opts Options) error {
 	p := tea.NewProgram(m)
 	m.deliver = p.Send
 	_, err = p.Run()
+	if err == nil && m.setupRequested {
+		return ErrSetupRequested
+	}
 	return err
 }
 func (m *Model) Init() tea.Cmd {
+	if m.opts.ModelWarning != "" {
+		// Never fall back to another engine's models while the saved folder is missing.
+		return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity())
+	}
 	return tea.Batch(tea.RequestBackgroundColor, m.loadIdentity(), m.loadModels())
+}
+
+// requestSetup quits so the caller can run puddle setup, when the model folder is missing.
+func (m *Model) requestSetup() (tea.Model, tea.Cmd) {
+	if m.opts.ModelWarning == "" {
+		return m, nil
+	}
+	m.setupRequested = true
+	return m, tea.Quit
 }
 func (m *Model) loadModels() tea.Cmd {
 	url := m.opts.OllamaURL
@@ -361,6 +391,10 @@ func (m *Model) refreshHistory() {
 func (m *Model) openModels() tea.Cmd {
 	m.returnScreen = m.screen
 	m.screen = modelScreen
+	if m.opts.ModelWarning != "" {
+		m.modelError = m.opts.ModelWarning
+		return nil
+	}
 	m.modelError = ""
 	return m.loadModels()
 }
@@ -380,6 +414,11 @@ func (m *Model) setupChallenge() tea.Cmd {
 func (m *Model) preparePlay() tea.Cmd {
 	cur := m.current()
 	if cur == nil {
+		return nil
+	}
+	if m.opts.ModelWarning != "" {
+		m.screen = challengeScreen
+		m.notice = "Models cannot run without a model folder. Press s to choose one."
 		return nil
 	}
 	c := cur.Challenge
@@ -878,6 +917,8 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			return m, m.openModels()
 		case "w":
 			return m, m.enterWork()
+		case "s":
+			return m.requestSetup()
 		case "down", "j", "up", "k":
 			ids := m.matches()
 			at := 0
@@ -910,11 +951,13 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			_ = RememberThink(m.opts.Home, string(m.think))
 		case "m":
 			return m, m.openModels()
+		case "s":
+			return m.requestSetup()
 		case "enter":
 			if m.preparingChallenge {
 				return m, nil
 			}
-			if m.modelName == "choose model" {
+			if m.modelName == "choose model" && m.opts.ModelWarning == "" {
 				return m, m.openModels()
 			}
 			return m, m.preparePlay()

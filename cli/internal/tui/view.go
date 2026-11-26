@@ -80,10 +80,26 @@ func (m *Model) render() string {
 	case helpScreen:
 		body, footer = m.helpView()
 	}
+	if m.opts.ModelWarning != "" && m.screen != playScreen && m.screen != workScreen && m.screen != helpScreen && m.screen != modelScreen {
+		body = append(m.modelWarningLines(m.width-2), body...)
+	}
 	if m.width < 100 {
 		body = append([]string{m.theme.navLine(left, m.width-1)}, body...)
 	}
 	return exactFrame(header, body, footer, m.width, m.height, m.screen == playScreen || m.screen == workScreen, m.theme)
+}
+
+// modelWarningLines is the red banner shown while the saved model folder is unreachable.
+func (m *Model) modelWarningLines(width int) []string {
+	lines := []string{""}
+	for i, line := range strings.Split(ansi.Wordwrap(m.opts.ModelWarning, max(20, width-6), ""), "\n") {
+		prefix := "    "
+		if i == 0 {
+			prefix = "  ⚠ "
+		}
+		lines = append(lines, m.theme.bad(prefix+line))
+	}
+	return lines
 }
 func (m *Model) homeView() ([]string, string) {
 	t := m.theme
@@ -150,6 +166,9 @@ func (m *Model) homeView() ([]string, string) {
 		lines = append(lines, "  "+t.accent("Filter: "+m.filterDraft+"▌"))
 	} else if m.filter != "" {
 		lines = append(lines, "  "+t.subtle("Filter: "+m.filter))
+	}
+	if m.opts.ModelWarning != "" {
+		return lines, "  " + t.bad("s new model folder") + t.subtle("    ↑↓ / j k move    enter open    / filter    ? help    q quit")
 	}
 	return lines, t.subtle("  ↑↓ / j k move    enter open    w work    / filter    m models    ? help    q quit")
 }
@@ -239,6 +258,9 @@ func (m *Model) chatView() ([]string, string) {
 	top := []string{ansi.Truncate("  "+t.subtle(reminder), w-1, "…"), t.rule(w - 1)}
 	if m.updateNotice != "" {
 		top = append(top, ansi.Truncate("  "+t.warn(m.updateNotice), w-1, "…"))
+	}
+	if m.opts.ModelWarning != "" {
+		top = append(top, m.modelWarningLines(w)[1:]...)
 	}
 	var content []string
 	if m.loading {

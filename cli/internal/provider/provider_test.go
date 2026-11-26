@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -216,5 +217,65 @@ func TestProbeUsesShowForOlderOllamaModelLists(t *testing.T) {
 	models, err := Probe(context.Background(), server.URL)
 	if err != nil || len(Suitable(models)) != 1 {
 		t.Fatalf("older Ollama tool model was missed: %+v, %v", models, err)
+	}
+}
+
+func TestMissingModelFolderIsTypedForTheApp(t *testing.T) {
+	home := t.TempDir()
+	store := filepath.Join(home, ".ollama", "models")
+	if err := os.MkdirAll(filepath.Dir(store), 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(home, "unplugged-drive", "models")
+	if err := os.Symlink(target, store); err != nil {
+		t.Fatal(err)
+	}
+	var unavailable *FolderUnavailableError
+	if err := missingStandaloneStoreAt(home); !errors.As(err, &unavailable) || unavailable.Path != target || !strings.Contains(unavailable.Warning(), "new model folder") {
+		t.Fatalf("standalone folder error: %v", err)
+	}
+	puddleHome := t.TempDir()
+	cfg := Config{Kind: "managed", ModelDir: filepath.Join(home, "gone", "models"), StoreID: "x"}
+	if err := Save(puddleHome, cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Ensure(context.Background(), puddleHome, "", strings.NewReader(""), &bytes.Buffer{}, true, true)
+	if !errors.As(err, &unavailable) || unavailable.Path != cfg.ModelDir {
+		t.Fatalf("managed folder error: %v", err)
+	}
+}
+
+func TestSetupOffersNewFolderWhenModelFolderIsMissing(t *testing.T) {
+	if _, err := Probe(context.Background(), defaultURL); err == nil {
+		t.Skip("an engine is running on the default port")
+	}
+	home := t.TempDir()
+	store := filepath.Join(home, ".ollama", "models")
+	if err := os.MkdirAll(filepath.Dir(store), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "unplugged-drive", "models"), store); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ollama"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin)
+	puddleHome := t.TempDir()
+	for _, saved := range []Config{{Kind: "external", URL: defaultURL}, {Kind: "managed", ModelDir: filepath.Join(home, "gone"), StoreID: "x"}} {
+		if err := Save(puddleHome, saved); err != nil {
+			t.Fatal(err)
+		}
+		var output bytes.Buffer
+		// Decline Puddle's own folder, then give no path: setup must reach the folder question.
+		_, err := Configure(context.Background(), puddleHome, "", strings.NewReader("n\n\n"), &output, true)
+		if err == nil || err.Error() != "model folder is required" {
+			t.Fatalf("%s: setup did not reach the folder choice: %v\n%s", saved.Kind, err, output.String())
+		}
+		if !strings.Contains(output.String(), "model folder is unavailable") || strings.Contains(output.String(), "Keep your current model folder") {
+			t.Fatalf("%s: setup output: %q", saved.Kind, output.String())
+		}
 	}
 }
