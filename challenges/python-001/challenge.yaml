@@ -2,7 +2,7 @@ id: python-001
 kind: python
 status: draft
 title: Keep downloads inside the shared folder
-difficulty: easy
+difficulty: medium
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public
