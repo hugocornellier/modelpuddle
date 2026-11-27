@@ -12,12 +12,12 @@ import (
 func TestAboutPageAndLeaderboardRedirect(t *testing.T) {
 	env := newBenchEnv(t)
 	page := env.get("/about")
-	for _, id := range []string{"scoring", "glossary", "quiet", "provisional", "unranked", "seed", "minimal", "nudges", "cap-hit", "compute", "digest", "quant", "thinking", "agentic"} {
+	for _, id := range []string{"scoring", "glossary", "interval", "tied", "quiet", "provisional", "unranked", "seed", "minimal", "nudges", "cap-hit", "compute", "digest", "quant", "thinking", "agentic"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("/about lacks #%s", id)
 		}
 	}
-	if !strings.Contains(page, "<title>About · ModelPuddle</title>") || !strings.Contains(page, "Score = 90% solve rate + 5% efficiency + 5% speed, out of 100.") {
+	if !strings.Contains(page, "<title>About · ModelPuddle</title>") || !strings.Contains(page, "Score is the solve rate, out of 100: the share of a model's runs that pass on each challenge, averaged over the challenges so that every challenge weighs the same") {
 		t.Error("/about needs its title and the score formula")
 	}
 	if !strings.Contains(page, `<a href="/about" aria-current="page">About</a>`) || !strings.Contains(env.get("/"), `<a href="/about" >About</a>`) {

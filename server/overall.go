@@ -12,27 +12,30 @@ import (
 // challenge boards (boardRuns: benchmark runs of the minimal preset at its current prompt
 // version):
 //
-//	score = 90 × solve rate + 5 × efficiency + 5 × speed, out of 100
+//	score = 100 × the mean over challenges of the model's pass rate on each
 //
-// Solve rate is solved runs over graded runs, every challenge and seed together, as on /bench.
-// Efficiency and speed come from the model's place on each challenge board, scaled from 1 for
-// the first row to 0 for the last (1 when the model is alone on it). Efficiency has two parts:
-// tokens, the mean over every challenge of the Fewest tokens place, and compute, the mean of
-// the Least compute place; a challenge the model never solved counts 0 in both. Compute needs
-// the model's parameter count: a solved challenge with no compute figure is left out of it,
-// and a model with no parameter count has no compute part, so its efficiency is tokens alone;
-// otherwise efficiency is the mean of the two. Speed is the mean of the Fastest places (quiet
-// runs only); an unsolved challenge counts 0, and a solved challenge with no quiet run is left
-// out, since a busy machine says nothing about the model.
+// Each challenge weighs the same, whatever its seed count. Only graded runs count: passed or
+// failed, which a benchmark run is only when it ended done, cap_hit or timeout (benchEndReasons);
+// a run that ended in an error is never uploaded, and one the grader could not grade is not
+// passed or failed. Beside the score, a two-level bootstrap (bootstrapScores) gives its 95%
+// interval and the model's rank range, and rows whose intervals overlap are tied (tieGroups):
+// they share a place, the place of the group's first row.
+//
+// Efficiency and speed are shown beside the score but are not part of it: tokens are not
+// comparable across tokenizers and time depends on the machine. Both come from the model's
+// place on each challenge board, scaled from 1 for the first row to 0 for the last (1 when the
+// model is alone on it). Efficiency has two parts: tokens, the mean over every challenge of the
+// Fewest tokens place, and compute, the mean of the Least compute place; a challenge the model
+// never solved counts 0 in both. Compute needs the model's parameter count: a solved challenge
+// with no compute figure is left out of it, and a model with no parameter count has no compute
+// part, so its efficiency is tokens alone; otherwise efficiency is the mean of the two. Speed is
+// the mean of the Fastest places (quiet runs only); an unsolved challenge counts 0, and a solved
+// challenge with no quiet run is left out, since a busy machine says nothing about the model.
 // Models are ordered by score, then solve rate. Only models with at least overallMinRuns
-// graded runs on every challenge are ranked; the rest are listed after them as provisional.
+// graded runs on every challenge are ranked; the rest are listed after them as provisional,
+// with their score over the challenges they cover.
 // The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
-const (
-	overallSolveWeight = 90
-	overallEffWeight   = 5
-	overallSpeedWeight = 5
-	overallMinRuns     = 3 // graded runs (seeds) a model needs on each challenge to be ranked
-)
+const overallMinRuns = 3 // graded runs (seeds) a model needs on each challenge to be ranked
 
 // overallCount is one model's graded and solved board runs on one challenge.
 type overallCount struct{ Graded, Solved int }
@@ -52,7 +55,7 @@ type overallInput struct {
 }
 
 type overallRow struct {
-	Rank                       int // 0: provisional, not ranked
+	Rank                       int // the place, shared by a tie group; 0: provisional, not ranked
 	Model, URL                 string
 	Think, Current             bool
 	Solved, Graded, Covered    int
@@ -67,8 +70,31 @@ type overallRow struct {
 	TokensPerSolve             string // median tokens of a solved run, "" when none
 	MedianTime                 string // median inference of a quiet solved run, "" when none
 	PercentText, ChallengeText string
-	Provisional                string // why the model is not ranked, "" when it is
-	Color                      int    // the model's dot, as on /bench
+	Provisional                string  // why the model is not ranked, "" when it is
+	Color                      int     // the model's dot, as on /bench
+	Low, High                  float64 // the score's 95% interval
+	RankLow, RankHigh          int     // the 95% rank range; 0 when provisional
+	IntervalText               string  // "82 to 94"
+	RankRangeText              string  // "rank #2 to #4", "" when provisional
+	Tied                       bool    // the row shares its place with another
+	TieGroup                   int     // the tie group's index on the board
+}
+
+// RowClass is the row's classes: the current model, and a tied row's group, which alternates
+// between two marks so that two tie groups next to each other stay apart.
+func (x overallRow) RowClass() string {
+	return rowClass(x.Current, x.Tied, x.TieGroup)
+}
+
+func rowClass(current, tied bool, group int) string {
+	var c []string
+	if current {
+		c = append(c, "current-model")
+	}
+	if tied {
+		c = append(c, "tied", []string{"tie-a", "tie-b"}[group%2])
+	}
+	return strings.Join(c, " ")
 }
 
 // boardPlace scales a 0-based place on a board of n rows from 1 (first) to 0 (last).
@@ -149,8 +175,8 @@ func overallScores(in overallInput) []overallRow {
 		if ms := in.QuietMS[model]; len(ms) > 0 {
 			x.MedianTime, _ = formatInference(sql.NullInt64{Int64: median(ms), Valid: true}, sql.NullString{String: "measured", Valid: true})
 		}
-		x.Score = overallSolveWeight*x.SolveRate + overallEffWeight*x.Efficiency + overallSpeedWeight*x.Speed
-		x.ScoreText = fmt.Sprintf("%.1f", x.Score)
+		x.Score, _ = passRateScore(counts, in.Challenges)
+		x.ScoreText = fmt.Sprintf("%.0f", x.Score)
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
 		x.EfficiencyText = fmt.Sprintf("%.0f", 100*x.Efficiency)
@@ -183,10 +209,21 @@ func overallScores(in overallInput) []overallRow {
 		}
 		return a.Model < b.Model
 	})
+	isRanked := map[string]bool{}
+	for _, x := range rows {
+		isRanked[x.Model] = ranked(x)
+	}
+	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked)
+	spans := make([]tieSpan, len(rows))
 	for i := range rows {
-		if ranked(rows[i]) {
-			rows[i].Rank = i + 1
-		}
+		s := stats[rows[i].Model]
+		rows[i].Low, rows[i].High, rows[i].RankLow, rows[i].RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
+		rows[i].IntervalText, rows[i].RankRangeText = intervalText(s.Low, s.High), rankRangeText(s.RankLow, s.RankHigh)
+		spans[i] = tieSpan{Low: s.Low, High: s.High, Ranked: ranked(rows[i])}
+	}
+	place, group, size := tieGroups(spans)
+	for i := range rows {
+		rows[i].Rank, rows[i].TieGroup, rows[i].Tied = place[i], group[i], size[i] > 1
 	}
 	return rows
 }

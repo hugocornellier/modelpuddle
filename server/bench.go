@@ -559,7 +559,7 @@ type benchRun struct {
 }
 
 type benchRow struct {
-	Rank                              int // 0: provisional, not ranked
+	Rank                              int // the place, shared by a tie group; 0: provisional, not ranked
 	Model, Digest, DigestShort, Quant string
 	ShowDigest                        bool // the model has rows with different digests
 	Think                             bool
@@ -568,6 +568,10 @@ type benchRow struct {
 	ChallengeText                     string // "covered/total", as on the home page
 	Rate, Percent                     string
 	ScoreText, Provisional            string // the model's overall score, and why it is not ranked
+	IntervalText, RankRangeText       string // the score's 95% interval and the model's rank range
+	Tied                              bool   // the row shares its place with another
+	TieGroup                          int
+	low, high                         float64
 	TokensPerSolve, MedianTime        string // over solved runs and quiet solved runs, in words when none
 	QuietSolved                       int
 	Hardware, HardwareTitle           string
@@ -602,7 +606,8 @@ func median(values []int64) int64 {
 // same definitions as the home page's overall board: the median tokens of a solved run, and
 // the median inference of a quiet solved run with measured inference (a run with no machine
 // record counts as not quiet). Rows rank by their model's overall score (overallScores) over
-// the same runs, so /bench and the home page agree; models the score leaves provisional come
+// the same runs, so /bench and the home page agree, with its interval and rank range; rows
+// whose intervals overlap are tied (tieGroups). Models the score leaves provisional come
 // after the ranked ones. Ties go to solve rate, then tokens per solve, then more runs, then
 // name. With every the score counts every challenge (as the home page does); otherwise only
 // the challenges the runs cover.
@@ -700,6 +705,7 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int, every 
 		x.Percent = fmt.Sprintf("%.0f%%", 100*float64(x.Solved)/float64(x.Runs))
 		score := scores[x.Model]
 		x.score, x.ScoreText, x.Provisional, x.ranked = score.Score, score.ScoreText, score.Provisional, score.Provisional == ""
+		x.IntervalText, x.RankRangeText, x.low, x.high = score.IntervalText, score.RankRangeText, score.Low, score.High
 		x.tokensPerSolve, x.TokensPerSolve, x.MedianTime = -1, "no solves", "no solves"
 		if len(g.tokens) > 0 {
 			x.tokensPerSolve = median(g.tokens)
@@ -743,12 +749,20 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int, every 
 		}
 		return a.Model < b.Model
 	})
+	spans := make([]tieSpan, len(board))
+	for i, x := range board {
+		spans[i] = tieSpan{Low: x.low, High: x.high, Ranked: x.ranked}
+	}
+	place, tie, size := tieGroups(spans)
 	for i := range board {
-		if board[i].ranked {
-			board[i].Rank = i + 1
-		}
+		board[i].Rank, board[i].TieGroup, board[i].Tied = place[i], tie[i], size[i] > 1
 	}
 	return board, nil
+}
+
+// RowClass marks a tied row's group, as on the overall board.
+func (x benchRow) RowClass() string {
+	return rowClass(false, x.Tied, x.TieGroup)
 }
 
 // newestBenchHarness is the highest version in benchHarnesses, compared by versionLess;
@@ -972,7 +986,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 var errBadBenchQuery = errors.New("invalid preset")
 
 const benchTableBody = `{{if and (not .BenchBoard) (eq .Preset "guided")}}<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands"><span class="ps">$ </span>puddle bench --preset guided \
-  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Hardware</th><th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{if .Rank}}{{.Rank}}{{else}}<span class="muted" title="provisional: {{.Provisional}}">prov.</span>{{end}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td><span class="token-value mono">{{.ScoreText}}</span></td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}10{{else}}9{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Tokens/solve and median time are medians of solved runs; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs and depends on the hardware. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
+  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Hardware</th><th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}<tr{{with .RowClass}} class="{{.}}"{{end}}><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}10{{else}}9{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Score: mean solve rate per challenge, with its <a href="/about#interval" target="_top">95% interval</a>; overlapping rows are <a href="/about#tied" target="_top">tied</a>. Tokens and time are shown, not scored; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
 
 const customListBody = `<section><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a class="cid" href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet.</p>{{end}}</div></section>`
 

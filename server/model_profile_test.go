@@ -33,7 +33,8 @@ func TestOverallProvisionalUnderMinRuns(t *testing.T) {
 }
 
 // The overall score on a small hand-worked board: two challenges, two ranked models and one
-// provisional model whose higher score must not lift it above the ranked ones.
+// provisional model whose higher score must not lift it above the ranked ones. The score is
+// the mean pass rate over challenges; efficiency and speed are worked out but not scored.
 func TestOverallScores(t *testing.T) {
 	in := overallInput{
 		Challenges: []string{"c1", "c2"},
@@ -52,24 +53,26 @@ func TestOverallScores(t *testing.T) {
 		QuietMS:      map[string][]int64{"a": {130000, 8000}},
 	}
 	rows := overallScores(in)
-	// a: solve 5/6; tokens (c1 0.5 + c2 1)/2 = 0.75, compute (1 + 1)/2 = 1, efficiency 0.875;
-	// speed c1 1, c2 solved without a quiet run so left out: 1.
-	// score 90*5/6 + 5*0.875 + 5*1 = 75 + 4.375 + 5 = 84.375. Median tokens 31,553 (32k),
-	// median quiet time (8,000 + 130,000)/2 = 69 s.
-	// b: solve 1/7; tokens (c1 1 + c2 unsolved 0)/2 = 0.5, compute (0 + 0)/2 = 0, efficiency
-	// 0.25; speed c1 solved without a quiet run (left out), c2 unsolved 0: 0.
-	// score 12.857 + 1.25 = 14.107. No quiet solved run.
-	// c: provisional (one of two challenges); solve 1, tokens (0 + 0)/2, no compute figure so
-	// efficiency is tokens alone: 0; speed (0 + 0)/2: 90. No solved run in the inputs.
+	// a: solve 5/6, score (3/3 + 2/3)/2 = 83.3; tokens (c1 0.5 + c2 1)/2 = 0.75, compute
+	// (1 + 1)/2 = 1, efficiency 0.875; speed c1 1, c2 solved without a quiet run so left out: 1.
+	// Median tokens 31,553 (32k), median quiet time (8,000 + 130,000)/2 = 69 s.
+	// b: solve 1/7, score (1/4 + 0/3)/2 = 12.5; tokens (c1 1 + c2 unsolved 0)/2 = 0.5, compute
+	// (0 + 0)/2 = 0, efficiency 0.25; speed c1 solved without a quiet run (left out), c2
+	// unsolved 0: 0. No quiet solved run.
+	// With two challenges the intervals are wide and meet (a 50 to 100, b 0 to 50): a and b are
+	// tied and share place 1.
+	// c: provisional (one of two challenges); score 100 over the challenge it ran, interval
+	// 100 to 100, no place; tokens (0 + 0)/2, no compute figure so efficiency is tokens alone:
+	// 0; speed 0. No solved run in the inputs.
 	want := []struct {
 		model, score, rate, eff, speed, challenges string
 		tokens, compute, perSolve, median          string
 		rank                                       int
 		think                                      bool
 	}{
-		{"a", "84.4", "5/6", "88", "100", "2/2", "75", "100", "32k", "1 m 09 s", 1, false},
-		{"b", "14.1", "1/7", "25", "0", "2/2", "50", "0", "850", "", 2, true},
-		{"c", "90.0", "3/3", "0", "0", "1/2", "0", "n/a", "", "", 0, false},
+		{"a", "83", "5/6", "88", "100", "2/2", "75", "100", "32k", "1 m 09 s", 1, false},
+		{"b", "12", "1/7", "25", "0", "2/2", "50", "0", "850", "", 1, true},
+		{"c", "100", "3/3", "0", "0", "1/2", "0", "n/a", "", "", 0, false},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows: %+v", rows)
@@ -80,24 +83,28 @@ func TestOverallScores(t *testing.T) {
 			t.Errorf("row %d: got %+v, want %+v", i, x, w)
 		}
 	}
-	if d := rows[0].Score - (90.0*5/6 + 5*0.875 + 5); d > 1e-9 || d < -1e-9 {
+	if d := rows[0].Score - 100*(1+2.0/3)/2; d > 1e-9 || d < -1e-9 {
 		t.Errorf("a score %v", rows[0].Score)
 	}
-	if d := rows[1].Score - (90.0/7 + 5*0.25); d > 1e-9 || d < -1e-9 {
+	if d := rows[1].Score - 12.5; d > 1e-9 || d < -1e-9 {
 		t.Errorf("b score %v", rows[1].Score)
 	}
-	// Equal scores order by solve rate, then efficiency, then name.
+	if a, b, c := rows[0], rows[1], rows[2]; a.IntervalText != "50 to 100" || b.IntervalText != "0 to 50" || !a.Tied || !b.Tied || a.TieGroup != b.TieGroup || a.RankRangeText != "rank #1" || b.RankRangeText != "rank #2" || c.IntervalText != "100 to 100" || c.RankRangeText != "" || c.Tied {
+		t.Errorf("intervals and ties: %+v", rows)
+	}
+	// Equal scores order by solve rate, then efficiency, then name, and are tied.
 	tie := overallScores(overallInput{
 		Challenges: []string{"c1"},
 		Counts:     map[string]map[string]overallCount{"y": {"c1": {3, 0}}, "x": {"c1": {3, 0}}},
 		Boards:     map[string]map[string][]string{},
 	})
-	if len(tie) != 2 || tie[0].Model != "x" || tie[0].Rank != 1 || tie[1].Rank != 2 || tie[0].ScoreText != "0.0" {
+	if len(tie) != 2 || tie[0].Model != "x" || tie[0].Rank != 1 || tie[1].Rank != 1 || !tie[1].Tied || tie[0].ScoreText != "0" || tie[0].IntervalText != "0 to 0" {
 		t.Errorf("tie: %+v", tie)
 	}
-	// Score orders the board. s solves every run but is last on every board: 90; t misses one
-	// run but leads every board: 67.5 + 5 + 5 = 77.5; u has t's solve rate and the middle
-	// place: 67.5 + 2.5 + 2.5 = 72.5. With 90% on solve rate, solving every run still leads.
+	// Score orders the board, and only solving counts. s solves every run but is last on every
+	// board: 100; t misses one run but leads every board: 75; u has t's solve rate and the
+	// middle place: 75, after t on efficiency. One challenge with 4 seeds cannot tell them
+	// apart (t and u 25 to 100 reach s's 100 to 100), so all three share place 1.
 	first := overallScores(overallInput{
 		Challenges: []string{"c1"},
 		Counts:     map[string]map[string]overallCount{"s": {"c1": {4, 4}}, "t": {"c1": {4, 3}}, "u": {"c1": {4, 3}}},
@@ -107,7 +114,7 @@ func TestOverallScores(t *testing.T) {
 			"time":    {"c1": {"t", "u", "s"}},
 		},
 	})
-	if len(first) != 3 || first[0].Model != "s" || first[0].Rank != 1 || first[0].ScoreText != "90.0" || first[1].Model != "t" || first[1].ScoreText != "77.5" || first[2].Model != "u" || first[2].ScoreText != "72.5" || first[2].Rank != 3 {
+	if len(first) != 3 || first[0].Model != "s" || first[0].Rank != 1 || first[0].ScoreText != "100" || first[1].Model != "t" || first[1].ScoreText != "75" || first[2].Model != "u" || first[2].ScoreText != "75" || first[2].Rank != 1 || !first[2].Tied {
 		t.Errorf("score order: %+v", first)
 	}
 	// A solved challenge with no compute figure is left out of compute, not counted 0: m has
@@ -159,7 +166,8 @@ func TestModelProfilePage(t *testing.T) {
 	for _, want := range []string{
 		"<h1>qwen3.5:9b</h1>",
 		// Under 3 runs on each challenge, so not ranked yet.
-		`<dt>Overall rank</dt><dd class="big">provisional</dd><dd>score 70.0 · <a href="/#overall">overall board</a></dd>`,
+		// abc-001 1/1 and abc-002 1/2: (1 + 0.5)/2 = 75.
+		`<dt>Overall rank</dt><dd class="big">provisional</dd><dd>score 75, <a href="/about#interval">95% interval</a> 25 to 100 · <a href="/#overall">overall board</a></dd>`,
 		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: under 3 runs on 2 challenges">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: under 3 runs on 2 challenges</small>`,
 		`<td class="model-name"><span class="model-line"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: not run on 1 of 2 challenges</small>`,
 		`<dd class="big">2/3</dd>`,
@@ -168,7 +176,7 @@ func TestModelProfilePage(t *testing.T) {
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
 		"Provisional models are not yet run on every challenge, or have under 3 runs on one",
-		"Score = 90% solve rate + 5% efficiency + 5% speed.",
+		"Score is the pass rate on each challenge, averaged so every challenge weighs the same, out of 100.",
 		`<a href="/about#scoring">How scoring works</a>`,
 		`<dt>Strongest</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd><dd>1/1 solved, its highest solve rate</dd>`,
 		`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd><dd>1/2 solved, its lowest solve rate</dd>`,
