@@ -16,6 +16,22 @@
   "total_params": 23572403200
  },
  {
+  "active_params": 11907350576,
+  "digest": "c7597fc90b86aff6965317f37dd5465402284e26382d9b4bf2dfe3ef1491f4b6",
+  "size_bytes": 7714091504,
+  "name": "gemma4:12b",
+  "quantization_level": "nvfp4",
+  "total_params": 11907350576
+ },
+ {
+  "active_params": 2298639907,
+  "digest": "45d11505b91d888e353859f5deeeeff3ffc9b3aa42263c00904120c53851ef96",
+  "size_bytes": 7476595162,
+  "name": "gemma4:e2b",
+  "quantization_level": "nvfp4",
+  "total_params": 4647450147
+ },
+ {
   "active_params": 4187440704,
   "digest": "17052f91a42e97930aa6e28a6c6c06a983e6a58dbb00434885a0cf5313e376f7",
   "size_bytes": 13793441244,
@@ -30,6 +46,22 @@
   "name": "llama3.2:3b",
   "quantization_level": "Q4_K_M",
   "total_params": 3212749888
+ },
+ {
+  "active_params": 27854794240,
+  "digest": "de878ce33ad81d060001db1469a02eebe4d86f0ad58cfe52dc062fdcbe4464c1",
+  "size_bytes": 18157010252,
+  "name": "muse-glimmer:30b",
+  "quantization_level": "Q4_K_M",
+  "total_params": 27854794240
+ },
+ {
+  "active_params": 3973556832,
+  "digest": "af872b2f353c6aee1bf9fd15e7dca62a3e23f9df17907f4c803129729f02b754",
+  "size_bytes": 2949073080,
+  "name": "nemotron-3-nano:4b",
+  "quantization_level": "nvfp4",
+  "total_params": 3973556832
  },
  {
   "active_params": 3698103872,
@@ -48,12 +80,36 @@
   "total_params": 30484303872
  },
  {
+  "active_params": 8953803264,
+  "digest": "a75697c145891910e312c95e4a9fc1ccb8653e5ef543b23b0403a4665b82fd91",
+  "size_bytes": 5629110568,
+  "name": "ornith:9b",
+  "quantization_level": "Q4_K_M",
+  "total_params": 8953803264
+ },
+ {
   "active_params": 3353032704,
   "digest": "06c1097efce0431c2045fe7b2e5108366e43bee1b4603a7aded8f21689e90bca",
   "size_bytes": 18556700761,
   "name": "qwen3-coder:30b",
   "quantization_level": "Q4_K_M",
   "total_params": 30532122624
+ },
+ {
+  "active_params": 4205751296,
+  "digest": "7f3251fa6878a78a606bcb3c074283306e5ad2ea411a7774a9dd98a4bc7f2d13",
+  "size_bytes": 3973305013,
+  "name": "qwen3.5:4b",
+  "quantization_level": "nvfp4",
+  "total_params": 4205751296
+ },
+ {
+  "active_params": 8953803264,
+  "digest": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+  "size_bytes": 7639229431,
+  "name": "qwen3.5:9b",
+  "quantization_level": "nvfp4",
+  "total_params": 8953803264
  },
  {
   "active_params": 27320697856,

@@ -144,9 +144,11 @@ func TestModelProfilePage(t *testing.T) {
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
 		"Only models with runs on every challenge are ranked",
 		"Score = 90% solve rate &#43; 5% efficiency &#43; 5% speed, out of 100.", // html/template escapes +
-		"Least compute is not shown: this model's parameter count is unknown",
+		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
+		"<th>Least compute</th>", "Least compute is the fewest nominal FLOPs of a solved run.",
+		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
 		"<th>Score /100</th><th>Solved</th><th>Efficiency /100</th><th>Speed /100</th>",
-		`<td class="mono">100<small>tokens 100 · compute n/a</small><small>~1.1k tokens/solve</small></td><td class="mono">100<small>median 2.0 s</small></td>`,
+		`<td class="mono">100<small>tokens 100 · compute 100</small><small>~1.1k tokens/solve</small></td><td class="mono">100<small>median 2.0 s</small></td>`,
 		`<td class="mono">0<small>tokens 0 · compute n/a</small><small>~3.0k tokens/solve</small></td><td class="mono">0<small>no quiet run</small></td>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -162,7 +164,8 @@ func TestModelProfilePage(t *testing.T) {
 	if escaped := env.get("/model/qwen3.5%3A9b"); !strings.Contains(escaped, "<h1>qwen3.5:9b</h1>") {
 		t.Error("an escaped ':' must find the same profile")
 	}
-	if slash := env.get("/model/hf.co/org/m:q4"); !strings.Contains(slash, "<h1>hf.co/org/m:q4</h1>") || !strings.Contains(slash, `<dd class="big">provisional</dd>`) {
+	slash := env.get("/model/hf.co/org/m:q4")
+	if !strings.Contains(slash, "<h1>hf.co/org/m:q4</h1>") || !strings.Contains(slash, `<dd class="big">provisional</dd>`) {
 		t.Error("a model with '/' in its tag needs its profile, marked provisional")
 	}
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -197,15 +200,29 @@ func TestModelProfilePage(t *testing.T) {
 	if !strings.Contains(env.get("/r/"+first), `<a href="/c/abc-001">abc-001</a> · <a href="/model/qwen3.5:9b">qwen3.5:9b</a> Q4_K_M`) {
 		t.Error("run page must link the model")
 	}
-	if strings.Contains(page, "<th>Least compute</th>") {
+	// hf.co/org/m:q4 has no parameter count: no empty column, and the board ranks say why.
+	if strings.Contains(slash, "<th>Least compute</th>") || !strings.Contains(slash, "Least compute is not shown: this model's parameter count is unknown") {
 		t.Error("a model with no parameter count must not show an empty Least compute column")
 	}
-	// With a parameter count the column is back: 2 × 1B active × 3,000 tokens = 6.0 TFLOP.
+	if !strings.Contains(slash, `<td class="mono board-ranks"><span class="muted">compute: no size data</span><br><a href="/c/abc-001?sort=tokens">#2 of 2</a> <span class="muted">fewest tokens</span></td>`) {
+		t.Error("board ranks must say compute has no size data")
+	}
+	// With a parameter count the column is back: 2 × 1B active × 3,000 tokens = 6.0 TFLOP,
+	// under qwen3.5:9b's 17.9 TFLOP, so first on Least compute.
 	if _, e := env.db.Exec("UPDATE runs SET total_params=1000000000,active_params=1000000000 WHERE id=?", other); e != nil {
 		t.Fatal(e)
 	}
 	known := env.get("/model/hf.co/org/m:q4")
-	if !strings.Contains(known, "<th>Least compute</th>") || !strings.Contains(known, `<td class="mono">6.0 TFLOP</td>`) || strings.Contains(known, "parameter count is unknown") {
+	if !strings.Contains(known, `<dd class="big">1.0B</dd><dd>dense</dd>`) {
+		t.Error("equal active and total params is a dense model")
+	}
+	if _, e := env.db.Exec("UPDATE runs SET total_params=2000000000 WHERE id=?", other); e != nil {
+		t.Fatal(e)
+	}
+	if partial := env.get("/model/hf.co/org/m:q4"); !strings.Contains(partial, `<dd class="big">2.0B</dd><dd>1.0B active per token</dd>`) {
+		t.Error("fewer active than total params needs the active count, with no claim of experts")
+	}
+	if !strings.Contains(known, "<th>Least compute</th>") || !strings.Contains(known, `<td class="mono">6.0 TFLOP</td>`) || strings.Contains(known, "parameter count is unknown") || strings.Contains(known, "no size data") || !strings.Contains(known, `<a href="/c/abc-001?sort=compute">#1 of 2</a> <span class="muted">least compute</span>`) {
 		t.Error("a model with a parameter count needs its Least compute column")
 	}
 }

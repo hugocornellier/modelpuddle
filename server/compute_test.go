@@ -172,6 +172,40 @@ func TestComputeParamsFromIdentityAndKnownModels(t *testing.T) {
 	}
 }
 
+// Every model with graded bench runs on modelpuddle.com is in the known-model table, found
+// by the digest its runs report and by name; gemma4:e2b's per-layer embedding lookup table
+// is not active, and no dense model counts fewer active than total.
+func TestKnownParamsBenchModels(t *testing.T) {
+	for _, m := range []struct {
+		name, digest  string
+		total, active int64
+	}{
+		{"gemma4:12b", "c7597fc90b86aff6965317f37dd5465402284e26382d9b4bf2dfe3ef1491f4b6", 11907350576, 11907350576},
+		{"gemma4:e2b", "45d11505b91d888e353859f5deeeeff3ffc9b3aa42263c00904120c53851ef96", 4647450147, 2298639907},
+		{"muse-glimmer:30b", "de878ce33ad81d060001db1469a02eebe4d86f0ad58cfe52dc062fdcbe4464c1", 27854794240, 27854794240},
+		{"nemotron-3-nano:4b", "af872b2f353c6aee1bf9fd15e7dca62a3e23f9df17907f4c803129729f02b754", 3973556832, 3973556832},
+		{"ornith:9b", "a75697c145891910e312c95e4a9fc1ccb8653e5ef543b23b0403a4665b82fd91", 8953803264, 8953803264},
+		{"qwen3.5:4b", "7f3251fa6878a78a606bcb3c074283306e5ad2ea411a7774a9dd98a4bc7f2d13", 4205751296, 4205751296},
+		{"qwen3.5:9b", "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911", 8953803264, 8953803264},
+		{"qwen3.6:35b", "", 0, 0},
+		{"devstral-small-2:24b", "", 0, 0},
+		{"north-mini-code-1.0:latest", "", 0, 0},
+	} {
+		byName, ok := knownParams("", m.name)
+		if !ok || byName.ActiveParams <= 0 || byName.ActiveParams > byName.TotalParams {
+			t.Errorf("%s: by name %+v %v", m.name, byName, ok)
+			continue
+		}
+		if m.digest == "" {
+			continue
+		}
+		byDigest, ok := knownParams("sha256:"+m.digest, "renamed")
+		if !ok || byDigest != byName || byName.TotalParams != m.total || byName.ActiveParams != m.active {
+			t.Errorf("%s: by digest %+v %v, by name %+v", m.name, byDigest, ok, byName)
+		}
+	}
+}
+
 // backfill-compute fills runs that predate the datapoint: from the trace when it has counts,
 // else from the known-model table; unknown models are reported and left null.
 func TestBackfillCompute(t *testing.T) {
