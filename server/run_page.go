@@ -44,7 +44,7 @@ func traceBlocks(b []byte) []traceBlock {
 		case "harness.msg":
 			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · " + strings.ToUpper(field(v, "kind")), Text: field(v, "text"), User: true})
 		case "llm.response":
-			block := traceBlock{Kind: "MODEL", Text: field(v, "text"), Detail: field(v, "thinking"), Model: true}
+			block := traceBlock{Kind: "MODEL", Text: strings.TrimSpace(field(v, "text")), Detail: strings.TrimSpace(field(v, "thinking")), Model: true}
 			timing := replyInference(v)
 			block.Inference, block.Estimate = formatInference(timing.MS, timing.Source)
 			var in, out int64
@@ -155,7 +155,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		}
 		nudges = nudgeCount(a.c.dataDir, id)
 		if bench.CLI == "dev" {
-			bench.CLI = "dev build"
+			bench.CLI = "unreleased build"
 		}
 		if machineQuiet.Valid {
 			bench.Quiet = map[bool]string{true: "quiet", false: "not quiet"}[machineQuiet.Bool]

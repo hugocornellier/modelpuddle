@@ -133,3 +133,51 @@ func modelOrder(re *regexp.Regexp, s string) []string {
 	}
 	return out
 }
+
+// The command boxes break long commands at option boundaries with a trailing " \", and the
+// "$ " prompts are not part of the copied text, so each box copies as working commands.
+func TestCommandBoxesCopyAsCommands(t *testing.T) {
+	env := newBenchEnv(t)
+	tags := regexp.MustCompile(`<span class="ps">\$ </span>`)
+	for path, want := range map[string]string{
+		"/":          "curl -fsSL https://modelpuddle.com/install.sh | sh\npuddle login\npuddle bench --preset minimal --challenges all --submit",
+		"/c/abc-001": "puddle login\npuddle bench --preset minimal --challenge abc-001 --submit",
+	} {
+		page := env.get(path)
+		box := page[strings.Index(page, `<pre class="commands">`)+len(`<pre class="commands">`):]
+		box = box[:strings.Index(box, "</pre>")]
+		if strings.Count(box, `<span class="ps"`) != strings.Count(want, "\n")+1 {
+			t.Errorf("%s: every command needs its own unselectable prompt: %q", path, box)
+		}
+		copied := tags.ReplaceAllString(box, "")
+		for _, line := range strings.Split(copied, "\n") {
+			if len(line) > 42 {
+				t.Errorf("%s: %q is too long for a phone", path, line)
+			}
+		}
+		if joined := strings.ReplaceAll(copied, " \\\n  ", " "); joined != want {
+			t.Errorf("%s copies as %q, want %q", path, joined, want)
+		}
+	}
+}
+
+// A run page says "none sent" for zero nudges, names an unreleased CLI in words, and trims
+// the blank lines a model leaves after its message.
+func TestRunPageNudgesCLIAndTrimmedText(t *testing.T) {
+	env := newBenchEnv(t)
+	reply := map[string]any{"event": "llm.response", "text": "Looking at the code.\n\n\n\n", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
+	quiet := env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), start: map[string]any{"cli_version": "dev"}, late: []map[string]any{reply}}))
+	nudged := env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), nudges: []string{benchNudge}}))
+	if !strings.Contains(quiet, `<dt>Nudges</dt><dd class="big">0</dd><dd>none sent</dd>`) || strings.Contains(quiet, "sent while the tests failed") {
+		t.Error("zero nudges must read none sent")
+	}
+	if !strings.Contains(nudged, `<dt>Nudges</dt><dd class="big">1</dd><dd><a href="/about#nudges">the frozen nudge</a>, sent while the tests failed</dd>`) {
+		t.Error("a nudged run keeps the explanation")
+	}
+	if !strings.Contains(quiet, `<dt>CLI</dt><dd>unreleased build</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd>`) {
+		t.Error("the CLI line needs the version, or unreleased build for a dev build")
+	}
+	if !strings.Contains(quiet, `<div class="model-text">Looking at the code.</div>`) {
+		t.Error("model text must be trimmed")
+	}
+}
