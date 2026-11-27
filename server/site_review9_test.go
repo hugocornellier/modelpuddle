@@ -4,10 +4,13 @@ import (
 	"context"
 	"io"
 	"math"
+	"os"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Every challenge ID is one nowrap unit, on the profile tables and picks, the home list, run
@@ -208,5 +211,112 @@ func TestThinkingRendersMarkdown(t *testing.T) {
 	}
 	if !strings.Contains(block, "<code>add</code>") || !strings.Contains(block, "<pre><code>return a + b") || !strings.Contains(block, "&lt;b&gt;raw&lt;/b&gt;") {
 		t.Errorf("thinking Markdown not rendered: %s", block)
+	}
+}
+
+// In a real browser, after theme.js and Turbo have run, the header still marks the section the
+// server chose (the script used to clear it on run, profile and player pages), and scrolling
+// tables are marked: faded while columns are hidden on a phone, hint dropped where they fit.
+func TestBrowserKeepsNavMarksAndMarksTables(t *testing.T) {
+	chrome := chromePath(t)
+	env := newBenchEnv(t)
+	run := env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch)})
+	player := regexp.MustCompile(`by <a href="(/u/[^"]+)"`).FindStringSubmatch(env.get("/r/" + run))
+	if player == nil {
+		t.Fatal("run page names no player")
+	}
+	marked := regexp.MustCompile(`<nav aria-label="Primary">.*?</nav>`)
+	current := regexp.MustCompile(`aria-current="page">([^<]*)</a>`)
+	for _, width := range []int{390, 1400} {
+		for path, want := range map[string]string{
+			"/":         "Challenges",
+			"/r/" + run: "Challenges",
+			player[1]:   "Challenges",
+			"/model/m":  "Benchmark",
+			"/bench":    "Benchmark",
+			"/about":    "About",
+		} {
+			dom := browserDOM(t, chrome, env.srv.URL+path, width)
+			if !strings.Contains(dom, `class="theme-toggle" type="button" aria-label="Switch to`) {
+				t.Fatalf("%s at %d: theme.js did not run", path, width)
+			}
+			var got []string
+			for _, m := range current.FindAllStringSubmatch(marked.FindString(dom), -1) {
+				got = append(got, m[1])
+			}
+			if len(got) != 1 || got[0] != want {
+				t.Errorf("%s at %d: nav marks %v after scripts, want [%s]", path, width, got, want)
+			}
+		}
+		dom := browserDOM(t, chrome, env.srv.URL+"/bench", width)
+		want := map[int]string{390: `class="table-scroll more"`, 1400: `class="table-scroll fits"`}[width]
+		if !strings.Contains(dom, want) {
+			t.Errorf("/bench at %d: the table is not marked %s", width, want)
+		}
+	}
+}
+
+// chromePath finds Chrome for the browser checks; they skip on a machine without it.
+func chromePath(t *testing.T) string {
+	for _, p := range []string{os.Getenv("CHROME"), "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium"} {
+		if p == "" {
+			continue
+		}
+		if path, e := exec.LookPath(p); e == nil {
+			return path
+		}
+	}
+	t.Skip("no Chrome for the browser check")
+	return ""
+}
+
+// browserDOM loads url in headless Chrome at the given width and returns the DOM once the
+// page's scripts have run.
+func browserDOM(t *testing.T, chrome, url string, width int) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, e := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--user-data-dir="+t.TempDir(), "--window-size="+strconv.Itoa(width)+",900", "--virtual-time-budget=3000", "--dump-dom", url).Output()
+	if e != nil {
+		t.Fatalf("chrome %s: %v", url, e)
+	}
+	return string(out)
+}
+
+// Every page names its current sections on <body data-nav> for theme.js, carries a Turbo-tracked
+// asset version that changes with the inline CSS or script, and theme.js marks the page as soon
+// as it is parsed rather than waiting for the deferred Turbo download.
+func TestAssetVersionAndBodyNav(t *testing.T) {
+	env := newBenchEnv(t)
+	run := env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch)})
+	runPage := env.get("/r/" + run)
+	player := regexp.MustCompile(`by <a href="(/u/[^"]+)"`).FindStringSubmatch(runPage)
+	if player == nil {
+		t.Fatal("run page names no player")
+	}
+	for path, want := range map[string]string{
+		"/":          "challenges",
+		"/c/abc-001": "challenges",
+		"/r/" + run:  "challenges",
+		player[1]:    "challenges profile",
+		"/bench":     "bench",
+		"/model/m":   "bench",
+		"/about":     "about",
+		"/privacy":   "",
+	} {
+		page := env.get(path)
+		if !strings.Contains(page, `</head><body data-nav="`+want+`">`) {
+			t.Errorf("%s: body lacks data-nav=%q", path, want)
+		}
+		if !strings.Contains(page, `<meta name="asset-version" content="`+assetVersion+`" data-turbo-track="reload">`) {
+			t.Errorf("%s: no tracked asset version", path)
+		}
+	}
+	if len(assetVersion) != 12 || assetDigest(styleBytes, themeBytes) != assetVersion || assetDigest(append([]byte("x"), styleBytes...), themeBytes) == assetVersion || assetDigest(styleBytes, append([]byte("x"), themeBytes...)) == assetVersion {
+		t.Error("the asset version must follow both the CSS and the script")
+	}
+	js := string(mustAsset(t, "static/theme.js"))
+	if !strings.Contains(js, `if (document.readyState === "interactive") updateShell();`) || strings.Contains(js, `addEventListener("DOMContentLoaded"`) {
+		t.Error("theme.js must mark the page once it is parsed, not after the deferred scripts")
 	}
 }

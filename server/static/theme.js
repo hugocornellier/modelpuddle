@@ -22,20 +22,17 @@
     button.setAttribute("title", "Switch to " + next + " theme");
   }
 
+  // The server names the current sections on <body data-nav>. The header is permanent across
+  // Turbo visits, so copy the new page's marks onto it instead of working them out here.
   function updateHeader() {
-    var path = location.pathname;
     var header = document.getElementById("site-header");
-    if (!header) return;
-    var links = header.querySelectorAll('a[aria-current="page"], nav a, .account-dropdown a');
-    links.forEach(function (link) {
+    if (!header || !document.body) return;
+    var current = (document.body.getAttribute("data-nav") || "").split(" ");
+    var sections = { "/": "challenges", "/bench": "bench", "/about": "about", "/settings": "settings" };
+    header.querySelectorAll("nav a, .account-dropdown a").forEach(function (link) {
       var href = link.getAttribute("href") || "";
-      // The same rules as the server's renderPage, so a Turbo visit marks the same link.
-      var current = href === "/" ? path === "/" || path.startsWith("/c/")
-        : href === "/bench" ? path === "/bench" || path.startsWith("/bench/")
-        : href === "/about" ? path === "/about"
-        : href === "/settings" ? path.startsWith("/settings")
-        : href.startsWith("/u/") && path.startsWith("/u/");
-      if (current) link.setAttribute("aria-current", "page");
+      var section = sections[href] || (href.indexOf("/u/") === 0 ? "profile" : "");
+      if (section && current.indexOf(section) >= 0) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     });
     var menu = header.querySelector("details.account-menu");
@@ -102,7 +99,11 @@
     } catch (_) {}
     updateButton();
   });
-  document.addEventListener("DOMContentLoaded", updateShell);
+  // DOMContentLoaded waits for the deferred Turbo script, which can take seconds on a slow link;
+  // mark the page as soon as it is parsed instead.
+  document.addEventListener("readystatechange", function () {
+    if (document.readyState === "interactive") updateShell();
+  });
   document.addEventListener("turbo:load", updateShell);
   document.addEventListener("turbo:frame-load", markScrollers);
   document.addEventListener("scroll", function (event) {

@@ -23,10 +23,11 @@ func TestAboutPageAndLeaderboardRedirect(t *testing.T) {
 	if !strings.Contains(page, `<a href="/about" aria-current="page">About</a>`) || !strings.Contains(env.get("/"), `<a href="/about" >About</a>`) {
 		t.Error("the nav must link /about and mark it current there")
 	}
-	// After a Turbo visit theme.js re-marks the header, so it must follow the server's rules.
+	// After a Turbo visit theme.js re-marks the permanent header from the marks the server put on
+	// <body data-nav>, never from rules of its own.
 	js, _ := embeddedTheme()
-	if strings.Contains(string(js), `path.startsWith("/r/")`) || !strings.Contains(string(js), `href === "/bench" ? path === "/bench"`) || !strings.Contains(string(js), `href === "/about" ? path === "/about"`) {
-		t.Error("theme.js must mark Challenges, Benchmark and About current on the same pages as the server")
+	if strings.Contains(string(js), "location.pathname;") || !strings.Contains(string(js), `document.body.getAttribute("data-nav")`) || !strings.Contains(page, `<body data-nav="about">`) {
+		t.Error("theme.js must copy the server's nav marks from <body data-nav>")
 	}
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := noRedirect.Get(env.srv.URL + "/leaderboard")

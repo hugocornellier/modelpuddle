@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"html/template"
 	"net/http"
 	"strings"
@@ -14,6 +15,16 @@ var assets embed.FS
 
 var styleBytes, styleHash = embeddedStyle()
 var themeBytes, themeHash = embeddedTheme()
+
+// assetVersion changes whenever the inline CSS or script does. Its meta tag is Turbo-tracked,
+// so the first Turbo visit after a deploy reloads the page: an open tab would otherwise keep
+// the old inline assets, since its CSP only allows the old hashes.
+var assetVersion = assetDigest(styleBytes, themeBytes)
+
+func assetDigest(style, theme []byte) string {
+	sum := sha256.Sum256(append(append([]byte{}, style...), theme...))
+	return hex.EncodeToString(sum[:6])
+}
 
 func embeddedStyle() ([]byte, string) {
 	b, err := assets.ReadFile("static/style.css")
@@ -36,7 +47,7 @@ func embeddedTheme() ([]byte, string) {
 	return b, styleDigest(b)
 }
 
-const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body>
+const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><meta name="asset-version" content="{{.AssetVersion}}" data-turbo-track="reload"><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body data-nav="{{.Nav}}">
 <header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><nav aria-label="Primary"><a href="/" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a><a href="/bench" {{if .BenchCurrent}}aria-current="page"{{end}}>Benchmark</a><a href="/about" {{if .AboutCurrent}}aria-current="page"{{end}}>About</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button><div class="account">{{if .Signed}}<details class="account-menu"><summary aria-label="Account menu"><span class="avatar avatar-small {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span></summary><div class="account-dropdown"><strong>{{.Name}}</strong><a href="/u/{{.Name}}" {{if .ProfileCurrent}}aria-current="page"{{end}}>Profile</a><a href="/settings" {{if .SettingsCurrent}}aria-current="page"{{end}}>Settings</a><form method="post" action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div></details>{{else}}<a href="/auth/google/start" data-turbo="false">Sign in</a>{{end}}</div></header>
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
@@ -57,7 +68,22 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 	t := template.Must(template.New("page").Funcs(pageFuncs).Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}{{define "overall"}}` + overallBody + `{{end}}{{define "pick"}}` + pickBody + `{{end}}`))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	path := r.URL.Path
-	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "ChallengesCurrent": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/") || strings.HasPrefix(path, "/u/"), "AboutCurrent": path == "/about", "ProfileCurrent": strings.HasPrefix(path, "/u/"), "SettingsCurrent": strings.HasPrefix(path, "/settings"), "BenchCurrent": path == "/bench" || strings.HasPrefix(path, "/bench/") || strings.HasPrefix(path, "/model/")})
+	current := map[string]bool{
+		"challenges": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/") || strings.HasPrefix(path, "/u/"),
+		"bench":      path == "/bench" || strings.HasPrefix(path, "/bench/") || strings.HasPrefix(path, "/model/"),
+		"about":      path == "/about",
+		"profile":    strings.HasPrefix(path, "/u/"),
+		"settings":   strings.HasPrefix(path, "/settings"),
+	}
+	// The header is permanent across Turbo visits, so theme.js copies the marks named on <body
+	// data-nav> onto it; the server stays the only place that decides them.
+	var nav []string
+	for _, name := range []string{"challenges", "bench", "about", "profile", "settings"} {
+		if current[name] {
+			nav = append(nav, name)
+		}
+	}
+	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "AssetVersion": assetVersion, "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "Nav": strings.Join(nav, " "), "ChallengesCurrent": current["challenges"], "AboutCurrent": current["about"], "ProfileCurrent": current["profile"], "SettingsCurrent": current["settings"], "BenchCurrent": current["bench"]})
 }
 
 func renderLeaderboardFrame(w http.ResponseWriter, data any) {
