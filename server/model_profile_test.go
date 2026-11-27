@@ -23,30 +23,36 @@ func TestOverallScores(t *testing.T) {
 			"compute": {"c1": {"a", "b"}, "c2": {"a"}},
 			"time":    {"c1": {"a", "c"}},
 		},
-		Thinking: map[string]bool{"b": true},
+		Thinking:     map[string]bool{"b": true},
+		SolvedTokens: map[string][]int64{"a": {31553, 9000, 40000}, "b": {850}},
+		QuietMS:      map[string][]int64{"a": {130000, 8000}},
 	}
 	rows := overallScores(in)
-	// a: solve 5/6; efficiency c1 (0.5 tokens + 1 compute)/2 = 0.75, c2 1, mean 0.875;
+	// a: solve 5/6; tokens (c1 0.5 + c2 1)/2 = 0.75, compute (1 + 1)/2 = 1, efficiency 0.875;
 	// speed c1 1, c2 solved without a quiet run so left out: 1.
-	// score 90*5/6 + 5*0.875 + 5*1 = 75 + 4.375 + 5 = 84.375.
-	// b: solve 1/7; efficiency c1 (1 + 0)/2 = 0.5, c2 unsolved 0, mean 0.25; speed c1 solved
-	// without a quiet run (left out), c2 unsolved 0: 0. score 12.857 + 1.25 = 14.107.
-	// c: provisional (one of two challenges); solve 1, efficiency (0 + 0)/2, speed (0 + 0)/2: 90.
+	// score 90*5/6 + 5*0.875 + 5*1 = 75 + 4.375 + 5 = 84.375. Median tokens 31,553 (32k),
+	// median quiet time (8,000 + 130,000)/2 = 69 s.
+	// b: solve 1/7; tokens (c1 1 + c2 unsolved 0)/2 = 0.5, compute (0 + 0)/2 = 0, efficiency
+	// 0.25; speed c1 solved without a quiet run (left out), c2 unsolved 0: 0.
+	// score 12.857 + 1.25 = 14.107. No quiet solved run.
+	// c: provisional (one of two challenges); solve 1, tokens (0 + 0)/2, no compute figure so
+	// efficiency is tokens alone: 0; speed (0 + 0)/2: 90. No solved run in the inputs.
 	want := []struct {
 		model, score, rate, eff, speed, challenges string
+		tokens, compute, perSolve, median          string
 		rank                                       int
 		think                                      bool
 	}{
-		{"a", "84.4", "5/6", "88", "100", "2/2", 1, false},
-		{"b", "14.1", "1/7", "25", "0", "2/2", 2, true},
-		{"c", "90.0", "3/3", "0", "0", "1/2", 0, false},
+		{"a", "84.4", "5/6", "88", "100", "2/2", "75", "100", "32k", "1 m 09 s", 1, false},
+		{"b", "14.1", "1/7", "25", "0", "2/2", "50", "0", "850", "", 2, true},
+		{"c", "90.0", "3/3", "0", "0", "1/2", "0", "n/a", "", "", 0, false},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows: %+v", rows)
 	}
 	for i, w := range want {
 		x := rows[i]
-		if x.Model != w.model || x.ScoreText != w.score || x.RateText != w.rate || x.EfficiencyText != w.eff || x.SpeedText != w.speed || x.ChallengeText != w.challenges || x.Rank != w.rank || x.Think != w.think {
+		if x.Model != w.model || x.ScoreText != w.score || x.RateText != w.rate || x.EfficiencyText != w.eff || x.SpeedText != w.speed || x.ChallengeText != w.challenges || x.Rank != w.rank || x.Think != w.think || x.TokensText != w.tokens || x.ComputeText != w.compute || x.TokensPerSolve != w.perSolve || x.MedianTime != w.median {
 			t.Errorf("row %d: got %+v, want %+v", i, x, w)
 		}
 	}
@@ -79,6 +85,29 @@ func TestOverallScores(t *testing.T) {
 	})
 	if len(first) != 3 || first[0].Model != "s" || first[0].Rank != 1 || first[0].ScoreText != "90.0" || first[1].Model != "t" || first[1].ScoreText != "77.5" || first[2].Model != "u" || first[2].ScoreText != "72.5" || first[2].Rank != 3 {
 		t.Errorf("score order: %+v", first)
+	}
+	// A solved challenge with no compute figure is left out of compute, not counted 0: m has
+	// tokens (1 + 1 + 0)/3, compute (c1 1 + c3 unsolved 0)/2 = 0.5, efficiency 0.583. z has a
+	// parameter count but never solved: compute 0, not n/a.
+	mixed := overallScores(overallInput{
+		Challenges: []string{"c1", "c2", "c3"},
+		Counts:     map[string]map[string]overallCount{"m": {"c1": {1, 1}, "c2": {1, 1}, "c3": {1, 0}}, "z": {"c1": {1, 0}, "c2": {1, 0}, "c3": {1, 0}}},
+		HasParams:  map[string]bool{"z": true},
+		Boards: map[string]map[string][]string{
+			"tokens":  {"c1": {"m"}, "c2": {"m"}},
+			"compute": {"c1": {"m"}},
+		},
+	})
+	if m := mixed[0]; m.TokensText != "67" || m.ComputeText != "50" || m.EfficiencyText != "58" || !m.HasCompute {
+		t.Errorf("mixed compute: %+v", m)
+	}
+	if z := mixed[1]; z.Model != "z" || z.ComputeText != "0" || !z.HasCompute || z.EfficiencyText != "0" {
+		t.Errorf("unsolved with params: %+v", z)
+	}
+	for n, want := range map[int64]string{850: "850", 8124: "8.1k", 9960: "10k", 31553: "32k", 999499: "999k", 999500: "1.0M", 1234567: "1.2M"} {
+		if got := formatTokensShort(n); got != want {
+			t.Errorf("formatTokensShort(%d) = %q, want %q", n, got, want)
+		}
 	}
 	if boardPlace(0, 1) != 1 || boardPlace(0, 3) != 1 || boardPlace(1, 3) != 0.5 || boardPlace(2, 3) != 0 {
 		t.Error("boardPlace scale wrong")
@@ -116,6 +145,9 @@ func TestModelProfilePage(t *testing.T) {
 		"Only models with runs on every challenge are ranked",
 		"Score = 90% solve rate &#43; 5% efficiency &#43; 5% speed, out of 100.", // html/template escapes +
 		"Least compute is not shown: this model's parameter count is unknown",
+		"<th>Score /100</th><th>Solved</th><th>Efficiency /100</th><th>Speed /100</th>",
+		`<td class="mono">100<small>tokens 100 · compute n/a</small><small>~1.1k tokens/solve</small></td><td class="mono">100<small>median 2.0 s</small></td>`,
+		`<td class="mono">0<small>tokens 0 · compute n/a</small><small>~3.0k tokens/solve</small></td><td class="mono">0<small>no quiet run</small></td>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
