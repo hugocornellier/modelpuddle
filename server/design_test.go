@@ -288,9 +288,9 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 	}
 	if !strings.Contains(string(css), ".challenge-layout>aside{display:contents}") ||
 		!strings.Contains(string(css), ".challenge-intro{order:1}") ||
-		!strings.Contains(string(css), ".challenge-layout>.board-panel{order:2}") ||
-		!strings.Contains(string(css), ".challenge-details{order:3}") {
-		t.Fatal("mobile intro, board, details order missing")
+		!strings.Contains(string(css), ".challenge-details{order:2}") ||
+		!strings.Contains(string(css), ".challenge-layout>.board-panel{order:3}") {
+		t.Fatal("mobile intro, details, board order missing")
 	}
 	if !strings.Contains(string(css), "td:nth-child(6),.challenge-layout") ||
 		!strings.Contains(string(css), ".facts dt{color:var(--muted);white-space:nowrap;flex-shrink:0}") {
@@ -299,13 +299,13 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 	if _, err := db.Exec("UPDATE challenges SET harness_version='' WHERE id='abc-001'"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(get(), "<dt>Harness</dt>") {
-		t.Fatal("empty harness shown")
+	if !strings.Contains(get(), "<dt>Challenge harness</dt><dd>not pinned</dd>") {
+		t.Fatal("empty harness not said in words")
 	}
 	if _, err := db.Exec("UPDATE challenges SET harness_version='v1' WHERE id='abc-001'"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(get(), "<dt>Harness</dt><dd>v1</dd>") {
+	if !strings.Contains(get(), "<dt>Challenge harness</dt><dd>v1</dd>") {
 		t.Fatal("known harness omitted")
 	}
 }

@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+// A model with fewer than overallMinRuns graded runs on any challenge is provisional, with
+// the reason in words, and comes after every ranked model whatever its score.
+func TestOverallProvisionalUnderMinRuns(t *testing.T) {
+	rows := overallScores(overallInput{
+		Challenges: []string{"c1", "c2"},
+		Counts: map[string]map[string]overallCount{
+			"few":   {"c1": {3, 3}, "c2": {2, 2}},
+			"fewer": {"c1": {1, 1}, "c2": {1, 1}},
+			"ok":    {"c1": {3, 1}, "c2": {3, 0}},
+			"gap":   {"c1": {5, 5}},
+		},
+		Boards: map[string]map[string][]string{"tokens": {"c1": {"few", "fewer", "gap", "ok"}, "c2": {"few", "fewer"}}},
+	})
+	want := map[string]string{"ok": "", "few": "under 3 runs on 1 challenge", "fewer": "under 3 runs on 2 challenges", "gap": "not run on 1 of 2 challenges"}
+	if len(rows) != 4 || rows[0].Model != "ok" || rows[0].Rank != 1 {
+		t.Fatalf("the only model with 3 runs everywhere must rank first: %+v", rows)
+	}
+	for _, x := range rows {
+		if x.Provisional != want[x.Model] || (x.Provisional != "") != (x.Rank == 0) {
+			t.Errorf("%s: provisional %q rank %d, want %q", x.Model, x.Provisional, x.Rank, want[x.Model])
+		}
+	}
+}
+
 // The overall score on a small hand-worked board: two challenges, two ranked models and one
 // provisional model whose higher score must not lift it above the ranked ones.
 func TestOverallScores(t *testing.T) {
@@ -65,7 +89,7 @@ func TestOverallScores(t *testing.T) {
 	// Equal scores order by solve rate, then efficiency, then name.
 	tie := overallScores(overallInput{
 		Challenges: []string{"c1"},
-		Counts:     map[string]map[string]overallCount{"y": {"c1": {2, 0}}, "x": {"c1": {2, 0}}},
+		Counts:     map[string]map[string]overallCount{"y": {"c1": {3, 0}}, "x": {"c1": {3, 0}}},
 		Boards:     map[string]map[string][]string{},
 	})
 	if len(tie) != 2 || tie[0].Model != "x" || tie[0].Rank != 1 || tie[1].Rank != 2 || tie[0].ScoreText != "0.0" {
@@ -126,7 +150,7 @@ func TestModelProfilePage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
 	first := env.bench(env.alice, benchOpts{challenge: "abc-001", model: "qwen3.5:9b", patch: fix, tokens: 1000, nudges: []string{benchNudge, benchNudge}, endFields: quietMachine(true)})
-	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "qwen3.5:9b", patch: fix, tokens: 1200, endFields: quietMachine(true)})
+	solved2 := env.bench(env.alice, benchOpts{challenge: "abc-002", model: "qwen3.5:9b", patch: fix, tokens: 1200, endFields: quietMachine(true)})
 	failed := env.bench(env.alice, benchOpts{challenge: "abc-002", model: "qwen3.5:9b", patch: almost, tokens: 4000, reason: "cap_hit"})
 	other := env.bench(env.alice, benchOpts{challenge: "abc-001", model: "hf.co/org/m:q4", patch: fix, tokens: 3000, endFields: quietMachine(false)})
 	env.freestyle("alice", fix, 500, "free-model")
@@ -134,16 +158,21 @@ func TestModelProfilePage(t *testing.T) {
 	page := env.get("/model/qwen3.5:9b")
 	for _, want := range []string{
 		"<h1>qwen3.5:9b</h1>",
-		`<dd class="big">#1 of 1</dd>`,
-		`<tr class="current-model" aria-current="true"><td>1</td><td class="model-name"><a href="/model/qwen3.5:9b">qwen3.5:9b</a>`,
-		`<td class="model-name"><a href="/model/hf.co/org/m:q4">hf.co/org/m:q4</a><small>provisional</small>`,
+		// Under 3 runs on each challenge, so not ranked yet.
+		`<dt>Overall rank</dt><dd class="big">provisional</dd><dd>score 70.0 · <a href="/#overall">overall board</a></dd>`,
+		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: under 3 runs on 2 challenges">prov.</span></td><td class="model-name"><a href="/model/qwen3.5:9b">qwen3.5:9b</a><small class="provisional">provisional: under 3 runs on 2 challenges</small>`,
+		`<td class="model-name"><a href="/model/hf.co/org/m:q4">hf.co/org/m:q4</a><small class="provisional">provisional: not run on 1 of 2 challenges</small>`,
 		`<dd class="big">2/3</dd>`,
 		`<dd class="big">2</dd><dd>in 1 of 3 runs · 1 cap hit · 0 timeouts</dd>`,
 		`<a class="mono" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
-		"Only models with runs on every challenge are ranked",
-		"Score = 90% solve rate &#43; 5% efficiency &#43; 5% speed, out of 100.", // html/template escapes +
+		"Provisional models are not yet run on every challenge, or have under 3 runs on one",
+		"Score = 90% solve rate + 5% efficiency + 5% speed.",
+		`<a href="/about#scoring">How scoring works</a>`,
+		`<dt>Strongest</dt><dd class="big"><a href="/c/abc-001">abc-001</a></dd><dd>1/1 solved, its highest solve rate</dd>`,
+		`<dt>Weakest</dt><dd class="big"><a href="/c/abc-002">abc-002</a></dd><dd>1/2 solved, its lowest solve rate</dd>`,
+		`<td class="mono">not checked</td><td class="mono">0</td><td class="mono">cap hit</td>`,
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", "Least compute is the fewest nominal FLOPs of a solved run.",
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
@@ -155,8 +184,9 @@ func TestModelProfilePage(t *testing.T) {
 			t.Errorf("profile lacks %q", want)
 		}
 	}
-	if strings.Index(page, `href="/r/`+failed+`">View`) > strings.Index(page, `href="/r/`+first+`">View`) {
-		t.Error("run history must be newest first")
+	// Run history groups by challenge, newest first within one.
+	if view := func(id string) int { return strings.Index(page, `href="/r/`+id+`">View`) }; !(view(first) < view(failed) && view(failed) < view(solved2)) {
+		t.Error("run history must group by challenge, newest first")
 	}
 	if strings.Contains(page, "/r/"+other) {
 		t.Error("another model's run on the profile")
@@ -184,7 +214,7 @@ func TestModelProfilePage(t *testing.T) {
 		}
 	}
 
-	link := `<a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a>`
+	link := `<a class="model-link" href="/model/qwen3.5:9b"`
 	for _, path := range []string{"/c/abc-001", "/c/abc-001?sort=tokens", "/c/abc-001?sort=time", "/c/abc-002", "/bench"} {
 		if !strings.Contains(env.get(path), link) {
 			t.Errorf("%s does not link the model to its profile", path)
@@ -197,12 +227,16 @@ func TestModelProfilePage(t *testing.T) {
 	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<a href="/model/qwen3.5:9b">qwen3.5:9b</a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, "How it works") || strings.Contains(home, `class="current-model"`) {
 		t.Error("home must lead with the overall board, no row marked")
 	}
-	if !strings.Contains(env.get("/r/"+first), `<a href="/c/abc-001">abc-001</a> · <a href="/model/qwen3.5:9b">qwen3.5:9b</a> Q4_K_M`) {
-		t.Error("run page must link the model")
+	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a href="/c/abc-001">abc-001</a>: passed, 2.0 s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
+		t.Error("run page must lead with the model, the challenge and the outcome")
 	}
-	// hf.co/org/m:q4 has no parameter count: no empty column, and the board ranks say why.
-	if strings.Contains(slash, "<th>Least compute</th>") || !strings.Contains(slash, "Least compute is not shown: this model's parameter count is unknown") {
-		t.Error("a model with no parameter count must not show an empty Least compute column")
+	// hf.co/org/m:q4 has no parameter count: the column says so in words, and so do the ranks.
+	if !strings.Contains(slash, `<td class="mono">n/a: no parameter count</td>`) || !strings.Contains(slash, "it needs the model's parameter count, which is not recorded for this model") {
+		t.Error("a model with no parameter count must say so in its Least compute column")
+	}
+	// A challenge the model never ran says so in every cell.
+	if !strings.Contains(slash, `<td><span class="token-value mono">not run</span></td><td class="mono">not run</td><td class="mono">not run</td><td class="mono">not run</td><td class="mono board-ranks"><span class="muted">not run</span></td><td class="seed-runs"><span class="muted">no runs</span></td>`) {
+		t.Error("an unrun challenge must say not run")
 	}
 	if !strings.Contains(slash, `<td class="mono board-ranks"><span class="muted">compute: no size data</span><br><a href="/c/abc-001?sort=tokens">#2 of 2</a> <span class="muted">fewest tokens</span></td>`) {
 		t.Error("board ranks must say compute has no size data")

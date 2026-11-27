@@ -65,7 +65,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 	if !strings.Contains(board, `<span class="model-dot c1" aria-hidden="true"></span>late-model</a>`) || strings.Contains(board, `aria-hidden="true"></span>All models</a>`) {
 		t.Fatal("model tags should carry the dot, All models should not")
 	}
-	if strings.Index(board, "<th>Model</th>") > strings.Index(board, "<th>Player</th>") || !strings.Contains(board, "<th>Rank</th><th>Model</th>") || !strings.Contains(board, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>Prompts</th>") || !strings.Contains(board, `<td class="quant mono">Q4</td><td class="mono">`) {
+	if strings.Index(board, "<th>Model</th>") > strings.Index(board, "<th>Player</th>") || !strings.Contains(board, "<th>Rank</th><th>Model</th>") || !strings.Contains(board, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>Player</th>") || !strings.Contains(board, `<td class="quant mono">Q4</td><td class="mono">`) {
 		t.Fatal("model column must come before the player column")
 	}
 	if bench := get("/c/abc-001?preset=minimal&sort=tokens"); !strings.Contains(bench, `model-dot c2`) {

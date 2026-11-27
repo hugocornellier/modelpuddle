@@ -29,7 +29,10 @@
     var links = header.querySelectorAll('a[aria-current="page"], nav a, .account-dropdown a');
     links.forEach(function (link) {
       var href = link.getAttribute("href") || "";
-      var current = href === "/" ? path === "/" || path.startsWith("/c/") || path.startsWith("/r/")
+      // The same rules as the server's renderPage, so a Turbo visit marks the same link.
+      var current = href === "/" ? path === "/" || path.startsWith("/c/")
+        : href === "/bench" ? path === "/bench" || path.startsWith("/bench/")
+        : href === "/about" ? path === "/about"
         : href === "/settings" ? path.startsWith("/settings")
         : href.startsWith("/u/") && path.startsWith("/u/");
       if (current) link.setAttribute("aria-current", "page");

@@ -242,7 +242,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Fewest Tokens</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) || bytes.Contains(home, []byte("@secret.test")) {
+	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Fewest tokens</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">none yet</td>")) || bytes.Contains(home, []byte("<th>Status</th>")) || bytes.Contains(home, []byte("@secret.test")) {
 		t.Fatal("home challenge list wrong")
 	}
 	var count int
@@ -269,7 +269,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 		}
 		return string(b)
 	}
-	if board := readBoard(); !strings.Contains(board, "/r/"+fourth) || strings.Contains(board, "/r/"+third) || strings.Contains(board, "First Solve") || !strings.Contains(board, "4 of 5 benchmark runs solved (80.0%)") {
+	if board := withoutRecords(readBoard()); !strings.Contains(board, "/r/"+fourth) || strings.Contains(board, "/r/"+third) || strings.Contains(board, "First Solve") || !strings.Contains(board, "4 of 5 benchmark runs solved (80.0%)") {
 		t.Fatal("board must show the model's best run, and count graded runs")
 	}
 	var deletion bytes.Buffer

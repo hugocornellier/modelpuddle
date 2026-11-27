@@ -32,6 +32,13 @@ func traceBlocks(b []byte) []traceBlock {
 			continue
 		}
 		switch field(v, "event") {
+		case "run.start":
+			// The system prompt holds the challenge's ticket (its description) and the file
+			// list: show what the model was given, the file list folded.
+			if prompt := field(v, "system_prompt"); prompt != "" {
+				text, files, _ := strings.Cut(prompt, "\n\nFiles:\n")
+				blocks = append(blocks, traceBlock{Kind: "❯ SYSTEM PROMPT · THE TICKET", Text: text, Detail: files, User: true})
+			}
 		case "user.msg":
 			blocks = append(blocks, traceBlock{Kind: "❯ YOU", Text: field(v, "text"), User: true})
 		case "harness.msg":
@@ -135,11 +142,21 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "run unavailable")
 		return
 	}
-	ranks := map[string]int{}
+	var nudges int
 	var bench *benchRunFacts
 	backURL := "/c/" + challengeID
 	if track == "benchmark" {
-		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "·", Sampler: samplerText(sampler), Engine: orDot(engine), CLI: orDot(cliVersion), EndReason: orDot(endReason), ThinkSetting: orDot(thinkSetting), Quiet: "unknown", Machine: machineText(machine)}
+		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "not recorded", Sampler: samplerText(sampler), Engine: orWords(engine, "not recorded"), CLI: orWords(cliVersion, "not recorded"), EndReason: orWords(endReason, "not recorded"), ThinkSetting: orWords(thinkSetting, "not recorded"), Quiet: "unknown", Machine: machineText(machine)}
+		if engine.Valid && engine.String != "" {
+			bench.Engine = "Ollama " + engine.String
+		}
+		if text, ok := endReasonText[endReason.String]; ok {
+			bench.EndReason, bench.EndDetail = endReasonShort[endReason.String], text
+		}
+		nudges = nudgeCount(a.c.dataDir, id)
+		if bench.CLI == "dev" {
+			bench.CLI = "dev build"
+		}
 		if machineQuiet.Valid {
 			bench.Quiet = map[bool]string{true: "quiet", false: "not quiet"}[machineQuiet.Bool]
 		}
@@ -151,12 +168,40 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 			bench.PresetURL = benchURL(challengeID, presetID.String, presetSHA.String)
 		}
 	}
-	if status == "passed" && track == "benchmark" {
+	// Board rank, in words where the run has none: why it is not on a board, or why one
+	// ranking leaves it out.
+	var rankLines []rankLine
+	boardRun := track == "benchmark" && presetID.String == "minimal" && presetSHA.String == currentPresetSHA("minimal")
+	switch {
+	case track != "benchmark":
+		rankLines = []rankLine{{Label: "not ranked: the boards count benchmark runs only"}}
+	case status != "passed":
+		rankLines = []rankLine{{Label: "not ranked: the run did not pass"}}
+	case !boardRun:
+		rankLines = []rankLine{{Label: "not ranked: the boards count the current minimal prompt only"}}
+	default:
 		for _, category := range rankings {
-			if ranks[category.Key], e = a.runRank(challengeID, id, category.Key); e != nil {
+			n, e := a.runRank(challengeID, id, category.Key)
+			if e != nil {
 				fail(w, 500, "run unavailable")
 				return
 			}
+			line := rankLine{Label: strings.ToLower(category.Name), URL: "/c/" + challengeID + "?sort=" + category.Key}
+			switch {
+			case n > 0:
+				line.Rank = fmt.Sprintf("#%d", n)
+			case category.Key == "time" && (!inferenceMS.Valid || inferenceSource.String != "measured"):
+				line.Label = "fastest: not ranked, the time was not measured"
+			case category.Key == "time" && !machineQuiet.Valid:
+				line.Label = "fastest: not ranked, the machine was not checked for quiet"
+			case category.Key == "time" && !machineQuiet.Bool:
+				line.Label = "fastest: not ranked, the machine was busy"
+			case category.Key == "compute" && !activeParams.Valid:
+				line.Label = "least compute: n/a, parameter count not recorded"
+			default:
+				line.Label = strings.ToLower(category.Name) + ": not ranked, another run of this model is its best"
+			}
+			rankLines = append(rankLines, line)
 		}
 	}
 	params := "parameter count not recorded"
@@ -176,13 +221,44 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		resultDetail = patchGradeErrorText[errorCode]
 	}
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
+	// The headline: which model, on which challenge, and how it went.
+	outcome := status
+	if (status == "passed" || status == "failed") && inferenceMS.Valid {
+		outcome += ", " + inferenceText
+	}
+	computeText := formatCompute(flops)
+	if !flops.Valid {
+		computeText = "n/a"
+	}
+	sizeText := formatModelBytes(modelBytes)
+	if !modelBytes.Valid {
+		sizeText = "not recorded"
+	}
 	verdictClass := "wait"
 	if status == "passed" {
 		verdictClass = "pass"
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "RankTime": ranks["time"], "RankCompute": ranks["compute"], "RankTokens": ranks["tokens"], "ModelSize": formatModelBytes(modelBytes), "Compute": formatCompute(flops), "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+}
+
+// rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with
+// no Rank, why it has none.
+type rankLine struct{ Rank, Label, URL string }
+
+// endReasonShort and endReasonText say in words why a bench run ended (benchEndReasons).
+var (
+	endReasonShort = map[string]string{"done": "finished", "cap_hit": "cap hit", "timeout": "timed out"}
+	endReasonText  = map[string]string{"done": "the model stopped on its own", "cap_hit": "it reached a turn, request or token cap", "timeout": "it ran out of time"}
+)
+
+// orWords is v, or the words when v is empty.
+func orWords(v sql.NullString, words string) string {
+	if !v.Valid || v.String == "" {
+		return words
+	}
+	return v.String
 }
 
 // patchGradeErrorText explains a bench run that failed because its patch broke grading.

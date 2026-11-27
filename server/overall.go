@@ -24,15 +24,15 @@ import (
 // otherwise efficiency is the mean of the two. Speed is the mean of the Fastest places (quiet
 // runs only); an unsolved challenge counts 0, and a solved challenge with no quiet run is left
 // out, since a busy machine says nothing about the model.
-// Models are ordered by score, then solve rate. Only models with graded runs on every
-// challenge are ranked; the rest are listed after them as provisional.
+// Models are ordered by score, then solve rate. Only models with at least overallMinRuns
+// graded runs on every challenge are ranked; the rest are listed after them as provisional.
+// The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
 const (
 	overallSolveWeight = 90
 	overallEffWeight   = 5
 	overallSpeedWeight = 5
+	overallMinRuns     = 3 // graded runs (seeds) a model needs on each challenge to be ranked
 )
-
-const overallExplanation = `Score = 90% solve rate + 5% efficiency + 5% speed, out of 100. Solve rate is solved runs over graded runs, every challenge and seed together. Efficiency, speed and their parts are scores from 0 to 100: the model's place on each challenge board, 100 for first and 0 for last, averaged over every challenge; an unsolved challenge counts 0. Efficiency is the mean of its tokens part (Fewest tokens boards) and its compute part (Least compute boards). Compute needs the model's parameter count: where it is missing the compute part shows n/a and efficiency is the tokens part alone. Tokens/solve is the median tokens of a solved run. Speed is the same on the Fastest boards, which count quiet runs only; a solved challenge with no quiet run is left out, and the median time under it is over the model's quiet solved runs. Only models with runs on every challenge are ranked; the others are provisional.`
 
 // overallCount is one model's graded and solved board runs on one challenge.
 type overallCount struct{ Graded, Solved int }
@@ -67,6 +67,7 @@ type overallRow struct {
 	TokensPerSolve             string // median tokens of a solved run, "" when none
 	MedianTime                 string // median inference of a quiet solved run, "" when none
 	PercentText, ChallengeText string
+	Provisional                string // why the model is not ranked, "" when it is
 }
 
 // boardPlace scales a 0-based place on a board of n rows from 1 (first) to 0 (last).
@@ -94,11 +95,14 @@ func overallScores(in overallInput) []overallRow {
 	for model, counts := range in.Counts {
 		x := overallRow{Model: model, URL: modelURL(model), Think: in.Thinking[model], HasCompute: in.HasParams[model], Total: len(in.Challenges)}
 		var tokenSum, computeSum, speed float64
-		computeN, speedN := 0, 0
+		computeN, speedN, few := 0, 0, 0
 		for _, c := range in.Challenges {
 			n, ok := counts[c]
 			if ok && n.Graded > 0 {
 				x.Covered++
+				if n.Graded < overallMinRuns {
+					few++
+				}
 			}
 			x.Graded += n.Graded
 			x.Solved += n.Solved
@@ -151,9 +155,17 @@ func overallScores(in overallInput) []overallRow {
 		x.EfficiencyText = fmt.Sprintf("%.0f", 100*x.Efficiency)
 		x.SpeedText = fmt.Sprintf("%.0f", 100*x.Speed)
 		x.ChallengeText = fmt.Sprintf("%d/%d", x.Covered, x.Total)
+		switch {
+		case x.Total == 0:
+			x.Provisional = "no challenges"
+		case x.Covered < x.Total:
+			x.Provisional = fmt.Sprintf("not run on %d of %d challenges", x.Total-x.Covered, x.Total)
+		case few > 0:
+			x.Provisional = fmt.Sprintf("under %d runs on %d %s", overallMinRuns, few, plural(few, "challenge", "challenges"))
+		}
 		rows = append(rows, x)
 	}
-	ranked := func(x overallRow) bool { return x.Total > 0 && x.Covered == x.Total }
+	ranked := func(x overallRow) bool { return x.Provisional == "" }
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if ranked(a) != ranked(b) {
@@ -178,10 +190,22 @@ func overallScores(in overallInput) []overallRow {
 	return rows
 }
 
-// loadOverall reads the overall board's input from the database.
+// loadOverall reads the overall board's input from the database: the board runs
+// (boardRuns) over every challenge.
 func (a *app) loadOverall() (overallInput, error) {
+	return a.loadOverallWhere(boardRuns("r"), nil, false)
+}
+
+// loadOverallWhere reads the input of an overall board over the runs r that where (with its
+// args) keeps: every challenge, or with played only the challenges those runs cover.
+// Challenges are in ID order, as on the home page.
+func (a *app) loadOverallWhere(where string, args []any, played bool) (overallInput, error) {
 	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedTokens: map[string][]int64{}, QuietMS: map[string][]int64{}}
-	rows, e := a.db.Query("SELECT id FROM challenges ORDER BY created_at,id")
+	query, queryArgs := "SELECT id FROM challenges ORDER BY id", []any(nil)
+	if played {
+		query, queryArgs = "SELECT DISTINCT r.challenge_id FROM runs r WHERE r.status IN ('passed','failed') AND "+where+" ORDER BY r.challenge_id", args
+	}
+	rows, e := a.db.Query(query, queryArgs...)
 	if e != nil {
 		return in, e
 	}
@@ -198,7 +222,7 @@ func (a *app) loadOverall() (overallInput, error) {
 		return in, e
 	}
 	// The thinking tag follows what the runs showed (thinking_seen), as on the boards.
-	rows, e = a.db.Query(`SELECT r.challenge_id,r.model_name,count(*),COALESCE(sum(r.status='passed'),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL) FROM runs r WHERE r.status IN ('passed','failed') AND ` + boardRuns("r") + ` GROUP BY r.challenge_id,r.model_name`)
+	rows, e = a.db.Query(`SELECT r.challenge_id,r.model_name,count(*),COALESCE(sum(r.status='passed'),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL) FROM runs r WHERE r.status IN ('passed','failed') AND `+where+` GROUP BY r.challenge_id,r.model_name`, args...)
 	if e != nil {
 		return in, e
 	}
@@ -223,7 +247,7 @@ func (a *app) loadOverall() (overallInput, error) {
 	}
 	// Typical values: every solved run's tokens, and the inference time of the quiet ones that
 	// the Fastest boards count (quietTime).
-	rows, e = a.db.Query(`SELECT r.model_name,r.tokens_total,r.inference_ms,COALESCE(1` + quietTime + `,0) FROM runs r WHERE r.status='passed' AND ` + boardRuns("r"))
+	rows, e = a.db.Query(`SELECT r.model_name,r.tokens_total,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
 	if e != nil {
 		return in, e
 	}
@@ -246,7 +270,7 @@ func (a *app) loadOverall() (overallInput, error) {
 		return in, e
 	}
 	for _, category := range rankings {
-		boards, e := a.boardOrders(category)
+		boards, e := a.boardOrdersWhere(category, where, args)
 		if e != nil {
 			return in, e
 		}
@@ -255,10 +279,11 @@ func (a *app) loadOverall() (overallInput, error) {
 	return in, nil
 }
 
-// boardOrders lists every challenge board's ranked models in one category, in rank order:
-// each model's best passing run, ordered and filtered exactly as runRank does.
-func (a *app) boardOrders(category ranking) (map[string][]string, error) {
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.challenge_id,r.model_name,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,r.model_name ORDER BY ` + prefixed(category.Order, "r") + `) AS model_rank FROM runs r WHERE r.status='passed' AND ` + boardRuns("r") + category.Filter + `) SELECT challenge_id,model_name FROM best WHERE model_rank=1 ORDER BY challenge_id,` + category.Order)
+// boardOrdersWhere lists every challenge board's ranked models in one category, in rank
+// order, over the runs r that where (with its args) keeps: each model's best passing run,
+// ordered and filtered exactly as runRank does.
+func (a *app) boardOrdersWhere(category ranking, where string, args []any) (map[string][]string, error) {
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.challenge_id,r.model_name,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,r.model_name ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.status='passed' AND `+where+category.Filter+`) SELECT challenge_id,model_name FROM best WHERE model_rank=1 ORDER BY challenge_id,`+category.Order, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -288,7 +313,15 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 			provisional++
 		}
 	}
-	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "Explanation": overallExplanation}, in, board, nil
+	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "MinRuns": overallMinRuns}, in, board, nil
+}
+
+// plural picks the singular or plural word for n.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // formatTokensShort shows a token count compactly for a narrow cell: 850, 8.1k, 31k, 1.2M.

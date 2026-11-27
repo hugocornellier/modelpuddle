@@ -139,6 +139,8 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /static/turbo-8.0.23.js", a.turboScript)
 	m.HandleFunc("GET /static/{name}", a.font)
 	m.HandleFunc("GET /privacy", a.privacy)
+	m.HandleFunc("GET /about", a.about)
+	m.HandleFunc("GET /leaderboard", leaderboardRedirect)
 	m.HandleFunc("GET /install.sh", a.installScript)
 	m.HandleFunc("GET /auth/google/start", a.authStart)
 	m.HandleFunc("GET /auth/google/callback", a.authCallback)

@@ -84,7 +84,7 @@ func challengeCardsQuery() string {
 	fastest, _ := rankingByKey("time")
 	compute, _ := rankingByKey("compute")
 	tokens, _ := rankingByKey("tokens")
-	return `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + `),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status IN ('passed','failed') AND ` + scope + `),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=` + pick(tokens.Filter, tokens.Order) + ` LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=` + pick(fastest.Filter, fastest.Order) + ` LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=` + pick(compute.Filter, compute.Order) + ` LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.created_at,c.id`
+	return `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + `),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status IN ('passed','failed') AND ` + scope + `),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=` + pick(tokens.Filter, tokens.Order) + ` LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=` + pick(fastest.Filter, fastest.Order) + ` LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=` + pick(compute.Filter, compute.Order) + ` LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.id`
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
@@ -110,7 +110,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 		if x.DifficultyClass != "easy" && x.DifficultyClass != "medium" && x.DifficultyClass != "hard" {
 			x.DifficultyClass = "other"
 		}
-		x.Acceptance = "·"
+		x.Acceptance = "no runs"
 		if x.Submitted > 0 {
 			x.Acceptance = fmt.Sprintf("%.1f%%", 100*float64(x.Passed)/float64(x.Submitted))
 		}
@@ -118,19 +118,29 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 			x.Best = formatCount(best.Int64) + " tokens"
 			x.BestShort = formatCount(best.Int64)
 			x.BestTime, x.BestEstimate = formatInference(bestMS, bestSource)
+			if !bestMS.Valid {
+				x.BestTime = "" // no time to show under the tokens
+			}
 		} else {
 			x.Best = "no solves yet"
-			x.BestShort = "·"
+			x.BestShort = "none yet"
 		}
 		x.Fastest, _ = formatInference(fastestMS, sql.NullString{String: "measured", Valid: true})
+		if !fastestMS.Valid {
+			x.Fastest = "none yet"
+		}
 		x.LeastCompute = formatCompute(leanFLOPs)
+		if !leanFLOPs.Valid {
+			x.LeastCompute = "none yet"
+		}
 		cards = append(cards, x)
 	}
 	return cards, rows.Err()
 }
 
 type boardRow struct {
-	Rank                           int // 0: shown but not ranked (Fastest, a busy machine)
+	Rank                           int  // 0: shown but not ranked (Fastest, a busy machine)
+	FirstUnranked                  bool // the first unranked row: the board's unranked section starts here
 	ID, Player, Model, Quant, Date string
 	SizeText                       string
 	In, Out, Total, Turns          int64
@@ -145,6 +155,7 @@ type boardRow struct {
 
 type recordEntry struct {
 	Date, Player, Tokens, TimeText, Improvement string
+	Model, RunID                                string
 	ComputeText                                 string
 	Demo                                        bool
 	TimeEstimate                                bool
@@ -210,7 +221,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 		return nil, fmt.Errorf("unknown ranking %q", order)
 	}
 	filter += category.Filter + modelSizeFilter(size)
-	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
+	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -218,12 +229,12 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 	var records []recordEntry
 	var best int64
 	for rows.Next() {
-		var name string
+		var runID, model, name string
 		var demo bool
 		var tokens, submitted int64
 		var ms, flops sql.NullInt64
 		var source sql.NullString
-		if err := rows.Scan(&name, &demo, &tokens, &ms, &source, &flops, &submitted); err != nil {
+		if err := rows.Scan(&runID, &model, &name, &demo, &tokens, &ms, &source, &flops, &submitted); err != nil {
 			return nil, err
 		}
 		value := tokens
@@ -237,7 +248,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 			continue
 		}
 		timeText, estimate := formatInference(ms, source)
-		record := recordEntry{Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, Demo: demo, ComputeText: formatCompute(flops)}
+		record := recordEntry{RunID: runID, Model: model, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, Demo: demo, ComputeText: formatCompute(flops)}
 		if len(records) > 0 {
 			switch order {
 			case "time":
@@ -377,9 +388,14 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		x.SizeText = formatModelBytes(modelBytes)
+		if !modelBytes.Valid {
+			x.SizeText = "not recorded"
+		}
 		if isRanked {
 			rankedRows++
 			x.Rank = rankedRows
+		} else if len(board) == rankedRows {
+			x.FirstUnranked = true
 		}
 		x.InText, x.OutText, x.TotalText = formatCount(x.In), formatCount(x.Out), formatCount(x.Total)
 		x.Color = colors[x.Model]
@@ -399,6 +415,27 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if rows.Err() != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
+	}
+	// A column with the same value in every row says nothing: the board names it once above
+	// the table instead.
+	samePlayer, sameHardware := "", ""
+	if len(board) > 0 {
+		samePlayer, sameHardware = board[0].Player, board[0].Hardware
+		for _, x := range board {
+			if x.Player != samePlayer {
+				samePlayer = ""
+			}
+			if x.Hardware != sameHardware {
+				sameHardware = ""
+			}
+		}
+	}
+	columns := 7 // Rank, Model, value, Quant, Size, Player, Run
+	if samePlayer != "" {
+		columns--
+	}
+	if order == "time" && sameHardware == "" {
+		columns++
 	}
 	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND "+boardRuns("r")+shown+modelSizeFilter(size)+" ORDER BY r.model_name", id)
 	if e != nil {
@@ -441,7 +478,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "Records": records} {
+	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
 		data[key] = value
 	}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {

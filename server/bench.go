@@ -559,19 +559,24 @@ type benchRun struct {
 }
 
 type benchRow struct {
-	Rank                              int
+	Rank                              int // 0: provisional, not ranked
 	Model, Digest, DigestShort, Quant string
+	ShowDigest                        bool // the model has rows with different digests
 	Think                             bool
 	ThinkingSeen                      bool // a run in the row has thinking text: the board shows the thinking tag
 	Solved, Runs, Players, Challenges int
+	ChallengeText                     string // "covered/total", as on the home page
 	Rate, Percent                     string
-	MedianTokens, MedianTime          string
-	QuietRuns                         int
+	ScoreText, Provisional            string // the model's overall score, and why it is not ranked
+	TokensPerSolve, MedianTime        string // over solved runs and quiet solved runs, in words when none
+	QuietSolved                       int
 	Hardware, HardwareTitle           string
 	SamplerShort, Sampler             string // set only when the model has rows with different samplers
 	RunID                             string
 	Color                             int
-	medianTokens                      int64
+	score                             float64
+	ranked                            bool
+	tokensPerSolve                    int64 // -1: no solves
 	bestTokens                        int64
 }
 
@@ -593,11 +598,15 @@ func median(values []int64) int64 {
 // sampler settings (sampler_sha256, which leaves out the seed). A row is tagged thinking only
 // when one of its runs has thinking text (thinking_seen): think true alone, which the CLI sets
 // whenever the engine lists the model as able to think, is no sign that it did.
-// Solve rate is solved runs over all graded runs and median tokens are over every graded
-// run; median time is over quiet runs with measured inference only (a run with no machine
-// record counts as not quiet). Rows rank by solve rate, then median tokens, then more runs,
-// then name.
-func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]benchRow, error) {
+// Solve rate is solved runs over all graded runs. Tokens per solve and median time use the
+// same definitions as the home page's overall board: the median tokens of a solved run, and
+// the median inference of a quiet solved run with measured inference (a run with no machine
+// record counts as not quiet). Rows rank by their model's overall score (overallScores) over
+// the same runs, so /bench and the home page agree; models the score leaves provisional come
+// after the ranked ones. Ties go to solve rate, then tokens per solve, then more runs, then
+// name. With every the score counts every challenge (as the home page does); otherwise only
+// the challenges the runs cover.
+func (a *app) benchBoard(scope string, args []any, colors map[string]int, every bool) ([]benchRow, error) {
 	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
@@ -605,7 +614,7 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	defer rows.Close()
 	type group struct {
 		row               benchRow
-		tokens, ms        []int64
+		tokens, ms        []int64 // solved runs' tokens, quiet solved runs' measured inference
 		users, challenges map[string]bool
 		hardware          []string
 		seenHardware      map[string]bool
@@ -634,16 +643,14 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 		}
 		g.row.ThinkingSeen = g.row.ThinkingSeen || x.thinkingSeen.Bool
 		g.row.Runs++
-		g.tokens = append(g.tokens, x.tokens)
 		if x.status == "passed" {
 			g.row.Solved++
+			g.tokens = append(g.tokens, x.tokens)
 			if g.row.RunID == "" || x.tokens < g.row.bestTokens {
 				g.row.RunID, g.row.bestTokens = x.id, x.tokens
 			}
-		}
-		if x.quiet.Valid && x.quiet.Bool {
-			g.row.QuietRuns++
-			if x.ms.Valid && x.source.String == "measured" {
+			if x.quiet.Valid && x.quiet.Bool && x.ms.Valid && x.source.String == "measured" {
+				g.row.QuietSolved++
 				g.ms = append(g.ms, x.ms.Int64)
 			}
 		}
@@ -659,11 +666,21 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 		return nil, e
 	}
 	samplers := map[string]map[string]bool{} // model name -> its rows' sampler hashes
+	digests := map[string]map[string]bool{}  // model name -> its rows' digests
 	for _, g := range groups {
 		if samplers[g.row.Model] == nil {
-			samplers[g.row.Model] = map[string]bool{}
+			samplers[g.row.Model], digests[g.row.Model] = map[string]bool{}, map[string]bool{}
 		}
 		samplers[g.row.Model][g.samplerSHA] = true
+		digests[g.row.Model][g.row.Digest] = true
+	}
+	in, e := a.loadOverallWhere("r.track='benchmark' AND "+scope, args, !every)
+	if e != nil {
+		return nil, e
+	}
+	scores := map[string]overallRow{}
+	for _, x := range overallScores(in) {
+		scores[x.Model] = x
 	}
 	board := make([]benchRow, 0, len(order))
 	for _, key := range order {
@@ -678,14 +695,20 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 			x.RunID = g.latest
 		}
 		x.Players, x.Challenges = len(g.users), len(g.challenges)
+		x.ChallengeText = fmt.Sprintf("%d/%d", x.Challenges, len(in.Challenges))
 		x.Rate = fmt.Sprintf("%d/%d", x.Solved, x.Runs)
 		x.Percent = fmt.Sprintf("%.0f%%", 100*float64(x.Solved)/float64(x.Runs))
-		x.medianTokens = median(g.tokens)
-		x.MedianTokens = formatCount(x.medianTokens)
-		x.MedianTime = "·"
+		score := scores[x.Model]
+		x.score, x.ScoreText, x.Provisional, x.ranked = score.Score, score.ScoreText, score.Provisional, score.Provisional == ""
+		x.tokensPerSolve, x.TokensPerSolve, x.MedianTime = -1, "no solves", "no solves"
+		if len(g.tokens) > 0 {
+			x.tokensPerSolve = median(g.tokens)
+			x.TokensPerSolve, x.MedianTime = formatCount(x.tokensPerSolve), "no quiet solve"
+		}
 		if len(g.ms) > 0 {
 			x.MedianTime, _ = formatInference(sql.NullInt64{Int64: median(g.ms), Valid: true}, sql.NullString{String: "measured", Valid: true})
 		}
+		x.ShowDigest = len(digests[x.Model]) > 1
 		x.DigestShort = strings.TrimPrefix(x.Digest, "sha256:")
 		if len(x.DigestShort) > 12 {
 			x.DigestShort = x.DigestShort[:12]
@@ -703,11 +726,17 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 	}
 	sort.SliceStable(board, func(i, j int) bool {
 		a, b := board[i], board[j]
+		if a.ranked != b.ranked {
+			return a.ranked
+		}
+		if a.score != b.score {
+			return a.score > b.score
+		}
 		if left, right := int64(a.Solved)*int64(b.Runs), int64(b.Solved)*int64(a.Runs); left != right {
 			return left > right
 		}
-		if a.medianTokens != b.medianTokens {
-			return a.medianTokens < b.medianTokens
+		if pa, pb := uint64(a.tokensPerSolve), uint64(b.tokensPerSolve); pa != pb { // -1 (no solves) sorts last
+			return pa < pb
 		}
 		if a.Runs != b.Runs {
 			return a.Runs > b.Runs
@@ -715,7 +744,9 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int) ([]ben
 		return a.Model < b.Model
 	})
 	for i := range board {
-		board[i].Rank = i + 1
+		if board[i].ranked {
+			board[i].Rank = i + 1
+		}
 	}
 	return board, nil
 }
@@ -881,7 +912,9 @@ func benchQuery(r *http.Request) (string, string, bool) {
 	return preset, prompt, true
 }
 
-const benchExplanation = `Benchmark: every model gets the same preset prompt, the same frozen nudge while the tests fail, and no human messages, over several seeded runs with the model's own sampler defaults. Every graded run counts, including runs that hit a cap or timed out. One row per model (name, digest, quantization, thinking, sampler settings), whoever ran it. Ranked by solve rate, then median tokens. The runs are self-reported: each uploader runs the model on their own machine and chooses which runs to upload; the server grades every uploaded patch and takes each seed once per model and prompt.`
+// benchExplanation is a template fragment: the boards' shared note on how benchmark runs are
+// made and ranked.
+const benchExplanation = `Every model gets the same preset prompt, the same <a href="/about#nudges" target="_top">frozen nudge</a> while the tests fail, and no human messages, over several seeded runs with the model's own sampler defaults. Every graded run counts, including runs that hit a cap or timed out. One row per model, whoever ran it. Rows rank by Score, as on the home page (<a href="/about#scoring" target="_top">how scoring works</a>).<small>The runs are self-reported: each uploader runs the model on their own machine and picks which runs to upload. The server grades every uploaded patch and counts each seed once per model and prompt.</small>`
 
 // challengeBenchBoard fills the challenge page's Benchmark board for one preset and prompt
 // version (/c/<id>?preset=...&prompt=..., linked from /bench and run pages).
@@ -892,7 +925,6 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 	}
 	base := "/c/" + id
 	data["Bench"] = true
-	data["BenchExplanation"] = benchExplanation
 	data["PresetTabs"] = presetTabs(base+"?preset=minimal", preset, base+"?preset=custom")
 	data["Preset"] = preset
 	colors, e := a.modelColors(id)
@@ -926,7 +958,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 			data["PromptVersions"] = versions
 		}
 	}
-	board, e := a.benchBoard("r.challenge_id=? AND r.preset_id=? AND r.preset_sha256=?", []any{id, preset, prompt}, colors)
+	board, e := a.benchBoard("r.challenge_id=? AND r.preset_id=? AND r.preset_sha256=?", []any{id, preset, prompt}, colors, false)
 	if e != nil {
 		return e
 	}
@@ -939,13 +971,13 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 
 var errBadBenchQuery = errors.New("invalid preset")
 
-const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}"><span>{{.Model}}</span></a>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span>{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and little CPU used by other programs (not counting the bench's own model engine and test commands; older CLIs judged the load average instead), and did not start after giving up waiting for a quiet machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
+const benchTableBody = `{{if and (not .BenchBoard) (eq .Preset "guided")}}<p class="empty-state">No runs with the guided prompt yet. Guided tells the model how to work (read the ticket, find the code, explain the root cause, apply the smallest fix, test until it passes), where Minimal gives only the task. Try it: <code>puddle bench --preset guided --challenges all --submit</code></p>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{if .Rank}}{{.Rank}}{{else}}<span class="muted" title="provisional: {{.Provisional}}">prov.</span>{{end}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td><span class="token-value mono">{{.ScoreText}}</span></td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}10{{else}}9{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solved counts every graded run. Tokens/solve is the median tokens of a solved run, and median time the median inference of a solved run on a <a href="/about#quiet" target="_top">quiet machine</a>, the same as on the home page. Time depends on the hardware beside it. Speed and efficiency in the score are board places, not raw values. Provisional models (not run on every challenge, or under 3 runs on one) come after the ranked ones.</p>{{end}}`
 
-const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p class="muted">A person wrote each custom prompt, so these boards are labeled custom prompt, not Blind.</p><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
+const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p class="muted">A person wrote each custom prompt, so these boards are labeled custom prompt, not Minimal.</p><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
 
 const promptBody = `{{if .PromptVersions}}<nav class="tabs" aria-label="Prompt version">{{range .PromptVersions}}<a href="{{.URL}}"{{if $.Frame}} data-turbo-frame="leaderboard"{{end}} {{if .Selected}}aria-current="page"{{end}}>{{.Short}} · {{.Date}}</a>{{end}}</nav>{{end}}{{if .PromptText}}<details><summary>{{if eq .Preset "custom"}}Custom prompt{{else}}Prompt{{end}} {{.PromptShort}}</summary><pre>{{.PromptText}}</pre></details>{{end}}`
 
-const benchPageBody = `<div class="run-page"><a class="mono" href="/">← challenges</a><p class="eyebrow">benchmark</p><h1>Benchmark: all challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">{{.BenchExplanation}}<small>Across challenges: solved runs over all graded runs, summed per model.{{if .Builtin}} Every challenge counts the current version of this prompt, from the newest benchmark harness; older versions are on each challenge page.{{end}}</small></p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{end}}</div>`
+const benchPageBody = `<div class="run-page"><a class="mono" href="/">← home</a><p class="eyebrow">benchmark</p><h1>All challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">` + benchExplanation + `{{if .Builtin}}<small>Every challenge counts the current version of this prompt, from the newest benchmark harness; older versions are on each challenge page.</small>{{end}}</p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{end}}</div>`
 
 func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 	preset, prompt, ok := benchQuery(r)
@@ -953,7 +985,7 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid preset")
 		return
 	}
-	data := map[string]any{"Overall": true, "BenchExplanation": benchExplanation, "Preset": preset, "PresetTabs": presetTabs("/bench", preset, "/bench/custom")}
+	data := map[string]any{"Overall": true, "Preset": preset, "PresetTabs": presetTabs("/bench", preset, "/bench/custom")}
 	var board []benchRow
 	var e error
 	switch {
@@ -961,11 +993,11 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/bench/custom", http.StatusFound)
 		return
 	case preset == "custom":
-		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, map[string]int{})
+		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, map[string]int{}, false)
 		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	default:
 		data["Builtin"] = true
-		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, map[string]int{})
+		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, map[string]int{}, preset == "minimal")
 	}
 	if e != nil {
 		fail(w, 500, "benchmark unavailable")
@@ -981,11 +1013,11 @@ func (a *app) benchCustomPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "benchmark unavailable")
 		return
 	}
-	a.renderPage(w, r, "Custom prompts", benchPageBody, map[string]any{"Overall": true, "BenchExplanation": benchExplanation, "Preset": "custom", "PresetTabs": presetTabs("/bench", "custom", "/bench/custom"), "CustomList": true, "CustomPrompts": prompts})
+	a.renderPage(w, r, "Custom prompts", benchPageBody, map[string]any{"Overall": true, "Preset": "custom", "PresetTabs": presetTabs("/bench", "custom", "/bench/custom"), "CustomList": true, "CustomPrompts": prompts})
 }
 
 // presetLabel names a bench run's board: a custom prompt was written by a person, so it is
-// labeled "custom prompt" and never Blind.
+// labeled "custom prompt" and never Minimal.
 func presetLabel(presetID string) string {
 	if presetID == "custom" {
 		return "custom prompt"
@@ -996,7 +1028,7 @@ func presetLabel(presetID string) string {
 // benchRunFacts are the run page's benchmark facts (nil for freestyle runs).
 type benchRunFacts struct {
 	Preset, PresetShort, PresetURL, Seed, Sampler, Engine, CLI, EndReason, ThinkSetting string
-	Quiet, Machine                                                                      string
+	EndDetail, Quiet, Machine                                                           string
 }
 
 func samplerText(raw sql.NullString) string {

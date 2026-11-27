@@ -267,14 +267,19 @@ func (env *benchEnv) get(path string) string {
 	return string(b)
 }
 
-type parsedRow struct{ model, digest, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string }
+type parsedRow struct {
+	rank, model, digest, score, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string
+}
 
-var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+"><span>([^<]+)</span></a>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span>(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
+var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">[^<]*</small>)?</td><td><span class="token-value mono">([^<]+)</span></td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?<td class="hardware-cell"[^>]*>([^<]*)</td>`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
 	t.Helper()
 	start := strings.Index(page, `aria-label="Benchmark"`)
+	if start < 0 && strings.Contains(page, `<p class="empty-state">No runs with the guided prompt yet.`) {
+		return nil
+	}
 	if start < 0 {
 		t.Fatalf("no Benchmark table: %s", page)
 	}
@@ -282,7 +287,7 @@ func benchRows(t *testing.T, page string) []parsedRow {
 	page = page[:strings.Index(page, "</table>")]
 	var rows []parsedRow
 	for _, m := range benchRowPattern.FindAllStringSubmatch(page, -1) {
-		rows = append(rows, parsedRow{model: m[2], digest: m[3], samplerTitle: m[4], sampler: m[5], rate: m[6], tokens: m[7], challenges: m[8], time: m[9], quiet: m[10], hardware: m[11]})
+		rows = append(rows, parsedRow{rank: m[1], model: m[3], digest: m[2], samplerTitle: m[4], sampler: m[5], score: m[6], rate: m[7], tokens: m[8], time: m[9], quiet: m[10], challenges: m[11], hardware: m[12]})
 	}
 	return rows
 }
@@ -502,7 +507,8 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 		}
 	}
 	rows := benchRows(t, env.get("/c/abc-001?preset=minimal"))
-	if len(rows) != 1 || rows[0].rate != "2/4" || rows[0].tokens != "4,000" {
+	// Solved counts every graded run; tokens/solve is the median over the two solved runs.
+	if len(rows) != 1 || rows[0].rate != "2/4" || rows[0].tokens != "2,000" {
 		t.Fatalf("board must count every graded run: %+v", rows)
 	}
 	page := env.get("/c/abc-001?preset=minimal")
@@ -510,12 +516,12 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 		t.Fatal("solve rate or acceptance missing")
 	}
 	run := env.get("/r/" + timeout)
-	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timeout</dd>", "temperature 0.6 · top_k 20", "<dd>0.40.0</dd>", "<dd>0.5.0</dd>", "No patch: the run changed no file"} {
+	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timed out</dd><dd>it ran out of time</dd>", "temperature 0.6 · top_k 20", "<dd>Ollama 0.40.0</dd>", "<dd>0.5.0</dd>", "No patch: the run changed no file"} {
 		if !strings.Contains(run, want) {
 			t.Fatalf("run page lacks %q", want)
 		}
 	}
-	if !strings.Contains(env.get("/r/"+solved), "#1 fewest tokens") {
+	if !strings.Contains(env.get("/r/"+solved), "#1</a> fewest tokens") {
 		t.Fatal("the solved bench run has no board rank")
 	}
 }
@@ -752,10 +758,12 @@ func TestBenchBoardOneRowPerModel(t *testing.T) {
 	env.g.processNext(context.Background())
 	page := env.get("/c/abc-001?preset=minimal")
 	rows := benchRows(t, page)
-	if len(rows) != 3 || rows[0].model != "llama3.2:3b" || rows[0].rate != "1/1" || rows[1].digest != other || rows[1].rate != "3/4" || rows[1].tokens != "650" || rows[2].digest != "sha256:"+strings.Repeat("8", 64) || rows[2].rate != "3/4" || rows[2].tokens != "2,500" {
+	// Rows rank by Score; tokens/solve breaks the tie between the two digests. llama3.2:3b has
+	// a single run, so it is provisional and comes last.
+	if len(rows) != 3 || rows[0].digest != other || rows[0].rate != "3/4" || rows[0].tokens != "600" || rows[1].digest != "sha256:"+strings.Repeat("8", 64) || rows[1].rate != "3/4" || rows[1].tokens != "3,000" || rows[2].model != "llama3.2:3b" || rows[2].rate != "1/1" || !strings.Contains(rows[2].rank, "prov.") {
 		t.Fatalf("board rows wrong: %+v", rows)
 	}
-	if rows[2].hardware != "2 machines" || !strings.Contains(page, `title="Apple M4 Max; Apple M2"`) || rows[0].hardware != "Apple M4 Max" {
+	if rows[1].hardware != "2 machines" || !strings.Contains(page, `title="Apple M4 Max; Apple M2"`) || rows[2].hardware != "Apple M4 Max" {
 		t.Fatalf("hardware beside speed wrong: %+v", rows)
 	}
 	if strings.Contains(page, "freestyle-only") || strings.Contains(page, ">Alice<") || strings.Contains(page, ">Bob<") {
@@ -771,7 +779,7 @@ func TestBenchBoardOneRowPerModel(t *testing.T) {
 	for _, row := range overall {
 		if row.model == "qwen3:8b" && row.digest == "sha256:"+strings.Repeat("8", 64) {
 			found = true
-			if row.rate != "3/5" || row.challenges != "2" {
+			if row.rate != "3/5" || row.challenges != "2/2" {
 				t.Fatalf("overall row wrong: %+v", row)
 			}
 		}
@@ -895,7 +903,7 @@ func TestPresetDroppedByNewestHarness(t *testing.T) {
 	if rows := benchRows(t, env.get("/c/abc-001?preset=guided")); len(rows) != 1 {
 		t.Fatalf("guided board without a current version: %+v", rows)
 	}
-	if !strings.Contains(env.get("/bench?preset=guided"), "No benchmark runs for this prompt yet.") || !strings.Contains(env.get("/c/abc-002?preset=guided"), "No benchmark runs for this prompt yet.") {
+	if !strings.Contains(env.get("/bench?preset=guided"), "No runs with the guided prompt yet.") || !strings.Contains(env.get("/c/abc-002?preset=guided"), "No runs with the guided prompt yet.") {
 		t.Fatal("a guided board without a current version is not empty")
 	}
 	if versions, e = a.presetVersions("abc-002", "guided"); e != nil || len(versions) != 0 {
@@ -947,11 +955,11 @@ func TestBenchRunModeAndCustomLabel(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte(custom))
 	board := env.get("/bench?preset=custom&prompt=" + hex.EncodeToString(sum[:]))
-	if run := env.get("/r/" + id); !strings.Contains(run, "Benchmark · custom prompt") || strings.Contains(run, "Blind") || !strings.Contains(board, "<summary>Custom prompt ") {
+	if run := env.get("/r/" + id); !strings.Contains(run, "Benchmark, custom prompt</p>") || strings.Contains(run, "Blind") || !strings.Contains(board, "<summary>Custom prompt ") {
 		t.Fatal("custom prompt run or board not labeled custom prompt")
 	}
-	if list := env.get("/bench/custom"); !strings.Contains(list, "labeled custom prompt, not Blind") {
-		t.Fatal("custom prompt list does not say its boards are not Blind")
+	if list := env.get("/bench/custom"); !strings.Contains(list, "labeled custom prompt, not Minimal") {
+		t.Fatal("custom prompt list does not say its boards are not Minimal")
 	}
 	if profile := env.get("/u/Alice"); !strings.Contains(profile, "<td>custom prompt</td>") {
 		t.Fatal("profile does not label the custom prompt run")
@@ -1025,13 +1033,14 @@ func TestBenchMachineRecord(t *testing.T) {
 	env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000})
 	gateOnly := env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000, endFields: map[string]any{"quiet_gate": map[string]any{"waited_ms": 0, "timed_out": false}}})
 	rows := benchRows(t, env.get("/c/abc-001?preset=minimal"))
-	if len(rows) != 2 || rows[1].model != "quiet-model" || rows[1].rate != "4/5" || rows[1].tokens != "3,000" || rows[1].time != "3.0 s" || rows[1].quiet != "2" {
+	// quiet-model has five runs and ranks; unknown-model has two, so it is provisional.
+	if len(rows) != 2 || rows[0].model != "quiet-model" || rows[0].rate != "4/5" || rows[0].tokens != "3,000" || rows[0].time != "3.0 s" || rows[0].quiet != "2" {
 		t.Fatalf("speed must use quiet runs only, solve rate and tokens every run: %+v", rows)
 	}
-	if rows[0].model != "unknown-model" || rows[0].time != "·" || rows[0].quiet != "0" {
+	if rows[1].model != "unknown-model" || rows[1].time != "no quiet solve" || rows[1].quiet != "" {
 		t.Fatalf("a run without a machine record must not count as quiet: %+v", rows)
 	}
-	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "Median time is over quiet runs only") {
+	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "median time the median inference of a solved run on a <a href=\"/about#quiet\"") {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	for id, want := range map[string]string{
@@ -1129,7 +1138,7 @@ func TestFreestyleRunsStayOffBoards(t *testing.T) {
 	home := env.get("/")
 	row := home[strings.Index(home, `href="/c/abc-001"`):]
 	row = row[:strings.Index(row, "</tr>")]
-	for _, want := range []string{"50.0%<small>1 of 2</small>", "<td class=\"mono\">900<small>"} {
+	for _, want := range []string{"50.0%<small>1 of 2 passed</small>", "<td class=\"mono\">900<small>"} {
 		if !strings.Contains(row, want) {
 			t.Fatalf("home row lacks %q: %s", want, row)
 		}
@@ -1141,7 +1150,7 @@ func TestFreestyleRunsStayOffBoards(t *testing.T) {
 	if strings.Contains(page, "free-model") || strings.Contains(page, "Alice") || !strings.Contains(page, "1 of 2 benchmark runs solved (50.0%)") {
 		t.Fatal("challenge page shows or counts the freestyle run")
 	}
-	if run := env.get("/r/" + free); !strings.Contains(run, "<dt>Board rank</dt><dd class=\"big\">·</dd>") || strings.Contains(run, "#1 fewest tokens") {
+	if run := env.get("/r/" + free); !strings.Contains(run, "<dt>Board rank</dt><dd><span class=\"muted\">not ranked: the boards count benchmark runs only</span></dd>") || strings.Contains(run, "fewest tokens</dd>") {
 		t.Fatal("a freestyle run page shows a board rank")
 	}
 }

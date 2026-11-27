@@ -56,8 +56,11 @@ func TestBoardShowsOnlyBestRowPerModel(t *testing.T) {
 	if strings.Count(board, `<tr><td>`) != 1 || !strings.Contains(board, "/r/"+bob) {
 		t.Fatal("expected one ranked row for the model: Bob's best run")
 	}
+	// The record history below the board links the runs that set each record; the board
+	// itself shows only the ranked row.
+	table := withoutRecords(board)
 	for _, id := range []string{best, worse, third, failed, otherBoard, otherModel} {
-		if strings.Contains(board, "/r/"+id) {
+		if strings.Contains(table, "/r/"+id) {
 			t.Fatalf("unranked run %s appears on board", id)
 		}
 	}
@@ -71,4 +74,13 @@ func TestBoardShowsOnlyBestRowPerModel(t *testing.T) {
 	if strings.Count(allModels, `<tr><td>`) != 2 || !strings.Contains(allModels, "/r/"+otherModel) || !strings.Contains(allModels, "/r/"+bob) || strings.Index(allModels, "/r/"+otherModel) > strings.Index(allModels, "/r/"+bob) {
 		t.Fatal("All models did not choose each model's best run")
 	}
+}
+
+// withoutRecords cuts a challenge page at its record history, which links the runs that set
+// each record, so a check sees only the board.
+func withoutRecords(page string) string {
+	if i := strings.Index(page, `class="record-history"`); i >= 0 {
+		return page[:i]
+	}
+	return page
 }

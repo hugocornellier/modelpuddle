@@ -93,22 +93,22 @@ func TestBoardRanksOneRowPerModel(t *testing.T) {
 	if model := env.get("/c/abc-001?sort=tokens&model=model-a"); !strings.Contains(model, "/r/"+aliceBest) || strings.Contains(model, "/r/"+bobB) {
 		t.Fatal("model filter wrong")
 	}
-	if run := env.get("/r/" + aliceBest); !strings.Contains(run, "#1 fewest tokens") {
+	if run := env.get("/r/" + aliceBest); !strings.Contains(run, "#1</a> fewest tokens") {
 		t.Fatal("the best run has no board rank")
 	}
-	if run := env.get("/r/" + bobB); !strings.Contains(run, "#2 fewest tokens") {
+	if run := env.get("/r/" + bobB); !strings.Contains(run, "#2</a> fewest tokens") {
 		t.Fatal("model-b's run must rank second")
 	}
-	if run := env.get("/r/" + bobA); strings.Contains(run, "#1 fewest tokens") || strings.Contains(run, "#2 fewest tokens") {
+	if run := env.get("/r/" + bobA); strings.Contains(run, "#1</a> fewest tokens") || strings.Contains(run, "#2</a> fewest tokens") || !strings.Contains(run, "fewest tokens: not ranked, another run of this model is its best") {
 		t.Fatal("a model's second run must not rank")
 	}
 	home := env.get("/")
 	row := home[strings.Index(home, `href="/c/abc-001"`):]
 	row = row[:strings.Index(row, "</tr>")]
-	if !strings.Contains(row, "80.0%<small>4 of 5</small>") || !strings.Contains(row, `<td class="mono">700<small>`) {
+	if !strings.Contains(row, "80.0%<small>4 of 5 passed</small>") || !strings.Contains(row, `<td class="mono">700<small>`) {
 		t.Fatalf("home row: %s", row)
 	}
-	for _, header := range []string{"<th>Acceptance</th>", "<th>Fastest</th>", "<th>Least Compute</th>", "<th>Fewest Tokens</th>"} {
+	for _, header := range []string{"<th>Acceptance</th>", "<th>Fastest</th>", "<th>Least compute</th>", "<th>Fewest tokens</th>"} {
 		if !strings.Contains(home, header) {
 			t.Fatalf("home lacks %s", header)
 		}
@@ -125,20 +125,20 @@ func TestFastestCountsQuietRunsOnly(t *testing.T) {
 	board := env.get("/c/abc-001?sort=time")
 	table := board[strings.Index(board, `aria-label="Leaderboard"`):]
 	table = table[:strings.Index(table, "</table>")]
-	if strings.Count(table, "<tr><td>") != 1 || !strings.Contains(table, "/r/"+quiet) || strings.Contains(table, "/r/"+busy) || !strings.Contains(table, `<tr class="unranked"><td>·</td>`) || strings.Index(table, "/r/"+onlyBusy) < strings.Index(table, "/r/"+quiet) {
+	if strings.Count(table, "<tr><td>") != 1 || !strings.Contains(table, "/r/"+quiet) || strings.Contains(table, "/r/"+busy) || !strings.Contains(table, `<tr class="unranked-head"><td colspan="6">Unranked: no quiet run.`) || !strings.Contains(table, `<tr class="unranked"><td><span class="muted" title="not ranked: no passing run on a quiet machine">n/r</span></td>`) || strings.Index(table, "/r/"+onlyBusy) < strings.Index(table, "/r/"+quiet) {
 		t.Fatalf("fastest board must rank quiet runs only, then show model-b unranked: %s", table)
 	}
-	if !strings.Contains(board, "Only runs on a quiet machine count.") {
+	if !strings.Contains(board, "are ranked.") {
 		t.Fatal("fastest note does not say quiet runs only")
 	}
 	tokens := env.get("/c/abc-001?sort=tokens")
 	if !strings.Contains(tokens, "/r/"+onlyBusy) {
 		t.Fatal("a busy machine's run must still rank by tokens")
 	}
-	if run := env.get("/r/" + busy); !strings.Contains(run, "<dd class=\"big\">·</dd><dd>fastest") {
+	if run := env.get("/r/" + busy); !strings.Contains(run, "<dd><span class=\"muted\">fastest: not ranked, the machine was busy</span></dd>") {
 		t.Fatal("a busy machine's run has a Fastest rank")
 	}
-	if run := env.get("/r/" + quiet); !strings.Contains(run, "<dd class=\"big\">#1</dd><dd>fastest") {
+	if run := env.get("/r/" + quiet); !strings.Contains(run, `<dd><a class="mono" href="/c/abc-001?sort=time">#1</a> fastest</dd>`) {
 		t.Fatal("the quiet run is not #1 fastest")
 	}
 	home := env.get("/")

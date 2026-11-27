@@ -204,7 +204,9 @@ func TestFastestBoardAndRunDisplay(t *testing.T) {
 	if strings.Index(page, "/r/"+bob) < 0 || strings.Index(page, "/r/"+bob) > strings.Index(page, "/r/"+eve) || strings.Index(page, "/r/"+eve) > strings.Index(page, "/r/"+carol) {
 		t.Fatal("fastest tie/order wrong")
 	}
-	if strings.Contains(page, "/r/"+wall) || strings.Contains(page, "/r/"+bobWorse) || strings.Contains(page, "/r/"+first) {
+	// The record history links the runs that set records; the board above it must not.
+	board := withoutRecords(page)
+	if strings.Contains(board, "/r/"+wall) || strings.Contains(board, "/r/"+bobWorse) || strings.Contains(board, "/r/"+first) {
 		t.Fatal("wall or unranked run included")
 	}
 	records, err := a.recordHistorySorted("abc-001", "model", "time")

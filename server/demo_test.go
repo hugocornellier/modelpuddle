@@ -166,10 +166,10 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
 	for path, wants := range map[string][]string{
-		"/":                      {"<th>Fewest Tokens</th>", `>80<small>`},
+		"/":                      {"<th>Fewest tokens</th>", `>80</td>`},
 		"/c/abc-001?sort=tokens": {"DemoPlayer", "Record history", "2 of 3 benchmark runs solved"},
-		"/r/" + first:            {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`},
-		"/r/" + second:           {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
+		"/r/" + first:            {`Player <a href="/u/DemoPlayer">DemoPlayer</a>`},
+		"/r/" + second:           {`Player <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
 	} {
 		res, getErr := http.Get(srv.URL + path)
 		if getErr != nil {
@@ -284,7 +284,7 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if strings.Contains(string(home), `class="tag demo"`) || !strings.Contains(string(home), ">110<small>·</small></td>") {
+	if strings.Contains(string(home), `class="tag demo"`) || !strings.Contains(string(home), ">110</td>") {
 		t.Fatal("home did not return to real best score after purge")
 	}
 }

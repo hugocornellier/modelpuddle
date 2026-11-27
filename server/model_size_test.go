@@ -92,7 +92,11 @@ func TestModelSizeSubmissionAndJSON(t *testing.T) {
 			}
 			defer page.Body.Close()
 			b, _ := io.ReadAll(page.Body)
-			wantCell := `<dt>Model size</dt><dd class="big">` + formatModelBytes(size) + `</dd><dd>Q4</dd>`
+			wantSize := formatModelBytes(size)
+			if !size.Valid {
+				wantSize = "not recorded"
+			}
+			wantCell := `<dt>Model size</dt><dd class="big">` + wantSize + `</dd><dd>Q4</dd>`
 			if page.StatusCode != 200 || !strings.Contains(string(b), wantCell) {
 				t.Fatalf("run summary lacks %s: %d %s", wantCell, page.StatusCode, b)
 			}
@@ -190,10 +194,10 @@ func TestModelSizeBoardFiltersAndRanks(t *testing.T) {
 				if got := rowIDs(page); !reflect.DeepEqual(got, want) {
 					t.Fatalf("rank order %v, want %v", got, want)
 				}
-				if !strings.Contains(page, "<th>Quant</th><th>Size</th><th>Prompts</th>") || !strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">2.5 GB</td>`) {
+				if !strings.Contains(page, "<th>Quant</th><th>Size</th>") || !strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">2.5 GB</td>`) {
 					t.Fatal("size column missing")
 				}
-				if limit == 0 && (!strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">·</td>`) || !strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">18.6 GB</td>`)) {
+				if limit == 0 && (!strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">not recorded</td>`) || !strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">18.6 GB</td>`)) {
 					t.Fatal("unknown or large size display missing")
 				}
 				tags := section(page, `aria-label="Models"`, "</nav>")
@@ -254,9 +258,9 @@ func TestModelSizeBoardFiltersAndRanks(t *testing.T) {
 	}
 	for _, order := range []string{"time", "compute", "tokens"} {
 		empty := get("sort="+order+"&size=4&model=large", false)
-		span := "8"
+		span := "7"
 		if order == "time" {
-			span = "9"
+			span = "8"
 		}
 		if !strings.Contains(empty, `colspan="`+span+`">No passing runs`) {
 			t.Fatal("empty board column span wrong")

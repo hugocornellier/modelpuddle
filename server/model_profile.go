@@ -23,14 +23,14 @@ import (
 const modelHistoryLimit = 500
 
 type modelChallengeRow struct {
-	ID, Title, BoardURL               string
-	RateText, BestTime, MedianTokens  string
-	LeastCompute                      string
-	TokensRank, ComputeRank, TimeRank string
-	Graded, Solved                    int
-	Seeds                             []modelSeed
-	tokensPlace                       int
-	rate                              float64
+	ID, Title, BoardURL                string
+	RateText, BestTime, TokensPerSolve string
+	LeastCompute                       string
+	TokensRank, ComputeRank, TimeRank  string
+	Graded, Solved                     int
+	Seeds                              []modelSeed
+	tokensPlace                        int
+	rate                               float64
 }
 
 type modelSeed struct {
@@ -186,7 +186,8 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 
-	// The board runs, per challenge: seeds, the best quiet time, median tokens, least compute.
+	// The board runs, per challenge: seeds, and over solved runs the best quiet time, the
+	// median tokens and the least compute.
 	type agg struct {
 		tokens         []int64
 		bestMS, leanFL sql.NullInt64
@@ -213,13 +214,13 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 			g = &agg{}
 			per[challenge] = g
 		}
-		g.tokens = append(g.tokens, tokens)
 		label := "run"
 		if seed.Valid {
 			label = fmt.Sprintf("seed %d", seed.Int64)
 		}
 		g.seeds = append(g.seeds, modelSeed{RunID: id, Label: label, Passed: status == "passed"})
 		if status == "passed" {
+			g.tokens = append(g.tokens, tokens)
 			if quiet.Valid && quiet.Bool && ms.Valid && source.String == "measured" && (!g.bestMS.Valid || ms.Int64 < g.bestMS.Int64) {
 				g.bestMS = ms
 			}
@@ -247,16 +248,24 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 	var challenges []modelChallengeRow
 	for _, id := range in.Challenges {
 		n := in.Counts[name][id]
-		x := modelChallengeRow{ID: id, Title: titles[id], BoardURL: "/c/" + id, Graded: n.Graded, Solved: n.Solved, RateText: "·", BestTime: "·", MedianTokens: "·", LeastCompute: "·"}
+		// Every cell says in words why it has no value.
+		x := modelChallengeRow{ID: id, Title: titles[id], BoardURL: "/c/" + id, Graded: n.Graded, Solved: n.Solved, RateText: "not run", BestTime: "not run", TokensPerSolve: "not run", LeastCompute: "not run"}
 		if n.Graded > 0 {
 			x.RateText = fmt.Sprintf("%d/%d", n.Solved, n.Graded)
 			x.rate = float64(n.Solved) / float64(n.Graded)
+			x.BestTime, x.TokensPerSolve, x.LeastCompute = "not solved", "not solved", "not solved"
 		}
 		if g := per[id]; g != nil {
-			x.MedianTokens = formatCount(median(g.tokens))
-			x.BestTime, _ = formatInference(g.bestMS, sql.NullString{String: "measured", Valid: true})
-			x.LeastCompute = formatCompute(g.leanFL)
 			x.Seeds = g.seeds
+			if len(g.tokens) > 0 {
+				x.TokensPerSolve, x.BestTime, x.LeastCompute = formatCount(median(g.tokens)), "no quiet run", "n/a: no parameter count"
+				if g.bestMS.Valid {
+					x.BestTime, _ = formatInference(g.bestMS, sql.NullString{String: "measured", Valid: true})
+				}
+				if g.leanFL.Valid {
+					x.LeastCompute = formatCompute(g.leanFL)
+				}
+			}
 		}
 		tokens, compute, fastest := in.Boards["tokens"][id], in.Boards["compute"][id], in.Boards["time"][id]
 		x.tokensPlace = placeOn(tokens, name)
@@ -266,14 +275,16 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 		challenges = append(challenges, x)
 	}
 	data["Challenges"] = challenges
-	// Compute needs the model's parameter count; without it every row would be empty, so
-	// the column is left out and the note and board ranks say why.
+	// Compute needs the model's parameter count: without it the column says n/a, and the
+	// note and board ranks say why.
 	hasCompute := in.HasParams[name]
 	for _, c := range challenges {
-		hasCompute = hasCompute || c.LeastCompute != "·"
+		hasCompute = hasCompute || c.ComputeRank != "·"
 	}
 	data["HasCompute"] = hasCompute
 	// Strongest and weakest: the best and worst solve rate, then board place on Fewest tokens.
+	// The text says which one decided: when every challenge has the same solve rate, the
+	// picks are the best and worst board places instead.
 	var played []modelChallengeRow
 	for _, c := range challenges {
 		if c.Graded > 0 {
@@ -300,7 +311,7 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.SliceStable(played, func(i, j int) bool { return better(played[i], played[j]) })
 		if best, worst := played[0], played[len(played)-1]; best.rate != worst.rate || best.tokensPlace != worst.tokensPlace {
-			data["Strongest"], data["Weakest"] = best, worst
+			data["Strongest"], data["Weakest"] = pickText(best, played, true), pickText(worst, played, false)
 		}
 	}
 	data["Nudges"], data["Nudged"], data["CapHits"], data["Timeouts"], data["BoardRuns"] = nudges, nudged, capHits, timeouts, boardRunsN
@@ -312,6 +323,40 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data["History"], data["MoreHistory"], data["HistoryLimit"] = history, more, modelHistoryLimit
 	a.renderPage(w, r, name, modelBody, data)
+}
+
+// modelPick is the profile's Strongest or Weakest challenge, with the metric that picked it.
+type modelPick struct {
+	Label, ID, BoardURL, Detail string
+}
+
+// pickText words a pick: by solve rate when that alone picks it, otherwise (a tie on solve
+// rate) by its Fewest tokens board place.
+func pickText(c modelChallengeRow, played []modelChallengeRow, strongest bool) modelPick {
+	tied := 0
+	for _, o := range played {
+		if o.rate == c.rate {
+			tied++
+		}
+	}
+	p := modelPick{ID: c.ID, BoardURL: c.BoardURL, Label: "Weakest"}
+	if strongest {
+		p.Label = "Strongest"
+	}
+	if tied == 1 {
+		p.Detail = c.RateText + " solved, its " + map[bool]string{true: "highest", false: "lowest"}[strongest] + " solve rate"
+		return p
+	}
+	if tied == len(played) {
+		p.Label = map[bool]string{true: "Best board place", false: "Worst board place"}[strongest]
+	}
+	p.Detail = c.RateText + " solved"
+	if c.TokensRank != "·" {
+		p.Detail += " · " + c.TokensRank + " fewest tokens"
+	} else {
+		p.Detail += " · not on the Fewest tokens board"
+	}
+	return p
 }
 
 func anySolved(rows []modelChallengeRow) bool {
@@ -355,13 +400,13 @@ func (a *app) modelFacts(name string) (modelFacts, error) {
 	case paramSize != "":
 		f.Params, f.ParamsDetail = paramSize, "as Ollama reports it"
 	default:
-		f.Params, f.ParamsDetail = "·", "parameter count not recorded"
+		f.Params, f.ParamsDetail = "not recorded", "parameter count not recorded"
 	}
 	if f.Family == "" {
-		f.Family = "·"
+		f.Family = "not recorded"
 	}
 	if f.Capabilities == "" {
-		f.Capabilities = "·"
+		f.Capabilities = "capabilities not recorded"
 	}
 	if e = a.db.QueryRow(`SELECT count(DISTINCT model_digest),count(DISTINCT model_quant),COALESCE(max(COALESCE(thinking_seen,think)),0) FROM runs WHERE model_name=? AND track='benchmark' AND status IN ('passed','failed')`, name).Scan(&f.Digests, &f.Quants, &f.Thinking); e != nil {
 		return f, e
@@ -379,12 +424,13 @@ func (a *app) modelFacts(name string) (modelFacts, error) {
 	case numCtx > 0:
 		f.Context = contextLabel(numCtx) + " tokens"
 	default:
-		f.Context = "·"
+		f.Context = "not recorded"
 	}
 	return f, nil
 }
 
-// modelHistory lists the model's graded benchmark runs, newest first, on every prompt.
+// modelHistory lists the model's graded benchmark runs on every prompt, by challenge in the
+// per-challenge table's order (ID), newest first within one. The cap keeps the newest runs.
 func (a *app) modelHistory(name string) ([]modelRun, bool, error) {
 	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.preset_id,r.preset_sha256,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,COALESCE(r.end_reason,''),r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total FROM runs r WHERE r.model_name=? AND r.track='benchmark' AND r.status IN ('passed','failed') ORDER BY r.submitted_at DESC,r.id DESC LIMIT ?`, name, modelHistoryLimit+1)
 	if e != nil {
@@ -409,7 +455,7 @@ func (a *app) modelHistory(name string) ([]modelRun, bool, error) {
 		}
 		x.Passed = status == "passed"
 		x.Result, _ = displayResult(status, pp, pt, hp, ht)
-		x.Seed = "·"
+		x.Seed = "none"
 		if seed.Valid {
 			x.Seed = fmt.Sprint(seed.Int64)
 		}
@@ -419,20 +465,26 @@ func (a *app) modelHistory(name string) ([]modelRun, bool, error) {
 		}
 		x.Tokens = formatCount(tokens)
 		x.TimeText, x.Estimate = formatInference(ms, source)
-		x.Machine = "unknown"
+		x.Machine = "not checked"
 		if quiet.Valid {
 			x.Machine = map[bool]string{true: "quiet", false: "busy"}[quiet.Bool]
 		}
-		if x.EndReason == "" {
-			x.EndReason = "·"
+		if words, ok := endReasonShort[x.EndReason]; ok {
+			x.EndReason = words
+		} else if x.EndReason == "" {
+			x.EndReason = "not recorded"
 		}
 		x.Nudges = nudgeCount(a.c.dataDir, x.RunID)
 		x.Date = time.Unix(0, stamp).UTC().Format("2006-01-02")
 		runs = append(runs, x)
 	}
-	return runs, more, rows.Err()
+	if e = rows.Err(); e != nil {
+		return nil, false, e
+	}
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].Challenge < runs[j].Challenge })
+	return runs, more, nil
 }
 
-const overallBody = `<section id="overall" class="overall"><div class="section-head"><h2 class="section-label">Overall leaderboard</h2><span class="muted mono">current best · {{.Challenges}} challenges</span></div><div class="table-scroll" role="region" aria-label="Overall leaderboard" tabindex="0"><table class="fastest-table overall-table"><thead><tr><th>Rank</th><th>Model</th><th>Score /100</th><th>Solved</th><th>Efficiency /100</th><th>Speed /100</th><th>Challenges</th></tr></thead><tbody>{{range .Rows}}<tr{{if .Current}} class="current-model" aria-current="true"{{end}}><td>{{if .Rank}}{{.Rank}}{{else}}·{{end}}</td><td class="model-name"><a href="{{.URL}}">{{.Model}}</a>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}{{if not .Rank}}<small>provisional</small>{{end}}</td><td><span class="token-value mono">{{.ScoreText}}</span></td><td><span class="token-value mono">{{.RateText}}</span><small class="mono">{{.PercentText}} solved</small></td><td class="mono">{{.EfficiencyText}}<small>tokens {{.TokensText}} · compute {{.ComputeText}}</small>{{if .TokensPerSolve}}<small>~{{.TokensPerSolve}} tokens/solve</small>{{end}}</td><td class="mono">{{.SpeedText}}<small>{{if .MedianTime}}median {{.MedianTime}}{{else}}no quiet run{{end}}</small></td><td class="mono">{{.ChallengeText}}</td></tr>{{else}}<tr><td colspan="7">No benchmark runs yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">{{.Explanation}}{{if .Provisional}}<small>Provisional models have no runs on some challenges yet; they are listed after the ranked ones, unranked.</small>{{end}}</p></section>`
+const overallBody = `<section id="overall" class="overall"><div class="section-head"><h2 class="section-label">Overall leaderboard</h2><span class="muted mono section-meta">current best · {{.Challenges}} challenges</span></div><div class="table-scroll" role="region" aria-label="Overall leaderboard" tabindex="0"><table class="fastest-table overall-table"><thead><tr><th>Rank</th><th>Model</th><th>Score /100</th><th>Solved</th><th>Efficiency /100</th><th>Speed /100</th><th>Challenges</th></tr></thead><tbody>{{range .Rows}}<tr{{if .Current}} class="current-model" aria-current="true"{{end}}><td>{{if .Rank}}{{.Rank}}{{else}}<span class="muted" title="provisional: {{.Provisional}}">prov.</span>{{end}}</td><td class="model-name"><a href="{{.URL}}">{{.Model}}</a>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td><span class="token-value mono">{{.ScoreText}}</span></td><td><span class="token-value mono">{{.RateText}}</span><small class="mono">{{.PercentText}} solved</small></td><td class="mono">{{.EfficiencyText}}{{if .Solved}}<small>tokens {{.TokensText}} · compute {{.ComputeText}}</small>{{if .TokensPerSolve}}<small>~{{.TokensPerSolve}} tokens/solve</small>{{end}}{{else}}<small>no solves</small>{{end}}</td><td class="mono">{{.SpeedText}}<small>{{if .MedianTime}}median {{.MedianTime}}{{else if .Solved}}no quiet run{{else}}no solves{{end}}</small></td><td class="mono">{{.ChallengeText}}</td></tr>{{else}}<tr><td colspan="7">No benchmark runs yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Score = 90% solve rate + 5% efficiency + 5% speed. Speed and efficiency are board places, not raw values: 100 for first place on a challenge board, 0 for last. <a href="/about#scoring">How scoring works</a>{{if .Provisional}}<small>Provisional models are not yet run on every challenge, or have under {{.MinRuns}} runs on one; they are listed after the ranked ones.</small>{{end}}</p></section>`
 
-const modelBody = `<div class="run-page model-page"><a class="mono" href="/">← challenges</a><p class="eyebrow">model profile</p><h1>{{.Name}}</h1><div class="model-tags">{{if .Facts.Thinking}}<span class="tag thinking">thinking</span>{{end}}<span class="tag">{{.Facts.Quant}}</span>{{if ne .Facts.Family "·"}}<span class="tag">{{.Facts.Family}}</span>{{end}}</div><section><h2 class="section-label">Overview</h2><dl class="summary-grid"><div><dt>Overall rank</dt><dd class="big">{{with .Me}}{{if .Rank}}#{{.Rank}} of {{$.Ranked}}{{else}}provisional{{end}}{{else}}·{{end}}</dd><dd>{{with .Me}}score {{.ScoreText}} · <a href="/#overall">overall board</a>{{else}}no runs on the current minimal prompt{{end}}</dd></div><div><dt>Solved</dt><dd class="big">{{with .Me}}{{.RateText}}{{else}}·{{end}}</dd><dd>{{with .Me}}{{.PercentText}} of runs · {{.Covered}} of {{.Total}} challenges run{{end}}</dd></div><div><dt>Parameters</dt><dd class="big">{{.Facts.Params}}</dd><dd>{{.Facts.ParamsDetail}}</dd></div><div><dt>Size on disk</dt><dd class="big">{{.Facts.Size}}</dd><dd>{{.Facts.Quant}} · digest {{.Facts.Digest}}{{if gt .Facts.Digests 1}} · {{.Facts.Digests}} digests{{end}}</dd></div><div><dt>Thinking</dt><dd class="big">{{if .Facts.Thinking}}yes{{else}}no{{end}}</dd><dd>{{if .Facts.Thinking}}a run showed thinking text{{else}}no run showed thinking text{{end}} · setting {{.Facts.ThinkSetting}}</dd></div><div><dt>Engine</dt><dd class="big">{{.Facts.Engine}}</dd><dd>{{.Facts.Hardware}}</dd></div><div><dt>Context window</dt><dd class="big">{{.Facts.Context}}</dd><dd>set by each challenge</dd></div><div><dt>Family</dt><dd class="big">{{.Facts.Family}}</dd><dd>{{.Facts.Capabilities}}</dd></div><div><dt>Nudges</dt><dd class="big">{{.Nudges}}</dd><dd>in {{.Nudged}} of {{.BoardRuns}} runs · {{.CapHits}} cap {{if eq .CapHits 1}}hit{{else}}hits{{end}} · {{.Timeouts}} {{if eq .Timeouts 1}}timeout{{else}}timeouts{{end}}</dd></div>{{with .Strongest}}<div><dt>Strongest</dt><dd class="big"><a href="{{.BoardURL}}">{{.ID}}</a></dd><dd>{{.RateText}} solved{{if ne .TokensRank "·"}} · {{.TokensRank}} fewest tokens{{end}}</dd></div>{{end}}{{with .Weakest}}<div><dt>Weakest</dt><dd class="big"><a href="{{.BoardURL}}">{{.ID}}</a></dd><dd>{{.RateText}} solved{{if ne .TokensRank "·"}} · {{.TokensRank}} fewest tokens{{end}}</dd></div>{{end}}</dl></section><section><h2 class="section-label">Per challenge</h2><div class="table-scroll" role="region" aria-label="Per challenge" tabindex="0"><table class="fastest-table model-challenges"><thead><tr><th>Challenge</th><th>Solved</th><th>Best time</th><th>Median tokens</th>{{if $.HasCompute}}<th>Least compute</th>{{end}}<th>Board rank</th><th>Runs</th></tr></thead><tbody>{{range .Challenges}}<tr><td><a class="mono" href="{{.BoardURL}}">{{.ID}}</a><small>{{.Title}}</small></td><td><span class="token-value mono">{{.RateText}}</span></td><td class="mono">{{.BestTime}}<small>quiet runs</small></td><td class="mono">{{.MedianTokens}}</td>{{if $.HasCompute}}<td class="mono">{{.LeastCompute}}</td>{{end}}<td class="mono board-ranks">{{if ne .TimeRank "·"}}<a href="{{.BoardURL}}?sort=time">{{.TimeRank}}</a> <span class="muted">fastest</span><br>{{end}}{{if ne .ComputeRank "·"}}<a href="{{.BoardURL}}?sort=compute">{{.ComputeRank}}</a> <span class="muted">least compute</span><br>{{else if and (not $.HasCompute) (ne .TokensRank "·")}}<span class="muted">compute: no size data</span><br>{{end}}{{if ne .TokensRank "·"}}<a href="{{.BoardURL}}?sort=tokens">{{.TokensRank}}</a> <span class="muted">fewest tokens</span>{{else}}<span class="muted">not solved</span>{{end}}</td><td class="seed-runs">{{range .Seeds}}<a class="mono {{if .Passed}}good{{else}}bad{{end}}" href="/r/{{.RunID}}" title="{{.Label}}: {{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}✓{{else}}✗{{end}}</a>{{else}}<span class="muted">·</span>{{end}}</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Benchmark runs with the current minimal prompt, as on the challenge boards. Best time counts quiet runs only; median tokens are over every graded run.{{if .HasCompute}} Least compute is the fewest nominal FLOPs of a solved run.{{else}} Least compute is not shown: this model's parameter count is unknown, so its runs have no compute figure.{{end}} Each mark is one seeded run.</p></section>{{template "overall" .Overall}}<section><h2 class="section-label">Run history</h2><div class="table-scroll" role="region" aria-label="Run history" tabindex="0"><table class="fastest-table"><thead><tr><th>Date</th><th>Challenge</th><th>Result</th><th>Seed</th><th>Prompt</th><th>Inference</th><th>Tokens</th><th>Machine</th><th>Nudges</th><th>End</th><th>Run</th></tr></thead><tbody>{{range .History}}<tr><td class="mono">{{.Date}}</td><td><a class="mono" href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td class="{{if .Passed}}good{{else}}bad{{end}}">{{.Result}}</td><td class="mono">{{.Seed}}</td><td>{{.Prompt}}{{if .Older}}<small>older version</small>{{end}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.TimeText}}</span>{{else}}{{.TimeText}}{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{.Machine}}</td><td class="mono">{{.Nudges}}</td><td class="mono">{{.EndReason}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{end}}</tbody></table></div>{{if .MoreHistory}}<p class="muted">The {{.HistoryLimit}} most recent runs.</p>{{end}}</section></div>`
+const modelBody = `<div class="run-page model-page"><a class="mono" href="/#overall">← overall leaderboard</a><p class="eyebrow">model profile</p><h1>{{.Name}}</h1><div class="model-tags">{{if .Facts.Thinking}}<span class="tag thinking">thinking</span>{{end}}<span class="tag">{{.Facts.Quant}}</span>{{if ne .Facts.Family "not recorded"}}<span class="tag">{{.Facts.Family}}</span>{{end}}</div><section><h2 class="section-label">Overview</h2><dl class="summary-grid"><div><dt>Overall rank</dt><dd class="big">{{with .Me}}{{if .Rank}}#{{.Rank}} of {{$.Ranked}}{{else}}provisional{{end}}{{else}}unranked{{end}}</dd><dd>{{with .Me}}score {{.ScoreText}} · <a href="/#overall">overall board</a>{{else}}no runs on the current minimal prompt{{end}}</dd></div><div><dt>Solved</dt><dd class="big">{{with .Me}}{{.RateText}}{{else}}no runs{{end}}</dd><dd>{{with .Me}}{{.PercentText}} of runs · {{.Covered}} of {{.Total}} challenges run{{end}}</dd></div><div><dt>Parameters</dt><dd class="big">{{.Facts.Params}}</dd><dd>{{.Facts.ParamsDetail}}</dd></div><div><dt>Size on disk</dt><dd class="big">{{.Facts.Size}}</dd><dd>{{.Facts.Quant}} · digest {{.Facts.Digest}}{{if gt .Facts.Digests 1}} · {{.Facts.Digests}} digests{{end}}</dd></div><div><dt>Thinking</dt><dd class="big">{{if .Facts.Thinking}}yes{{else}}no{{end}}</dd><dd>{{if .Facts.Thinking}}a run showed thinking text{{else}}no run showed thinking text{{end}} · setting {{.Facts.ThinkSetting}}</dd></div><div><dt>Engine</dt><dd class="big">{{.Facts.Engine}}</dd><dd>{{.Facts.Hardware}}</dd></div><div><dt>Context window</dt><dd class="big">{{.Facts.Context}}</dd><dd>set by each challenge</dd></div><div><dt>Family</dt><dd class="big">{{.Facts.Family}}</dd><dd>{{.Facts.Capabilities}}</dd></div><div><dt>Nudges</dt><dd class="big">{{.Nudges}}</dd><dd>in {{.Nudged}} of {{.BoardRuns}} runs · {{.CapHits}} cap {{if eq .CapHits 1}}hit{{else}}hits{{end}} · {{.Timeouts}} {{if eq .Timeouts 1}}timeout{{else}}timeouts{{end}}</dd></div>{{with .Strongest}}<div><dt>{{.Label}}</dt><dd class="big"><a href="{{.BoardURL}}">{{.ID}}</a></dd><dd>{{.Detail}}</dd></div>{{end}}{{with .Weakest}}<div><dt>{{.Label}}</dt><dd class="big"><a href="{{.BoardURL}}">{{.ID}}</a></dd><dd>{{.Detail}}</dd></div>{{end}}</dl></section><section><h2 class="section-label">Per challenge</h2><div class="table-scroll" role="region" aria-label="Per challenge" tabindex="0"><table class="fastest-table model-challenges"><thead><tr><th>Challenge</th><th>Solved</th><th title="fastest solved run on a quiet machine">Best time</th><th title="median tokens of a solved run">Tokens/solve</th><th>Least compute</th><th>Board rank</th><th>Runs</th></tr></thead><tbody>{{range .Challenges}}<tr><td><a class="mono" href="{{.BoardURL}}">{{.ID}}</a><small>{{.Title}}</small></td><td><span class="token-value mono">{{.RateText}}</span></td><td class="mono">{{.BestTime}}</td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono board-ranks">{{if ne .TimeRank "·"}}<a href="{{.BoardURL}}?sort=time">{{.TimeRank}}</a> <span class="muted">fastest</span><br>{{end}}{{if ne .ComputeRank "·"}}<a href="{{.BoardURL}}?sort=compute">{{.ComputeRank}}</a> <span class="muted">least compute</span><br>{{else if and (not $.HasCompute) (ne .TokensRank "·")}}<span class="muted">compute: no size data</span><br>{{end}}{{if ne .TokensRank "·"}}<a href="{{.BoardURL}}?sort=tokens">{{.TokensRank}}</a> <span class="muted">fewest tokens</span>{{else if .Seeds}}<span class="muted">not solved</span>{{else}}<span class="muted">not run</span>{{end}}</td><td class="seed-runs">{{range .Seeds}}<a class="mono {{if .Passed}}good{{else}}bad{{end}}" href="/r/{{.RunID}}" title="{{.Label}}: {{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}✓{{else}}✗{{end}}</a>{{else}}<span class="muted">no runs</span>{{end}}</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Benchmark runs with the current minimal prompt, as on the challenge boards. Best time is the fastest solved run on a <a href="/about#quiet">quiet machine</a>; tokens/solve is the median tokens of a solved run, as on the home page. Least compute is the fewest nominal FLOPs of a solved run{{if not .HasCompute}}; it needs the model's parameter count, which is not recorded for this model{{end}}. Each mark is one seeded run.</p></section>{{template "overall" .Overall}}<section><h2 class="section-label">Run history</h2><div class="table-scroll" role="region" aria-label="Run history" tabindex="0"><table class="fastest-table history-table"><thead><tr><th>Date</th><th>Challenge</th><th>Result</th><th>Seed</th><th>Prompt</th><th>Inference</th><th>Tokens</th><th>Machine</th><th>Nudges</th><th>Ended</th><th>Run</th></tr></thead><tbody>{{range .History}}<tr><td class="mono">{{.Date}}</td><td><a class="mono" href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td class="{{if .Passed}}good{{else}}bad{{end}}">{{.Result}}</td><td class="mono">{{.Seed}}</td><td>{{.Prompt}}{{if .Older}}<small>older version</small>{{end}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.TimeText}}</span>{{else}}{{.TimeText}}{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{.Machine}}</td><td class="mono">{{.Nudges}}</td><td class="mono">{{.EndReason}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{end}}</tbody></table></div>{{if .MoreHistory}}<p class="muted">The {{.HistoryLimit}} most recent runs.</p>{{end}}</section></div>`
