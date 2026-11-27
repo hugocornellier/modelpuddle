@@ -15,7 +15,7 @@ func TestOverallScores(t *testing.T) {
 		Challenges: []string{"c1", "c2"},
 		Counts: map[string]map[string]overallCount{
 			"a": {"c1": {3, 3}, "c2": {3, 2}},
-			"b": {"c1": {3, 1}, "c2": {3, 0}},
+			"b": {"c1": {4, 1}, "c2": {3, 0}},
 			"c": {"c1": {3, 3}},
 		},
 		Boards: map[string]map[string][]string{
@@ -28,18 +28,18 @@ func TestOverallScores(t *testing.T) {
 	rows := overallScores(in)
 	// a: solve 5/6; efficiency c1 (0.5 tokens + 1 compute)/2 = 0.75, c2 1, mean 0.875;
 	// speed c1 1, c2 solved without a quiet run so left out: 1.
-	// score 70*5/6 + 15*0.875 + 15*1 = 86.458.
-	// b: solve 1/6; efficiency c1 (1 + 0)/2 = 0.5, c2 unsolved 0, mean 0.25; speed c1 solved
-	// without a quiet run (left out), c2 unsolved 0: 0. score 11.667 + 3.75 = 15.417.
-	// c: provisional (one of two challenges); solve 1, efficiency (0 + 0)/2, speed (0 + 0)/2: 70.
+	// score 90*5/6 + 5*0.875 + 5*1 = 75 + 4.375 + 5 = 84.375.
+	// b: solve 1/7; efficiency c1 (1 + 0)/2 = 0.5, c2 unsolved 0, mean 0.25; speed c1 solved
+	// without a quiet run (left out), c2 unsolved 0: 0. score 12.857 + 1.25 = 14.107.
+	// c: provisional (one of two challenges); solve 1, efficiency (0 + 0)/2, speed (0 + 0)/2: 90.
 	want := []struct {
 		model, score, rate, eff, speed, challenges string
 		rank                                       int
 		think                                      bool
 	}{
-		{"a", "86.5", "5/6", "88", "100", "2/2", 1, false},
-		{"b", "15.4", "1/6", "25", "0", "2/2", 2, true},
-		{"c", "70.0", "3/3", "0", "0", "1/2", 0, false},
+		{"a", "84.4", "5/6", "88", "100", "2/2", 1, false},
+		{"b", "14.1", "1/7", "25", "0", "2/2", 2, true},
+		{"c", "90.0", "3/3", "0", "0", "1/2", 0, false},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows: %+v", rows)
@@ -50,10 +50,10 @@ func TestOverallScores(t *testing.T) {
 			t.Errorf("row %d: got %+v, want %+v", i, x, w)
 		}
 	}
-	if d := rows[0].Score - (70.0*5/6 + 15*0.875 + 15); d > 1e-9 || d < -1e-9 {
+	if d := rows[0].Score - (90.0*5/6 + 5*0.875 + 5); d > 1e-9 || d < -1e-9 {
 		t.Errorf("a score %v", rows[0].Score)
 	}
-	if d := rows[1].Score - (70.0/6 + 15*0.25); d > 1e-9 || d < -1e-9 {
+	if d := rows[1].Score - (90.0/7 + 5*0.25); d > 1e-9 || d < -1e-9 {
 		t.Errorf("b score %v", rows[1].Score)
 	}
 	// Equal scores order by solve rate, then efficiency, then name.
@@ -65,9 +65,9 @@ func TestOverallScores(t *testing.T) {
 	if len(tie) != 2 || tie[0].Model != "x" || tie[0].Rank != 1 || tie[1].Rank != 2 || tie[0].ScoreText != "0.0" {
 		t.Errorf("tie: %+v", tie)
 	}
-	// Solve rate orders the board before score: s solves every run but is last on every
-	// board (score 70), t misses one run but leads every board (score 82.5); s ranks first.
-	// u has t's solve rate and a lower score, so it sits below t.
+	// Score orders the board. s solves every run but is last on every board: 90; t misses one
+	// run but leads every board: 67.5 + 5 + 5 = 77.5; u has t's solve rate and the middle
+	// place: 67.5 + 2.5 + 2.5 = 72.5. With 90% on solve rate, solving every run still leads.
 	first := overallScores(overallInput{
 		Challenges: []string{"c1"},
 		Counts:     map[string]map[string]overallCount{"s": {"c1": {4, 4}}, "t": {"c1": {4, 3}}, "u": {"c1": {4, 3}}},
@@ -77,8 +77,8 @@ func TestOverallScores(t *testing.T) {
 			"time":    {"c1": {"t", "u", "s"}},
 		},
 	})
-	if len(first) != 3 || first[0].Model != "s" || first[0].Rank != 1 || first[0].ScoreText != "70.0" || first[1].Model != "t" || first[1].ScoreText != "82.5" || first[2].Model != "u" || first[2].ScoreText != "67.5" || first[2].Rank != 3 {
-		t.Errorf("solve rate first: %+v", first)
+	if len(first) != 3 || first[0].Model != "s" || first[0].Rank != 1 || first[0].ScoreText != "90.0" || first[1].Model != "t" || first[1].ScoreText != "77.5" || first[2].Model != "u" || first[2].ScoreText != "72.5" || first[2].Rank != 3 {
+		t.Errorf("score order: %+v", first)
 	}
 	if boardPlace(0, 1) != 1 || boardPlace(0, 3) != 1 || boardPlace(1, 3) != 0.5 || boardPlace(2, 3) != 0 {
 		t.Error("boardPlace scale wrong")
@@ -114,7 +114,7 @@ func TestModelProfilePage(t *testing.T) {
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
 		"Only models with runs on every challenge are ranked",
-		"Models are ranked by solve rate, then by score.",
+		"Score = 90% solve rate &#43; 5% efficiency &#43; 5% speed, out of 100.", // html/template escapes +
 		"Least compute is not shown: this model's parameter count is unknown",
 	} {
 		if !strings.Contains(page, want) {
