@@ -18,16 +18,26 @@ import (
 )
 
 // Quiet rules for speed measurements. Before each run the sweep waits until, for QuietHold
-// in a row, no busy model runner other than the bench's own engine is running and the
-// 1-minute load average is below QuietLoad (checked every GatePoll, at most MaxWait). During
-// the run the machine is sampled every WatchInterval; the run is quiet when no busy foreign
-// runner was seen and the median load stayed below QuietLoad. A foreign runner is busy when
-// it used more than BusyCPU percent of a core since the previous sample, or holds more than
-// BusyRSSKB of memory (a loaded model); an idle one, such as an orphan with no model in
-// memory, slows nothing and is only counted. The server uses only quiet runs for its speed
-// medians.
+// in a row, no busy model runner other than the bench's own engine is running and other
+// programs use less than QuietCPU (checked every GatePoll, at most MaxWait). During the run
+// the machine is sampled every WatchInterval; the run is quiet when no busy foreign runner
+// was seen and the median of other programs' CPU stayed below QuietCPU. A foreign runner is
+// busy when it used more than BusyCPU percent of a core since the previous sample, or holds
+// more than BusyRSSKB of memory (a loaded model); an idle one, such as an orphan with no
+// model in memory, slows nothing and is only counted. The server uses only quiet runs for
+// its speed medians.
+//
+// Other programs are every process except the bench's own: the engine (with its runners)
+// and this process with its children (the run's test commands, ps, lsof), and kernel
+// threads. Their CPU is summed from each process's CPU time between two samples; a process
+// seen for the first time counts with ps's own %cpu, which reads low for a young process, and
+// one that starts and ends between two samples is not seen. So short jobs show at about
+// three quarters of their CPU (four cores of sub-second jobs read as 3 to 3.9 cores on an
+// M4 Max), and an idle desktop reads well under one core. The load average is still
+// recorded, but not judged: it counts the bench's own engine and test commands, so a large
+// model or a heavy test suite made almost every run look busy.
 const (
-	QuietLoad      = 6.0
+	QuietCPU       = 200.0 // percent of one core: two cores' worth
 	QuietHold      = 60 * time.Second
 	GatePoll       = 15 * time.Second
 	WatchInterval  = 10 * time.Second
@@ -39,6 +49,10 @@ const (
 // Reading is one look at the machine.
 type Reading struct {
 	Load1 float64
+	// OtherCPU is the CPU of other programs together, in percent of one core, averaged
+	// since the previous reading; Busiest is the one that used the most.
+	OtherCPU float64
+	Busiest  Usage
 	// Busy lists the busy model runners outside the bench's own engine, Idle the PIDs of
 	// the idle ones.
 	Busy []Runner
@@ -51,6 +65,12 @@ type Runner struct {
 	PID   int
 	CPU   float64
 	RSSKB int64
+}
+
+// Usage is one process's CPU in percent of one core.
+type Usage struct {
+	PID int
+	CPU float64
 }
 
 // IsBusy reports whether the runner is doing work or holding a model in memory.
@@ -69,7 +89,10 @@ type Gate struct {
 type Machine struct {
 	LoadMax    float64 `json:"load_max"`
 	LoadMedian float64 `json:"load_median"`
-	Samples    int     `json:"samples"`
+	// OtherCPUMax and OtherCPUMedian are other programs' CPU, in percent of one core.
+	OtherCPUMax    float64 `json:"other_cpu_max"`
+	OtherCPUMedian float64 `json:"other_cpu_median"`
+	Samples        int     `json:"samples"`
 	// ForeignGPUProcs is how many distinct busy foreign model runners were seen during the
 	// run, ForeignIdleProcs how many others were seen only idle.
 	ForeignGPUProcs  int  `json:"foreign_gpu_procs"`
@@ -93,8 +116,8 @@ func busyReason(r Reading, err error) string {
 		}
 		why = append(why, fmt.Sprintf("%d other busy model runner(s) (pid %s)", n, strings.Join(pids, "; pid ")))
 	}
-	if r.Load1 >= QuietLoad {
-		why = append(why, fmt.Sprintf("load average %.1f, needs below %.0f", r.Load1, QuietLoad))
+	if r.OtherCPU >= QuietCPU {
+		why = append(why, fmt.Sprintf("other programs use %.1f cores, needs below %.1f (busiest pid %d: cpu %.1f%%)", r.OtherCPU/100, QuietCPU/100, r.Busiest.PID, r.Busiest.CPU))
 	}
 	return strings.Join(why, "; ")
 }
@@ -188,7 +211,7 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var mu sync.Mutex
-	var loads []float64
+	var loads, others []float64
 	busy, idle := map[int]bool{}, map[int]bool{}
 	take := func() {
 		r, err := w.Sample(ctx)
@@ -204,6 +227,7 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 		mu.Lock()
 		defer mu.Unlock()
 		loads = append(loads, r.Load1)
+		others = append(others, r.OtherCPU)
 		for _, p := range r.Busy {
 			busy[p.PID] = true
 		}
@@ -236,19 +260,27 @@ func (w *Watch) Start(ctx context.Context) (stop func() *Machine) {
 		}
 		m := &Machine{Samples: len(loads), ForeignGPUProcs: len(busy), ForeignIdleProcs: len(idle), Gate: w.Gate}
 		if len(loads) > 0 {
-			sorted := append([]float64(nil), loads...)
-			sort.Float64s(sorted)
-			m.LoadMax = round2(sorted[len(sorted)-1])
-			mid := len(sorted) / 2
-			med := sorted[mid]
-			if len(sorted)%2 == 0 {
-				med = (sorted[mid-1] + sorted[mid]) / 2
-			}
-			m.LoadMedian = round2(med)
-			m.Quiet = len(busy) == 0 && med < QuietLoad
+			var load, other float64
+			m.LoadMax, load = maxMedian(loads)
+			m.OtherCPUMax, other = maxMedian(others)
+			m.LoadMedian, m.OtherCPUMedian = round2(load), round2(other)
+			m.Quiet = len(busy) == 0 && other < QuietCPU
 		}
 		return m
 	}
+}
+
+// maxMedian is the largest value, rounded, and the median, unrounded so the quiet test sees
+// what was measured.
+func maxMedian(values []float64) (float64, float64) {
+	sorted := append([]float64(nil), values...)
+	sort.Float64s(sorted)
+	mid := len(sorted) / 2
+	med := sorted[mid]
+	if len(sorted)%2 == 0 {
+		med = (sorted[mid-1] + sorted[mid]) / 2
+	}
+	return round2(sorted[len(sorted)-1]), med
 }
 
 func round2(f float64) float64 { return math.Round(f*100) / 100 }
@@ -286,17 +318,17 @@ func IsRunner(command string) bool {
 	return false
 }
 
-// ForeignRunners lists the runners that are not the engine roots in own or below them.
-func ForeignRunners(procs []Proc, own []int) []Proc {
+// ownTree reports whether a process is one of roots or below them.
+func ownTree(procs []Proc, roots []int) func(pid int) bool {
 	parent := map[int]int{}
 	for _, p := range procs {
 		parent[p.PID] = p.PPID
 	}
 	ours := map[int]bool{}
-	for _, p := range own {
+	for _, p := range roots {
 		ours[p] = true
 	}
-	mine := func(pid int) bool {
+	return func(pid int) bool {
 		for depth := 0; depth < 64 && pid > 1; depth++ {
 			if ours[pid] {
 				return true
@@ -309,6 +341,11 @@ func ForeignRunners(procs []Proc, own []int) []Proc {
 		}
 		return false
 	}
+}
+
+// ForeignRunners lists the runners that are not the engine roots in own or below them.
+func ForeignRunners(procs []Proc, own []int) []Proc {
+	mine := ownTree(procs, own)
 	var out []Proc
 	for _, p := range procs {
 		if IsRunner(p.Command) && !mine(p.PID) {
@@ -319,8 +356,14 @@ func ForeignRunners(procs []Proc, own []int) []Proc {
 	return out
 }
 
-// cpuMeter averages each runner's CPU over the time since the previous reading saw it, from
-// its CPU time. A runner seen for the first time (or a reused PID) falls back to ps's own
+// isKernelThread reports a Linux kernel thread, which ps shows as "[kworker/0:1]"; macOS
+// does not list its kernel.
+func isKernelThread(command string) bool {
+	return strings.HasPrefix(command, "[") && strings.HasSuffix(command, "]")
+}
+
+// cpuMeter averages each process's CPU over the time since the previous reading saw it, from
+// its CPU time. A process seen for the first time (or a reused PID) falls back to ps's own
 // %cpu, which the next reading corrects.
 type cpuMeter struct {
 	mu   sync.Mutex
@@ -332,24 +375,34 @@ type cpuMark struct {
 	at     time.Time
 }
 
-func (m *cpuMeter) classify(runners []Proc, at time.Time) (busy []Runner, idle []int) {
+// measure returns each process's CPU in percent of one core, by PID.
+func (m *cpuMeter) measure(procs []Proc, at time.Time) map[int]float64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	next := map[int]cpuMark{}
-	for _, p := range runners {
+	next := make(map[int]cpuMark, len(procs))
+	out := make(map[int]float64, len(procs))
+	for _, p := range procs {
 		cpu := p.CPU
 		if mark, ok := m.last[p.PID]; ok && at.After(mark.at) && p.CPUSec >= mark.cpuSec {
 			cpu = 100 * (p.CPUSec - mark.cpuSec) / at.Sub(mark.at).Seconds()
 		}
 		next[p.PID] = cpuMark{p.CPUSec, at}
-		r := Runner{PID: p.PID, CPU: round2(cpu), RSSKB: p.RSSKB}
+		out[p.PID] = cpu
+	}
+	m.last = next
+	return out
+}
+
+// classify splits runners into busy and idle by their measured CPU and memory.
+func classify(runners []Proc, cpu map[int]float64) (busy []Runner, idle []int) {
+	for _, p := range runners {
+		r := Runner{PID: p.PID, CPU: round2(cpu[p.PID]), RSSKB: p.RSSKB}
 		if r.IsBusy() {
 			busy = append(busy, r)
 		} else {
 			idle = append(idle, p.PID)
 		}
 	}
-	m.last = next
 	return busy, idle
 }
 
@@ -359,14 +412,15 @@ type machineSys struct {
 	procs     func(context.Context) ([]Proc, error)
 	listeners func(context.Context, string) []int
 	now       func() time.Time
+	self      int // this process: it and its children are the bench's own
 }
 
-// MachineSampler reads the 1-minute load average and the model runners outside the engine
-// that serves ollamaURL, split into busy and idle. That engine is the process listening on
-// the URL's port on this machine, and its runners are its descendants; for a remote URL
-// every local runner is foreign.
+// MachineSampler reads the 1-minute load average, other programs' CPU and the model runners
+// outside the engine that serves ollamaURL, split into busy and idle. That engine is the
+// process listening on the URL's port on this machine, and its runners are its descendants;
+// for a remote URL every local runner is foreign.
 func MachineSampler(ollamaURL string) func(context.Context) (Reading, error) {
-	return machineSampler(ollamaURL, machineSys{load: loadAverage, procs: listProcs, listeners: listeners, now: time.Now})
+	return machineSampler(ollamaURL, machineSys{load: loadAverage, procs: listProcs, listeners: listeners, now: time.Now, self: os.Getpid()})
 }
 
 func machineSampler(ollamaURL string, sys machineSys) func(context.Context) (Reading, error) {
@@ -383,12 +437,25 @@ func machineSampler(ollamaURL string, sys machineSys) func(context.Context) (Rea
 		if err != nil {
 			return Reading{}, err
 		}
-		var own []int
+		var engine []int
 		if port != "" {
-			own = sys.listeners(ctx, port)
+			engine = sys.listeners(ctx, port)
 		}
-		busy, idle := meter.classify(ForeignRunners(procs, own), sys.now())
-		return Reading{Load1: load, Busy: busy, Idle: idle}, nil
+		cpu := meter.measure(procs, sys.now())
+		mine := ownTree(procs, append([]int{sys.self}, engine...))
+		r := Reading{Load1: load}
+		for _, p := range procs {
+			if mine(p.PID) || isKernelThread(p.Command) {
+				continue
+			}
+			r.OtherCPU += cpu[p.PID]
+			if cpu[p.PID] > r.Busiest.CPU {
+				r.Busiest = Usage{PID: p.PID, CPU: round2(cpu[p.PID])}
+			}
+		}
+		r.OtherCPU = round2(r.OtherCPU)
+		r.Busy, r.Idle = classify(ForeignRunners(procs, engine), cpu)
+		return r, nil
 	}
 }
 
