@@ -505,9 +505,10 @@ const modelColorCount = 12
 
 // modelColors gives every model with a run on the challenge a palette index, in order of first
 // submission, so a model keeps its dot across boards, sorts and filters and a new model takes the
-// next colour. Colours repeat only once a challenge has more models than the palette.
+// next colour. Colours repeat only once a challenge has more models than the palette. An empty
+// challengeID colours the models of every challenge, for /bench.
 func (a *app) modelColors(challengeID string) (map[string]int, error) {
-	rows, err := a.db.Query("SELECT model_name FROM runs WHERE challenge_id=? GROUP BY model_name ORDER BY MIN(submitted_at),model_name", challengeID)
+	rows, err := a.db.Query("SELECT model_name FROM runs WHERE challenge_id=? OR ?='' GROUP BY model_name ORDER BY MIN(submitted_at),model_name", challengeID, challengeID)
 	if err != nil {
 		return nil, err
 	}

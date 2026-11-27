@@ -57,7 +57,7 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 	t := template.Must(template.New("page").Funcs(pageFuncs).Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}{{define "overall"}}` + overallBody + `{{end}}{{define "pick"}}` + pickBody + `{{end}}`))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	path := r.URL.Path
-	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "ChallengesCurrent": path == "/" || strings.HasPrefix(path, "/c/"), "AboutCurrent": path == "/about", "ProfileCurrent": strings.HasPrefix(path, "/u/"), "SettingsCurrent": strings.HasPrefix(path, "/settings"), "BenchCurrent": path == "/bench" || strings.HasPrefix(path, "/bench/")})
+	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "ChallengesCurrent": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/") || strings.HasPrefix(path, "/u/"), "AboutCurrent": path == "/about", "ProfileCurrent": strings.HasPrefix(path, "/u/"), "SettingsCurrent": strings.HasPrefix(path, "/settings"), "BenchCurrent": path == "/bench" || strings.HasPrefix(path, "/bench/") || strings.HasPrefix(path, "/model/")})
 }
 
 func renderLeaderboardFrame(w http.ResponseWriter, data any) {

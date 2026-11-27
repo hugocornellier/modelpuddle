@@ -987,18 +987,22 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"Overall": true, "Preset": preset, "PresetTabs": presetTabs("/bench", preset, "/bench/custom")}
+	colors, e := a.modelColors("")
+	if e != nil {
+		fail(w, 500, "benchmark unavailable")
+		return
+	}
 	var board []benchRow
-	var e error
 	switch {
 	case preset == "custom" && prompt == "":
 		http.Redirect(w, r, "/bench/custom", http.StatusFound)
 		return
 	case preset == "custom":
-		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, map[string]int{}, false)
+		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, colors, false)
 		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	default:
 		data["Builtin"] = true
-		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, map[string]int{}, preset == "minimal")
+		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, colors, preset == "minimal")
 	}
 	if e != nil {
 		fail(w, 500, "benchmark unavailable")

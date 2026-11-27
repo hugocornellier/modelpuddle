@@ -80,26 +80,36 @@ func TestAboutUploadsSeedsAndGlossary(t *testing.T) {
 	}
 }
 
-// Back links all read "← back to <parent>", and a run's player is "by", never "Player".
+// Back links all read "← back to <parent>", the nav marks the section that parent is in, and
+// a run's player is "by", never "Player".
 func TestBackLinksAndByLine(t *testing.T) {
 	env := newBenchEnv(t)
 	run := env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch)})
+	player := regexp.MustCompile(`by <a href="(/u/[^"]+)"`).FindStringSubmatch(env.get("/r/" + run))
+	if player == nil {
+		t.Fatal("the run page names no player")
+	}
 	back := regexp.MustCompile(`>← ([^<]*)</a>`)
-	for path, want := range map[string]string{
-		"/c/abc-001":        "back to home",
-		"/bench":            "back to home",
-		"/about":            "back to home",
-		"/model/qwen3.5:9b": "back to leaderboard",
-		"/r/" + run:         "back to abc-001",
+	current := regexp.MustCompile(`<nav aria-label="Primary">.*?<a href="[^"]*" aria-current="page">([^<]*)</a>`)
+	for path, want := range map[string][2]string{
+		"/c/abc-001":        {"back to home", "Challenges"},
+		"/bench":            {"back to home", "Benchmark"},
+		"/about":            {"back to home", "About"},
+		"/model/qwen3.5:9b": {"back to benchmark", "Benchmark"},
+		"/r/" + run:         {"back to abc-001", "Challenges"},
+		player[1]:           {"back to home", "Challenges"},
 	} {
 		page := env.get(path)
+		if m := current.FindStringSubmatch(page); m == nil || m[1] != want[1] {
+			t.Errorf("%s: nav marks %v, want %s", path, m, want[1])
+		}
 		links := back.FindAllStringSubmatch(page, -1)
 		if len(links) == 0 {
 			t.Errorf("%s: no back link", path)
 		}
 		for _, l := range links {
-			if l[1] != want {
-				t.Errorf("%s: back link %q, want %q", path, l[1], want)
+			if l[1] != want[0] {
+				t.Errorf("%s: back link %q, want %q", path, l[1], want[0])
 			}
 		}
 		if strings.Contains(page, "Player <a") || strings.Contains(page, "<th>Player</th>") {
@@ -188,7 +198,7 @@ func TestRunPageMarkdownLedgerAndNoBreaks(t *testing.T) {
 func TestPhoneBoardsAndScrollFade(t *testing.T) {
 	css := string(mustAsset(t, "static/style.css"))
 	js := string(mustAsset(t, "static/theme.js"))
-	l := ".table-scroll table:not(.challenge-table):not(.model-challenges):not(.history-table)"
+	l := ".table-scroll table:not(.challenge-table):not(.model-challenges):not(.history-table):not(.player-table)"
 	for _, want := range []string{
 		".tag{display:inline-block;white-space:nowrap;",
 		l + "{min-width:100%;width:max-content}",
@@ -197,6 +207,8 @@ func TestPhoneBoardsAndScrollFade(t *testing.T) {
 		".table-scroll .model-name .tag.thinking{display:table;margin:4px 0 0}",
 		".table-scroll.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)",
 		".table-scroll.fits::before{display:none}",
+		// A player page's tables have no rank column: natural width, cells never broken mid-word.
+		".table-scroll table.player-table{min-width:100%;width:max-content}.player-table td,.player-table th{white-space:nowrap;overflow-wrap:normal}",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css lacks %q", want)
@@ -210,6 +222,36 @@ func TestPhoneBoardsAndScrollFade(t *testing.T) {
 	for _, path := range []string{"/bench", "/c/abc-001?preset=minimal", "/c/abc-001"} {
 		if page := env.get(path); !strings.Contains(page, `<span>muse-glimmer:30b</span></a></span>`) {
 			t.Errorf("%s: the model name needs its nowrap line", path)
+		}
+	}
+	player := env.get("/u/" + regexp.MustCompile(`by <a href="/u/([^"]+)"`).FindStringSubmatch(env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch)})))[1])
+	if strings.Count(player, `<table class="player-table">`) != 2 {
+		t.Error("both player page tables need the player-table class")
+	}
+}
+
+// /bench gives each model its own dot colour, the same palette order the challenge boards use.
+func TestBenchBoardDotsPerModel(t *testing.T) {
+	env := newBenchEnv(t)
+	for _, m := range []string{"m-one", "m-two", "m-three"} {
+		env.bench(env.alice, benchOpts{model: m, patch: []byte(fixPatch)})
+	}
+	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "m-four", patch: []byte(fixPatch)})
+	dot := regexp.MustCompile(`<span class="model-dot (c[0-9]+)" aria-hidden="true"></span><a class="model-link" href="/model/([^"]+)"`)
+	got := map[string]string{}
+	for _, m := range dot.FindAllStringSubmatch(env.get("/bench"), -1) {
+		got[m[2]] = m[1]
+	}
+	if want := map[string]string{"m-one": "c0", "m-two": "c1", "m-three": "c2", "m-four": "c3"}; len(got) != 4 || got["m-one"] != want["m-one"] || got["m-two"] != want["m-two"] || got["m-three"] != want["m-three"] || got["m-four"] != want["m-four"] {
+		t.Errorf("/bench dots %v, want %v", got, want)
+	}
+	board := map[string]string{}
+	for _, m := range dot.FindAllStringSubmatch(env.get("/c/abc-001?preset=minimal"), -1) {
+		board[m[2]] = m[1]
+	}
+	for m, c := range board {
+		if got[m] != c {
+			t.Errorf("%s is %s on the challenge board but %s on /bench", m, c, got[m])
 		}
 	}
 }
