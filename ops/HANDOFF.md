@@ -36,6 +36,22 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### Deploy 2026-11-27 00:10 UTC (benchmark track): read this first
+- Production runs `feat/bench-combined` at a38802f (binary `vcs.revision` checked on the droplet), deployed with
+  `sh ops/deploy-server.sh`; `release/new-challenges` is fast-forwarded to match. Owner approved the deploy 2026-11-26.
+- DB backup (integrity ok, 87 runs): `/var/backups/modelpuddle/20261127T000944Z-pre-deploy`. Migrations 016 to 021
+  applied (016_bench, 017_bench_unique, 018_bench_machine, 019_freestyle_card_indexes, 020_bench_sampler_sha,
+  021_thinking_seen); all 87 existing runs are `track='freestyle'`, their old columns identical to the backup;
+  integrity_check ok. webdev-001 self-test passed (solution 3/3 + 6/6, invalid fix 3/3 + 5/6).
+- Startup race seen: both services migrate at start, and the grader lost the race on 019 (`index runs_freestyle_board
+  already exists`), exited, and came back clean on systemd's restart 3 s later. Each migration is one transaction, so
+  nothing was half applied; serialising the migration runner is an open follow-up.
+- Live checks passed: `/`, `/bench`, `/bench/custom`, every `/c/<id>` (Benchmark tab default, no bench runs yet),
+  `?track=freestyle` boards show exactly the passed freestyle runs (one per player, as before), old `?board=` links
+  open Freestyle, `?track=x` is 400, `/c/abc-001` still 301s, `/api/challenges` code unchanged.
+- Rollback: `server/API.md` "Rolling back the benchmark track" (move bench runs aside), then deploy c9574f2; or
+  restore the backup above with both services stopped.
+
 ### Update 2026-11-22/23 (five new easy challenges, tags, model sizes): read this first
 - Deployed from `release/new-challenges` (head e1cf681, pushed; not in main yet). It merges P3-18 model sizes,
   P4-02 tags, and the python, go and flutter kinds. Migrations 014 and 015 ran; `admin backfill-model-size --yes`
