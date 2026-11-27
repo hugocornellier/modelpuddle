@@ -65,6 +65,21 @@ func TestOverallScores(t *testing.T) {
 	if len(tie) != 2 || tie[0].Model != "x" || tie[0].Rank != 1 || tie[1].Rank != 2 || tie[0].ScoreText != "0.0" {
 		t.Errorf("tie: %+v", tie)
 	}
+	// Solve rate orders the board before score: s solves every run but is last on every
+	// board (score 70), t misses one run but leads every board (score 82.5); s ranks first.
+	// u has t's solve rate and a lower score, so it sits below t.
+	first := overallScores(overallInput{
+		Challenges: []string{"c1"},
+		Counts:     map[string]map[string]overallCount{"s": {"c1": {4, 4}}, "t": {"c1": {4, 3}}, "u": {"c1": {4, 3}}},
+		Boards: map[string]map[string][]string{
+			"tokens":  {"c1": {"t", "u", "s"}},
+			"compute": {"c1": {"t", "u", "s"}},
+			"time":    {"c1": {"t", "u", "s"}},
+		},
+	})
+	if len(first) != 3 || first[0].Model != "s" || first[0].Rank != 1 || first[0].ScoreText != "70.0" || first[1].Model != "t" || first[1].ScoreText != "82.5" || first[2].Model != "u" || first[2].ScoreText != "67.5" || first[2].Rank != 3 {
+		t.Errorf("solve rate first: %+v", first)
+	}
 	if boardPlace(0, 1) != 1 || boardPlace(0, 3) != 1 || boardPlace(1, 3) != 0.5 || boardPlace(2, 3) != 0 {
 		t.Error("boardPlace scale wrong")
 	}
@@ -99,6 +114,8 @@ func TestModelProfilePage(t *testing.T) {
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
 		"Only models with runs on every challenge are ranked",
+		"Models are ranked by solve rate, then by score.",
+		"Least compute is not shown: this model's parameter count is unknown",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
@@ -147,6 +164,17 @@ func TestModelProfilePage(t *testing.T) {
 	}
 	if !strings.Contains(env.get("/r/"+first), `<a href="/c/abc-001">abc-001</a> · <a href="/model/qwen3.5:9b">qwen3.5:9b</a> Q4_K_M`) {
 		t.Error("run page must link the model")
+	}
+	if strings.Contains(page, "<th>Least compute</th>") {
+		t.Error("a model with no parameter count must not show an empty Least compute column")
+	}
+	// With a parameter count the column is back: 2 × 1B active × 3,000 tokens = 6.0 TFLOP.
+	if _, e := env.db.Exec("UPDATE runs SET total_params=1000000000,active_params=1000000000 WHERE id=?", other); e != nil {
+		t.Fatal(e)
+	}
+	known := env.get("/model/hf.co/org/m:q4")
+	if !strings.Contains(known, "<th>Least compute</th>") || !strings.Contains(known, `<td class="mono">6.0 TFLOP</td>`) || strings.Contains(known, "parameter count is unknown") {
+		t.Error("a model with a parameter count needs its Least compute column")
 	}
 }
 

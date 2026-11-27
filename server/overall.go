@@ -20,15 +20,15 @@ import (
 // known, the Least compute place; a challenge the model never solved counts 0. Speed is the
 // mean of the Fastest places (quiet runs only); an unsolved challenge counts 0, and a solved
 // challenge with no quiet run is left out, since a busy machine says nothing about the model.
-// Only models with graded runs on every challenge are ranked; the rest are listed after them
-// as provisional.
+// Models are ordered by solve rate, then by score. Only models with graded runs on every
+// challenge are ranked; the rest are listed after them as provisional.
 const (
 	overallSolveWeight = 70
 	overallEffWeight   = 15
 	overallSpeedWeight = 15
 )
 
-const overallExplanation = `Score = 70% solve rate + 15% efficiency + 15% speed, out of 100. Solve rate is solved runs over graded runs, every challenge and seed together. Efficiency is the model's place on each challenge's Fewest tokens and Least compute boards, scaled from 100 (first) to 0 (last) and averaged over every challenge; an unsolved challenge counts 0. Speed is the same on the Fastest boards, which count quiet runs only; a solved challenge with no quiet run is left out. Only models with runs on every challenge are ranked; the others are provisional.`
+const overallExplanation = `Score = 70% solve rate + 15% efficiency + 15% speed, out of 100. Solve rate is solved runs over graded runs, every challenge and seed together. Efficiency is the model's place on each challenge's Fewest tokens and Least compute boards, scaled from 100 (first) to 0 (last) and averaged over every challenge; an unsolved challenge counts 0. Speed is the same on the Fastest boards, which count quiet runs only; a solved challenge with no quiet run is left out. Models are ranked by solve rate, then by score. Only models with runs on every challenge are ranked; the others are provisional.`
 
 // overallCount is one model's graded and solved board runs on one challenge.
 type overallCount struct{ Graded, Solved int }
@@ -74,8 +74,9 @@ func placeOn(board []string, model string) int {
 	return -1
 }
 
-// overallScores computes and orders the overall board: ranked models by score (then solve
-// rate, efficiency, name), then the provisional ones the same way.
+// overallScores computes and orders the overall board: ranked models by solve rate (then
+// score, efficiency, name), so a model that solves more never sits below one that solves
+// less, then the provisional ones the same way.
 func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
@@ -130,11 +131,11 @@ func overallScores(in overallInput) []overallRow {
 		if ranked(a) != ranked(b) {
 			return ranked(a)
 		}
-		if a.Score != b.Score {
-			return a.Score > b.Score
-		}
 		if a.SolveRate != b.SolveRate {
 			return a.SolveRate > b.SolveRate
+		}
+		if a.Score != b.Score {
+			return a.Score > b.Score
 		}
 		if a.Efficiency != b.Efficiency {
 			return a.Efficiency > b.Efficiency
