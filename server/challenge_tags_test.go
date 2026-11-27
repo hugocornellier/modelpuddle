@@ -204,7 +204,7 @@ func TestChallengeTagPagesAndCatalog(t *testing.T) {
 		if query != "?tag=lang-sql" && !strings.Contains(filters, selected) {
 			t.Fatalf("selection missing: %s", filters)
 		}
-		body := tagSection(t, page, "<tbody>", "</tbody>")
+		body := tagSection(t, page, `<table class="challenge-table">`, "</tbody>")
 		for _, id := range []string{"dart-001", "web-001", "go-001"} {
 			want := query != "?tag=lang-sql" && (query != "?tag=lang-dart" || id == "dart-001")
 			if strings.Contains(body, `href="/c/`+id+`"`) != want {

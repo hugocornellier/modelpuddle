@@ -40,6 +40,9 @@ const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 <header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><nav aria-label="Primary"><a href="/" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a><a href="/bench" {{if .BenchCurrent}}aria-current="page"{{end}}>Benchmark</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button><div class="account">{{if .Signed}}<details class="account-menu"><summary aria-label="Account menu"><span class="avatar avatar-small {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span></summary><div class="account-dropdown"><strong>{{.Name}}</strong><a href="/u/{{.Name}}" {{if .ProfileCurrent}}aria-current="page"{{end}}>Profile</a><a href="/settings" {{if .SettingsCurrent}}aria-current="page"{{end}}>Settings</a><form method="post" action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div></details>{{else}}<a href="/auth/google/start" data-turbo="false">Sign in</a>{{end}}</div></header>
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
+// pageFuncs are the helpers every page template can call.
+var pageFuncs = template.FuncMap{"modelURL": modelURL}
+
 func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
 	u, signed := a.session(r)
 	csrf := ""
@@ -51,14 +54,14 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 			csrf = a.csrf(w, r)
 		}
 	}
-	t := template.Must(template.New("page").Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}`))
+	t := template.Must(template.New("page").Funcs(pageFuncs).Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}{{define "overall"}}` + overallBody + `{{end}}`))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	path := r.URL.Path
 	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "ChallengesCurrent": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/"), "ProfileCurrent": strings.HasPrefix(path, "/u/"), "SettingsCurrent": strings.HasPrefix(path, "/settings"), "BenchCurrent": path == "/bench" || strings.HasPrefix(path, "/bench/")})
 }
 
 func renderLeaderboardFrame(w http.ResponseWriter, data any) {
-	t := template.Must(template.New("leaderboard").Parse(leaderboardBody))
+	t := template.Must(template.New("leaderboard").Funcs(pageFuncs).Parse(leaderboardBody))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Vary", "Turbo-Frame")
 	if err := t.Execute(w, data); err != nil {
@@ -134,7 +137,7 @@ func (a *app) font(w http.ResponseWriter, r *http.Request) {
 
 const homeBody = `<div class="home-layout"><section class="hero"><div><p class="eyebrow">≋ modelpuddle</p><h1>A place to get better at guiding local models.</h1>{{if .Signed}}<p class="muted">Signed in as <a href="/u/{{.Name}}">{{.Name}}</a></p>{{else}}<a class="button primary" href="/auth/google/start" data-turbo="false">Sign in with Google</a>{{end}}</div><div><h2 class="section-label">Get started</h2><pre>$ curl -fsSL https://modelpuddle.com/install.sh | sh
 $ puddle login
-$ puddle bench --preset minimal --challenges all --submit</pre></div></section><section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Run a local model</h3><p>Every model gets the same prompt and no human help.</p></div><div><span>03</span><h3>Submit the runs</h3><p>The server replays each patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by inference time, by nominal compute, or by tokens.</p></div></div></section><section><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><nav class="model-tags" aria-label="Challenge tags">{{range .TagFilters}}<a class="tag {{if .Selected}}selected{{end}}" href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><div class="table-scroll" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>Status</th><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least Compute</th><th>Fewest Tokens</th></tr></thead><tbody>{{range .Cards}}<tr><td class="good mono">✓</td><td class="mono"><a href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}<small>{{.Passed}} of {{.Submitted}}</small></td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>{{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}</small>{{end}}</td></tr>{{else}}<tr><td colspan="8">No challenges match this selection.</td></tr>{{end}}</tbody></table></div></section></div>`
+$ puddle bench --preset minimal --challenges all --submit</pre></div></section>{{template "overall" .Overall}}<section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Run a local model</h3><p>Every model gets the same prompt and no human help.</p></div><div><span>03</span><h3>Submit the runs</h3><p>The server replays each patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by inference time, by nominal compute, or by tokens.</p></div></div></section><section><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><nav class="model-tags" aria-label="Challenge tags">{{range .TagFilters}}<a class="tag {{if .Selected}}selected{{end}}" href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><div class="table-scroll" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>Status</th><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least Compute</th><th>Fewest Tokens</th></tr></thead><tbody>{{range .Cards}}<tr><td class="good mono">✓</td><td class="mono"><a href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}<small>{{.Passed}} of {{.Submitted}}</small></td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>{{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}</small>{{end}}</td></tr>{{else}}<tr><td colspan="8">No challenges match this selection.</td></tr>{{end}}</tbody></table></div></section></div>`
 
 func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
@@ -148,7 +151,12 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cards, filters := filterChallengeCards(cards, r.URL.Query().Get("tag"))
-	a.renderPage(w, r, "Home", homeBody, map[string]any{"Signed": signed, "Name": u.Name, "Cards": cards, "TagFilters": filters})
+	overall, _, _, e := a.overallBoard("")
+	if e != nil {
+		fail(w, 500, "challenges unavailable")
+		return
+	}
+	a.renderPage(w, r, "Home", homeBody, map[string]any{"Signed": signed, "Name": u.Name, "Cards": cards, "TagFilters": filters, "Overall": overall})
 }
 
 type privacyPart struct {

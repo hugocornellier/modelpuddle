@@ -56,9 +56,9 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		return string(body)
 	}
 	board := get("/c/abc-001?sort=tokens")
-	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span></td>`
-	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><span>late-model</span></td>`
-	rowThird := `<td class="model-name"><span class="model-dot c2" aria-hidden="true"></span><span>third-model</span></td>`
+	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/model"><span>model</span></a></td>`
+	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/late-model"><span>late-model</span></a></td>`
+	rowThird := `<td class="model-name"><span class="model-dot c2" aria-hidden="true"></span><a class="model-link" href="/model/third-model"><span>third-model</span></a></td>`
 	if !strings.Contains(board, rowModel) || !strings.Contains(board, rowLate) || !strings.Contains(board, rowThird) {
 		t.Fatalf("board dots wrong: %s", board)
 	}

@@ -1,0 +1,175 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The overall score on a small hand-worked board: two challenges, two ranked models and one
+// provisional model whose higher score must not lift it above the ranked ones.
+func TestOverallScores(t *testing.T) {
+	in := overallInput{
+		Challenges: []string{"c1", "c2"},
+		Counts: map[string]map[string]overallCount{
+			"a": {"c1": {3, 3}, "c2": {3, 2}},
+			"b": {"c1": {3, 1}, "c2": {3, 0}},
+			"c": {"c1": {3, 3}},
+		},
+		Boards: map[string]map[string][]string{
+			"tokens":  {"c1": {"b", "a", "c"}, "c2": {"a"}},
+			"compute": {"c1": {"a", "b"}, "c2": {"a"}},
+			"time":    {"c1": {"a", "c"}},
+		},
+		Thinking: map[string]bool{"b": true},
+	}
+	rows := overallScores(in)
+	// a: solve 5/6; efficiency c1 (0.5 tokens + 1 compute)/2 = 0.75, c2 1, mean 0.875;
+	// speed c1 1, c2 solved without a quiet run so left out: 1.
+	// score 70*5/6 + 15*0.875 + 15*1 = 86.458.
+	// b: solve 1/6; efficiency c1 (1 + 0)/2 = 0.5, c2 unsolved 0, mean 0.25; speed c1 solved
+	// without a quiet run (left out), c2 unsolved 0: 0. score 11.667 + 3.75 = 15.417.
+	// c: provisional (one of two challenges); solve 1, efficiency (0 + 0)/2, speed (0 + 0)/2: 70.
+	want := []struct {
+		model, score, rate, eff, speed, challenges string
+		rank                                       int
+		think                                      bool
+	}{
+		{"a", "86.5", "5/6", "88", "100", "2/2", 1, false},
+		{"b", "15.4", "1/6", "25", "0", "2/2", 2, true},
+		{"c", "70.0", "3/3", "0", "0", "1/2", 0, false},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("rows: %+v", rows)
+	}
+	for i, w := range want {
+		x := rows[i]
+		if x.Model != w.model || x.ScoreText != w.score || x.RateText != w.rate || x.EfficiencyText != w.eff || x.SpeedText != w.speed || x.ChallengeText != w.challenges || x.Rank != w.rank || x.Think != w.think {
+			t.Errorf("row %d: got %+v, want %+v", i, x, w)
+		}
+	}
+	if d := rows[0].Score - (70.0*5/6 + 15*0.875 + 15); d > 1e-9 || d < -1e-9 {
+		t.Errorf("a score %v", rows[0].Score)
+	}
+	if d := rows[1].Score - (70.0/6 + 15*0.25); d > 1e-9 || d < -1e-9 {
+		t.Errorf("b score %v", rows[1].Score)
+	}
+	// Equal scores order by solve rate, then efficiency, then name.
+	tie := overallScores(overallInput{
+		Challenges: []string{"c1"},
+		Counts:     map[string]map[string]overallCount{"y": {"c1": {2, 0}}, "x": {"c1": {2, 0}}},
+		Boards:     map[string]map[string][]string{},
+	})
+	if len(tie) != 2 || tie[0].Model != "x" || tie[0].Rank != 1 || tie[1].Rank != 2 || tie[0].ScoreText != "0.0" {
+		t.Errorf("tie: %+v", tie)
+	}
+	if boardPlace(0, 1) != 1 || boardPlace(0, 3) != 1 || boardPlace(1, 3) != 0.5 || boardPlace(2, 3) != 0 {
+		t.Error("boardPlace scale wrong")
+	}
+	for name, want := range map[string]string{"qwen3.5:9b": "/model/qwen3.5:9b", "gemma4:e2b": "/model/gemma4:e2b", "hf.co/org/m:q4": "/model/hf.co/org/m:q4", "a b#c?d": "/model/a%20b%23c%3Fd"} {
+		if got := modelURL(name); got != want {
+			t.Errorf("modelURL(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// /model/<name>: found by its tag with ':' as is or escaped and with '/' in it, 404 for an
+// unknown or freestyle-only model, the overall board with its row marked, and links to the
+// profile from the boards, /bench, the home page and the run page.
+func TestModelProfilePage(t *testing.T) {
+	env := newBenchEnv(t)
+	fix, almost := []byte(fixPatch), []byte(almostPatch)
+	first := env.bench(env.alice, benchOpts{challenge: "abc-001", model: "qwen3.5:9b", patch: fix, tokens: 1000, nudges: []string{benchNudge, benchNudge}, endFields: quietMachine(true)})
+	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "qwen3.5:9b", patch: fix, tokens: 1200, endFields: quietMachine(true)})
+	failed := env.bench(env.alice, benchOpts{challenge: "abc-002", model: "qwen3.5:9b", patch: almost, tokens: 4000, reason: "cap_hit"})
+	other := env.bench(env.alice, benchOpts{challenge: "abc-001", model: "hf.co/org/m:q4", patch: fix, tokens: 3000, endFields: quietMachine(false)})
+	env.freestyle("alice", fix, 500, "free-model")
+
+	page := env.get("/model/qwen3.5:9b")
+	for _, want := range []string{
+		"<h1>qwen3.5:9b</h1>",
+		`<dd class="big">#1 of 1</dd>`,
+		`<tr class="current-model" aria-current="true"><td>1</td><td class="model-name"><a href="/model/qwen3.5:9b">qwen3.5:9b</a>`,
+		`<td class="model-name"><a href="/model/hf.co/org/m:q4">hf.co/org/m:q4</a><small>provisional</small>`,
+		`<dd class="big">2/3</dd>`,
+		`<dd class="big">2</dd><dd>in 1 of 3 runs · 1 cap hit · 0 timeouts</dd>`,
+		`<a class="mono" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
+		`<dd class="big">16K to 64K tokens</dd>`,
+		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
+		"Only models with runs on every challenge are ranked",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("profile lacks %q", want)
+		}
+	}
+	if strings.Index(page, `href="/r/`+failed+`">View`) > strings.Index(page, `href="/r/`+first+`">View`) {
+		t.Error("run history must be newest first")
+	}
+	if strings.Contains(page, "/r/"+other) {
+		t.Error("another model's run on the profile")
+	}
+	if escaped := env.get("/model/qwen3.5%3A9b"); !strings.Contains(escaped, "<h1>qwen3.5:9b</h1>") {
+		t.Error("an escaped ':' must find the same profile")
+	}
+	if slash := env.get("/model/hf.co/org/m:q4"); !strings.Contains(slash, "<h1>hf.co/org/m:q4</h1>") || !strings.Contains(slash, `<dd class="big">provisional</dd>`) {
+		t.Error("a model with '/' in its tag needs its profile, marked provisional")
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for path, want := range map[string]int{"/model/nope:1b": 404, "/model/": 404, "/model/free-model": 404, "/model/QWEN3.5:9B": 302} {
+		res, e := noRedirect.Get(env.srv.URL + path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%s: %d, want %d", path, res.StatusCode, want)
+		}
+		if want == 302 && res.Header.Get("Location") != "/model/qwen3.5:9b" {
+			t.Errorf("%s redirects to %q", path, res.Header.Get("Location"))
+		}
+	}
+
+	link := `<a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a>`
+	for _, path := range []string{"/c/abc-001", "/c/abc-001?sort=tokens", "/c/abc-001?sort=time", "/c/abc-002", "/bench"} {
+		if !strings.Contains(env.get(path), link) {
+			t.Errorf("%s does not link the model to its profile", path)
+		}
+	}
+	if !strings.Contains(env.get("/c/abc-001"), `<a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a>`) {
+		t.Error("board link for a tag with '/'")
+	}
+	home := env.get("/")
+	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<a href="/model/qwen3.5:9b">qwen3.5:9b</a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, "How it works") || strings.Contains(home, `class="current-model"`) {
+		t.Error("home must lead with the overall board, no row marked")
+	}
+	if !strings.Contains(env.get("/r/"+first), `<a href="/c/abc-001">abc-001</a> · <a href="/model/qwen3.5:9b">qwen3.5:9b</a> Q4_K_M`) {
+		t.Error("run page must link the model")
+	}
+}
+
+// The top nav's Challenges and Benchmark links need space between them, on desktop and phone.
+func TestNavGap(t *testing.T) {
+	css, e := os.ReadFile("static/style.css")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := string(css)
+	if !strings.Contains(s, ".status-bar nav{display:flex;align-items:center;gap:18px}") || !strings.Contains(s, "@media(max-width:560px){") || !strings.Contains(s[strings.Index(s, "@media(max-width:560px){"):], ".status-bar nav{gap:12px}") {
+		t.Fatal("nav links need a gap")
+	}
+	if !strings.Contains(s, ".status-bar nav a[aria-current=page]{color:var(--text);border-bottom:2px solid var(--teal)") {
+		t.Fatal("the active link keeps its underline")
+	}
+	env := newBenchEnv(t)
+	for path, current := range map[string]string{"/": "Challenges", "/bench": "Benchmark"} {
+		page := env.get(path)
+		nav := page[strings.Index(page, `<nav aria-label="Primary">`):]
+		nav = nav[:strings.Index(nav, "</nav>")]
+		if !strings.Contains(nav, ">Challenges</a><a href=\"/bench\"") || !strings.Contains(nav, `aria-current="page">`+current+`</a>`) {
+			t.Errorf("%s nav: %s", path, nav)
+		}
+	}
+}

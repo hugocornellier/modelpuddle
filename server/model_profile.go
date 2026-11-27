@@ -1,0 +1,429 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A model's profile, /model/<name>: its facts, its place on the overall board, how it does on
+// each challenge board, and every graded benchmark run it has. The name is the model tag as
+// stored (modelURL builds the link); a name with no graded benchmark run is not found.
+
+// modelHistoryLimit caps the run history: a sweep can upload hundreds of runs per model.
+const modelHistoryLimit = 500
+
+type modelChallengeRow struct {
+	ID, Title, BoardURL               string
+	RateText, BestTime, MedianTokens  string
+	LeastCompute                      string
+	TokensRank, ComputeRank, TimeRank string
+	Graded, Solved                    int
+	Seeds                             []modelSeed
+	tokensPlace                       int
+	rate                              float64
+}
+
+type modelSeed struct {
+	RunID, Label string
+	Passed       bool
+}
+
+type modelRun struct {
+	RunID, Date, Challenge, Result, Seed, Prompt string
+	TimeText, Tokens, Machine, EndReason         string
+	Nudges                                       int
+	Passed, Estimate, Older                      bool
+}
+
+type modelFacts struct {
+	Family, Params, ParamsDetail, Size, Quant, Digest, Engine, Hardware string
+	Context, Capabilities, ThinkSetting                                 string
+	Thinking                                                            bool
+	Digests, Quants                                                     int
+}
+
+// identityFromTrace reads run.start's model_identity from a stored trace: the family,
+// capabilities and parameter_size Ollama reported. Only the first lines are read.
+func identityFromTrace(dataDir, runID string) (family, capabilities, paramSize string, numCtx int64) {
+	if !safeRunID.MatchString(runID) {
+		return
+	}
+	f, e := os.Open(filepath.Join(dataDir, "runs", runID, "trace.jsonl"))
+	if e != nil {
+		return
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for i := 0; i < 8 && sc.Scan(); i++ {
+		var v map[string]json.RawMessage
+		if json.Unmarshal(sc.Bytes(), &v) != nil || field(v, "event") != "run.start" {
+			continue
+		}
+		var id struct {
+			Family       string   `json:"family"`
+			Capabilities []string `json:"capabilities"`
+			ParamSize    string   `json:"parameter_size"`
+		}
+		json.Unmarshal(v["model_identity"], &id)
+		json.Unmarshal(v["num_ctx"], &numCtx)
+		return id.Family, strings.Join(id.Capabilities, ", "), id.ParamSize, numCtx
+	}
+	return
+}
+
+// runNudges caches each run's nudge count: a stored trace never changes.
+var runNudges sync.Map // dataDir + "\x00" + run ID -> int
+
+// nudgeCount is the number of frozen nudges (harness.msg kind nudge) in a run's trace.
+func nudgeCount(dataDir, runID string) int {
+	key := dataDir + "\x00" + runID
+	if n, ok := runNudges.Load(key); ok {
+		return n.(int)
+	}
+	if !safeRunID.MatchString(runID) {
+		return 0
+	}
+	b, e := os.ReadFile(filepath.Join(dataDir, "runs", runID, "trace.jsonl"))
+	if e != nil {
+		return 0
+	}
+	n := 0
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		if !bytes.Contains(line, []byte(`"harness.msg"`)) {
+			continue
+		}
+		var v map[string]json.RawMessage
+		if json.Unmarshal(line, &v) == nil && field(v, "event") == "harness.msg" && field(v, "kind") == "nudge" {
+			n++
+		}
+	}
+	runNudges.Store(key, n)
+	return n
+}
+
+func contextLabel(n int64) string {
+	if n%1024 == 0 {
+		return fmt.Sprintf("%dK", n/1024)
+	}
+	return formatCount(n)
+}
+
+func ordinalRank(index, n int) string {
+	if index < 0 {
+		return "·"
+	}
+	return fmt.Sprintf("#%d of %d", index+1, n)
+}
+
+func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if name == "" || len(name) > 200 {
+		a.notFound(w, r)
+		return
+	}
+	var canonical string
+	e := a.db.QueryRow("SELECT model_name FROM runs WHERE model_name=? AND track='benchmark' AND status IN ('passed','failed') LIMIT 1", name).Scan(&canonical)
+	if e == sql.ErrNoRows {
+		// Another spelling of a known tag goes to its profile.
+		if a.db.QueryRow("SELECT model_name FROM runs WHERE model_name=? COLLATE NOCASE AND track='benchmark' AND status IN ('passed','failed') ORDER BY model_name LIMIT 1", name).Scan(&canonical) == nil {
+			http.Redirect(w, r, modelURL(canonical), http.StatusFound)
+			return
+		}
+		a.notFound(w, r)
+		return
+	}
+	if e != nil {
+		fail(w, 500, "model unavailable")
+		return
+	}
+	overall, in, board, e := a.overallBoard(name)
+	if e != nil {
+		fail(w, 500, "model unavailable")
+		return
+	}
+	data := map[string]any{"Name": name, "Overall": overall}
+	var me *overallRow
+	ranked := 0
+	for i := range board {
+		if board[i].Rank > 0 {
+			ranked++
+		}
+		if board[i].Model == name {
+			me = &board[i]
+		}
+	}
+	data["Me"], data["Ranked"] = me, ranked
+
+	facts, e := a.modelFacts(name)
+	if e != nil {
+		fail(w, 500, "model unavailable")
+		return
+	}
+	data["Facts"] = facts
+
+	titles := map[string]string{}
+	rows, e := a.db.Query("SELECT id,title FROM challenges")
+	if e != nil {
+		fail(w, 500, "model unavailable")
+		return
+	}
+	for rows.Next() {
+		var id, title string
+		if rows.Scan(&id, &title) == nil {
+			titles[id] = title
+		}
+	}
+	rows.Close()
+
+	// The board runs, per challenge: seeds, the best quiet time, median tokens, least compute.
+	type agg struct {
+		tokens         []int64
+		bestMS, leanFL sql.NullInt64
+		seeds          []modelSeed
+	}
+	per := map[string]*agg{}
+	var nudges, nudged, capHits, timeouts, boardRunsN int
+	rows, e = a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,r.compute_flops,COALESCE(r.end_reason,'') FROM runs r WHERE r.model_name=? AND r.status IN ('passed','failed') AND `+boardRuns("r")+` ORDER BY r.seed,r.submitted_at,r.id`, name)
+	if e != nil {
+		fail(w, 500, "model unavailable")
+		return
+	}
+	for rows.Next() {
+		var id, challenge, status, end string
+		var seed, ms, flops sql.NullInt64
+		var source sql.NullString
+		var quiet sql.NullBool
+		var tokens int64
+		if e = rows.Scan(&id, &challenge, &status, &seed, &tokens, &ms, &source, &quiet, &flops, &end); e != nil {
+			break
+		}
+		g := per[challenge]
+		if g == nil {
+			g = &agg{}
+			per[challenge] = g
+		}
+		g.tokens = append(g.tokens, tokens)
+		label := "run"
+		if seed.Valid {
+			label = fmt.Sprintf("seed %d", seed.Int64)
+		}
+		g.seeds = append(g.seeds, modelSeed{RunID: id, Label: label, Passed: status == "passed"})
+		if status == "passed" {
+			if quiet.Valid && quiet.Bool && ms.Valid && source.String == "measured" && (!g.bestMS.Valid || ms.Int64 < g.bestMS.Int64) {
+				g.bestMS = ms
+			}
+			if flops.Valid && (!g.leanFL.Valid || flops.Int64 < g.leanFL.Int64) {
+				g.leanFL = flops
+			}
+		}
+		boardRunsN++
+		switch end {
+		case "cap_hit":
+			capHits++
+		case "timeout":
+			timeouts++
+		}
+		if n := nudgeCount(a.c.dataDir, id); n > 0 {
+			nudges += n
+			nudged++
+		}
+	}
+	rows.Close()
+	if e != nil || rows.Err() != nil {
+		fail(w, 500, "model unavailable")
+		return
+	}
+	var challenges []modelChallengeRow
+	for _, id := range in.Challenges {
+		n := in.Counts[name][id]
+		x := modelChallengeRow{ID: id, Title: titles[id], BoardURL: "/c/" + id, Graded: n.Graded, Solved: n.Solved, RateText: "·", BestTime: "·", MedianTokens: "·", LeastCompute: "·"}
+		if n.Graded > 0 {
+			x.RateText = fmt.Sprintf("%d/%d", n.Solved, n.Graded)
+			x.rate = float64(n.Solved) / float64(n.Graded)
+		}
+		if g := per[id]; g != nil {
+			x.MedianTokens = formatCount(median(g.tokens))
+			x.BestTime, _ = formatInference(g.bestMS, sql.NullString{String: "measured", Valid: true})
+			x.LeastCompute = formatCompute(g.leanFL)
+			x.Seeds = g.seeds
+		}
+		tokens, compute, fastest := in.Boards["tokens"][id], in.Boards["compute"][id], in.Boards["time"][id]
+		x.tokensPlace = placeOn(tokens, name)
+		x.TokensRank = ordinalRank(x.tokensPlace, len(tokens))
+		x.ComputeRank = ordinalRank(placeOn(compute, name), len(compute))
+		x.TimeRank = ordinalRank(placeOn(fastest, name), len(fastest))
+		challenges = append(challenges, x)
+	}
+	data["Challenges"] = challenges
+	// Strongest and weakest: the best and worst solve rate, then board place on Fewest tokens.
+	var played []modelChallengeRow
+	for _, c := range challenges {
+		if c.Graded > 0 {
+			played = append(played, c)
+		}
+	}
+	// Only when they differ: a model that solved all or none of them has no weakest.
+	if len(played) > 1 && anySolved(played) {
+		better := func(a, b modelChallengeRow) bool {
+			if a.rate != b.rate {
+				return a.rate > b.rate
+			}
+			pa, pb := a.tokensPlace, b.tokensPlace
+			if pa < 0 {
+				pa = 1 << 30
+			}
+			if pb < 0 {
+				pb = 1 << 30
+			}
+			if pa != pb {
+				return pa < pb
+			}
+			return a.ID < b.ID
+		}
+		sort.SliceStable(played, func(i, j int) bool { return better(played[i], played[j]) })
+		if best, worst := played[0], played[len(played)-1]; best.rate != worst.rate || best.tokensPlace != worst.tokensPlace {
+			data["Strongest"], data["Weakest"] = best, worst
+		}
+	}
+	data["Nudges"], data["Nudged"], data["CapHits"], data["Timeouts"], data["BoardRuns"] = nudges, nudged, capHits, timeouts, boardRunsN
+
+	history, more, e := a.modelHistory(name)
+	if e != nil {
+		fail(w, 500, "model unavailable")
+		return
+	}
+	data["History"], data["MoreHistory"], data["HistoryLimit"] = history, more, modelHistoryLimit
+	a.renderPage(w, r, name, modelBody, data)
+}
+
+func anySolved(rows []modelChallengeRow) bool {
+	for _, c := range rows {
+		if c.Solved > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// modelFacts are the profile's header facts, from the model's newest graded benchmark run
+// and its trace's model identity, with the thinking tag and context windows over its runs.
+func (a *app) modelFacts(name string) (modelFacts, error) {
+	var f modelFacts
+	var id, digest, quant string
+	var size, total, active sql.NullInt64
+	var engine, hardware, setting sql.NullString
+	e := a.db.QueryRow(`SELECT id,model_digest,model_quant,model_bytes,total_params,active_params,engine_version,hardware,think_setting FROM runs WHERE model_name=? AND track='benchmark' AND status IN ('passed','failed') ORDER BY submitted_at DESC,id DESC LIMIT 1`, name).Scan(&id, &digest, &quant, &size, &total, &active, &engine, &hardware, &setting)
+	if e != nil {
+		return f, e
+	}
+	var paramSize string
+	var numCtx int64
+	f.Family, f.Capabilities, paramSize, numCtx = identityFromTrace(a.c.dataDir, id)
+	f.Quant, f.Size, f.Engine, f.Hardware, f.ThinkSetting = quant, formatModelBytes(size), orDot(engine), orDot(hardware), orDot(setting)
+	if engine.Valid && engine.String != "" {
+		f.Engine = "Ollama " + engine.String
+	}
+	f.Digest = strings.TrimPrefix(digest, "sha256:")
+	if len(f.Digest) > 12 {
+		f.Digest = f.Digest[:12]
+	}
+	switch {
+	case active.Valid && total.Valid && total.Int64 != active.Int64:
+		f.Params, f.ParamsDetail = formatParams(total.Int64), "mixture of experts · "+formatParams(active.Int64)+" active"
+	case active.Valid:
+		f.Params, f.ParamsDetail = formatParams(active.Int64), "dense"
+	case paramSize != "":
+		f.Params, f.ParamsDetail = paramSize, "as Ollama reports it"
+	default:
+		f.Params, f.ParamsDetail = "·", "parameter count not recorded"
+	}
+	if f.Family == "" {
+		f.Family = "·"
+	}
+	if f.Capabilities == "" {
+		f.Capabilities = "·"
+	}
+	if e = a.db.QueryRow(`SELECT count(DISTINCT model_digest),count(DISTINCT model_quant),COALESCE(max(COALESCE(thinking_seen,think)),0) FROM runs WHERE model_name=? AND track='benchmark' AND status IN ('passed','failed')`, name).Scan(&f.Digests, &f.Quants, &f.Thinking); e != nil {
+		return f, e
+	}
+	// The context window is the challenge's: the harness default unless a challenge sets one.
+	var lo, hi sql.NullInt64
+	if e = a.db.QueryRow(`SELECT min(CASE WHEN c.context_window>0 THEN c.context_window ELSE ? END),max(CASE WHEN c.context_window>0 THEN c.context_window ELSE ? END) FROM runs r JOIN challenges c ON c.id=r.challenge_id WHERE r.model_name=? AND r.track='benchmark' AND r.status IN ('passed','failed')`, defaultContextWindow, defaultContextWindow, name).Scan(&lo, &hi); e != nil {
+		return f, e
+	}
+	switch {
+	case lo.Valid && lo.Int64 != hi.Int64:
+		f.Context = contextLabel(lo.Int64) + " to " + contextLabel(hi.Int64) + " tokens"
+	case lo.Valid:
+		f.Context = contextLabel(lo.Int64) + " tokens"
+	case numCtx > 0:
+		f.Context = contextLabel(numCtx) + " tokens"
+	default:
+		f.Context = "·"
+	}
+	return f, nil
+}
+
+// modelHistory lists the model's graded benchmark runs, newest first, on every prompt.
+func (a *app) modelHistory(name string) ([]modelRun, bool, error) {
+	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.preset_id,r.preset_sha256,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,COALESCE(r.end_reason,''),r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total FROM runs r WHERE r.model_name=? AND r.track='benchmark' AND r.status IN ('passed','failed') ORDER BY r.submitted_at DESC,r.id DESC LIMIT ?`, name, modelHistoryLimit+1)
+	if e != nil {
+		return nil, false, e
+	}
+	defer rows.Close()
+	var runs []modelRun
+	more := false
+	for rows.Next() {
+		var x modelRun
+		var status string
+		var seed, ms, pp, pt, hp, ht sql.NullInt64
+		var preset, sha, source sql.NullString
+		var quiet sql.NullBool
+		var tokens, stamp int64
+		if e = rows.Scan(&x.RunID, &x.Challenge, &status, &seed, &preset, &sha, &tokens, &ms, &source, &quiet, &x.EndReason, &stamp, &pp, &pt, &hp, &ht); e != nil {
+			return nil, false, e
+		}
+		if len(runs) == modelHistoryLimit {
+			more = true
+			break
+		}
+		x.Passed = status == "passed"
+		x.Result, _ = displayResult(status, pp, pt, hp, ht)
+		x.Seed = "·"
+		if seed.Valid {
+			x.Seed = fmt.Sprint(seed.Int64)
+		}
+		x.Prompt = presetLabel(preset.String)
+		if preset.String != "custom" && sha.String != currentPresetSHA(preset.String) {
+			x.Older = true
+		}
+		x.Tokens = formatCount(tokens)
+		x.TimeText, x.Estimate = formatInference(ms, source)
+		x.Machine = "unknown"
+		if quiet.Valid {
+			x.Machine = map[bool]string{true: "quiet", false: "busy"}[quiet.Bool]
+		}
+		if x.EndReason == "" {
+			x.EndReason = "·"
+		}
+		x.Nudges = nudgeCount(a.c.dataDir, x.RunID)
+		x.Date = time.Unix(0, stamp).UTC().Format("2006-01-02")
+		runs = append(runs, x)
+	}
+	return runs, more, rows.Err()
+}
+
+const overallBody = `<section id="overall" class="overall"><div class="section-head"><h2 class="section-label">Overall leaderboard</h2><span class="muted mono">current best · {{.Challenges}} challenges</span></div><div class="table-scroll" role="region" aria-label="Overall leaderboard" tabindex="0"><table class="fastest-table overall-table"><thead><tr><th>Rank</th><th>Model</th><th>Score</th><th>Solved</th><th>Efficiency</th><th>Speed</th><th>Challenges</th></tr></thead><tbody>{{range .Rows}}<tr{{if .Current}} class="current-model" aria-current="true"{{end}}><td>{{if .Rank}}{{.Rank}}{{else}}·{{end}}</td><td class="model-name"><a href="{{.URL}}">{{.Model}}</a>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}{{if not .Rank}}<small>provisional</small>{{end}}</td><td><span class="token-value mono">{{.ScoreText}}</span></td><td><span class="token-value mono">{{.RateText}}</span><small class="mono">{{.PercentText}} solved</small></td><td class="mono">{{.EfficiencyText}}<small>tokens · compute</small></td><td class="mono">{{.SpeedText}}<small>quiet runs</small></td><td class="mono">{{.ChallengeText}}</td></tr>{{else}}<tr><td colspan="7">No benchmark runs yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">{{.Explanation}}{{if .Provisional}}<small>Provisional models have no runs on some challenges yet; they are listed after the ranked ones, unranked.</small>{{end}}</p></section>`
+
+const modelBody = `<div class="run-page model-page"><a class="mono" href="/">← challenges</a><p class="eyebrow">model profile</p><h1>{{.Name}}</h1><div class="model-tags">{{if .Facts.Thinking}}<span class="tag thinking">thinking</span>{{end}}<span class="tag">{{.Facts.Quant}}</span>{{if ne .Facts.Family "·"}}<span class="tag">{{.Facts.Family}}</span>{{end}}</div><section><h2 class="section-label">Overview</h2><dl class="summary-grid"><div><dt>Overall rank</dt><dd class="big">{{with .Me}}{{if .Rank}}#{{.Rank}} of {{$.Ranked}}{{else}}provisional{{end}}{{else}}·{{end}}</dd><dd>{{with .Me}}score {{.ScoreText}} · <a href="/#overall">overall board</a>{{else}}no runs on the current minimal prompt{{end}}</dd></div><div><dt>Solved</dt><dd class="big">{{with .Me}}{{.RateText}}{{else}}·{{end}}</dd><dd>{{with .Me}}{{.PercentText}} of runs · {{.Covered}} of {{.Total}} challenges run{{end}}</dd></div><div><dt>Parameters</dt><dd class="big">{{.Facts.Params}}</dd><dd>{{.Facts.ParamsDetail}}</dd></div><div><dt>Size on disk</dt><dd class="big">{{.Facts.Size}}</dd><dd>{{.Facts.Quant}} · digest {{.Facts.Digest}}{{if gt .Facts.Digests 1}} · {{.Facts.Digests}} digests{{end}}</dd></div><div><dt>Thinking</dt><dd class="big">{{if .Facts.Thinking}}yes{{else}}no{{end}}</dd><dd>{{if .Facts.Thinking}}a run showed thinking text{{else}}no run showed thinking text{{end}} · setting {{.Facts.ThinkSetting}}</dd></div><div><dt>Engine</dt><dd class="big">{{.Facts.Engine}}</dd><dd>{{.Facts.Hardware}}</dd></div><div><dt>Context window</dt><dd class="big">{{.Facts.Context}}</dd><dd>set by each challenge</dd></div><div><dt>Family</dt><dd class="big">{{.Facts.Family}}</dd><dd>{{.Facts.Capabilities}}</dd></div><div><dt>Nudges</dt><dd class="big">{{.Nudges}}</dd><dd>in {{.Nudged}} of {{.BoardRuns}} runs · {{.CapHits}} cap {{if eq .CapHits 1}}hit{{else}}hits{{end}} · {{.Timeouts}} {{if eq .Timeouts 1}}timeout{{else}}timeouts{{end}}</dd></div>{{with .Strongest}}<div><dt>Strongest</dt><dd class="big"><a href="{{.BoardURL}}">{{.ID}}</a></dd><dd>{{.RateText}} solved{{if ne .TokensRank "·"}} · {{.TokensRank}} fewest tokens{{end}}</dd></div>{{end}}{{with .Weakest}}<div><dt>Weakest</dt><dd class="big"><a href="{{.BoardURL}}">{{.ID}}</a></dd><dd>{{.RateText}} solved{{if ne .TokensRank "·"}} · {{.TokensRank}} fewest tokens{{end}}</dd></div>{{end}}</dl></section><section><h2 class="section-label">Per challenge</h2><div class="table-scroll" role="region" aria-label="Per challenge" tabindex="0"><table class="fastest-table model-challenges"><thead><tr><th>Challenge</th><th>Solved</th><th>Best time</th><th>Median tokens</th><th>Least compute</th><th>Board rank</th><th>Runs</th></tr></thead><tbody>{{range .Challenges}}<tr><td><a class="mono" href="{{.BoardURL}}">{{.ID}}</a><small>{{.Title}}</small></td><td><span class="token-value mono">{{.RateText}}</span></td><td class="mono">{{.BestTime}}<small>quiet runs</small></td><td class="mono">{{.MedianTokens}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono board-ranks">{{if ne .TimeRank "·"}}<a href="{{.BoardURL}}?sort=time">{{.TimeRank}}</a> <span class="muted">fastest</span><br>{{end}}{{if ne .ComputeRank "·"}}<a href="{{.BoardURL}}?sort=compute">{{.ComputeRank}}</a> <span class="muted">least compute</span><br>{{end}}{{if ne .TokensRank "·"}}<a href="{{.BoardURL}}?sort=tokens">{{.TokensRank}}</a> <span class="muted">fewest tokens</span>{{else}}<span class="muted">not solved</span>{{end}}</td><td class="seed-runs">{{range .Seeds}}<a class="mono {{if .Passed}}good{{else}}bad{{end}}" href="/r/{{.RunID}}" title="{{.Label}}: {{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}✓{{else}}✗{{end}}</a>{{else}}<span class="muted">·</span>{{end}}</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Benchmark runs with the current minimal prompt, as on the challenge boards. Best time counts quiet runs only; median tokens are over every graded run. Each mark is one seeded run.</p></section>{{template "overall" .Overall}}<section><h2 class="section-label">Run history</h2><div class="table-scroll" role="region" aria-label="Run history" tabindex="0"><table class="fastest-table"><thead><tr><th>Date</th><th>Challenge</th><th>Result</th><th>Seed</th><th>Prompt</th><th>Inference</th><th>Tokens</th><th>Machine</th><th>Nudges</th><th>End</th><th>Run</th></tr></thead><tbody>{{range .History}}<tr><td class="mono">{{.Date}}</td><td><a class="mono" href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td class="{{if .Passed}}good{{else}}bad{{end}}">{{.Result}}</td><td class="mono">{{.Seed}}</td><td>{{.Prompt}}{{if .Older}}<small>older version</small>{{end}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.TimeText}}</span>{{else}}{{.TimeText}}{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{.Machine}}</td><td class="mono">{{.Nudges}}</td><td class="mono">{{.EndReason}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{end}}</tbody></table></div>{{if .MoreHistory}}<p class="muted">The {{.HistoryLimit}} most recent runs.</p>{{end}}</section></div>`

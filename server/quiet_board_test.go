@@ -101,7 +101,7 @@ func TestChallengeBoardThinkingTagFollowsThinkingSeen(t *testing.T) {
 	tag := `<span class="tag thinking">thinking</span>`
 	for _, sort := range []string{"time", "tokens"} {
 		table := boardTable(t, env.get("/c/abc-001?sort="+sort))
-		if !strings.Contains(table, "<span>qwen3:8b</span> "+tag) || !strings.Contains(table, "<span>old-model</span> "+tag) || strings.Contains(table, "<span>qwen3:4b-instruct</span> "+tag) || strings.Contains(table, "<span>old-model-off</span> "+tag) || strings.Count(table, tag) != 2 {
+		if !strings.Contains(table, "<span>qwen3:8b</span></a> "+tag) || !strings.Contains(table, "<span>old-model</span></a> "+tag) || strings.Contains(table, "<span>qwen3:4b-instruct</span></a> "+tag) || strings.Contains(table, "<span>old-model-off</span></a> "+tag) || strings.Count(table, tag) != 2 {
 			t.Fatalf("sort=%s: thinking tags: %s", sort, table)
 		}
 	}

@@ -162,6 +162,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /bench/custom", a.benchCustomPage)
 	m.HandleFunc("GET /r/{id}", a.runPage)
 	m.HandleFunc("GET /u/{name}", a.profile)
+	m.HandleFunc("GET /model/{name...}", a.modelPage)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'sha256-"+themeHash+"'; connect-src 'self'; style-src 'self' 'sha256-"+styleHash+"'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

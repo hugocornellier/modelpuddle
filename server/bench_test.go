@@ -269,7 +269,7 @@ func (env *benchEnv) get(path string) string {
 
 type parsedRow struct{ model, digest, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string }
 
-var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><span>([^<]+)</span>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span>(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
+var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+"><span>([^<]+)</span></a>(?: <span class="tag thinking">thinking</span>)?<span class="token-split mono score-secondary" title="([^"]*)">[^<]*</span>(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="quant mono">[^<]*</td>(?:<td class="mono">(\d+)</td>)?<td class="mono">([^<]*)<small>(\d+) quiet runs?</small></td><td class="hardware-cell"[^>]*>([^<]*)</td>`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -1191,7 +1191,7 @@ func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
 	for _, path := range []string{"/c/abc-001?preset=minimal", "/bench"} {
 		page := env.get(path)
 		rows := benchRows(t, page)
-		if len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span> "+tag) {
+		if len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span></a> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span></a> "+tag) {
 			t.Fatalf("%s: only the qwen3:8b row, whose runs include thinking text, must be tagged thinking: %+v", path, rows)
 		}
 	}
@@ -1210,7 +1210,7 @@ func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
 	if _, e := env.db.Exec("UPDATE runs SET thinking_seen=NULL WHERE id=?", quiet); e != nil {
 		t.Fatal(e)
 	}
-	if page := env.get("/c/abc-001?preset=minimal"); strings.Count(page, tag) != 2 || !strings.Contains(page, "<span>qwen3:4b-instruct</span> "+tag) {
+	if page := env.get("/c/abc-001?preset=minimal"); strings.Count(page, tag) != 2 || !strings.Contains(page, "<span>qwen3:4b-instruct</span></a> "+tag) {
 		t.Fatal("a think run stored before migration 021 must keep its thinking tag")
 	}
 }
