@@ -64,9 +64,15 @@ func boardRuns(alias string) string {
 	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.preset_id='minimal' AND %[1]s.preset_sha256='%[2]s'", alias, currentPresetSHA("minimal"))
 }
 
-// quietTime is the Fastest filter: only a measured inference time from a run on a quiet
-// machine counts, since a busy machine slows the model down.
-const quietTime = " AND r.machine_quiet=1 AND r.inference_source='measured' AND r.inference_ms IS NOT NULL"
+// measuredTime keeps the runs with a measured inference time. quietTime is the Fastest
+// filter: only such a time from a run on a quiet machine counts, since a busy machine slows
+// the model down. Tokens and compute do not depend on how busy the machine was, so the
+// other rankings take every passing run, and Fastest still shows a model whose passing runs
+// were all on a busy machine, below the ranked rows with its time but no rank.
+const (
+	measuredTime = " AND r.inference_source='measured' AND r.inference_ms IS NOT NULL"
+	quietTime    = " AND r.machine_quiet=1" + measuredTime
+)
 
 // challengeCardsQuery reads the home page's cards: acceptance is passed of graded board runs,
 // and the best, fastest and least-compute runs come from the board's passing runs.
@@ -124,7 +130,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 }
 
 type boardRow struct {
-	Rank                           int
+	Rank                           int // 0: shown but not ranked (Fastest, a busy machine)
 	ID, Player, Model, Quant, Date string
 	SizeText                       string
 	In, Out, Total, Turns          int64
@@ -145,13 +151,23 @@ type recordEntry struct {
 }
 
 // Ranking categories, in the order the board offers them. Each ranks a model's best passing
-// run; the filter keeps only runs the category can measure.
+// run; the filter keeps only runs the category can measure. A board also shows, unranked,
+// the models whose runs pass Shown but not Filter.
 type ranking struct {
 	Key, Name, Filter, Order string
+	Shown, Ranked            string // a wider filter, and the SQL test for a ranked run
+}
+
+// board is the filter of the rows the board shows, and the SQL test that ranks a row.
+func (c ranking) board() (filter, ranked string) {
+	if c.Shown == "" {
+		return c.Filter, "1"
+	}
+	return c.Shown, c.Ranked
 }
 
 var rankings = []ranking{
-	{Key: "time", Name: "Fastest", Filter: quietTime, Order: "inference_ms,tokens_total,submitted_at,id"},
+	{Key: "time", Name: "Fastest", Filter: quietTime, Order: "inference_ms,tokens_total,submitted_at,id", Shown: measuredTime, Ranked: "r.machine_quiet IS 1"},
 	{Key: "compute", Name: "Least compute", Filter: " AND r.active_params IS NOT NULL", Order: "compute_flops,tokens_total,human_turns,submitted_at,id"},
 	{Key: "tokens", Name: "Fewest tokens", Filter: "", Order: "tokens_total,human_turns,submitted_at,id"},
 }
@@ -327,7 +343,8 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	filter := category.Filter + modelSizeFilter(size)
+	shown, ranked := category.board()
+	filter := shown + modelSizeFilter(size)
 	modelOrder, boardOrder := prefixed(category.Order, "r"), category.Order
 	args := []any{id}
 	if model != "" {
@@ -336,7 +353,10 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	}
 	// One row per model: its best passing run in the category, with that run's player. (The
 	// freestyle boards kept one row per player; the benchmark runs mostly share one uploader.)
-	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,r.think,r.active_params,r.compute_flops,r.model_bytes,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY ` + modelOrder + `) AS model_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND ` + boardRuns("r") + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,think,active_params,compute_flops,model_bytes FROM ranked WHERE model_rank=1 ORDER BY ` + boardOrder
+	// A model's ranked run beats its unranked ones, and unranked rows come last. The thinking
+	// tag follows what the run showed (thinking_seen); runs from before that was recorded
+	// fall back to the thinking setting.
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,COALESCE(r.thinking_seen,r.think) AS thinking,r.active_params,r.compute_flops,r.model_bytes,(` + ranked + `) AS ranked,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY (` + ranked + `) DESC,` + modelOrder + `) AS model_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND ` + boardRuns("r") + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,thinking,active_params,compute_flops,model_bytes,ranked FROM ranked WHERE model_rank=1 ORDER BY ranked DESC,` + boardOrder
 	rows, e := a.db.Query(boardQuery, args...)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -344,18 +364,23 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	var board []boardRow
+	rankedRows := 0
 	for rows.Next() {
 		var x boardRow
 		var uid string
 		var ts int64
 		var ms, active, flops, modelBytes sql.NullInt64
 		var source, hardware sql.NullString
-		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts, &ms, &source, &hardware, &x.Think, &active, &flops, &modelBytes); e != nil {
+		var isRanked bool
+		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts, &ms, &source, &hardware, &x.Think, &active, &flops, &modelBytes, &isRanked); e != nil {
 			fail(w, 500, "leaderboard unavailable")
 			return
 		}
 		x.SizeText = formatModelBytes(modelBytes)
-		x.Rank = len(board) + 1
+		if isRanked {
+			rankedRows++
+			x.Rank = rankedRows
+		}
 		x.InText, x.OutText, x.TotalText = formatCount(x.In), formatCount(x.Out), formatCount(x.Total)
 		x.Color = colors[x.Model]
 		x.Date = time.Unix(0, ts).UTC().Format("2006-01-02")
@@ -375,7 +400,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND "+boardRuns("r")+category.Filter+modelSizeFilter(size)+" ORDER BY r.model_name", id)
+	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND "+boardRuns("r")+shown+modelSizeFilter(size)+" ORDER BY r.model_name", id)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -416,7 +441,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Records": records} {
+	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "Records": records} {
 		data[key] = value
 	}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {
