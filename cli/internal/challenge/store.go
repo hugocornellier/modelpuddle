@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"modelpuddle.com/puddle/internal/download"
 )
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
@@ -53,7 +55,7 @@ func (s Store) client() *http.Client {
 	if s.Client != nil {
 		return s.Client
 	}
-	return &http.Client{Timeout: 5 * time.Minute}
+	return download.Client()
 }
 
 func (s Store) nodeBase() string {
@@ -79,11 +81,7 @@ func (s Store) runtimePath(version string) string {
 }
 
 func (s Store) get(ctx context.Context, address string, max int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := s.client().Do(req)
+	resp, err := download.Get(ctx, s.client(), address)
 	if err != nil {
 		return nil, err
 	}
@@ -232,11 +230,7 @@ func (s Store) downloadLimit(ctx context.Context, address, destination string, s
 	if size < 0 {
 		max = runtimeLimit
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := s.client().Do(req)
+	resp, err := download.Get(ctx, s.client(), address)
 	if err != nil {
 		return err
 	}

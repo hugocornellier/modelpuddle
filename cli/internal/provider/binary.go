@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"modelpuddle.com/puddle/internal/download"
 )
 
 // Engine releases are pinned and verified before extraction. Updating this table
@@ -80,11 +82,7 @@ func EnsureBinary(ctx context.Context, home string, progress func(string)) (stri
 	defer os.Remove(archive.Name())
 	defer archive.Close()
 	address := "https://github.com/ollama/ollama/releases/download/" + engineVersion + "/" + a.name
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := download.Get(ctx, download.Client(), address)
 	if err != nil {
 		return "", fmt.Errorf("download Puddle's model engine: %w", err)
 	}

@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"modelpuddle.com/puddle/internal/download"
 )
 
 const InstallCommand = "curl -fsSL https://modelpuddle.com/install.sh | sh"
@@ -50,7 +52,7 @@ func (u Updater) client() *http.Client {
 	if u.Client != nil {
 		return u.Client
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	return download.Client()
 }
 
 func (u Updater) checkVersion() error {
@@ -100,11 +102,7 @@ func compare(a, b string) (int, error) {
 }
 
 func (u Updater) get(ctx context.Context, path string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(u.Server, "/")+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := u.client().Do(req)
+	resp, err := download.Get(ctx, u.client(), strings.TrimRight(u.Server, "/")+path)
 	if err != nil {
 		return nil, err
 	}
@@ -174,9 +172,9 @@ func (u Updater) Run(ctx context.Context, checkOnly bool) (string, error) {
 	if _, err := u.platform(); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	m, err := u.latest(ctx)
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	m, err := u.latest(checkCtx)
+	cancel()
 	if err != nil {
 		return "", fmt.Errorf("Could not check for updates: %v.", err)
 	}
