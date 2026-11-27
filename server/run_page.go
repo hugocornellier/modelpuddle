@@ -63,6 +63,9 @@ func traceBlocks(b []byte) []traceBlock {
 				block.Thinking = "~" + formatCount(thinking)
 			}
 			blocks = append(blocks, block)
+			if string(v["context_full"]) == "true" {
+				blocks = append(blocks, traceBlock{Kind: "CONTEXT WINDOW FULL", Text: "The context window is full: the run ended here, and this reply's tool calls were not run", Test: true})
+			}
 		case "tool.call":
 			var args map[string]json.RawMessage
 			json.Unmarshal(v["arguments"], &args)
@@ -159,6 +162,9 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		if text, ok := endReasonText[endReason.String]; ok {
 			bench.EndReason, bench.EndDetail = endReasonShort[endReason.String], text
 		}
+		if endReason.String == "cap_hit" && traceEndCap(trace) == contextFullCap {
+			bench.EndDetail = endReasonContextFull
+		}
 		nudges = nudgeCount(a.c.dataDir, id)
 		if bench.CLI == "dev" {
 			bench.CLI, bench.DevBuild = "development build", true
@@ -254,6 +260,20 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with
 // no Rank, why it has none.
 type rankLine struct{ Rank, Label, URL string }
+
+// traceEndCap is run.end's cap ("" when the trace has none).
+func traceEndCap(b []byte) string {
+	lines := bytes.Split(bytes.TrimSpace(b), []byte("\n"))
+	var v map[string]json.RawMessage
+	if json.Unmarshal(lines[len(lines)-1], &v) != nil || field(v, "event") != "run.end" {
+		return ""
+	}
+	return field(v, "cap")
+}
+
+// endReasonContextFull is the end detail of a run that the full context window ended
+// (harness 0.2.1-dev on), a cap_hit of its own.
+const endReasonContextFull = "the conversation filled the context window"
 
 // endReasonShort and endReasonText say in words why a bench run ended (benchEndReasons).
 var (

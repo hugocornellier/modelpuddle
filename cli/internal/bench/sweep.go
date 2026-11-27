@@ -217,6 +217,9 @@ func describe(l Line) string {
 	if l.Timeout != "" {
 		s += " (" + l.Timeout + " timeout)"
 	}
+	if l.Cap != "" {
+		s += " (" + l.Cap + ")"
+	}
 	if l.Error != "" {
 		s += ": " + l.Error
 	}

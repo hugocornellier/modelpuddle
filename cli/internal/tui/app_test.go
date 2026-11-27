@@ -613,6 +613,29 @@ func TestSmallWindowAndIdleCtrlC(t *testing.T) {
 	}
 }
 
+// A full context window ends the run: the TUI says so plainly and ends it as cap_hit, even
+// with messages queued.
+func TestPlayContextWindowFullEndsTheRun(t *testing.T) {
+	m := newTestModel(t, "")
+	m.screen = playScreen
+	m.width, m.height = 100, 30
+	m.agent = &agent.Agent{Config: harness.Config{Version: "0.2.1-dev", NumCtx: 16384}}
+	m.busy, m.queued = true, []string{"keep going"}
+	_, cmd := m.Update(turnDoneMsg{agent.ErrContextFull})
+	if cmd == nil || !m.busy || len(m.queued) != 0 || m.notice != "Running tests…" {
+		t.Fatalf("the run did not end: cmd %v, busy %v, queued %q, notice %q", cmd != nil, m.busy, m.queued, m.notice)
+	}
+	last := m.items[len(m.items)-1]
+	if last.Kind != "marker" || !strings.Contains(last.Text, "context window full") || !strings.Contains(last.Text, "16K window") || !strings.Contains(last.Text, "cap hit") {
+		t.Fatalf("marker: %+v", last)
+	}
+	for _, item := range m.items {
+		if item.Kind == "error" {
+			t.Fatalf("a full window shown as an error: %+v", item)
+		}
+	}
+}
+
 func TestPlayInferenceDoesNotGrowWhileTyping(t *testing.T) {
 	m := newTestModel(t, "")
 	m.screen = playScreen

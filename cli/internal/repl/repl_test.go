@@ -107,6 +107,87 @@ func TestScriptedFrontend(t *testing.T) {
 	}
 }
 
+// A full context window ends the REPL run as cap_hit with a plain notice, before the reply's
+// tool call runs and before the script's next prompt.
+func TestContextWindowFullEndsTheRun(t *testing.T) {
+	c, e := challenge.Load(testutil.PatientChallenge(t, "../../../challenges/abc-001"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg, e := harness.Load("0.2.1-dev")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var n atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/generate":
+			fmt.Fprint(w, `{"done":true}`)
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest","digest":"abc"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"details":{"family":"fake"}}`)
+		case "/api/chat":
+			if _, e := testutil.ValidateChatRequest(r.Body); e != nil {
+				t.Error(e)
+				http.Error(w, e.Error(), http.StatusBadRequest)
+				return
+			}
+			n.Add(1)
+			fmt.Fprint(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"edit_file","arguments":{"path":"src/useProfile.ts","old_text":"[options]","new_text":"[userId]"}}}]},"done":true,"done_reason":"length","prompt_eval_count":16000,"eval_count":384,"prompt_eval_duration":2400000000,"eval_duration":3800000000}`+"\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, e := ollama.New(server.URL, "fake:latest", cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := agent.New(c, cfg, client, t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	script := filepath.Join(t.TempDir(), "script.txt")
+	if e = os.WriteFile(script, []byte("Fix the repeated request.\nKeep going.\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	outputFile, e := os.CreateTemp(t.TempDir(), "script-output")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer outputFile.Close()
+	oldStdout := os.Stdout
+	os.Stdout = outputFile
+	e = repl.Run(a, script)
+	os.Stdout = oldStdout
+	if e != nil {
+		t.Fatal(e)
+	}
+	output, e := os.ReadFile(outputFile.Name())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(string(output), "[context window full: the conversation filled the 16K window, so the run ends as cap hit") || !strings.Contains(string(output), "cap_hit | ") {
+		t.Fatalf("output: %s", output)
+	}
+	if n.Load() != 1 || a.Turns != 1 {
+		t.Fatalf("%d requests, %d turns after the window filled", n.Load(), a.Turns)
+	}
+	b, e := os.ReadFile(filepath.Join(a.RunDir, "trace.jsonl"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	var end map[string]any
+	if e = json.Unmarshal([]byte(lines[len(lines)-1]), &end); e != nil {
+		t.Fatal(e)
+	}
+	if end["event"] != "run.end" || end["reason"] != "cap_hit" || end["cap"] != "context window full" || strings.Contains(string(b), `"event":"tool.call"`) {
+		t.Fatalf("trace: %s", b)
+	}
+}
+
 func TestInjectedInterruptCancelsStreaming(t *testing.T) {
 	c, e := challenge.Load("../../../challenges/abc-001")
 	if e != nil {

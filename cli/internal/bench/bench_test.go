@@ -38,6 +38,7 @@ type fakeOllama struct {
 	mu       sync.Mutex
 	options  []map[string]any
 	messages [][]string
+	requests []map[string]any // every chat request body
 }
 
 func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
@@ -59,6 +60,7 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			}
 			f.mu.Lock()
 			f.options = append(f.options, req["options"].(map[string]any))
+			f.requests = append(f.requests, req)
 			var users []string
 			for _, m := range req["messages"].([]any) {
 				if msg := m.(map[string]any); msg["role"] == "user" {
@@ -75,6 +77,12 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			}
 			if raw, ok := strings.CutPrefix(msg, "raw:"); ok {
 				fmt.Fprint(w, raw)
+				return
+			}
+			if text, ok := strings.CutPrefix(msg, "400:"); ok {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				json.NewEncoder(w).Encode(map[string]string{"error": text})
 				return
 			}
 			fmt.Fprintf(w, `{"message":%s,"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2,"prompt_eval_duration":2000000,"eval_duration":3000000}`+"\n", msg)
@@ -168,7 +176,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	evs := events(t, line.RunDir)
 	start, end := evs[1], evs[len(evs)-1]
 	p := start["preset"].(map[string]any)
-	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.0-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
+	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.1-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
 		t.Fatalf("run.start: %v", start)
 	}
 	s := start["sampler"].(map[string]any)
@@ -430,6 +438,7 @@ func TestEndReasons(t *testing.T) {
 		{ctx, &agent.TimeoutError{Limit: "run"}, "timeout"},
 		{ctx, fmt.Errorf("model request cap reached"), "cap_hit"},
 		{ctx, fmt.Errorf("token cap reached"), "cap_hit"},
+		{ctx, agent.ErrContextFull, "cap_hit"},
 		{cancelled, context.Canceled, "abandoned"},
 		{ctx, fmt.Errorf("model failed to load"), "error"},
 	} {
@@ -532,6 +541,123 @@ func TestRepeatedMalformedToolCallsEndOnACap(t *testing.T) {
 	}
 	if line.Reason != "cap_hit" || line.Error != "" {
 		t.Fatalf("line: %+v", line)
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// promptTooLong is Ollama 0.40.18's 400 for a prompt that no longer fits the window under
+// shift:false (llm/llama_server.go).
+const promptTooLong = "the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length"
+
+// Every bench request asks the engine to neither drop old messages nor shift the window, at
+// the top level of the request (Ollama reads them there, not in options).
+func TestBenchRequestsTurnOffTruncateAndShift(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		return []string{readCall, fixCall, testCall, stopReply}[min(i, 4)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "done" || len(f.requests) != 4 {
+		t.Fatalf("line %+v after %d requests", line, len(f.requests))
+	}
+	for i, req := range f.requests {
+		if req["truncate"] != false || req["shift"] != false {
+			t.Fatalf("request %d: truncate %v, shift %v", i+1, req["truncate"], req["shift"])
+		}
+		opts := req["options"].(map[string]any)
+		if _, ok := opts["truncate"]; ok {
+			t.Fatalf("request %d: truncate in options: %v", i+1, opts)
+		}
+		if _, ok := opts["shift"]; ok {
+			t.Fatalf("request %d: shift in options: %v", i+1, opts)
+		}
+	}
+}
+
+// A reply whose prompt plus reply reaches num_ctx ends the run as cap_hit "context window
+// full": the reply is recorded, its tool call is not run, and the patch is what came before.
+func TestFullContextWindowEndsTheRunOnACap(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		if i == 2 {
+			return `raw:{"message":` + fixCall + `,"done":true,"done_reason":"length","prompt_eval_count":16000,"eval_count":384,"prompt_eval_duration":2000000,"eval_duration":3000000}` + "\n"
+		}
+		return readCall
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Solved || line.Error != "" || len(f.requests) != 2 {
+		t.Fatalf("line %+v after %d requests", line, len(f.requests))
+	}
+	if !strings.Contains(describe(line), "cap_hit") || !strings.Contains(describe(line), "(context window full)") {
+		t.Fatalf("describe: %s", describe(line))
+	}
+	evs := events(t, line.RunDir)
+	var last map[string]any
+	for i, ev := range evs {
+		if ev["event"] == "llm.response" {
+			last = ev
+			for _, after := range evs[i+1:] {
+				if after["event"] == "tool.call" && last["context_full"] == true {
+					t.Fatalf("a tool call ran after the window filled: %v", after)
+				}
+			}
+		}
+	}
+	if last["context_full"] != true || last["prompt_eval_count"] != float64(16000) || last["eval_count"] != float64(384) || last["tool_calls"] == nil {
+		t.Fatalf("last reply: %v", last)
+	}
+	if count(evs, "fs.diff") != 0 || count(evs, "tool.call") != 1 {
+		t.Fatalf("the reply's edit ran: %d diffs, %d tool calls", count(evs, "fs.diff"), count(evs, "tool.call"))
+	}
+	if end := evs[len(evs)-1]; end["event"] != "run.end" || end["reason"] != "cap_hit" || end["cap"] != "context window full" {
+		t.Fatalf("run.end: %v", end)
+	}
+	if patch, err := os.ReadFile(filepath.Join(line.RunDir, "final.patch")); err != nil || len(patch) != 0 {
+		t.Fatalf("final patch %q, %v", patch, err)
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// When the prompt alone no longer fits, the engine answers 400 and sends no reply: the run
+// still ends as cap_hit "context window full", and the refused request is recorded.
+func TestPromptTooLongEndsTheRunOnACap(t *testing.T) {
+	// The refusal comes as an HTTP 400, or as an error line when the stream had begun.
+	for _, refusal := range []string{"400:" + promptTooLong, `raw:{"error":"` + promptTooLong + `"}` + "\n"} {
+		promptTooLongEndsTheRun(t, refusal)
+	}
+}
+
+func promptTooLongEndsTheRun(t *testing.T, refusal string) {
+	t.Helper()
+	f := newFakeOllama(t, func(i int) string {
+		if i == 2 {
+			return refusal
+		}
+		return readCall
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Error != "" || len(f.requests) != 2 {
+		t.Fatalf("line %+v after %d requests", line, len(f.requests))
+	}
+	evs := events(t, line.RunDir)
+	end := evs[len(evs)-1]
+	last := evs[len(evs)-2]
+	if last["event"] != "llm.response" || last["context_full"] != true || last["prompt_eval_count"] != nil || last["eval_count"] != nil || !strings.Contains(fmt.Sprint(last["engine_error"]), "the prompt is longer than the context length") {
+		t.Fatalf("refused request: %v", last)
+	}
+	if end["event"] != "run.end" || end["reason"] != "cap_hit" || end["cap"] != "context window full" {
+		t.Fatalf("run.end: %v", end)
 	}
 	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
 		t.Fatal(err)

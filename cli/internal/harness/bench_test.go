@@ -17,8 +17,8 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := c.Bench
-	if c.Version != "0.2.0-dev" {
-		t.Fatalf("bench harness version %q", c.Version)
+	if c.Version != "0.2.1-dev" || !c.EnforceContextWindow {
+		t.Fatalf("bench harness version %q, enforce_context_window %v", c.Version, c.EnforceContextWindow)
 	}
 	want := map[string]string{
 		"minimal": "Fix the issue described in the ticket. Run the tests to confirm your fix.",
@@ -41,9 +41,20 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.Version, b.Bench = play.Version, nil
+	if !b.EnforceContextWindow {
+		t.Fatal("the bench harness must enforce the context window")
+	}
+	b.Version, b.Bench, b.EnforceContextWindow = play.Version, nil, false
 	if !reflect.DeepEqual(play, b) {
-		t.Fatal("0.2.0-dev must differ from 0.1.3-dev only by its version and bench rules")
+		t.Fatal("the bench harness must differ from 0.1.3-dev only by its version, bench rules and context window rule")
+	}
+	old, err := Load("0.2.0-dev")
+	if err != nil || old.EnforceContextWindow {
+		t.Fatalf("0.2.0-dev must keep the engine's own context handling: %v", err)
+	}
+	old.Version, old.EnforceContextWindow = BenchVersion, true
+	if fresh, _ := Load(BenchVersion); !reflect.DeepEqual(old, fresh) {
+		t.Fatal("0.2.1-dev must keep 0.2.0-dev's settings and add only the context window rule")
 	}
 	if d, _ := LoadDefault(); d.Bench != nil || d.Version != "0.1.2-dev" {
 		t.Fatalf("play default changed: %s %+v", d.Version, d.Bench)

@@ -36,6 +36,16 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### Bench harness 0.2.1-dev (branch `feat/bench-harness-021`, 2026-11-27): read this first
+- The CLI's bench harness is 0.2.1-dev: the same settings and presets as 0.2.0-dev, plus an enforced context window
+  (`truncate:false`, `shift:false`; a full window ends the run `cap_hit` "context window full", the full reply's tool
+  calls are not run). Decision and reasons: PLAN.md decisions log, 2026-11-27. Upload rules: `server/API.md`.
+- Order: deploy the server first. An older server refuses a 0.2.1-dev upload (`invalid_bench_run`, unknown harness),
+  so a 0.2.1-dev sweep run would sit unsubmitted until it does. 0.2.0-dev uploads are checked exactly as before.
+- The house sweep (`~/modelpuddle-local/scratch-bench/models/driver.sh`) copies `scratch-bench/bin/puddle-current`
+  for each new model, so a CLI built from this branch (or main after merge) goes in there between two models; the
+  model being benched keeps its own copy and its harness.
+
 ### Benchmark-only site (branch `feat/benchmark-only`, 2026-11-26/27): read this first
 - Owner's decisions (2026-11-26 ~22:00 EST): the site is benchmark-only. The 87 old freestyle runs are DELETED with
   their files after a fresh backup, and so are the demo players that only held them (made by

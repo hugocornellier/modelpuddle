@@ -36,6 +36,13 @@ func ToolCallParseError(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "XML syntax error")
 }
 
+// PromptTooLong says the engine refused a request because the prompt alone does not fit the
+// context window. With shift:false Ollama answers HTTP 400 "the prompt is longer than the
+// context length currently available to the model; ..." (llm/llama_server.go, v0.40.18).
+func PromptTooLong(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "the prompt is longer than the context length")
+}
+
 type Client struct {
 	API    *api.Client
 	Model  string
@@ -162,6 +169,12 @@ func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, erro
 	opts["num_predict"] = c.ReplyCap()
 	stream := true
 	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: c.Config.Tools, Options: opts, Think: &api.ThinkValue{Value: c.Think}}
+	if c.Config.EnforceContextWindow {
+		// The engine must neither drop old messages nor shift the window mid-reply: a full
+		// window ends the run instead (see agent.ErrContextFull).
+		off := false
+		req.Truncate, req.Shift = &off, &off
+	}
 	b, e := json.Marshal(req)
 	return req, string(b), e
 }

@@ -18,8 +18,9 @@ var ErrIncompleteInference = errors.New("This run is missing inference time for 
 func CheckSubmission(runDir string) error { return checkSubmission(runDir, false) }
 
 // CheckBenchSubmission is CheckSubmission for a benchmark run: a reply that a time limit
-// cut off (marked timed_out), or that ended in a tool call the engine could not parse
-// (marked tool_call_error), has no usage, and is allowed.
+// cut off (marked timed_out), that ended in a tool call the engine could not parse (marked
+// tool_call_error), or that the engine refused because the prompt no longer fit the context
+// window (marked context_full), has no usage, and is allowed.
 func CheckBenchSubmission(runDir string) error { return checkSubmission(runDir, true) }
 
 func checkSubmission(runDir string, bench bool) error {
@@ -52,7 +53,7 @@ func checkSubmission(runDir string, bench bool) error {
 				requireDurations = recordsDurations(version)
 			}
 		}
-		if kind == "llm.response" && bench && (!unknownCount(event["timed_out"]) || !unknownCount(event["tool_call_error"])) {
+		if kind == "llm.response" && bench && (!unknownCount(event["timed_out"]) || !unknownCount(event["tool_call_error"]) || !unknownCount(event["context_full"])) {
 			continue
 		}
 		if kind == "llm.response" && (unknownCount(event["prompt_eval_count"]) || unknownCount(event["eval_count"])) {
