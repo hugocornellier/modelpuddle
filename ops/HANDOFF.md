@@ -38,7 +38,8 @@ submitted run is public. The main value is learning from each other's runs.
 
 ### Deploy 2026-11-27 00:10 UTC (benchmark track): read this first
 - Production runs `feat/bench-combined` at a38802f (binary `vcs.revision` checked on the droplet), deployed with
-  `sh ops/deploy-server.sh`; `release/new-challenges` is fast-forwarded to match. Owner approved the deploy 2026-11-26.
+  `sh ops/deploy-server.sh`, run by the owner from the integrate worktree; `release/new-challenges` is fast-forwarded
+  to match.
 - DB backup (integrity ok, 87 runs): `/var/backups/modelpuddle/20261127T000944Z-pre-deploy`. Migrations 016 to 021
   applied (016_bench, 017_bench_unique, 018_bench_machine, 019_freestyle_card_indexes, 020_bench_sampler_sha,
   021_thinking_seen); all 87 existing runs are `track='freestyle'`, their old columns identical to the backup;
