@@ -68,6 +68,7 @@ type overallRow struct {
 	MedianTime                 string // median inference of a quiet solved run, "" when none
 	PercentText, ChallengeText string
 	Provisional                string // why the model is not ranked, "" when it is
+	Color                      int    // the model's dot, as on /bench
 }
 
 // boardPlace scales a 0-based place on a board of n rows from 1 (first) to 0 (last).
@@ -305,10 +306,15 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 	if e != nil {
 		return nil, in, nil, e
 	}
+	colors, e := a.modelColors("")
+	if e != nil {
+		return nil, in, nil, e
+	}
 	board := overallScores(in)
 	provisional := 0
 	for i := range board {
 		board[i].Current = board[i].Model == current
+		board[i].Color = colors[board[i].Model]
 		if board[i].Rank == 0 {
 			provisional++
 		}

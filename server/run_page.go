@@ -218,7 +218,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	}
 	modeTitle := strings.ToUpper(mode[:1]) + mode[1:]
 	inferenceText, estimate := formatInference(inferenceMS, inferenceSource)
-	result, resultDetail := displayResult(status, pp, pt, hp, ht)
+	result, resultDetail := displayResult(status, pp, pt, hp, ht, suiteSize(a.db, challengeID))
 	if status == "failed" && errorCode == "no_patch" {
 		result = "No patch: the run changed no file"
 	}

@@ -660,7 +660,7 @@ func TestProfileBestResultsAreBoardRuns(t *testing.T) {
 	if !strings.Contains(best, "/r/"+bench) || !strings.Contains(best, "<td>minimal</td>") || strings.Contains(best, "/r/"+freestyle) || strings.Contains(best, "freestyle-model") {
 		t.Fatalf("best results must be board runs only: %s", best)
 	}
-	for _, want := range []string{"<strong>3</strong><span>Runs</span>", "<strong>2</strong><span>Passed</span>", "<strong>1</strong><span>Challenges solved</span>", "<td>Benchmark</td><td>minimal</td>", "<td>Freestyle</td><td>informed</td>"} {
+	for _, want := range []string{"<strong>3</strong><span>Runs</span>", "<strong>2</strong><span>Passed</span>", "<strong>1</strong><span>Challenges solved</span>", "<td>Benchmark · minimal</td>", "<td>Freestyle · informed</td>"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("profile lacks %q", want)
 		}
@@ -961,7 +961,7 @@ func TestBenchRunModeAndCustomLabel(t *testing.T) {
 	if list := env.get("/bench/custom"); !strings.Contains(list, "never mixed with Minimal or Guided") {
 		t.Fatal("custom prompt list does not say its boards are not Minimal")
 	}
-	if profile := env.get("/u/Alice"); !strings.Contains(profile, "<td>custom prompt</td>") {
+	if profile := env.get("/u/Alice"); !strings.Contains(profile, "<td>Benchmark · custom prompt</td>") {
 		t.Fatal("profile does not label the custom prompt run")
 	}
 }

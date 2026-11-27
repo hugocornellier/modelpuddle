@@ -113,7 +113,7 @@ func TestHomeOrderAndOneRankingSiteWide(t *testing.T) {
 	}
 	overall := home[strings.Index(home, `id="overall"`):]
 	overall = overall[:strings.Index(overall, "</table>")]
-	homeOrder := modelOrder(regexp.MustCompile(`<td class="model-name"><span class="model-line"><a href="/model/([^"]+)">`), overall)
+	homeOrder := modelOrder(regexp.MustCompile(`<td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/([^"]+)">`), overall)
 	bench := env.get("/bench")
 	bench = bench[strings.Index(bench, "<tbody"):]
 	bench = bench[:strings.Index(bench, "</tbody>")]
