@@ -320,6 +320,9 @@ type benchMachine struct {
 	ForeignGPUProcs  int64   `json:"foreign_gpu_procs"`
 	ForeignIdleProcs *int64  `json:"foreign_idle_procs"`
 	Quiet            bool    `json:"quiet"`
+	// Other programs' CPU in percent of one core, which newer CLIs judge quiet by.
+	OtherCPUMax    *float64 `json:"other_cpu_max"`
+	OtherCPUMedian *float64 `json:"other_cpu_median"`
 }
 
 type machineGate struct {
@@ -379,6 +382,17 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 			if jsonNull(fields[key]) || json.Unmarshal(fields[key], out) != nil || *out < 0 {
 				return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative number", key)
 			}
+		}
+		for key, out := range map[string]**float64{"other_cpu_max": &m.OtherCPUMax, "other_cpu_median": &m.OtherCPUMedian} {
+			raw, present := fields[key]
+			if !present {
+				continue
+			}
+			var v float64
+			if jsonNull(raw) || json.Unmarshal(raw, &v) != nil || v < 0 {
+				return nil, fmt.Errorf("bench run: run.end machine %s must be a non-negative number", key)
+			}
+			*out = &v
 		}
 		var idle int64
 		for key, out := range map[string]*int64{"samples": &m.Samples, "foreign_gpu_procs": &m.ForeignGPUProcs, "foreign_idle_procs": &idle} {
@@ -444,6 +458,9 @@ func machineText(raw sql.NullString) string {
 		runners := fmt.Sprintf("%d busy", m.ForeignGPUProcs)
 		if m.ForeignIdleProcs != nil {
 			runners += fmt.Sprintf(" and %d idle", *m.ForeignIdleProcs)
+		}
+		if m.OtherCPUMedian != nil && m.OtherCPUMax != nil {
+			parts = append(parts, fmt.Sprintf("other programs median %.1f cores · max %.1f", *m.OtherCPUMedian/100, *m.OtherCPUMax/100))
 		}
 		parts = append(parts, fmt.Sprintf("load median %.1f · max %.1f · %d samples · %s foreign model runners", m.LoadMedian, m.LoadMax, m.Samples, runners))
 	}
@@ -922,7 +939,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 
 var errBadBenchQuery = errors.New("invalid preset")
 
-const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span>{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and a low load average on the machine, and did not start after giving up waiting for a quiet machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
+const benchTableBody = `<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Solved</th><th>Median tokens</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Median time</th><th>Hardware</th><th>Run</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{.Rank}}</td><td class="model-name"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><span>{{.Model}}</span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}<span class="token-split mono score-secondary" title="{{.Digest}}">{{.DigestShort}}</span>{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.MedianTokens}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.Challenges}}</td>{{end}}<td class="mono">{{.MedianTime}}<small>{{.QuietRuns}} quiet {{if eq .QuietRuns 1}}run{{else}}runs{{end}}</small></td><td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}9{{else}}8{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Solve rate and median tokens are over every graded run. Median time is over quiet runs only, with measured inference: runs where the CLI saw no busy foreign model runner and little CPU used by other programs (not counting the bench's own model engine and test commands; older CLIs judged the load average instead), and did not start after giving up waiting for a quiet machine; a run without a machine record is not counted as quiet. The quiet run count is shown beside it, and the time depends on the hardware shown beside that.</p>`
 
 const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p class="muted">A person wrote each custom prompt, so these boards are labeled custom prompt, not Blind.</p><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet. Each custom prompt gets its own board, never mixed with the minimal and guided prompts.</p>{{end}}</div></section>`
 

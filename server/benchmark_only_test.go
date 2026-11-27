@@ -116,7 +116,7 @@ func TestBoardRanksOneRowPerModel(t *testing.T) {
 }
 
 // Fastest ranks measured inference time from quiet machines only; a faster run from a busy
-// machine still ranks on the other sorts.
+// machine still ranks on the other sorts, and a model with no quiet run is shown unranked.
 func TestFastestCountsQuietRunsOnly(t *testing.T) {
 	env := newBenchEnv(t)
 	busy := env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(fixPatch), ms: 1000, endFields: quietMachine(false)})
@@ -125,8 +125,8 @@ func TestFastestCountsQuietRunsOnly(t *testing.T) {
 	board := env.get("/c/abc-001?sort=time")
 	table := board[strings.Index(board, `aria-label="Leaderboard"`):]
 	table = table[:strings.Index(table, "</table>")]
-	if strings.Count(table, "<tr><td>") != 1 || !strings.Contains(table, "/r/"+quiet) || strings.Contains(table, "/r/"+busy) || strings.Contains(table, "/r/"+onlyBusy) {
-		t.Fatalf("fastest board must rank quiet runs only: %s", table)
+	if strings.Count(table, "<tr><td>") != 1 || !strings.Contains(table, "/r/"+quiet) || strings.Contains(table, "/r/"+busy) || !strings.Contains(table, `<tr class="unranked"><td>·</td>`) || strings.Index(table, "/r/"+onlyBusy) < strings.Index(table, "/r/"+quiet) {
+		t.Fatalf("fastest board must rank quiet runs only, then show model-b unranked: %s", table)
 	}
 	if !strings.Contains(board, "Only runs on a quiet machine count.") {
 		t.Fatal("fastest note does not say quiet runs only")
