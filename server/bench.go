@@ -866,7 +866,8 @@ func benchQuery(r *http.Request) (string, string, bool) {
 
 const benchExplanation = `Benchmark: every model gets the same preset prompt, the same frozen nudge while the tests fail, and no human messages, over several seeded runs with the model's own sampler defaults. Every graded run counts, including runs that hit a cap or timed out. One row per model (name, digest, quantization, thinking, sampler settings), whoever ran it. Ranked by solve rate, then median tokens. The runs are self-reported: each uploader runs the model on their own machine and chooses which runs to upload; the server grades every uploaded patch and takes each seed once per model and prompt.`
 
-// challengeBenchBoard fills the challenge page's Benchmark board.
+// challengeBenchBoard fills the challenge page's Benchmark board for one preset and prompt
+// version (/c/<id>?preset=...&prompt=..., linked from /bench and run pages).
 func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]any) error {
 	preset, prompt, ok := benchQuery(r)
 	if !ok {
@@ -875,7 +876,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 	base := "/c/" + id
 	data["Bench"] = true
 	data["BenchExplanation"] = benchExplanation
-	data["PresetTabs"] = presetTabs(base, preset, base+"?preset=custom")
+	data["PresetTabs"] = presetTabs(base+"?preset=minimal", preset, base+"?preset=custom")
 	data["Preset"] = preset
 	colors, e := a.modelColors(id)
 	if e != nil {

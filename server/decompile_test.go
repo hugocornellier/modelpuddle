@@ -243,25 +243,26 @@ func TestRenameChallengeMovesEverything(t *testing.T) {
 	if len(bundles) != 1 || !strings.Contains(bundles[0], "webdev-001-"+bundleSHA[:16]) {
 		t.Fatalf("bundles: %v", bundles)
 	}
+	asBoardRuns(t, db)
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Get(srv.URL + "/c/" + m.ID + "?preset=guided")
+	res, err := client.Get(srv.URL + "/c/" + m.ID + "?board=informed")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != 301 || res.Header.Get("Location") != "/c/webdev-001?preset=guided" {
+	if res.StatusCode != 301 || res.Header.Get("Location") != "/c/webdev-001?board=informed" {
 		t.Fatalf("alias redirect: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
-	res, err = http.Get(srv.URL + "/c/webdev-001?preset=guided")
+	res, err = http.Get(srv.URL + "/c/webdev-001?sort=tokens")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if res.StatusCode != 200 || !strings.Contains(string(body), "puddle bench --preset minimal --challenge webdev-001 --submit") {
-		t.Fatalf("renamed challenge page: %d", res.StatusCode)
+	if res.StatusCode != 200 || !strings.Contains(string(body), "/u/Player") {
+		t.Fatalf("renamed board: %d", res.StatusCode)
 	}
 }

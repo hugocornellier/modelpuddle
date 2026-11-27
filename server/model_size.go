@@ -5,8 +5,28 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
+
+// Cumulative limits in decimal GB, in the order offered on every board.
+var modelSizeClasses = []int64{4, 8, 16, 24, 32}
+
+func modelSizeClass(value string) int64 {
+	for _, limit := range modelSizeClasses {
+		if value == strconv.FormatInt(limit, 10) {
+			return limit
+		}
+	}
+	return 0
+}
+
+func modelSizeFilter(limit int64) string {
+	if limit == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" AND r.model_bytes<=%d", limit*1e9)
+}
 
 func formatModelBytes(size sql.NullInt64) string {
 	if !size.Valid {

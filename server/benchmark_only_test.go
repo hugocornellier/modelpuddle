@@ -2,41 +2,150 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// Links from the old Freestyle boards land on the Benchmark board, keeping its own parameters.
-func TestFreestyleLinksRedirect(t *testing.T) {
+// Links from the old Freestyle and Blind/Informed boards render the challenge's board: the
+// old track and board parameters are ignored, and the page shows no track or board tabs.
+func TestOldBoardLinksRenderBoard(t *testing.T) {
 	env := newBenchEnv(t)
-	a := &app{c: env.c, db: env.db, pending: map[string]authPending{}, limits: map[string]bucket{}}
-	for query, want := range map[string]string{
-		"track=freestyle":                          "/c/abc-001",
-		"track=benchmark&preset=guided":            "/c/abc-001?preset=guided",
-		"board=informed&sort=tokens":               "/c/abc-001",
-		"board=blind&sort=compute&size=24&model=x": "/c/abc-001",
-		"sort=time&preset=minimal":                 "/c/abc-001?preset=minimal",
-		"size=4":                                   "/c/abc-001",
-		"model=qwen3%3A4b-instruct":                "/c/abc-001",
-	} {
-		r := httptest.NewRequest("GET", "/c/abc-001?"+query, nil)
-		w := httptest.NewRecorder()
-		a.routes().ServeHTTP(w, r)
-		if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != want {
-			t.Fatalf("%s: %d %q, want 301 %q", query, w.Code, w.Header().Get("Location"), want)
+	run := env.bench(env.alice, benchOpts{model: "qwen3:4b-instruct", patch: []byte(fixPatch)})
+	for _, query := range []string{"", "?track=freestyle", "?track=benchmark", "?board=blind", "?board=informed&sort=tokens", "?track=freestyle&board=blind&sort=compute&size=24", "?sort=time", "?size=4", "?sort=tokens&model=qwen3%3A4b-instruct", "?board=nonsense&track=nonsense"} {
+		for _, frame := range []bool{false, true} {
+			r, _ := http.NewRequest("GET", env.srv.URL+"/c/abc-001"+query, nil)
+			if frame {
+				r.Header.Set("Turbo-Frame", "leaderboard")
+			}
+			res, e := http.DefaultClient.Do(r)
+			if e != nil {
+				t.Fatal(e)
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			body := string(b)
+			if res.StatusCode != 200 || !strings.Contains(body, `aria-label="Leaderboard"`) || !strings.Contains(body, `aria-label="Ranking"`) {
+				t.Fatalf("/c/abc-001%s (frame %v): %d, not the normal board", query, frame, res.StatusCode)
+			}
+			for _, gone := range []string{"Freestyle", "track=freestyle", "?board=", "&amp;board=", `aria-label="Boards"`, `aria-label="Track"`, "archived"} {
+				if strings.Contains(body, gone) {
+					t.Fatalf("/c/abc-001%s (frame %v) still shows %q", query, frame, gone)
+				}
+			}
+			if query == "?sort=tokens&model=qwen3%3A4b-instruct" && !strings.Contains(body, "/r/"+run) {
+				t.Fatalf("model filter lost the run")
+			}
 		}
 	}
-	for _, query := range []string{"", "?preset=guided"} {
-		r := httptest.NewRequest("GET", "/c/abc-001"+query, nil)
-		w := httptest.NewRecorder()
-		a.routes().ServeHTTP(w, r)
-		if w.Code != 200 || strings.Contains(w.Body.String(), "track=freestyle") || strings.Contains(w.Body.String(), "Freestyle") {
-			t.Fatalf("/c/abc-001%s: %d or a Freestyle link", query, w.Code)
+	// ?preset= opens the challenge's Benchmark board for that preset, as /bench links it.
+	if rows := benchRows(t, env.get("/c/abc-001?preset=minimal")); len(rows) != 1 || rows[0].model != "qwen3:4b-instruct" {
+		t.Fatalf("preset board rows: %+v", rows)
+	}
+}
+
+// The board ranks one row per model, its best passing run in the sort, and shows that run's
+// player. It counts benchmark runs with the current minimal prompt only, and so does the home
+// row, whose acceptance is passed of graded runs.
+func TestBoardRanksOneRowPerModel(t *testing.T) {
+	env := newBenchEnv(t)
+	aliceWorse := env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(fixPatch), tokens: 900})
+	aliceBest := env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(fixPatch), tokens: 700})
+	env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(almostPatch), tokens: 500})
+	bobA := env.bench(env.bob, benchOpts{model: "model-a", patch: []byte(fixPatch), tokens: 800})
+	bobB := env.bench(env.bob, benchOpts{model: "model-b", patch: []byte(fixPatch), tokens: 1200})
+	// None of these count: another preset, an older minimal prompt, a freestyle run.
+	env.bench(env.alice, benchOpts{model: "guided-model", preset: "guided", text: guidedPrompt, patch: []byte(fixPatch), tokens: 100})
+	old := env.bench(env.alice, benchOpts{model: "old-prompt-model", patch: []byte(fixPatch), tokens: 100})
+	if _, e := env.db.Exec("UPDATE runs SET preset_sha256=? WHERE id=?", strings.Repeat("0", 64), old); e != nil {
+		t.Fatal(e)
+	}
+	env.freestyle("alice", []byte(fixPatch), 100, "freestyle-model")
+	env.g.processNext(t.Context())
+	for _, path := range []string{"/c/abc-001?sort=tokens", "/c/abc-001?sort=tokens&track=freestyle"} {
+		board := env.get(path)
+		table := board[strings.Index(board, `aria-label="Leaderboard"`):]
+		table = table[:strings.Index(table, "</table>")]
+		if strings.Count(table, "<tr><td>") != 2 || !strings.Contains(table, "/r/"+aliceBest) || !strings.Contains(table, "/r/"+bobB) || strings.Index(table, "/r/"+aliceBest) > strings.Index(table, "/r/"+bobB) {
+			t.Fatalf("%s: want one row per model, model-a's best run first: %s", path, table)
 		}
+		for _, id := range []string{aliceWorse, bobA} {
+			if strings.Contains(table, "/r/"+id) {
+				t.Fatalf("%s: model-a has a second row", path)
+			}
+		}
+		if !strings.Contains(table, ">Alice<") || !strings.Contains(table, ">Bob<") {
+			t.Fatalf("%s: rows lack their players: %s", path, table)
+		}
+		for _, gone := range []string{"guided-model", "old-prompt-model", "freestyle-model"} {
+			if strings.Contains(board, gone) {
+				t.Fatalf("%s shows %s", path, gone)
+			}
+		}
+		if !strings.Contains(board, "4 of 5 benchmark runs solved (80.0%)") {
+			t.Fatalf("%s: acceptance must be passed of graded board runs", path)
+		}
+	}
+	if model := env.get("/c/abc-001?sort=tokens&model=model-a"); !strings.Contains(model, "/r/"+aliceBest) || strings.Contains(model, "/r/"+bobB) {
+		t.Fatal("model filter wrong")
+	}
+	if run := env.get("/r/" + aliceBest); !strings.Contains(run, "#1 fewest tokens") {
+		t.Fatal("the best run has no board rank")
+	}
+	if run := env.get("/r/" + bobB); !strings.Contains(run, "#2 fewest tokens") {
+		t.Fatal("model-b's run must rank second")
+	}
+	if run := env.get("/r/" + bobA); strings.Contains(run, "#1 fewest tokens") || strings.Contains(run, "#2 fewest tokens") {
+		t.Fatal("a model's second run must not rank")
+	}
+	home := env.get("/")
+	row := home[strings.Index(home, `href="/c/abc-001"`):]
+	row = row[:strings.Index(row, "</tr>")]
+	if !strings.Contains(row, "80.0%<small>4 of 5</small>") || !strings.Contains(row, `<td class="mono">700<small>`) {
+		t.Fatalf("home row: %s", row)
+	}
+	for _, header := range []string{"<th>Acceptance</th>", "<th>Fastest</th>", "<th>Least Compute</th>", "<th>Fewest Tokens</th>"} {
+		if !strings.Contains(home, header) {
+			t.Fatalf("home lacks %s", header)
+		}
+	}
+}
+
+// Fastest ranks measured inference time from quiet machines only; a faster run from a busy
+// machine still ranks on the other sorts.
+func TestFastestCountsQuietRunsOnly(t *testing.T) {
+	env := newBenchEnv(t)
+	busy := env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(fixPatch), ms: 1000, endFields: quietMachine(false)})
+	quiet := env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(fixPatch), ms: 3000, endFields: quietMachine(true)})
+	onlyBusy := env.bench(env.alice, benchOpts{model: "model-b", patch: []byte(fixPatch), ms: 500})
+	board := env.get("/c/abc-001?sort=time")
+	table := board[strings.Index(board, `aria-label="Leaderboard"`):]
+	table = table[:strings.Index(table, "</table>")]
+	if strings.Count(table, "<tr><td>") != 1 || !strings.Contains(table, "/r/"+quiet) || strings.Contains(table, "/r/"+busy) || strings.Contains(table, "/r/"+onlyBusy) {
+		t.Fatalf("fastest board must rank quiet runs only: %s", table)
+	}
+	if !strings.Contains(board, "Only runs on a quiet machine count.") {
+		t.Fatal("fastest note does not say quiet runs only")
+	}
+	tokens := env.get("/c/abc-001?sort=tokens")
+	if !strings.Contains(tokens, "/r/"+onlyBusy) {
+		t.Fatal("a busy machine's run must still rank by tokens")
+	}
+	if run := env.get("/r/" + busy); !strings.Contains(run, "<dd class=\"big\">·</dd><dd>fastest") {
+		t.Fatal("a busy machine's run has a Fastest rank")
+	}
+	if run := env.get("/r/" + quiet); !strings.Contains(run, "<dd class=\"big\">#1</dd><dd>fastest") {
+		t.Fatal("the quiet run is not #1 fastest")
+	}
+	home := env.get("/")
+	row := home[strings.Index(home, `href="/c/abc-001"`):]
+	row = row[:strings.Index(row, "</tr>")]
+	if !strings.Contains(row, `<td class="mono">3.0 s</td>`) {
+		t.Fatalf("home Fastest must be the quiet run: %s", row)
 	}
 }
 
@@ -261,7 +370,7 @@ func TestScrapFreestyle(t *testing.T) {
 	if page := env.get("/r/" + aliceBench); !strings.Contains(page, "Alice") {
 		t.Fatal("bench run page broken after the delete")
 	}
-	if page := env.get("/u/Alice"); !strings.Contains(page, "Benchmark runs") {
+	if page := env.get("/u/Alice"); !strings.Contains(page, "<span>Runs</span>") || !strings.Contains(page, "/r/"+aliceBench) {
 		t.Fatal("kept player's profile broken after the delete")
 	}
 	// A second run finds nothing left to delete.
@@ -288,5 +397,15 @@ func TestScrapFreestyleRefusesWhileGrading(t *testing.T) {
 	}
 	if _, e := os.Stat(filepath.Join(env.c.dataDir, "runs", id)); e != nil {
 		t.Fatalf("run directory removed: %v", e)
+	}
+}
+
+// asBoardRuns makes every freestyle fixture run a board run: a benchmark run with the current
+// minimal prompt on a quiet machine. Board tests that build their rows with raw inserts or
+// submitValidated use it; uploads go through env.bench.
+func asBoardRuns(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if _, e := db.Exec("UPDATE runs SET track='benchmark',preset_id='minimal',preset_sha256=?,machine_quiet=1 WHERE track='freestyle'", currentPresetSHA("minimal")); e != nil {
+		t.Fatal(e)
 	}
 }

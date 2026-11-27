@@ -39,9 +39,41 @@
     if (menu) menu.open = false;
   }
 
+  function syncLeaderboard() {
+    if (!/^\/c\/[^/]+$/.test(location.pathname)) return;
+    var frame = document.getElementById("leaderboard");
+    var selected = frame && frame.querySelector('nav.sort-tabs a[aria-current="page"]');
+    if (!selected) return;
+    var shown = new URL(selected.href);
+    var wanted = new URL(location.href);
+    var keys = ["sort", "model", "size"];
+    var defaults = { sort: "time", model: "", size: "" };
+    var stale = shown.pathname !== wanted.pathname || keys.some(function (key) {
+      return (shown.searchParams.get(key) || defaults[key]) !== (wanted.searchParams.get(key) || defaults[key]);
+    });
+    if (!stale || frame.dataset.syncing === wanted.href) return;
+    frame.dataset.syncing = wanted.href;
+    fetch(wanted.href, { headers: { "Turbo-Frame": "leaderboard" }, credentials: "same-origin" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("leaderboard refresh failed");
+        return response.text();
+      })
+      .then(function (html) {
+        if (location.href !== wanted.href || !frame.isConnected) return;
+        var replacement = new DOMParser().parseFromString(html, "text/html").getElementById("leaderboard");
+        if (!replacement) throw new Error("leaderboard frame missing");
+        frame.innerHTML = replacement.innerHTML;
+      })
+      .catch(function () {
+        if (location.href === wanted.href) location.reload();
+      })
+      .finally(function () { delete frame.dataset.syncing; });
+  }
+
   function updateShell() {
     updateButton();
     updateHeader();
+    syncLeaderboard();
   }
 
   document.addEventListener("click", function (event) {

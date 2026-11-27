@@ -98,6 +98,64 @@ func TestPublishWithoutModelHint(t *testing.T) {
 	}
 }
 
+func TestAllModelsChoosesBestAcrossModels(t *testing.T) {
+	c, db, first := deleteFixture(t)
+	if _, err := db.Exec("UPDATE runs SET mode='blind',tokens_total=100,tokens_in=80,tokens_out=20,submitted_at=100,completed_at=100 WHERE id=?", first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES('bob','bob-sub','bob@invalid','Bob',1)"); err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, user, model string, tokens, stamp int64) {
+		t.Helper()
+		if _, err := db.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, "abc-001", user, "passed", "blind", tokens-20, 20, tokens, 1, model, "Q4", "digest", "v1", stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	best := strings.Repeat("b", 24)
+	bob := strings.Repeat("c", 24)
+	add(best, "user", "other-model", 80, 200)
+	add(bob, "bob", "other-model", 90, 300)
+	asBoardRuns(t, db)
+	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	get := func(path string) string {
+		t.Helper()
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			t.Fatalf("%s: %d %s", path, res.StatusCode, body)
+		}
+		return string(body)
+	}
+	all := get("/c/abc-001?sort=tokens")
+	// One row per model: other-model's best run (user, 80) and model's only run (user, 100).
+	if strings.Count(all, `<tr><td>`) != 2 || !strings.Contains(all, `href="/r/`+best+`">View</a>`) || !strings.Contains(all, `href="/r/`+first+`">View</a>`) || strings.Contains(all, `href="/r/`+bob+`">View</a>`) || strings.Contains(all, "more run") ||
+		strings.Index(all, `href="/r/`+best+`">View</a>`) > strings.Index(all, `href="/r/`+first+`">View</a>`) {
+		t.Fatal("All models ranking or row count wrong")
+	}
+	if !strings.Contains(all, `>All models</a>`) || !strings.Contains(all, `>model</a>`) || !strings.Contains(all, `>other-model</a>`) {
+		t.Fatal("model filter tabs missing")
+	}
+	filtered := get("/c/abc-001?sort=tokens&model=model")
+	if !strings.Contains(filtered, `href="/r/`+first+`">View</a>`) || strings.Contains(filtered, `href="/r/`+best+`">View</a>`) {
+		t.Fatal("old model link does not filter")
+	}
+	other := get("/c/abc-001?board=blind&sort=tokens&model=other-model")
+	if !strings.Contains(other, `?sort=time&amp;model=other-model`) || strings.Contains(other, "board=") {
+		t.Fatal("sort link lost model filter or kept the old board")
+	}
+	records, err := a.recordHistorySorted("abc-001", "", "tokens")
+	if err != nil || len(records) != 2 || records[0].Tokens != "100" || records[1].Tokens != "80" {
+		t.Fatalf("All models record history: %v %+v", err, records)
+	}
+}
+
 func TestRunPageResultStates(t *testing.T) {
 	c, db, id := deleteFixture(t)
 	c.baseURL = "http://example.test"

@@ -242,7 +242,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Median tokens</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) || bytes.Contains(home, []byte("@secret.test")) {
+	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Fewest Tokens</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) || bytes.Contains(home, []byte("@secret.test")) {
 		t.Fatal("home challenge list wrong")
 	}
 	var count int
@@ -253,16 +253,38 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	if webCommands.calls.Load() != 0 {
 		t.Fatalf("web role attempted %d external commands", webCommands.calls.Load())
 	}
+	// As board runs, the four passes are one model's: the board shows its best (fewest tokens)
+	// run, and deleting it brings back the next best.
+	asBoardRuns(t, db)
+	readBoard := func() string {
+		t.Helper()
+		res, e := http.Get(srv.URL + "/c/abc-001?sort=tokens")
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 || bytes.Contains(b, []byte("@secret.test")) {
+			t.Fatalf("board %d or email exposed", res.StatusCode)
+		}
+		return string(b)
+	}
+	if board := readBoard(); !strings.Contains(board, "/r/"+fourth) || strings.Contains(board, "/r/"+third) || strings.Contains(board, "First Solve") || !strings.Contains(board, "4 of 5 benchmark runs solved (80.0%)") {
+		t.Fatal("board must show the model's best run, and count graded runs")
+	}
 	var deletion bytes.Buffer
 	if e := deleteRun(c, db, fourth, true, &deletion); e != nil {
 		t.Fatal(e)
+	}
+	if board := readBoard(); strings.Contains(board, "/r/"+fourth) || !strings.Contains(board, "/r/"+third) {
+		t.Fatal("deleting the best run did not update the board")
 	}
 	if res, e := http.Get(srv.URL + "/r/" + fourth); e != nil || res.StatusCode != 404 {
 		t.Fatalf("deleted run still served: %v", e)
 	} else {
 		res.Body.Close()
 	}
-	t.Log("published immutable fixture; rejected tests/ patch and wrong hash before queue; graded pass and public-only fix; checked the poll API and escaped pages")
+	t.Log("published immutable fixture; rejected tests/ patch and wrong hash before queue; graded pass and public-only fix; checked the poll API, escaped pages, and the board after a delete")
 }
 func TestDockerGrader(t *testing.T) {
 	if _, e := exec.LookPath("docker"); e != nil {

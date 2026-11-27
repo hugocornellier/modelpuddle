@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func formatCount(n int64) string {
@@ -46,14 +48,37 @@ func normalizeDescription(description string) string {
 	return strings.Join(paragraphs, "\n\n")
 }
 
-// challengeCard is a home page row: the challenge's Benchmark board for the default prompt
-// (the current minimal preset), the same board /c/<id> opens on.
 type challengeCard struct {
-	Tags                                   []challengeTag
-	ID, Title, Difficulty, DifficultyClass string
-	Solved, Graded, Models                 int
-	SolvedPercent                          string // "·" with no graded runs
-	Leader, LeaderRate, LeaderTokens       string // the board's top row, "·" when it is empty
+	Tags                                                                             []challengeTag
+	ID, Title, Difficulty, DifficultyClass, Acceptance, BestShort, BestTime, Fastest string
+	LeastCompute                                                                     string // the board's least nominal compute, "·" when none
+	Passed, Submitted                                                                int
+	Best                                                                             string
+	BestDemo, BestEstimate, FastestDemo, LeastComputeDemo                            bool
+}
+
+// boardRuns is the SQL condition for the runs the home table and the challenge boards count:
+// benchmark runs of the minimal preset at its current prompt version (the default Benchmark
+// board of /bench). The hash is hex, so it is safe to inline.
+func boardRuns(alias string) string {
+	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.preset_id='minimal' AND %[1]s.preset_sha256='%[2]s'", alias, currentPresetSHA("minimal"))
+}
+
+// quietTime is the Fastest filter: only a measured inference time from a run on a quiet
+// machine counts, since a busy machine slows the model down.
+const quietTime = " AND r.machine_quiet=1 AND r.inference_source='measured' AND r.inference_ms IS NOT NULL"
+
+// challengeCardsQuery reads the home page's cards: acceptance is passed of graded board runs,
+// and the best, fastest and least-compute runs come from the board's passing runs.
+func challengeCardsQuery() string {
+	scope := boardRuns("r")
+	pick := func(filter, order string) string {
+		return `(SELECT r.id FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + filter + ` ORDER BY ` + prefixed(order, "r") + ` LIMIT 1)`
+	}
+	fastest, _ := rankingByKey("time")
+	compute, _ := rankingByKey("compute")
+	tokens, _ := rankingByKey("tokens")
+	return `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + `),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status IN ('passed','failed') AND ` + scope + `),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=` + pick(tokens.Filter, tokens.Order) + ` LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=` + pick(fastest.Filter, fastest.Order) + ` LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=` + pick(compute.Filter, compute.Order) + ` LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.created_at,c.id`
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
@@ -61,47 +86,156 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 	if e != nil {
 		return nil, e
 	}
-	rows, e := a.db.Query("SELECT id,title,difficulty FROM challenges ORDER BY created_at,id")
+	rows, e := a.db.Query(challengeCardsQuery())
 	if e != nil {
 		return nil, e
 	}
+	defer rows.Close()
 	var cards []challengeCard
 	for rows.Next() {
 		var x challengeCard
-		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty); e != nil {
-			rows.Close()
+		var best, bestMS, fastestMS, leanFLOPs sql.NullInt64
+		var bestSource sql.NullString
+		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Passed, &x.Submitted, &best, &bestMS, &bestSource, &x.BestDemo, &fastestMS, &x.FastestDemo, &leanFLOPs, &x.LeastComputeDemo); e != nil {
 			return nil, e
 		}
-		cards = append(cards, x)
-	}
-	rows.Close()
-	if e = rows.Err(); e != nil {
-		return nil, e
-	}
-	prompt := currentPresetSHA("minimal")
-	for i := range cards {
-		x := &cards[i]
 		x.DifficultyClass = strings.ToLower(x.Difficulty)
 		x.Tags = tags[x.ID]
 		if x.DifficultyClass != "easy" && x.DifficultyClass != "medium" && x.DifficultyClass != "hard" {
 			x.DifficultyClass = "other"
 		}
-		board, e := a.benchBoard("r.challenge_id=? AND r.preset_id='minimal' AND r.preset_sha256=?", []any{x.ID, prompt}, map[string]int{})
-		if e != nil {
-			return nil, e
+		x.Acceptance = "·"
+		if x.Submitted > 0 {
+			x.Acceptance = fmt.Sprintf("%.1f%%", 100*float64(x.Passed)/float64(x.Submitted))
 		}
-		for _, row := range board {
-			x.Solved += row.Solved
-			x.Graded += row.Runs
+		if best.Valid {
+			x.Best = formatCount(best.Int64) + " tokens"
+			x.BestShort = formatCount(best.Int64)
+			x.BestTime, x.BestEstimate = formatInference(bestMS, bestSource)
+		} else {
+			x.Best = "no solves yet"
+			x.BestShort = "·"
 		}
-		x.Models = len(board)
-		x.SolvedPercent, x.Leader, x.LeaderRate, x.LeaderTokens = "·", "·", "", "·"
-		if x.Graded > 0 {
-			x.SolvedPercent = fmt.Sprintf("%.1f%%", 100*float64(x.Solved)/float64(x.Graded))
-			x.Leader, x.LeaderRate, x.LeaderTokens = board[0].Model, board[0].Rate, board[0].MedianTokens
+		x.Fastest, _ = formatInference(fastestMS, sql.NullString{String: "measured", Valid: true})
+		x.LeastCompute = formatCompute(leanFLOPs)
+		cards = append(cards, x)
+	}
+	return cards, rows.Err()
+}
+
+type boardRow struct {
+	Rank                           int
+	ID, Player, Model, Quant, Date string
+	SizeText                       string
+	In, Out, Total, Turns          int64
+	InText, OutText, TotalText     string
+	Color                          int // palette index of the model's dot (see modelColors)
+	Demo                           bool
+	TimeText, Hardware             string
+	TimeEstimate                   bool
+	Think                          bool   // the run used thinking
+	ComputeText, ActiveText        string // nominal compute and the active parameter count, "·" when unknown
+}
+
+type recordEntry struct {
+	Date, Player, Tokens, TimeText, Improvement string
+	ComputeText                                 string
+	Demo                                        bool
+	TimeEstimate                                bool
+}
+
+// Ranking categories, in the order the board offers them. Each ranks a model's best passing
+// run; the filter keeps only runs the category can measure.
+type ranking struct {
+	Key, Name, Filter, Order string
+}
+
+var rankings = []ranking{
+	{Key: "time", Name: "Fastest", Filter: quietTime, Order: "inference_ms,tokens_total,submitted_at,id"},
+	{Key: "compute", Name: "Least compute", Filter: " AND r.active_params IS NOT NULL", Order: "compute_flops,tokens_total,human_turns,submitted_at,id"},
+	{Key: "tokens", Name: "Fewest tokens", Filter: "", Order: "tokens_total,human_turns,submitted_at,id"},
+}
+
+const defaultRanking = "time"
+
+func rankingByKey(key string) (ranking, bool) {
+	for _, r := range rankings {
+		if r.Key == key {
+			return r, true
 		}
 	}
-	return cards, nil
+	return ranking{}, false
+}
+
+// prefixed qualifies an ORDER BY list's columns with a table alias.
+func prefixed(order, alias string) string {
+	parts := strings.Split(order, ",")
+	for i := range parts {
+		parts[i] = alias + "." + parts[i]
+	}
+	return strings.Join(parts, ",")
+}
+
+func (a *app) recordHistory(id, model string) ([]recordEntry, error) {
+	return a.recordHistorySorted(id, model, "tokens")
+}
+func (a *app) recordHistorySorted(id, model, order string) ([]recordEntry, error) {
+	return a.recordHistorySized(id, model, order, 0)
+}
+func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordEntry, error) {
+	filter := ""
+	args := []any{id}
+	if model != "" {
+		filter = " AND r.model_name=?"
+		args = append(args, model)
+	}
+	category, ok := rankingByKey(order)
+	if !ok {
+		return nil, fmt.Errorf("unknown ranking %q", order)
+	}
+	filter += category.Filter + modelSizeFilter(size)
+	rows, err := a.db.Query(`SELECT u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var records []recordEntry
+	var best int64
+	for rows.Next() {
+		var name string
+		var demo bool
+		var tokens, submitted int64
+		var ms, flops sql.NullInt64
+		var source sql.NullString
+		if err := rows.Scan(&name, &demo, &tokens, &ms, &source, &flops, &submitted); err != nil {
+			return nil, err
+		}
+		value := tokens
+		switch order {
+		case "time":
+			value = ms.Int64
+		case "compute":
+			value = flops.Int64
+		}
+		if len(records) > 0 && value >= best {
+			continue
+		}
+		timeText, estimate := formatInference(ms, source)
+		record := recordEntry{Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, Demo: demo, ComputeText: formatCompute(flops)}
+		if len(records) > 0 {
+			switch order {
+			case "time":
+				record.Improvement, _ = formatInference(sql.NullInt64{Int64: best - value, Valid: true}, sql.NullString{String: "measured", Valid: true})
+			case "compute":
+				record.Improvement = formatCompute(sql.NullInt64{Int64: best - value, Valid: true})
+			default:
+				record.Improvement = formatCount(best - value)
+			}
+		}
+		records = append(records, record)
+		best = value
+	}
+	return records, rows.Err()
 }
 
 func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
@@ -140,40 +274,150 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
 		difficultyClass = "other"
 	}
-	// The site is benchmark-only. Links from the Freestyle boards (?track=, ?board=, ?sort=,
-	// ?size=, ?model=) redirect to the Benchmark board, keeping its own parameters.
-	query := r.URL.Query()
-	old := false
-	for _, key := range []string{"track", "board", "sort", "size", "model"} {
-		if query.Has(key) {
-			old = true
-			query.Del(key)
-		}
-	}
-	if old {
-		u := "/c/" + id
-		if len(query) > 0 {
-			u += "?" + query.Encode()
-		}
-		http.Redirect(w, r, u, http.StatusMovedPermanently)
-		return
-	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true}
-	if e = a.challengeBenchBoard(r, id, data); e == errBadBenchQuery {
-		fail(w, 400, "invalid preset")
-		return
-	} else if e != nil {
+	var passed, submitted int
+	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN r.status='passed' THEN 1 ELSE 0 END),0) FROM runs r WHERE r.challenge_id=? AND r.status IN ('passed','failed') AND "+boardRuns("r"), id).Scan(&submitted, &passed); e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	var solved, graded int
-	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN status='passed' THEN 1 ELSE 0 END),0) FROM runs WHERE challenge_id=? AND track='benchmark' AND status IN ('passed','failed')", id).Scan(&graded, &solved); e != nil {
+	acceptance := "No benchmark runs"
+	if submitted > 0 {
+		acceptance = fmt.Sprintf("%d of %d benchmark runs solved (%.1f%%)", passed, submitted, 100*float64(passed)/float64(submitted))
+	}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance}
+	// ?preset= or ?prompt= (the links from /bench and from a run's prompt) opens the challenge's
+	// Benchmark board for that preset and prompt version.
+	if r.URL.Query().Has("preset") || r.URL.Query().Has("prompt") {
+		if e = a.challengeBenchBoard(r, id, data); e == errBadBenchQuery {
+			fail(w, 400, "invalid preset")
+			return
+		} else if e != nil {
+			fail(w, 500, "leaderboard unavailable")
+			return
+		}
+		if r.Header.Get("Turbo-Frame") == "leaderboard" {
+			renderLeaderboardFrame(w, data)
+			return
+		}
+		a.renderPage(w, r, title, challengeBody, data)
+		return
+	}
+	// The board ranks benchmark runs (boardRuns). Every benchmark run is blind, so there is no
+	// Blind or Informed board any more; old links' ?track= and ?board= are ignored.
+	order := r.URL.Query().Get("sort")
+	if order == "" {
+		order = defaultRanking
+	}
+	category, ok := rankingByKey(order)
+	if !ok {
+		fail(w, 400, "invalid sort")
+		return
+	}
+	size := modelSizeClass(r.URL.Query().Get("size"))
+	sizeParam := ""
+	if size != 0 {
+		sizeParam = "&size=" + strconv.FormatInt(size, 10)
+	}
+	model := r.URL.Query().Get("model")
+	if len(model) > 200 {
+		fail(w, 400, "invalid model")
+		return
+	}
+	colors, e := a.modelColors(id)
+	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	data["Acceptance"] = "No benchmark runs"
-	if graded > 0 {
-		data["Acceptance"] = fmt.Sprintf("%d of %d benchmark runs solved (%.1f%%)", solved, graded, 100*float64(solved)/float64(graded))
+	filter := category.Filter + modelSizeFilter(size)
+	modelOrder, boardOrder := prefixed(category.Order, "r"), category.Order
+	args := []any{id}
+	if model != "" {
+		filter += " AND r.model_name=?"
+		args = append(args, model)
+	}
+	// One row per model: its best passing run in the category, with that run's player. (The
+	// freestyle boards kept one row per player; the benchmark runs mostly share one uploader.)
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,r.think,r.active_params,r.compute_flops,r.model_bytes,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY ` + modelOrder + `) AS model_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND ` + boardRuns("r") + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,think,active_params,compute_flops,model_bytes FROM ranked WHERE model_rank=1 ORDER BY ` + boardOrder
+	rows, e := a.db.Query(boardQuery, args...)
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	defer rows.Close()
+	var board []boardRow
+	for rows.Next() {
+		var x boardRow
+		var uid string
+		var ts int64
+		var ms, active, flops, modelBytes sql.NullInt64
+		var source, hardware sql.NullString
+		if e = rows.Scan(&x.ID, &uid, &x.Player, &x.Demo, &x.Model, &x.Quant, &x.In, &x.Out, &x.Total, &x.Turns, &ts, &ms, &source, &hardware, &x.Think, &active, &flops, &modelBytes); e != nil {
+			fail(w, 500, "leaderboard unavailable")
+			return
+		}
+		x.SizeText = formatModelBytes(modelBytes)
+		x.Rank = len(board) + 1
+		x.InText, x.OutText, x.TotalText = formatCount(x.In), formatCount(x.Out), formatCount(x.Total)
+		x.Color = colors[x.Model]
+		x.Date = time.Unix(0, ts).UTC().Format("2006-01-02")
+		x.TimeText, x.TimeEstimate = formatInference(ms, source)
+		x.ComputeText, x.ActiveText = formatCompute(flops), "·"
+		if active.Valid {
+			x.ActiveText = formatParams(active.Int64)
+		}
+		if hardware.Valid {
+			x.Hardware = hardware.String
+		} else {
+			x.Hardware = "·"
+		}
+		board = append(board, x)
+	}
+	if rows.Err() != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND "+boardRuns("r")+category.Filter+modelSizeFilter(size)+" ORDER BY r.model_name", id)
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	defer models.Close()
+	type tab struct {
+		Name, URL string
+		Selected  bool
+		Dot       bool // a model tag: show its colour dot
+		Color     int
+	}
+	modelParam := ""
+	if model != "" {
+		modelParam = "&model=" + url.QueryEscape(model)
+	}
+	tabs := []tab{{Name: "All models", URL: "/c/" + id + "?sort=" + order + sizeParam, Selected: model == ""}}
+	for models.Next() {
+		var name string
+		if models.Scan(&name) != nil {
+			continue
+		}
+		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?sort=" + order + sizeParam + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Color: colors[name]})
+	}
+	var sortTabs []tab
+	for _, c := range rankings {
+		sortTabs = append(sortTabs, tab{Name: c.Name, URL: "/c/" + id + "?sort=" + c.Key + modelParam + sizeParam, Selected: order == c.Key})
+	}
+	sizeTabs := []tab{{Name: "Any size", URL: "/c/" + id + "?sort=" + order + modelParam, Selected: size == 0}}
+	for _, limit := range modelSizeClasses {
+		sizeTabs = append(sizeTabs, tab{Name: fmt.Sprintf("≤ %d GB", limit), URL: "/c/" + id + "?sort=" + order + modelParam + "&size=" + strconv.FormatInt(limit, 10), Selected: size == limit})
+	}
+	sizeExplanation := ""
+	if size != 0 {
+		sizeExplanation = fmt.Sprintf("Models up to %d GB, the model files as Ollama stores them. The context cache is not included.", size)
+	}
+	records, e := a.recordHistorySized(id, model, order, size)
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Records": records} {
+		data[key] = value
 	}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {
 		renderLeaderboardFrame(w, data)

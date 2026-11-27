@@ -126,14 +126,43 @@ func TestInferenceBackfill(t *testing.T) {
 	}
 }
 
-// The run page shows measured and estimated inference time and escapes the hardware.
-func TestRunInferenceDisplay(t *testing.T) {
+func TestFastestBoardAndRunDisplay(t *testing.T) {
 	c, db, first := deleteFixture(t)
 	c.baseURL = "http://example.test"
 	if _, err := db.Exec("UPDATE runs SET mode='blind',inference_ms=10000,inference_source='measured',hardware='M1',submitted_at=100,completed_at=100 WHERE id=?", first); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("UPDATE users SET demo=1 WHERE id='user'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"bob", "carol", "eve"} {
+		if _, err := db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES(?,?,?,?,1)", u, u, u+"@private.test", strings.ToUpper(u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("UPDATE users SET demo=1 WHERE id='bob'"); err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, user, mode, source, hardware string, ms, tokens, submitted int64) {
+		t.Helper()
+		if _, err := db.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,completed_at,inference_ms,inference_source,hardware) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, "abc-001", user, "passed", mode, tokens-20, 20, tokens, 1, "model", "Q4", "digest", "v1", submitted, submitted, ms, source, hardware); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bob := strings.Repeat("b", 24)
+	carol := strings.Repeat("c", 24)
+	bobWorse := strings.Repeat("d", 24)
+	wall := strings.Repeat("e", 24)
+	eve := strings.Repeat("f", 24)
+	add(bob, "bob", "blind", "measured", "M2", 9000, 110, 200)
+	add(carol, "carol", "blind", "measured", "M3", 9000, 120, 300)
+	add(bobWorse, "bob", "blind", "measured", "M2", 12000, 90, 400)
+	add(wall, "carol", "blind", "wall", "M3", 1000, 50, 500)
+	add(eve, "eve", "blind", "measured", "M4", 9000, 110, 600)
+	asBoardRuns(t, db)
+	// The board keeps one row per model: carol and eve run their own models,
+	// so first (model "model", slower than bob's run) drops off the board.
+	if _, err := db.Exec("UPDATE runs SET model_name=user_id||'-model' WHERE user_id IN ('carol','eve')"); err != nil {
 		t.Fatal(err)
 	}
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
@@ -152,9 +181,42 @@ func TestRunInferenceDisplay(t *testing.T) {
 		}
 		return string(body)
 	}
+	page := get("/c/abc-001?sort=time")
+	tokenPage := get("/c/abc-001?sort=tokens")
+	if strings.Contains(page, "depth-bar-") || strings.Contains(page, "depth-track") || strings.Contains(tokenPage, "depth-bar-") || strings.Contains(tokenPage, "depth-track") {
+		t.Fatal("board still renders depth bars")
+	}
 	css, err := assets.ReadFile("static/style.css")
 	if err != nil || strings.Contains(string(css), "depth-bar-") || strings.Contains(string(css), ".depth-track") {
 		t.Fatal("depth bar CSS remains", err)
+	}
+	if strings.Count(page, `<td><a href="/u/BOB">BOB</a>`) != 1 || !strings.Contains(page, "Hardware</th>") || !strings.Contains(page, "Inference time depends on the hardware") || strings.Contains(page, `class="tag demo"`) || strings.Contains(page, "<th>Date</th>") {
+		t.Fatal("fastest board ranking or columns wrong")
+	}
+	cellStart := strings.Index(tokenPage, `<span class="token-value mono">`)
+	if cellStart < 0 {
+		t.Fatal("tokens cell missing")
+	}
+	cellEnd := strings.Index(tokenPage[cellStart:], "</td>")
+	if cellEnd < 0 || strings.Count(tokenPage[cellStart:cellStart+cellEnd], `class="token-split mono"`) != 2 || strings.Contains(tokenPage, "<th>Date</th>") {
+		t.Fatal("tokens board should show only total, input, and output tokens, with no date column")
+	}
+	if strings.Index(page, "/r/"+bob) < 0 || strings.Index(page, "/r/"+bob) > strings.Index(page, "/r/"+eve) || strings.Index(page, "/r/"+eve) > strings.Index(page, "/r/"+carol) {
+		t.Fatal("fastest tie/order wrong")
+	}
+	if strings.Contains(page, "/r/"+wall) || strings.Contains(page, "/r/"+bobWorse) || strings.Contains(page, "/r/"+first) {
+		t.Fatal("wall or unranked run included")
+	}
+	records, err := a.recordHistorySorted("abc-001", "model", "time")
+	if err != nil || len(records) != 2 || records[0].TimeText != "10.0 s" || records[1].TimeText != "9.0 s" || records[1].Improvement != "1.0 s" {
+		t.Fatalf("fastest record history: %v %+v", err, records)
+	}
+	if !strings.Contains(page, "?sort=tokens") || !strings.Contains(page, "9.0 s") {
+		t.Fatal("sort link or time missing")
+	}
+	home := get("/")
+	if !strings.Contains(home, "<th>Fastest</th>") || !strings.Contains(home, "9.0 s") || strings.Contains(home, `class="tag demo"`) {
+		t.Fatal("home fastest/best display")
 	}
 	trace := timedTrace(t, true, 3500, map[string]any{"chip": "<script>evil</script>", "memory_gb": 48})
 	dir := filepath.Join(c.dataDir, "runs", first)

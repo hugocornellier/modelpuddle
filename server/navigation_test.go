@@ -10,6 +10,7 @@ import (
 
 func TestLeaderboardFrameResponse(t *testing.T) {
 	c, db, _ := deleteFixture(t)
+	asBoardRuns(t, db)
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	get := func(path, frame string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -21,15 +22,15 @@ func TestLeaderboardFrameResponse(t *testing.T) {
 		return w
 	}
 	full := get("/c/abc-001", "")
-	fragment := get("/c/abc-001?preset=guided", "leaderboard")
+	fragment := get("/c/abc-001?sort=tokens", "leaderboard")
 	if full.Code != http.StatusOK || fragment.Code != http.StatusOK {
 		t.Fatalf("full %d, frame %d", full.Code, fragment.Code)
 	}
 	if !bytes.Contains(full.Body.Bytes(), []byte(`<turbo-frame id="leaderboard"`)) || !bytes.Contains(full.Body.Bytes(), []byte(`data-turbo-frame="leaderboard"`)) {
 		t.Fatal("full page lacks navigable leaderboard frame")
 	}
-	if !bytes.HasPrefix(fragment.Body.Bytes(), []byte(`<turbo-frame id="leaderboard"`)) || !bytes.Contains(fragment.Body.Bytes(), []byte(`href="/c/abc-001?preset=guided" data-turbo-frame="leaderboard" aria-current="page"`)) {
-		t.Fatalf("frame response lacks the selected Guided preset: %s", fragment.Body.String())
+	if !bytes.HasPrefix(fragment.Body.Bytes(), []byte(`<turbo-frame id="leaderboard"`)) || !bytes.Contains(fragment.Body.Bytes(), []byte(`href="/c/abc-001?sort=tokens" data-turbo-frame="leaderboard" aria-current="page"`)) || !bytes.Contains(fragment.Body.Bytes(), []byte(`/u/Player`)) {
+		t.Fatal("frame response lacks the selected ranking or its rows")
 	}
 	if bytes.Contains(fragment.Body.Bytes(), []byte("<html")) || bytes.Contains(fragment.Body.Bytes(), []byte("Challenge facts")) || fragment.Body.Len() >= full.Body.Len() {
 		t.Fatal("frame response includes the page shell or sidebar")

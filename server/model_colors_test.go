@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Model dots: one colour per model on a challenge, in order of first submission (the bench
-// board uses them); no First Solve badge anywhere.
+// Model dots: one colour per model on a challenge, in order of first submission, the same on
+// every board, sort and model tag; no First Solve badge anywhere.
 func TestModelColorsPerChallenge(t *testing.T) {
 	c, db, id := deleteFixture(t)
 	if _, e := db.Exec("UPDATE runs SET mode='blind',completed_at=submitted_at WHERE id=?", id); e != nil {
@@ -32,6 +32,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	asBoardRuns(t, db)
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	colors, e := a.modelColors("abc-001")
 	if e != nil {
@@ -54,7 +55,26 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		}
 		return string(body)
 	}
-	for _, path := range []string{"/c/abc-001", "/u/Other"} {
+	board := get("/c/abc-001?sort=tokens")
+	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span></td>`
+	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><span>late-model</span></td>`
+	rowThird := `<td class="model-name"><span class="model-dot c2" aria-hidden="true"></span><span>third-model</span></td>`
+	if !strings.Contains(board, rowModel) || !strings.Contains(board, rowLate) || !strings.Contains(board, rowThird) {
+		t.Fatalf("board dots wrong: %s", board)
+	}
+	if !strings.Contains(board, `<span class="model-dot c1" aria-hidden="true"></span>late-model</a>`) || strings.Contains(board, `aria-hidden="true"></span>All models</a>`) {
+		t.Fatal("model tags should carry the dot, All models should not")
+	}
+	if strings.Index(board, "<th>Model</th>") > strings.Index(board, "<th>Player</th>") || !strings.Contains(board, "<th>Rank</th><th>Model</th>") || !strings.Contains(board, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>Prompts</th>") || !strings.Contains(board, `<td class="quant mono">Q4</td><td class="mono">`) {
+		t.Fatal("model column must come before the player column")
+	}
+	if bench := get("/c/abc-001?preset=minimal&sort=tokens"); !strings.Contains(bench, `model-dot c2`) {
+		t.Fatalf("preset board must reuse the per-challenge colours: %s", bench)
+	}
+	if !strings.Contains(get("/c/abc-001?sort=time"), `<th>Rank</th><th>Model</th><th>Inference</th><th>Quant</th>`) {
+		t.Fatal("fastest board column order wrong")
+	}
+	for _, path := range []string{"/c/abc-001", "/c/abc-001?board=informed", "/u/Other"} {
 		if page := get(path); strings.Contains(page, "First Solve") || strings.Contains(page, "First solve") || strings.Contains(page, `class="badge"`) {
 			t.Fatalf("%s still shows First Solve", path)
 		}

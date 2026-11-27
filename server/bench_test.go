@@ -501,11 +501,11 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 			t.Fatalf("run %s: %s %s, want %s", id, status, code, want)
 		}
 	}
-	rows := benchRows(t, env.get("/c/abc-001"))
+	rows := benchRows(t, env.get("/c/abc-001?preset=minimal"))
 	if len(rows) != 1 || rows[0].rate != "2/4" || rows[0].tokens != "4,000" {
 		t.Fatalf("board must count every graded run: %+v", rows)
 	}
-	page := env.get("/c/abc-001")
+	page := env.get("/c/abc-001?preset=minimal")
 	if !strings.Contains(page, ">50% solved<") || !strings.Contains(page, "2 of 4 benchmark runs solved") {
 		t.Fatal("solve rate or acceptance missing")
 	}
@@ -515,8 +515,8 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 			t.Fatalf("run page lacks %q", want)
 		}
 	}
-	if strings.Contains(env.get("/r/"+solved), "Board rank") {
-		t.Fatal("bench run page shows freestyle board ranks")
+	if !strings.Contains(env.get("/r/"+solved), "#1 fewest tokens") {
+		t.Fatal("the solved bench run has no board rank")
 	}
 }
 
@@ -555,7 +555,7 @@ func TestBenchGradingErrorsCountAsFailed(t *testing.T) {
 			t.Fatalf("server fault: %s %s, want rejected %s", status, code, want)
 		}
 	}
-	if rows := benchRows(t, env.get("/c/abc-001")); len(rows) != 1 || rows[0].rate != "1/7" {
+	if rows := benchRows(t, env.get("/c/abc-001?preset=minimal")); len(rows) != 1 || rows[0].rate != "1/7" {
 		t.Fatalf("1 pass + 6 grading errors must show 1/7: %+v", rows)
 	}
 	if run := env.get("/r/" + failed[0]); !strings.Contains(run, "The tests did not finish within the grading time limit.") {
@@ -621,7 +621,7 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 44})
 	env.g.grade = pass
 	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 44})
-	if rows := benchRows(t, env.get("/c/abc-001")); len(rows) != 3 || rows[0].model != "qwen3:8b" || rows[0].rate != "4/4" {
+	if rows := benchRows(t, env.get("/c/abc-001?preset=minimal")); len(rows) != 3 || rows[0].model != "qwen3:8b" || rows[0].rate != "4/4" {
 		t.Fatalf("duplicate counted: %+v", rows)
 	}
 	var n int
@@ -638,22 +638,29 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	}
 }
 
-// The profile counts benchmark runs only, Recent labels a bench run with its prompt, and it
-// stops at 50 runs.
-func TestProfileCountsBenchRunsOnly(t *testing.T) {
+// The profile's Best results come from board runs only (a freestyle run left in the database
+// never shows there), the stats count every run, and Recent shows each run's track and stops
+// at 50 runs.
+func TestProfileBestResultsAreBoardRuns(t *testing.T) {
 	env := newBenchEnv(t)
-	freestyle := env.freestyle("alice", []byte(fixPatch), 500, "freestyle-model")
+	// The freestyle pass has fewer tokens: unfiltered, it would be Alice's best result.
+	freestyle := env.freestyle("alice", []byte(fixPatch), 100, "freestyle-model")
 	env.g.processNext(context.Background())
-	env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(fixPatch), tokens: 300})
+	bench := env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(fixPatch), tokens: 300})
 	env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(almostPatch), tokens: 300})
 	page := env.get("/u/Alice")
-	for _, want := range []string{"<strong>2</strong><span>Benchmark runs</span>", "<strong>1</strong><span>Solved</span>", "<strong>1</strong><span>Challenges solved</span>", "<td>minimal</td>", "<th>Board</th>"} {
+	best := page[strings.Index(page, `aria-label="Best results"`):]
+	best = best[:strings.Index(best, "</table>")]
+	if !strings.Contains(best, "/r/"+bench) || !strings.Contains(best, "<td>minimal</td>") || strings.Contains(best, "/r/"+freestyle) || strings.Contains(best, "freestyle-model") {
+		t.Fatalf("best results must be board runs only: %s", best)
+	}
+	for _, want := range []string{"<strong>3</strong><span>Runs</span>", "<strong>2</strong><span>Passed</span>", "<strong>1</strong><span>Challenges solved</span>", "<td>Benchmark</td><td>minimal</td>", "<td>Freestyle</td><td>informed</td>"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("profile lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "Best freestyle results") || strings.Contains(page, "<td>Freestyle</td>") || strings.Contains(page, "<th>Track</th>") {
-		t.Fatal("profile still shows the freestyle track")
+	if strings.Contains(page, "Best freestyle results") || strings.Contains(page, "Benchmark runs solved") {
+		t.Fatal("profile still splits freestyle and benchmark stats")
 	}
 	if strings.Contains(page, "The 50 most recent runs.") {
 		t.Fatal("short profile says it is cut")
@@ -743,7 +750,7 @@ func TestBenchBoardOneRowPerModel(t *testing.T) {
 	// A freestyle run never shows on the Benchmark board.
 	env.freestyle("alice", []byte(fixPatch), 50, "freestyle-only")
 	env.g.processNext(context.Background())
-	page := env.get("/c/abc-001")
+	page := env.get("/c/abc-001?preset=minimal")
 	rows := benchRows(t, page)
 	if len(rows) != 3 || rows[0].model != "llama3.2:3b" || rows[0].rate != "1/1" || rows[1].digest != other || rows[1].rate != "3/4" || rows[1].tokens != "650" || rows[2].digest != "sha256:"+strings.Repeat("8", 64) || rows[2].rate != "3/4" || rows[2].tokens != "2,500" {
 		t.Fatalf("board rows wrong: %+v", rows)
@@ -794,8 +801,8 @@ func TestBenchCustomPresetBoardsSeparated(t *testing.T) {
 		return strings.Join(names, ",")
 	}
 	for path, want := range map[string]string{
-		"/c/abc-001":               "minimal-model 1/1",
-		"/c/abc-001?preset=guided": "guided-model 1/1",
+		"/c/abc-001?preset=minimal":                         "minimal-model 1/1",
+		"/c/abc-001?preset=guided":                          "guided-model 1/1",
 		"/c/abc-001?preset=custom&prompt=" + shaOf(customA): "custom-a-model 1/1",
 		"/c/abc-001?preset=custom&prompt=" + shaOf(customB): "custom-b-model 0/1",
 		"/bench": "minimal-model 1/1",
@@ -842,7 +849,7 @@ func TestBenchPromptVersionsNotMixed(t *testing.T) {
 	// Before any run uses the newest harness's text, the default board is that text's, empty,
 	// and the older version is one tab away.
 	env.bench(env.alice, benchOpts{model: "early-old-model", patch: []byte(fixPatch)})
-	page := env.get("/c/abc-001")
+	page := env.get("/c/abc-001?preset=minimal")
 	if rows := benchRows(t, page); len(rows) != 0 || !strings.Contains(page, "<pre>"+revised+"</pre>") || !strings.Contains(page, "?preset=minimal&amp;prompt="+oldSHA) {
 		t.Fatalf("current prompt with no runs: %+v", rows)
 	}
@@ -850,7 +857,7 @@ func TestBenchPromptVersionsNotMixed(t *testing.T) {
 	// the older text after the newer one does not make the older text current again.
 	env.bench(env.alice, benchOpts{model: "new-text-model", harness: "0.2.1-test", text: revised, patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{model: "old-text-model", patch: []byte(fixPatch)})
-	page = env.get("/c/abc-001")
+	page = env.get("/c/abc-001?preset=minimal")
 	rows := benchRows(t, page)
 	if len(rows) != 1 || rows[0].model != "new-text-model" || !strings.Contains(page, `aria-label="Prompt version"`) {
 		t.Fatalf("the newest minimal prompt must be the default and versions must not mix: %+v", rows)
@@ -1017,14 +1024,14 @@ func TestBenchMachineRecord(t *testing.T) {
 	gateTimedOut := env.bench(env.bob, benchOpts{model: "quiet-model", patch: patch, tokens: 5000, ms: 90000, endFields: timedOut})
 	env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000})
 	gateOnly := env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000, endFields: map[string]any{"quiet_gate": map[string]any{"waited_ms": 0, "timed_out": false}}})
-	rows := benchRows(t, env.get("/c/abc-001"))
+	rows := benchRows(t, env.get("/c/abc-001?preset=minimal"))
 	if len(rows) != 2 || rows[1].model != "quiet-model" || rows[1].rate != "4/5" || rows[1].tokens != "3,000" || rows[1].time != "3.0 s" || rows[1].quiet != "2" {
 		t.Fatalf("speed must use quiet runs only, solve rate and tokens every run: %+v", rows)
 	}
 	if rows[0].model != "unknown-model" || rows[0].time != "·" || rows[0].quiet != "0" {
 		t.Fatalf("a run without a machine record must not count as quiet: %+v", rows)
 	}
-	if !strings.Contains(env.get("/c/abc-001"), "Median time is over quiet runs only") {
+	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "Median time is over quiet runs only") {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	for id, want := range map[string]string{
@@ -1122,7 +1129,7 @@ func TestFreestyleRunsStayOffBoards(t *testing.T) {
 	home := env.get("/")
 	row := home[strings.Index(home, `href="/c/abc-001"`):]
 	row = row[:strings.Index(row, "</tr>")]
-	for _, want := range []string{"50.0%<small>1 of 2 runs</small>", "<td class=\"mono\">1</td>", "bench-only-model<small class=\"mono\">1/2 solved</small>", "<td class=\"mono\">1,000</td>"} {
+	for _, want := range []string{"50.0%<small>1 of 2</small>", "<td class=\"mono\">900<small>"} {
 		if !strings.Contains(row, want) {
 			t.Fatalf("home row lacks %q: %s", want, row)
 		}
@@ -1134,8 +1141,8 @@ func TestFreestyleRunsStayOffBoards(t *testing.T) {
 	if strings.Contains(page, "free-model") || strings.Contains(page, "Alice") || !strings.Contains(page, "1 of 2 benchmark runs solved (50.0%)") {
 		t.Fatal("challenge page shows or counts the freestyle run")
 	}
-	if run := env.get("/r/" + free); strings.Contains(run, "Board rank") {
-		t.Fatal("a freestyle run page still shows a board rank")
+	if run := env.get("/r/" + free); !strings.Contains(run, "<dt>Board rank</dt><dd class=\"big\">·</dd>") || strings.Contains(run, "#1 fewest tokens") {
+		t.Fatal("a freestyle run page shows a board rank")
 	}
 }
 
@@ -1153,7 +1160,7 @@ func TestBenchBoardCountsOnlyGradedRuns(t *testing.T) {
 	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: []byte(almostPatch)}), []byte(almostPatch), "bench", "1"); status != 202 {
 		t.Fatalf("queued bench upload: %d %v", status, v)
 	}
-	if rows := benchRows(t, env.get("/c/abc-001")); len(rows) != 1 || rows[0].rate != "1/1" {
+	if rows := benchRows(t, env.get("/c/abc-001?preset=minimal")); len(rows) != 1 || rows[0].rate != "1/1" {
 		t.Fatalf("queued and rejected runs must not count: %+v", rows)
 	}
 }
@@ -1165,7 +1172,7 @@ func TestBenchBoardSplitsThinking(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{patch: []byte(almostPatch), think: true, late: []map[string]any{thoughtReply}})
-	page := env.get("/c/abc-001")
+	page := env.get("/c/abc-001?preset=minimal")
 	if rows := benchRows(t, page); len(rows) != 2 || rows[0].rate != "1/1" || rows[1].rate != "0/1" || strings.Count(page, `<span class="tag thinking">thinking</span>`) != 1 {
 		t.Fatalf("thinking on and off must be separate rows: %+v", rows)
 	}
@@ -1181,7 +1188,7 @@ func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
 	thought := env.bench(env.alice, benchOpts{model: "qwen3:8b", patch: []byte(fixPatch), think: true, late: []map[string]any{thoughtReply}})
 	env.bench(env.alice, benchOpts{model: "qwen3:8b", patch: []byte(almostPatch), think: true})
 	tag := `<span class="tag thinking">thinking</span>`
-	for _, path := range []string{"/c/abc-001", "/bench"} {
+	for _, path := range []string{"/c/abc-001?preset=minimal", "/bench"} {
 		page := env.get(path)
 		rows := benchRows(t, page)
 		if len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span> "+tag) {
@@ -1203,7 +1210,7 @@ func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
 	if _, e := env.db.Exec("UPDATE runs SET thinking_seen=NULL WHERE id=?", quiet); e != nil {
 		t.Fatal(e)
 	}
-	if page := env.get("/c/abc-001"); strings.Count(page, tag) != 2 || !strings.Contains(page, "<span>qwen3:4b-instruct</span> "+tag) {
+	if page := env.get("/c/abc-001?preset=minimal"); strings.Count(page, tag) != 2 || !strings.Contains(page, "<span>qwen3:4b-instruct</span> "+tag) {
 		t.Fatal("a think run stored before migration 021 must keep its thinking tag")
 	}
 }
@@ -1351,7 +1358,7 @@ func TestBenchSamplerSplitsRows(t *testing.T) {
 	}
 	env.bench(env.bob, benchOpts{patch: []byte(almostPatch), tokens: 9000, seed: 7002, start: map[string]any{"sampler": sampler(7002, map[string]any{"temperature": 1.0, "top_k": 20})}})
 	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), model: "other-model", seed: 7003})
-	rows := benchRows(t, env.get("/c/abc-001"))
+	rows := benchRows(t, env.get("/c/abc-001?preset=minimal"))
 	if len(rows) != 3 {
 		t.Fatalf("rows %+v, want 3 (two samplers of qwen3:8b, one other-model)", rows)
 	}
@@ -1398,7 +1405,7 @@ func TestBenchSamplerSplitsRows(t *testing.T) {
 	if _, e = env.db.Exec("UPDATE runs SET sampler_sha256=NULL WHERE model_name='qwen3:8b' AND seed=7000"); e != nil {
 		t.Fatal(e)
 	}
-	if again := benchRows(t, env.get("/c/abc-001")); !reflect.DeepEqual(again, rows) {
+	if again := benchRows(t, env.get("/c/abc-001?preset=minimal")); !reflect.DeepEqual(again, rows) {
 		t.Fatalf("rows after clearing a stored hash %+v, want %+v", again, rows)
 	}
 }

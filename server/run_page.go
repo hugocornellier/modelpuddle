@@ -70,6 +70,33 @@ func traceBlocks(b []byte) []traceBlock {
 	return blocks
 }
 
+// runRank is the run's position on its challenge's board in one ranking category (0 when it is
+// not ranked there: it is not a board run, another run of its model ranks, or the category
+// cannot measure it).
+func (a *app) runRank(challengeID, runID, order string) (int, error) {
+	category, ok := rankingByKey(order)
+	if !ok {
+		return 0, fmt.Errorf("unknown ranking %q", order)
+	}
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+category.Filter+`) SELECT id FROM best WHERE model_rank=1 ORDER BY `+category.Order, challengeID)
+	if e != nil {
+		return 0, e
+	}
+	defer rows.Close()
+	rank := 0
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			return 0, e
+		}
+		rank++
+		if id == runID {
+			return rank, nil
+		}
+	}
+	return 0, rows.Err()
+}
+
 func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var name, owner, challengeID, model, quant, status, mode, harness string
@@ -108,6 +135,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "run unavailable")
 		return
 	}
+	ranks := map[string]int{}
 	var bench *benchRunFacts
 	backURL := "/c/" + challengeID
 	if track == "benchmark" {
@@ -121,7 +149,14 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		if len(presetSHA.String) == 64 {
 			bench.PresetShort = presetSHA.String[:12]
 			bench.PresetURL = benchURL(challengeID, presetID.String, presetSHA.String)
-			backURL = bench.PresetURL
+		}
+	}
+	if status == "passed" && track == "benchmark" {
+		for _, category := range rankings {
+			if ranks[category.Key], e = a.runRank(challengeID, id, category.Key); e != nil {
+				fail(w, 500, "run unavailable")
+				return
+			}
 		}
 	}
 	params := "parameter count not recorded"
@@ -147,7 +182,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "ModelSize": formatModelBytes(modelBytes), "Compute": formatCompute(flops), "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+	a.renderPage(w, r, "Run "+id, runBody, map[string]any{"ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "RankTime": ranks["time"], "RankCompute": ranks["compute"], "RankTokens": ranks["tokens"], "ModelSize": formatModelBytes(modelBytes), "Compute": formatCompute(flops), "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
 }
 
 // patchGradeErrorText explains a bench run that failed because its patch broke grading.

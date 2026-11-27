@@ -115,6 +115,7 @@ func TestThinkingRecordedAndShown(t *testing.T) {
 	if _, err := db.Exec("UPDATE runs SET think=1 WHERE id=?", id); err != nil {
 		t.Fatal(err)
 	}
+	asBoardRuns(t, db)
 	dir := filepath.Join(c.dataDir, "runs", id)
 	if err := os.WriteFile(filepath.Join(dir, "trace.jsonl"), thinkTrace(patch, true), 0600); err != nil {
 		t.Fatal(err)
@@ -137,6 +138,9 @@ func TestThinkingRecordedAndShown(t *testing.T) {
 			t.Fatalf("%s: %d", path, res.StatusCode)
 		}
 		return string(body)
+	}
+	if board := get("/c/abc-001?sort=tokens"); !strings.Contains(board, `<span class="tag thinking">thinking</span>`) {
+		t.Fatal("board row is not tagged thinking")
 	}
 	page := get("/r/" + id)
 	for _, want := range []string{"thinking on", ">thinking ~120</span>", ">thinking ~20</span>", "~140 thinking</span>"} {

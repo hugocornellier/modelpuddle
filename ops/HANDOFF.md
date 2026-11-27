@@ -41,10 +41,18 @@ submitted run is public. The main value is learning from each other's runs.
   their files after a fresh backup, and so are the demo players that only held them (made by
   `ops/import-demo-runs.sh`, plus the two empty ones from the rejected gemma4 `cap_hit` uploads). The owner's account
   and every real account stay. This reverses the earlier "old runs archived, never deleted" rule.
-- Site: no Track tabs, no Freestyle boards, record history or ranks. `/c/<id>` is the Benchmark board; an old link with
-  `track`, `board`, `sort`, `size` or `model` 301s to it (keeping `preset` and `prompt`). The home table shows the
-  minimal preset's benchmark numbers (Solved, Models, Leading model, Median tokens); Get started and Play it say
-  `puddle bench --preset minimal ... --submit`. Profiles count benchmark runs only.
+- Site (owner's scope change, same night): the challenges UI stays as it was before tonight, wiped of the old runs and
+  refilled with benchmark runs. The home table keeps its columns (Acceptance, Fastest, Least Compute, Fewest Tokens;
+  the " Blind" suffix is gone) and `/c/<id>` keeps its classic board with Fastest, Least compute and Fewest tokens,
+  record history and run-page ranks, but both now count benchmark runs on the minimal preset at its current prompt
+  version (the runs `/c/<id>?preset=minimal` shows): acceptance is passed over graded, Fastest takes only quiet runs
+  (`machine_quiet` 1) with measured inference time, compute and tokens as before. One difference: every benchmark run
+  comes from the owner's account, so the board ranks ONE ROW PER MODEL (its best passing run, with the player shown)
+  instead of one per player. No Track or Blind/Informed tabs and no archived note; `?track=` and `?board=` (any value)
+  are ignored, so old links render the normal board with 200. `?preset=`/`?prompt=` open the per-preset Benchmark
+  board, and `/bench` plus the Benchmark nav link are unchanged (the lead is asking the owner whether to drop them).
+  Get started and Play it say `puddle bench --preset minimal ... --submit`. Profiles count all runs and list Best
+  results from the challenge board.
 - Freestyle uploads (`puddle start`, `puddle submit`) are REFUSED with HTTP 410 `freestyle_closed` and a message
   pointing to `puddle bench`, rather than stored and hidden: hidden runs would pile up unseen, and the grader claims
   freestyle runs before bench runs, so they would delay the sweep. Validation, the grader and `admin demo-submit`
