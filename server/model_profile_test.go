@@ -163,7 +163,7 @@ func TestModelProfilePage(t *testing.T) {
 		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: under 3 runs on 2 challenges">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: under 3 runs on 2 challenges</small>`,
 		`<td class="model-name"><span class="model-line"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: not run on 1 of 2 challenges</small>`,
 		`<dd class="big">2/3</dd>`,
-		`<dd class="big">2</dd><dd>in 1 of 3 runs · 1 cap hit · 0 timeouts</dd>`,
+		`<dt><a href="/about#nudges">Nudges</a></dt><dd class="big">2</dd><dd>in 1 of 3 runs · 1 <a href="/about#cap-hit">cap hit</a> · 0 timeouts</dd>`,
 		`<a class="mono cid" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,

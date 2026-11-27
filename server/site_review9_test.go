@@ -35,7 +35,7 @@ func TestChallengeIDsNeverBreak(t *testing.T) {
 		},
 		"/":          {`<td class="mono"><a class="cid" href="/c/abc-001">abc-001</a></td>`},
 		"/r/" + run:  {` on <a class="cid" href="/c/abc-001">abc-001</a>:`},
-		player[1]:    {`<td><a class="cid" href="/c/abc-001">abc-001</a></td>`},
+		player[1]:    {`<td><a class="cid" href="/c/abc-001">abc-001</a><small>Fix it abc-001</small></td>`},
 		"/c/abc-001": {`<p class="eyebrow"><span class="cid">abc-001</span></p>`},
 	} {
 		page := env.get(path)
@@ -123,7 +123,7 @@ func TestCouldNotRunExplained(t *testing.T) {
 	if player == nil {
 		t.Fatal("run page names no player")
 	}
-	if page := env.get(player[1]); !strings.Contains(page, "<td>"+link+"<small>The patch broke the build or the test setup.</small></td>") {
+	if page := env.get(player[1]); !strings.Contains(page, `<td class="result-cell">`+link+"<small>The patch broke the build or the test setup.</small></td>") {
 		t.Error("player page does not explain Tests could not run")
 	}
 	if !strings.Contains(string(mustAsset(t, "static/style.css")), ".result-help{color:inherit;text-decoration:underline dotted;") {

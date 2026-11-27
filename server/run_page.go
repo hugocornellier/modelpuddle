@@ -120,8 +120,9 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var track, errorCode string
 	var presetID, presetSHA, endReason, engine, cliVersion, thinkSetting, sampler, machine sql.NullString
 	var machineQuiet sql.NullBool
+	var thinkUsed bool // thinking text seen; runs from before that was recorded fall back to the think flag
 	var seed sql.NullInt64
-	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine)
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine,COALESCE(r.thinking_seen,r.think) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine, &thinkUsed)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -161,6 +162,8 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		nudges = nudgeCount(a.c.dataDir, id)
 		if bench.CLI == "dev" {
 			bench.CLI, bench.DevBuild = "development build", true
+		} else if cliVersion.Valid && cliVersion.String != "" {
+			bench.CLIRelease = cliVersion.String
 		}
 		if machineQuiet.Valid {
 			bench.Quiet = map[bool]string{true: "quiet", false: "not quiet"}[machineQuiet.Bool]
@@ -245,7 +248,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with

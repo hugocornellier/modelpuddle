@@ -43,7 +43,7 @@ func TestCollapsedSuiteReadsCouldNotRun(t *testing.T) {
 		t.Fatal("run page names no player")
 	}
 	page := env.get(player[1])
-	if strings.Contains(page, "0 of 1") || strings.Contains(page, "of 4 tests") || !strings.Contains(page, "<td>"+link+"<small>"+couldNotRunDetail+"</small></td>") || !strings.Contains(page, "2 of 6 tests passed") {
+	if strings.Contains(page, "0 of 1") || strings.Contains(page, "of 4 tests") || !strings.Contains(page, `<td class="result-cell">`+link+"<small>"+couldNotRunDetail+"</small></td>") || !strings.Contains(page, "2 of 6 tests passed") {
 		t.Error("player page does not read could-not-run and full-suite counts")
 	}
 }
@@ -75,7 +75,8 @@ func TestOverallBoardDotsMatchBench(t *testing.T) {
 	}
 }
 
-// Player page Recent runs: track and board are one column ("Benchmark · minimal").
+// Player page Recent runs: track and board are one column ("Benchmark · minimal"), after the
+// challenge and its result so a phone shows the outcome without scrolling.
 func TestRecentRunsOneTrackColumn(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch)})
@@ -84,7 +85,7 @@ func TestRecentRunsOneTrackColumn(t *testing.T) {
 	page := env.get("/u/Alice")
 	recent := page[strings.Index(page, `aria-label="Recent runs"`):]
 	recent = recent[:strings.Index(recent, "</table>")]
-	if !strings.Contains(recent, "<th>Date</th><th>Challenge</th><th>Track</th><th>Result</th>") || strings.Contains(recent, "<th>Board</th>") {
+	if !strings.Contains(recent, "<th>Challenge</th><th>Result</th><th>Track</th><th>Date</th>") || strings.Contains(recent, "<th>Board</th>") {
 		t.Error("Recent runs still splits Track and Board")
 	}
 	if !strings.Contains(recent, "<td>Benchmark · minimal</td>") || !strings.Contains(recent, "<td>Freestyle · informed</td>") {

@@ -143,7 +143,7 @@ func TestThinkingRecordedAndShown(t *testing.T) {
 		t.Fatal("board row is not tagged thinking")
 	}
 	page := get("/r/" + id)
-	for _, want := range []string{"thinking on", ">thinking ~120</span>", ">thinking ~20</span>", "~140 thinking</span>"} {
+	for _, want := range []string{"Thinking: used", ">thinking ~120</span>", ">thinking ~20</span>", "~140 thinking</span>"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("run page lacks %q", want)
 		}

@@ -1033,7 +1033,8 @@ func presetLabel(presetID string) string {
 type benchRunFacts struct {
 	Preset, PresetShort, PresetURL, Seed, Sampler, Engine, CLI, EndReason, ThinkSetting string
 	EndDetail, Quiet, Machine                                                           string
-	DevBuild                                                                            bool // a CLI built from source, with no release number
+	CLIRelease                                                                          string // the CLI's release number, "" for a development build or when not recorded
+	DevBuild                                                                            bool   // a CLI built from source, with no release number
 }
 
 func samplerText(raw sql.NullString) string {

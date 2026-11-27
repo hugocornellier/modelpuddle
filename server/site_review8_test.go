@@ -188,7 +188,7 @@ func TestRunPageMarkdownLedgerAndNoBreaks(t *testing.T) {
 	if !regexp.MustCompile(`<strong>total so far [0-9.,k]+</strong>`).MatchString(page) {
 		t.Error("the ledger total must say so far")
 	}
-	if !regexp.MustCompile(`: passed, [0-9.]+\x{00a0}(s|ms|min)</h1>`).MatchString(page) || !strings.Contains(page, `Bench harness <span class="nowrap">`) {
+	if !regexp.MustCompile(`: passed, [0-9.]+\x{00a0}(s|ms|min)</h1>`).MatchString(page) || !strings.Contains(page, `<a href="/about#harness">Harness</a> <span class="nowrap">`) {
 		t.Error("the headline time and harness version must not break")
 	}
 }

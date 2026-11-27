@@ -657,7 +657,7 @@ func TestProfileBestResultsAreBoardRuns(t *testing.T) {
 	page := env.get("/u/Alice")
 	best := page[strings.Index(page, `aria-label="Best results"`):]
 	best = best[:strings.Index(best, "</table>")]
-	if !strings.Contains(best, "/r/"+bench) || !strings.Contains(best, "<td>minimal</td>") || strings.Contains(best, "/r/"+freestyle) || strings.Contains(best, "freestyle-model") {
+	if !strings.Contains(best, "/r/"+bench) || !strings.Contains(best, "<td>Benchmark · minimal</td>") || strings.Contains(best, "/r/"+freestyle) || strings.Contains(best, "freestyle-model") {
 		t.Fatalf("best results must be board runs only: %s", best)
 	}
 	for _, want := range []string{"<strong>3</strong><span>Runs</span>", "<strong>2</strong><span>Passed</span>", "<strong>1</strong><span>Challenges solved</span>", "<td>Benchmark · minimal</td>", "<td>Freestyle · informed</td>"} {
@@ -676,7 +676,7 @@ func TestProfileBestResultsAreBoardRuns(t *testing.T) {
 	}
 	page = env.get("/u/Alice")
 	recent := page[strings.Index(page, `aria-label="Recent runs"`):]
-	if n := strings.Count(recent[:strings.Index(recent, "</table>")], "<tr><td class=\"mono\">"); n != 50 || !strings.Contains(recent, "The 50 most recent runs.") || strings.Contains(recent, "/r/"+freestyle) {
+	if n := strings.Count(recent[:strings.Index(recent, "</table>")], "<tr><td><a class=\"cid\""); n != 50 || !strings.Contains(recent, "The 50 most recent runs.") || strings.Contains(recent, "/r/"+freestyle) {
 		t.Fatalf("recent runs: %d rows, want the 50 newest and a note", n)
 	}
 }
