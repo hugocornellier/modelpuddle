@@ -89,6 +89,18 @@ class DailySales(unittest.TestCase):
         self.assertEqual(report[("Kochi", "2026-03-04")], (1, 1, 1400))
         self.assertEqual(report[("Kochi", "2026-03-05")], (1, 1, 1300))
 
+    def test_offset_comes_from_the_shop_settings(self):
+        till = Till()
+        till.conn.execute("UPDATE shops SET utc_offset_minutes = -240 WHERE name = 'Toronto'")
+        till.conn.execute("UPDATE shops SET utc_offset_minutes = 60 WHERE name = 'Lisbon'")
+        till.sale("Toronto", "2026-03-04 04:30:00", [(MUG, 1, 1400)])   # 0:30 am on March 4 at -240
+        till.sale("Lisbon", "2026-03-04 23:30:00", [(BEANS, 1, 1300)])  # 0:30 am on March 5 at +60
+        report = till.report()
+        self.assertEqual(report[("Toronto", "2026-03-04")], (1, 1, 1400))
+        self.assertEqual(report[("Toronto", "2026-03-03")][0], 0)
+        self.assertEqual(report[("Lisbon", "2026-03-05")], (1, 1, 1300))
+        self.assertEqual(report[("Lisbon", "2026-03-04")][0], 0)
+
     def test_local_midnight_starts_the_new_day(self):
         till = Till()
         till.sale("Toronto", "2026-03-03 04:59:59", [(MUG, 1, 1400)])   # 11:59:59 pm on March 2 in Toronto

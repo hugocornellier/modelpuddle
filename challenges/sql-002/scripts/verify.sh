@@ -16,19 +16,22 @@ if sys.version_info[:3] != (3, 12, 12):
     print("Environment error: set PYTHON_BIN to the pinned CLI Python 3.12.12 bin directory.", file=sys.stderr)
     sys.exit(2)
 root = Path(sys.argv[1])
-totals = (2, 13)
+totals = (2, 14)
 stub = (0, 0)
 # Each invalid fix: (public passed, grade passed, hidden tests it must fail).
 invalid = {
-    "01-distinct-total.patch": (2, 12, {"test_sales_with_the_same_total_both_count"}),
-    "02-line-cents.patch": (2, 11, {"test_revenue_is_what_the_customer_paid", "test_demo_week_follows_the_rules"}),
-    "03-utc-range.patch": (2, 11, {"test_late_evening_on_the_last_day_is_included", "test_range_edges_east_of_utc"}),
+    "01-distinct-total.patch": (2, 13, {"test_sales_with_the_same_total_both_count"}),
+    "02-line-cents.patch": (2, 12, {"test_revenue_is_what_the_customer_paid", "test_demo_week_follows_the_rules"}),
+    "03-utc-range.patch": (2, 12, {"test_late_evening_on_the_last_day_is_included", "test_range_edges_east_of_utc"}),
     "04-toronto-offset.patch": (2, 8, {"test_days_east_of_utc", "test_half_hour_offset", "test_local_midnight_starts_the_new_day",
-                                       "test_range_edges_east_of_utc", "test_demo_week_follows_the_rules"}),
-    "05-whole-hours.patch": (2, 12, {"test_half_hour_offset"}),
-    "06-count-lines.patch": (2, 8, {"test_items_add_up_quantities", "test_days_east_of_utc", "test_every_shop_gets_every_day",
+                                       "test_range_edges_east_of_utc", "test_demo_week_follows_the_rules",
+                                       "test_offset_comes_from_the_shop_settings"}),
+    "05-whole-hours.patch": (2, 13, {"test_half_hour_offset"}),
+    "06-count-lines.patch": (2, 9, {"test_items_add_up_quantities", "test_days_east_of_utc", "test_every_shop_gets_every_day",
                                     "test_revenue_is_what_the_customer_paid", "test_demo_week_follows_the_rules"}),
-    "07-void-kept.patch": (2, 11, {"test_voided_sales_stay_out", "test_demo_week_follows_the_rules"}),
+    "07-void-kept.patch": (2, 12, {"test_voided_sales_stay_out", "test_demo_week_follows_the_rules"}),
+    "08-offsets-by-shop-name.patch": (2, 13, {"test_offset_comes_from_the_shop_settings"}),
+    "09-offsets-by-shop-id.patch": (2, 13, {"test_offset_comes_from_the_shop_settings"}),
 }
 
 with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:

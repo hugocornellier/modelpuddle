@@ -3,8 +3,8 @@
 This is a draft medium challenge using the `python` kind, the second
 SQLite one after sql-001. Only `repo/src/` is editable. The harness
 version (0.1.3-dev), context window (65536) and request cap (60 per turn)
-follow sql-001's conventions. Bench v2's plan names harness 0.2.1-dev;
-whether this challenge moves to it is the lead's call before publishing.
+follow sql-001's conventions. `harness_version` is the play-mode harness;
+bench runs use the bench harness (0.2.1-dev), so it stays 0.1.3-dev.
 
 The app is `tillroll`, a small reporting CLI over a coffee-shop till
 database (568 lines in `src/`, plus `schema.sql` and a 236-line demo
@@ -27,20 +27,22 @@ PATH=/absolute/path/to/runtime/bin:$PATH python3 -I -B challenges/sql-002/secret
 Both create temporary trees through `tempfile`; set `TMPDIR` to a scratch
 folder. The verifier applies each patch to a fresh repo copy with
 `patch -p1 --fuzz=0 --batch` and checks exact counts: the stub scores
-public 0/2 and grade 0/13; the solution and the three alternatives
+public 0/2 and grade 0/14; the solution and the three alternatives
 (`python-buckets`, `epoch-arithmetic`, `first-line-total`) score 2/2 and
-13/13. Each invalid fix passes public 2/2 and fails a named set of hidden
+14/14. Each invalid fix passes public 2/2 and fails a named set of hidden
 tests:
 
 | Invalid fix | Grade | What it gets wrong |
 |---|---|---|
-| 01-distinct-total | 12/13 | `SUM(DISTINCT total)` drops equal totals |
-| 02-line-cents | 11/13 | revenue from line amounts, ignoring the discount |
-| 03-utc-range | 11/13 | local day in SELECT, UTC day in the range filter |
-| 04-toronto-offset | 8/13 | hardcodes Toronto's -300 for every shop |
-| 05-whole-hours | 12/13 | offset rounded to whole hours (breaks Kochi +330) |
-| 06-count-lines | 8/13 | items counts lines, not quantities |
-| 07-void-kept | 11/13 | status filter dropped |
+| 01-distinct-total | 13/14 | `SUM(DISTINCT total)` drops equal totals |
+| 02-line-cents | 12/14 | revenue from line amounts, ignoring the discount |
+| 03-utc-range | 12/14 | local day in SELECT, UTC day in the range filter |
+| 04-toronto-offset | 8/14 | hardcodes Toronto's -300 for every shop |
+| 05-whole-hours | 13/14 | offset rounded to whole hours (breaks Kochi +330) |
+| 06-count-lines | 9/14 | items counts lines, not quantities |
+| 07-void-kept | 12/14 | status filter dropped |
+| 08-offsets-by-shop-name | 13/14 | offsets hardcoded per shop name, not read from `shops` |
+| 09-offsets-by-shop-id | 13/14 | offsets hardcoded per shop id, not read from `shops` |
 
 The admin self-test picks the first sorted invalid fix, 01-distinct-total.
 

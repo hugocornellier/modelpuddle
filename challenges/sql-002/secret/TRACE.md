@@ -6,14 +6,14 @@ Ticket sentences (description.md), numbered:
 - **T2** "And when I ask for March 1 to March 7, a sale from late in the evening of March 7 is missing completely."
 - **T3** "Each shop's days should follow that shop's own local time, using the UTC offset in its settings: both for
   the day a sale is listed under and for which sales fall inside the dates I ask for."
-- **T4** "A sale with several items seems to be counted once per item."
-- **T5** "Revenue should be what the customer paid for each sale (its total, after any discount), counted once per sale."
+- **T4** "A sale with several items seems to be counted once per line on the receipt."
+- **T5** "Revenue should be what the customer paid for each sale (its total, which already has any discount taken off), counted once per sale."
 - **T6** "The Sales column should still be the number of sales, and the Items column the number of items sold
   (quantities added up)."
 - **T7** "Voided sales should stay out of the report,"
 - **T8** "and every shop should still get a line for every day I ask for, with zeros on days without sales."
 
-Every hidden test is in `secret/tests/grade/test_daily_sales.py`. All of them call
+All 14 hidden tests are in `secret/tests/grade/test_daily_sales.py`. All of them call
 `reports.daily_sales(conn, start, end)`, the function the public tests already show, over a database
 built from the locked `schema.sql`. Shop offsets are the setting T3 names (`shops.utc_offset_minutes`):
 Lisbon 0, Toronto -300, Osaka +540, Kochi +330. Every sale time in a test has a comment giving its local time.
@@ -26,8 +26,9 @@ Lisbon 0, Toronto -300, Osaka +540, Kochi +330. Every sale time in a test has a 
 | `test_range_edges_east_of_utc` | Osaka 7 am Mar 1 (22:00 UTC Feb 28) is in on Mar 1; 0:30 am Mar 8 is not counted | T3 (which sales fall inside), for a shop east of UTC |
 | `test_days_east_of_utc` | Osaka 11:30 pm Mar 4 on Mar 4; 1 am Mar 5 on Mar 5 | T3 (day listed under) |
 | `test_half_hour_offset` | Kochi 11:45 pm Mar 4 on Mar 4; 0:15 am Mar 5 on Mar 5 | T3 ("using the UTC offset in its settings": the offset is minutes, 330) |
+| `test_offset_comes_from_the_shop_settings` | with Toronto changed to -240 and Lisbon to +60 in `shops`, a sale at local 0:30 am lands on the new day in both | T3 ("using the UTC offset in its settings": read from the setting, not hardcoded per shop) |
 | `test_local_midnight_starts_the_new_day` | 23:59:59 local is the old day, 00:00:00 local the new day, in Toronto and in Lisbon | T3 (local time decides the day) |
-| `test_revenue_is_what_the_customer_paid` | a discounted sale counts its total (lines minus discount), plus a second sale | T5 ("its total, after any discount"), T6 |
+| `test_revenue_is_what_the_customer_paid` | a discounted sale counts its total (lines minus discount), plus a second sale | T5 ("its total, which already has any discount taken off"), T6 |
 | `test_sales_with_the_same_total_both_count` | two sales with equal totals on one day: 2 sales, both totals added | T5 ("counted once per sale"), T6 |
 | `test_items_add_up_quantities` | lines with qty 3, 2 and 1 give 6 items | T6 ("quantities added up") |
 | `test_voided_sales_stay_out` | a void sale next to a paid one adds nothing; a day with only a void sale is all zeros | T7, T8 |

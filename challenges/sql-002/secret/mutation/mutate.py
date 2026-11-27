@@ -110,7 +110,7 @@ def main():
             subprocess.run(["patch", "-p1", "--fuzz=0", "--batch"], cwd=ref, stdin=patch, check=True,
                            stdout=subprocess.DEVNULL)
         passed, total = grade(ref, temp)
-        assert passed == total == 13, ("reference does not pass", passed, total)
+        assert passed == total == 14, ("reference does not pass", passed, total)
         sql = (ref / QUERY).read_text(encoding="utf-8")
         py = (ref / REPORTS).read_text(encoding="utf-8")
         body = sql.index("SELECT")
