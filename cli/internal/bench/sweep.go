@@ -221,7 +221,7 @@ func describe(l Line) string {
 		s += ": " + l.Error
 	}
 	if m := l.Machine; m != nil && !m.Quiet {
-		s += fmt.Sprintf(" (machine not quiet: load median %.1f, %d busy foreign runners", m.LoadMedian, m.ForeignGPUProcs)
+		s += fmt.Sprintf(" (machine not quiet: other programs median %.1f cores, %d busy foreign runners", m.OtherCPUMedian/100, m.ForeignGPUProcs)
 		if m.Gate.TimedOut {
 			s += ", quiet gate timed out"
 		}
