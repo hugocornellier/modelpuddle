@@ -18,15 +18,24 @@ if sys.version_info[:3] != (3, 12, 12):
 root = Path(sys.argv[1])
 totals = (5, 14)
 stub = (4, 7)
+FIVE_KG = "test_shipping.Limits.test_ticket_order_of_five_kilograms"
+SEVERAL = "test_shipping.Limits.test_several_items_reaching_two_kilograms"
+TWENTY_KG = "test_shipping.Limits.test_ticket_order_of_twenty_kilograms_ships_as_one_parcel"
+ONE_GRAM = "test_shipping.Limits.test_one_gram_over_a_limit_moves_up"
+ONE_GRAM_PARCEL = "test_shipping.Limits.test_one_gram_over_twenty_kilograms_needs_a_second_parcel"
+# Expected public and grade counts, and the exact grade tests each invalid fix fails.
 invalid = {
-    "01-bisect-left-only.patch": (5, 11), "02-round-in-quote.patch": (5, 12),
-    "03-tolerance-in-bands-only.patch": (5, 13), "04-round-to-ten-grams.patch": (5, 12),
+    "01-bisect-left-only.patch": ((5, 11), {FIVE_KG, SEVERAL, TWENTY_KG}),
+    "02-round-in-quote.patch": ((5, 12), {ONE_GRAM, TWENTY_KG}),
+    "03-tolerance-in-bands-only.patch": ((5, 13), {TWENTY_KG}),
+    "04-round-to-ten-grams.patch": ((5, 12), {ONE_GRAM, ONE_GRAM_PARCEL}),
+    "05-tolerance-one-gram.patch": ((5, 12), {ONE_GRAM, ONE_GRAM_PARCEL}),
 }
 
 with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:
     temp = Path(temp)
 
-    def check(label, patch, expected):
+    def check(label, patch, expected, failing=None):
         workspace = temp / label
         shutil.copytree(root / "repo", workspace)
         if patch is not None:
@@ -52,6 +61,9 @@ with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:
             assert report["numPendingTests"] == 0, (label, mode, report)
             assert report["success"] == (passed == totals[index]), (label, mode, report)
             assert run.returncode == (0 if passed == totals[index] else 1), (label, mode, run.stderr)
+            if mode == "grade" and failing is not None:
+                failed = {row["fullName"] for row in rows if row["status"] != "passed"}
+                assert failed == failing, (label, "wrong failing tests", sorted(failed))
             counts.append(str(passed) + "/" + str(len(rows)))
         print("ok    " + label + ": public " + counts[0] + ", grade " + counts[1])
 
@@ -64,6 +76,6 @@ with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:
     bad = sorted((root / "secret/invalid-fixes").glob("*.patch"))
     assert {p.name for p in bad} == set(invalid), "Every invalid patch must declare its expected counts"
     for patch in bad:
-        check("invalid-" + patch.stem, patch, invalid[patch.name])
+        check("invalid-" + patch.stem, patch, *invalid[patch.name])
 print(root.name + ": all checks passed")
 PY

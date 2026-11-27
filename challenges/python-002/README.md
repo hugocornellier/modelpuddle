@@ -39,9 +39,16 @@ float drift from the ticket's numbers.
   both the band lookup and the packer's limit.
 - `secret/alt-fixes/rounded-sums.patch`: keep floats, round parcel sums to
   6 decimals in the packer, `bisect_left`.
+- `secret/alt-fixes/round-to-grams.patch`: keep floats, round to 3
+  decimals (whole grams) in both the band lookup and the packer's limit,
+  `bisect_left`. Rounding to the gram is correct, not a lucky tolerance:
+  every catalog weight is a whole number of grams, and the ticket's
+  smallest unit is one gram ("one gram over a limit"), so a sum of whole
+  grams rounded to the gram is exact.
 - `secret/invalid-fixes/`: `01-bisect-left-only` (the selected separating
   fix for the admin self-test), `02-round-in-quote`,
-  `03-tolerance-in-bands-only`, `04-round-to-ten-grams`. Each passes public
+  `03-tolerance-in-bands-only`, `04-round-to-ten-grams`,
+  `05-tolerance-one-gram`. Each passes public
   5/5 and fails the grade suite; `secret/TRACE.md` lists which tests catch
   each one.
 
@@ -67,16 +74,18 @@ PATH=/absolute/path/to/runtime/bin:$PATH python3 -I -B challenges/python-002/sec
 `scripts/verify.sh` is python-001's verifier with python-002's counts. It
 copies `repo/` fresh for each patch, applies it with
 `patch -p1 --fuzz=0 --batch`, and checks exact counts, the JSON summary,
-statuses and exit codes:
+statuses and exit codes, and for each invalid fix the exact set of grade
+tests it fails:
 
 | Patch | Public | Grade |
 |---|---|---|
 | stub | 4/5 | 7/14 |
-| solution and the 3 alt fixes | 5/5 | 14/14 |
+| solution and the 4 alt fixes | 5/5 | 14/14 |
 | 01-bisect-left-only | 5/5 | 11/14 |
 | 02-round-in-quote | 5/5 | 12/14 |
 | 03-tolerance-in-bands-only | 5/5 | 13/14 |
 | 04-round-to-ten-grams | 5/5 | 12/14 |
+| 05-tolerance-one-gram | 5/5 | 12/14 |
 
 `secret/mutate.py` applies the solution and mutates the weight parsing,
 the band lookup and the parcel limit (operators, constants,

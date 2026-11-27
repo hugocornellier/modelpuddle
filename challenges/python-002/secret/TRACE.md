@@ -63,5 +63,6 @@ first example (S2).
 | `02-round-in-quote` | 12/14 | `test_one_gram_over_a_limit_moves_up` (2001 g priced as 2 kg), `test_ticket_order_of_twenty_kilograms_ships_as_one_parcel` (packer still splits) |
 | `03-tolerance-in-bands-only` | 13/14 | `test_ticket_order_of_twenty_kilograms_ships_as_one_parcel` (packer still splits) |
 | `04-round-to-ten-grams` | 12/14 | `test_one_gram_over_a_limit_moves_up`, `test_one_gram_over_twenty_kilograms_needs_a_second_parcel` |
+| `05-tolerance-one-gram` | 12/14 | `test_one_gram_over_a_limit_moves_up` (2001 g priced as 2 kg), `test_one_gram_over_twenty_kilograms_needs_a_second_parcel` (20.001 kg fits one parcel) |
 
 Every wrong fix passes all 5 public tests.
