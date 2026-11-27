@@ -50,7 +50,7 @@ func TestRunPageHeadlineTicketAndRecords(t *testing.T) {
 	page := env.get("/r/" + id)
 	for _, want := range []string{
 		"<title>qwen3:8b · abc-001 · ModelPuddle</title>",
-		`<h1><a href="/model/qwen3:8b">qwen3:8b</a> on <a href="/c/abc-001">abc-001</a>: passed, 2.0` + "\u00a0" + `s</h1>`,
+		`<h1><a href="/model/qwen3:8b">qwen3:8b</a> on <a class="cid" href="/c/abc-001">abc-001</a>: passed, 2.0` + "\u00a0" + `s</h1>`,
 		`<div class="speaker">❯ SYSTEM PROMPT · THE TICKET</div><pre class="user-message">You are a coding agent.
 
 # Ticket
@@ -163,7 +163,7 @@ func TestCommandBoxesCopyAsCommands(t *testing.T) {
 	}
 }
 
-// A run page says "none sent" for zero nudges, names an unreleased CLI in words, and trims
+// A run page says "none sent" for zero nudges, names a development CLI build in plain words, and trims
 // the blank lines a model leaves after its message.
 func TestRunPageNudgesCLIAndTrimmedText(t *testing.T) {
 	env := newBenchEnv(t)
@@ -176,8 +176,8 @@ func TestRunPageNudgesCLIAndTrimmedText(t *testing.T) {
 	if !strings.Contains(nudged, `<dt>Nudges</dt><dd class="big">1</dd><dd><a href="/about#nudges">the frozen nudge</a>, sent while the tests failed</dd>`) {
 		t.Error("a nudged run keeps the explanation")
 	}
-	if !strings.Contains(quiet, `<dt>CLI</dt><dd>unreleased build</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd>`) {
-		t.Error("the CLI line needs the version, or unreleased build for a dev build")
+	if !strings.Contains(quiet, `<dt>CLI</dt><dd>development build</dd><dd><a href="/about#dev-build">built from source, not a numbered release</a></dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd></div>`) {
+		t.Error("the CLI line needs the version, or a plain-words development build for a dev build")
 	}
 	if !strings.Contains(quiet, `<div class="model-text"><p>Looking at the code.</p></div>`) {
 		t.Error("model text must be trimmed")

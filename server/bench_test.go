@@ -1040,7 +1040,7 @@ func TestBenchMachineRecord(t *testing.T) {
 	if rows[1].model != "unknown-model" || rows[1].time != "no quiet solve" || rows[1].quiet != "" {
 		t.Fatalf("a run without a machine record must not count as quiet: %+v", rows)
 	}
-	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "median time the median inference of a solved run on a <a href=\"/about#quiet\"") {
+	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "time counts only <a href=\"/about#quiet\" target=\"_top\">quiet-machine</a> runs") {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	for id, want := range map[string]string{

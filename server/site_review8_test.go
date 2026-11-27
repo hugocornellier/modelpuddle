@@ -121,14 +121,15 @@ func TestBackLinksAndByLine(t *testing.T) {
 	}
 }
 
-// The overall board marks efficiency and speed as board places, and the profile labels its
-// median tokens apart from the best-run board ranks.
+// The overall board leads efficiency and speed with the raw medians and marks the board
+// place below as a small labelled place, and the profile labels its median tokens apart
+// from the best-run board ranks.
 func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch), endFields: quietMachine(true)})
 	for _, path := range []string{"/", "/model/qwen3.5:9b"} {
 		page := env.get(path)
-		if strings.Count(page, `<span class="board-place" title="a board place, not a raw value: 100 is first on every`) < 2 {
+		if strings.Count(page, `<small class="board-place" title="100 is first on every`) < 2 || !strings.Contains(page, `<span class="token-value">2.0 s</span><small>median</small>`) {
 			t.Errorf("%s: efficiency and speed need the board place hint", path)
 		}
 	}
@@ -163,7 +164,7 @@ func TestWeakestPickListsTies(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "m", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "m", patch: []byte(almostPatch)})
-	if page := env.get("/model/m"); !strings.Contains(page, `<dt>Weakest</dt><dd class="big"><a href="/c/abc-002">abc-002</a></dd><dd>0/1 solved, its lowest solve rate</dd>`) || strings.Contains(page, "not on the Fewest tokens board") {
+	if page := env.get("/model/m"); !strings.Contains(page, `<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd><dd>0/1 solved, its lowest solve rate</dd>`) || strings.Contains(page, "not on the Fewest tokens board") {
 		t.Error("profile pick markup wrong")
 	}
 }

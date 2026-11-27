@@ -305,8 +305,8 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 	if _, err := db.Exec("UPDATE challenges SET harness_version='v1' WHERE id='abc-001'"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(get(), "<dt>Challenge harness</dt><dd>v1</dd>") {
-		t.Fatal("known harness omitted")
+	if page := get(); strings.Contains(page, "Challenge harness") || strings.Contains(page, "<dd>v1</dd>") {
+		t.Fatal("harness line shown on one challenge but not on others")
 	}
 }
 

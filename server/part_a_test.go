@@ -22,7 +22,7 @@ func TestPlayerResultWording(t *testing.T) {
 		{"passed", n(3), n(3), n(6), n(6), "All tests passed", ""},
 		{"failed", n(3), n(3), n(5), n(6), "5 of 6 tests passed", "Passed the included tests, but not the full suite."},
 		{"failed", n(2), n(3), n(4), n(6), "4 of 6 tests passed", ""},
-		{"failed", n(0), n(0), sql.NullInt64{}, sql.NullInt64{}, "Tests could not run", ""},
+		{"failed", n(0), n(0), sql.NullInt64{}, sql.NullInt64{}, "Tests could not run", couldNotRunDetail},
 		{"rejected", sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, "Tests could not run", ""},
 	} {
 		got, detail := displayResult(tc.status, tc.pp, tc.pt, tc.hp, tc.ht)

@@ -164,21 +164,21 @@ func TestModelProfilePage(t *testing.T) {
 		`<td class="model-name"><span class="model-line"><a href="/model/hf.co/org/m:q4">hf.co/org/m:q4</a></span><small class="provisional">provisional: not run on 1 of 2 challenges</small>`,
 		`<dd class="big">2/3</dd>`,
 		`<dd class="big">2</dd><dd>in 1 of 3 runs · 1 cap hit · 0 timeouts</dd>`,
-		`<a class="mono" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
+		`<a class="mono cid" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
 		"Provisional models are not yet run on every challenge, or have under 3 runs on one",
 		"Score = 90% solve rate + 5% efficiency + 5% speed.",
 		`<a href="/about#scoring">How scoring works</a>`,
-		`<dt>Strongest</dt><dd class="big"><a href="/c/abc-001">abc-001</a></dd><dd>1/1 solved, its highest solve rate</dd>`,
-		`<dt>Weakest</dt><dd class="big"><a href="/c/abc-002">abc-002</a></dd><dd>1/2 solved, its lowest solve rate</dd>`,
+		`<dt>Strongest</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd><dd>1/1 solved, its highest solve rate</dd>`,
+		`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd><dd>1/2 solved, its lowest solve rate</dd>`,
 		`<td class="mono">not checked</td><td class="mono">0</td><td class="mono">cap hit</td>`,
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", "Least compute is the fewest nominal FLOPs of a solved run.",
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
-		"<th>Score /100</th><th>Solved</th><th>Efficiency /100</th><th>Speed /100</th>",
-		`<td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fewest tokens and Least compute board, 0 is last">100</span><small>tokens 100 · compute 100</small><small>~1.1k tokens/solve</small></td><td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fastest board, 0 is last">100</span><small>median 2.0 s</small></td>`,
-		`<td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fewest tokens and Least compute board, 0 is last">0</span><small>tokens 0 · compute n/a</small><small>~3.0k tokens/solve</small></td><td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fastest board, 0 is last">0</span><small>no quiet run</small></td>`,
+		`<th>Score /100</th><th>Solved</th><th title="fewest tokens and least compute, as a place on the boards">Efficiency</th><th title="median time, and the place on the Fastest boards">Speed</th>`,
+		`<td class="mono"><span class="token-value">~1.1k</span><small>tokens/solve</small><small class="board-place" title="100 is first on every Fewest tokens and Least compute board, 0 is last; tokens 100, compute 100">board place 100/100</small></td><td class="mono"><span class="token-value">2.0 s</span><small>median</small><small class="board-place" title="100 is first on every Fastest board, 0 is last">board place 100/100</small></td>`,
+		`<td class="mono"><span class="token-value">~3.0k</span><small>tokens/solve</small><small class="board-place" title="100 is first on every Fewest tokens and Least compute board, 0 is last; tokens 0, compute n/a">board place 0/100</small></td><td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="100 is first on every Fastest board, 0 is last">board place 0/100</small></td>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
@@ -227,7 +227,7 @@ func TestModelProfilePage(t *testing.T) {
 	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<a href="/model/qwen3.5:9b">qwen3.5:9b</a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, "How it works") || strings.Contains(home, `class="current-model"`) {
 		t.Error("home must lead with the overall board, no row marked")
 	}
-	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a href="/c/abc-001">abc-001</a>: passed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
+	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a class="cid" href="/c/abc-001">abc-001</a>: passed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
 		t.Error("run page must lead with the model, the challenge and the outcome")
 	}
 	// hf.co/org/m:q4 has no parameter count: the column says so in words, and so do the ranks.

@@ -294,7 +294,6 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "challenge unavailable")
 		return
 	}
-	showHarness := strings.TrimSpace(harness) != "" && !strings.EqualFold(strings.TrimSpace(harness), "TBD")
 	var publicTests sql.NullInt64
 	a.db.QueryRow("SELECT max(public_total) FROM runs WHERE challenge_id=?", id).Scan(&publicTests)
 	difficultyClass := strings.ToLower(difficulty)
@@ -310,7 +309,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if submitted > 0 {
 		acceptance = fmt.Sprintf("%d of %d benchmark runs solved (%.1f%%)", passed, submitted, 100*float64(passed)/float64(submitted))
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "Harness": harness, "ShowHarness": showHarness, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance}
 	// ?preset= or ?prompt= (the links from /bench and from a run's prompt) opens the challenge's
 	// Benchmark board for that preset and prompt version.
 	if r.URL.Query().Has("preset") || r.URL.Query().Has("prompt") {

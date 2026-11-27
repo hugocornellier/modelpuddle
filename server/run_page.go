@@ -16,6 +16,7 @@ import (
 type traceBlock struct {
 	Kind, Text, Detail, Tool, Path, In, Out, Running string
 	HTML                                             template.HTML // a model message as safe Markdown
+	ThinkingHTML                                     template.HTML // its thinking, as the same safe Markdown
 	Inference                                        string
 	Thinking                                         string
 	Estimate                                         bool
@@ -48,6 +49,7 @@ func traceBlocks(b []byte) []traceBlock {
 		case "llm.response":
 			block := traceBlock{Kind: "MODEL", Text: strings.TrimSpace(field(v, "text")), Detail: strings.TrimSpace(field(v, "thinking")), Model: true}
 			block.HTML = modelMarkdown(block.Text)
+			block.ThinkingHTML = modelMarkdown(block.Detail)
 			timing := replyInference(v)
 			block.Inference, block.Estimate = formatInference(timing.MS, timing.Source)
 			var in, out int64
@@ -158,7 +160,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		}
 		nudges = nudgeCount(a.c.dataDir, id)
 		if bench.CLI == "dev" {
-			bench.CLI = "unreleased build"
+			bench.CLI, bench.DevBuild = "development build", true
 		}
 		if machineQuiet.Valid {
 			bench.Quiet = map[bool]string{true: "quiet", false: "not quiet"}[machineQuiet.Bool]
