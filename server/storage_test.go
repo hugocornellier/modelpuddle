@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"log"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,46 +80,30 @@ func TestStorageProbeCleansUp(t *testing.T) {
 }
 
 func TestSubmission500LogsUnderlyingStorageError(t *testing.T) {
-	db, e := openDB(t.TempDir())
-	if e != nil {
+	env := newBenchEnv(t)
+	runs := filepath.Join(env.c.dataDir, "runs")
+	if e := os.RemoveAll(runs); e != nil {
 		t.Fatal(e)
 	}
-	defer db.Close()
-	uid := hash("dev:alice")
-	token := "pud_" + strings.Repeat("a", 43)
-	if _, e := db.Exec("INSERT INTO users(id,google_sub,email,name,created_at) VALUES(?,?,?,?,?)", uid, "dev:alice", "alice@localhost", "Alice", now()); e != nil {
+	if e := os.WriteFile(runs, []byte("x"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := db.Exec("INSERT INTO cli_tokens(token_hash,user_id,label,created_at) VALUES(?,?,?,?)", hash(token), uid, "test", now()); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := db.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at) VALUES(?,?,?,?,?,?,?,?,?)", "abc-001", "test", "easy", "test", hash("test"), "image", "model", "harness", now()); e != nil {
-		t.Fatal(e)
-	}
-	badRoot := filepath.Join(t.TempDir(), "regular-file")
-	if e := os.WriteFile(badRoot, []byte("x"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	a := &app{c: config{env: "dev", baseURL: "http://example.test", dataDir: badRoot}, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
-	srv := httptest.NewServer(a.routes())
-	defer srv.Close()
 	oldOutput := log.Writer()
 	var journal bytes.Buffer
 	log.SetOutput(&journal)
 	defer log.SetOutput(oldOutput)
-	patch := []byte{}
-	status, response := postRun(t, srv.URL, token, "abc-001", makeTrace("abc-001", patch, 20, 1, "model"), patch)
+	status, response := env.post(env.alice, "abc-001", benchTrace(benchOpts{}), nil, "bench", "1")
 	if status != 500 || response["error"].(map[string]any)["code"] != "server_error" {
 		t.Fatalf("submission response changed: %d %v", status, response)
 	}
-	if !strings.Contains(journal.String(), "submit run storage: create runs directory:") || strings.Contains(journal.String(), token) {
+	if !strings.Contains(journal.String(), "submit run storage: create runs directory:") || strings.Contains(journal.String(), env.alice) {
 		t.Fatalf("underlying storage error missing or token leaked: %s", journal.String())
 	}
-	if _, e := db.Exec("DROP TABLE challenges"); e != nil {
+	if _, e := env.db.Exec("DROP TABLE challenges"); e != nil {
 		t.Fatal(e)
 	}
-	status, response = postRun(t, srv.URL, token, "abc-001", makeTrace("abc-001", patch, 20, 1, "model"), patch)
-	if status != 500 || response["error"].(map[string]any)["code"] != "server_error" || !strings.Contains(journal.String(), "submit run challenge lookup:") || strings.Contains(journal.String(), token) {
+	status, response = env.post(env.alice, "abc-001", benchTrace(benchOpts{}), nil, "bench", "1")
+	if status != 500 || response["error"].(map[string]any)["code"] != "server_error" || !strings.Contains(journal.String(), "submit run challenge lookup:") || strings.Contains(journal.String(), env.alice) {
 		t.Fatalf("challenge lookup 500 was not logged safely: %d %v %s", status, response, journal.String())
 	}
 }

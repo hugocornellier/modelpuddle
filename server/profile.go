@@ -17,23 +17,17 @@ type activityWeek struct {
 	Month string
 	Days  []activityDay
 }
-type profileBest struct {
-	Challenge, Title, Mode, Model, Tokens, Time, RunID string
-	Estimate                                           bool
-}
 type profileRun struct {
-	Date, Challenge, Track, Mode, Result, ResultDetail, Tokens, Time, RunID string
-	Estimate                                                                bool
+	Date, Challenge, Mode, Result, ResultDetail, Tokens, Time, RunID string
+	Estimate                                                         bool
 }
 type profileData struct {
 	Name, Joined                   string
 	Avatar                         avatarView
 	Demo, Own                      bool
 	Runs, Passed, Solved, YearRuns int
-	BenchRuns, BenchPassed         int
 	Weeks                          []activityWeek
 	ActiveDays                     []activityDay
-	Best                           []profileBest
 	Recent                         []profileRun
 	MoreRecent                     bool
 }
@@ -133,8 +127,8 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 	data := profileData{Name: name, Demo: demo, Joined: time.Unix(joined, 0).UTC().Format("Jan 2006"), Avatar: avatarDisplay(color, digest)}
 	viewer, ok := a.session(r)
 	data.Own = ok && viewer.ID == id
-	// The freestyle stats count freestyle runs; benchmark runs are counted on their own.
-	err = a.db.QueryRow(`SELECT COUNT(CASE WHEN track='freestyle' THEN 1 END),COUNT(CASE WHEN track='freestyle' AND status='passed' THEN 1 END),COUNT(DISTINCT CASE WHEN track='freestyle' AND status='passed' THEN challenge_id END),COUNT(CASE WHEN track='benchmark' AND status IN ('passed','failed') THEN 1 END),COUNT(CASE WHEN track='benchmark' AND status='passed' THEN 1 END) FROM runs WHERE user_id=?`, id).Scan(&data.Runs, &data.Passed, &data.Solved, &data.BenchRuns, &data.BenchPassed)
+	// The stats count graded benchmark runs, the runs the boards rank.
+	err = a.db.QueryRow(`SELECT COUNT(*),COUNT(CASE WHEN status='passed' THEN 1 END),COUNT(DISTINCT CASE WHEN status='passed' THEN challenge_id END) FROM runs WHERE user_id=? AND track='benchmark' AND status IN ('passed','failed')`, id).Scan(&data.Runs, &data.Passed, &data.Solved)
 	if err != nil {
 		fail(w, 500, "profile unavailable")
 		return
@@ -164,32 +158,6 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Weeks, data.ActiveDays, data.YearRuns = activityWindow(today, counts)
-	bestRows, err := a.db.Query(`WITH ranked AS (SELECT r.id,r.challenge_id,c.title,r.mode,r.model_name,r.tokens_total,r.inference_ms,r.inference_source,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,r.mode ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS n FROM runs r JOIN challenges c ON c.id=r.challenge_id WHERE r.user_id=? AND r.status='passed' AND r.track='freestyle') SELECT id,challenge_id,title,mode,model_name,tokens_total,inference_ms,inference_source FROM ranked WHERE n=1 ORDER BY challenge_id,mode`, id)
-	if err != nil {
-		fail(w, 500, "profile unavailable")
-		return
-	}
-	for bestRows.Next() {
-		var x profileBest
-		var tokens int64
-		var ms sql.NullInt64
-		var source sql.NullString
-		err = bestRows.Scan(&x.RunID, &x.Challenge, &x.Title, &x.Mode, &x.Model, &tokens, &ms, &source)
-		if err != nil {
-			break
-		}
-		x.Tokens = formatCount(tokens)
-		x.Time, x.Estimate = formatInference(ms, source)
-		data.Best = append(data.Best, x)
-	}
-	if err == nil {
-		err = bestRows.Err()
-	}
-	bestRows.Close()
-	if err != nil {
-		fail(w, 500, "profile unavailable")
-		return
-	}
 	visibility := " AND status IN ('passed','failed')"
 	if data.Own {
 		visibility = ""
@@ -213,10 +181,9 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 			data.MoreRecent = true
 			continue
 		}
-		x.Track = "Freestyle"
 		if track == "benchmark" {
 			// A bench run is always blind; its board is the preset.
-			x.Track, x.Mode = "Benchmark", presetLabel(preset)
+			x.Mode = presetLabel(preset)
 		}
 		x.Result, x.ResultDetail = displayResult(status, pp, pt, hp, ht)
 		x.Tokens = formatCount(tokens)
@@ -235,4 +202,4 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, r, name, profileBody, data)
 }
 
-const profileBody = `<div class="profile-page"><div class="profile-head"><span class="avatar avatar-large {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span><div><p class="eyebrow">player profile</p><h1>{{.Name}}</h1><p class="muted">Joined {{.Joined}}</p></div>{{if .Own}}<a class="button" href="/settings">Change name</a>{{end}}</div><div class="profile-stats"><div><strong>{{.Runs}}</strong><span>Runs</span></div><div><strong>{{.Passed}}</strong><span>Passed</span></div><div><strong>{{.Solved}}</strong><span>Challenges solved</span></div>{{if .BenchRuns}}<div><strong>{{.BenchPassed}}/{{.BenchRuns}}</strong><span>Benchmark runs solved</span></div>{{end}}</div><section><h2 class="section-label">Activity</h2><p class="muted">{{.YearRuns}} {{if eq .YearRuns 1}}run{{else}}runs{{end}} in the last year</p><div class="activity-scroll" tabindex="0" role="region" aria-label="Activity chart"><div class="activity-inner"><div class="activity-months">{{range .Weeks}}<span>{{.Month}}</span>{{end}}</div><div class="activity-chart"><div class="activity-days"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div><div class="activity-weeks">{{range .Weeks}}<div class="activity-week">{{range .Days}}{{if .Future}}<span class="activity-placeholder" aria-hidden="true"></span>{{else}}<span class="activity-cell level-{{.Level}}" title="{{.Title}}" aria-label="{{.Title}}"></span>{{end}}{{end}}</div>{{end}}</div></div></div></div><div class="activity-legend"><span>Less</span><span class="activity-cell level-0"></span><span class="activity-cell level-1"></span><span class="activity-cell level-2"></span><span class="activity-cell level-3"></span><span class="activity-cell level-4"></span><span>More</span></div><details class="activity-list"><summary>Activity by day</summary>{{if .ActiveDays}}<ul>{{range .ActiveDays}}<li>{{.Date}} · {{.Count}} {{if eq .Count 1}}run{{else}}runs{{end}}</li>{{end}}</ul>{{else}}<p>No runs in this period.</p>{{end}}</details></section><section><h2 class="section-label">Best freestyle results</h2><div class="table-scroll" role="region" aria-label="Best freestyle results" tabindex="0"><table><thead><tr><th>Challenge</th><th>Board</th><th>Tokens</th><th>Inference</th><th>Model</th><th>Run</th></tr></thead><tbody>{{range .Best}}<tr><td><a href="/c/{{.Challenge}}">{{.Title}}</a></td><td>{{.Mode}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.Time}}</span>{{else}}{{.Time}}{{end}}</td><td>{{.Model}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="6">No passing runs yet.</td></tr>{{end}}</tbody></table></div></section><section><h2 class="section-label">Recent runs</h2><div class="table-scroll" role="region" aria-label="Recent runs" tabindex="0"><table><thead><tr><th>Date</th><th>Challenge</th><th>Track</th><th>Board</th><th>Result</th><th>Tokens</th><th>Inference</th><th>Run</th></tr></thead><tbody>{{range .Recent}}<tr><td class="mono">{{.Date}}</td><td><a href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td>{{.Track}}</td><td>{{.Mode}}</td><td>{{.Result}}{{if .ResultDetail}}<small>{{.ResultDetail}}</small>{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.Time}}</span>{{else}}{{.Time}}{{end}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="8">No runs yet.</td></tr>{{end}}</tbody></table></div>{{if .MoreRecent}}<p class="muted">The 50 most recent runs.</p>{{end}}</section></div>`
+const profileBody = `<div class="profile-page"><div class="profile-head"><span class="avatar avatar-large {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span><div><p class="eyebrow">player profile</p><h1>{{.Name}}</h1><p class="muted">Joined {{.Joined}}</p></div>{{if .Own}}<a class="button" href="/settings">Change name</a>{{end}}</div><div class="profile-stats"><div><strong>{{.Runs}}</strong><span>Benchmark runs</span></div><div><strong>{{.Passed}}</strong><span>Solved</span></div><div><strong>{{.Solved}}</strong><span>Challenges solved</span></div></div><section><h2 class="section-label">Activity</h2><p class="muted">{{.YearRuns}} {{if eq .YearRuns 1}}run{{else}}runs{{end}} in the last year</p><div class="activity-scroll" tabindex="0" role="region" aria-label="Activity chart"><div class="activity-inner"><div class="activity-months">{{range .Weeks}}<span>{{.Month}}</span>{{end}}</div><div class="activity-chart"><div class="activity-days"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div><div class="activity-weeks">{{range .Weeks}}<div class="activity-week">{{range .Days}}{{if .Future}}<span class="activity-placeholder" aria-hidden="true"></span>{{else}}<span class="activity-cell level-{{.Level}}" title="{{.Title}}" aria-label="{{.Title}}"></span>{{end}}{{end}}</div>{{end}}</div></div></div></div><div class="activity-legend"><span>Less</span><span class="activity-cell level-0"></span><span class="activity-cell level-1"></span><span class="activity-cell level-2"></span><span class="activity-cell level-3"></span><span class="activity-cell level-4"></span><span>More</span></div><details class="activity-list"><summary>Activity by day</summary>{{if .ActiveDays}}<ul>{{range .ActiveDays}}<li>{{.Date}} · {{.Count}} {{if eq .Count 1}}run{{else}}runs{{end}}</li>{{end}}</ul>{{else}}<p>No runs in this period.</p>{{end}}</details></section><section><h2 class="section-label">Recent runs</h2><div class="table-scroll" role="region" aria-label="Recent runs" tabindex="0"><table><thead><tr><th>Date</th><th>Challenge</th><th>Board</th><th>Result</th><th>Tokens</th><th>Inference</th><th>Run</th></tr></thead><tbody>{{range .Recent}}<tr><td class="mono">{{.Date}}</td><td><a href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td>{{.Mode}}</td><td>{{.Result}}{{if .ResultDetail}}<small>{{.ResultDetail}}</small>{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.Time}}</span>{{else}}{{.Time}}{{end}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{else}}<tr><td colspan="7">No runs yet.</td></tr>{{end}}</tbody></table></div>{{if .MoreRecent}}<p class="muted">The 50 most recent runs.</p>{{end}}</section></div>`

@@ -23,6 +23,9 @@ const maxTrace = 5 * 1024 * 1024
 const maxPatch = 256 * 1024
 const maxMultipart = 6 * 1024 * 1024
 
+// freestyleClosed is the message a refused freestyle upload gets; the CLI prints it.
+const freestyleClosed = "ModelPuddle now ranks benchmark runs only, so runs played with your own prompts are no longer accepted. Run the benchmark with CLI 0.4.0 or newer: puddle bench --preset minimal --challenge <id> --submit"
+
 type score struct {
 	In, Out, Total, Turns         int64
 	Model, Quant, Digest, Harness string
@@ -469,6 +472,12 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 		} else {
 			apiError(w, 400, "invalid_request")
 		}
+		return
+	}
+	// The site ranks benchmark runs only, and a freestyle run would be graded before every
+	// queued bench run, so a freestyle upload is refused before anything is stored.
+	if !bench {
+		apiErrorMessage(w, http.StatusGone, "freestyle_closed", freestyleClosed)
 		return
 	}
 	runID, e := submitValidatedTrack(a.c, a.db, u.ID, id, mode, trace, patch, bench)

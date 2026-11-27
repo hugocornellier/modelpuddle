@@ -162,66 +162,46 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
 	alice := "pud_" + strings.Repeat("a", 43)
-	bob := "pud_" + strings.Repeat("b", 43)
+	aliceID, bobID := hash("dev:alice"), hash("dev:bob")
 	testsPatch := []byte("--- a/tests/public/a.test.js\n+++ b/tests/public/a.test.js\n@@ -1 +1 @@\n-old\n+new\n")
-	if status, _ := postRun(t, srv.URL, alice, "abc-001", makeTrace("abc-001", testsPatch, 50, 1, "qwen3:4b-instruct"), testsPatch); status != 400 {
-		t.Fatalf("tests patch accepted: %d", status)
+	var se submissionError
+	if _, e := submitValidated(c, db, aliceID, "abc-001", "blind", makeTrace("abc-001", testsPatch, 50, 1, "qwen3:4b-instruct"), testsPatch); !errors.As(e, &se) || se.code != "invalid_patch" {
+		t.Fatalf("tests patch accepted: %v", e)
 	}
 	badHash := makeTrace("abc-001", []byte("different"), 50, 1, "qwen3:4b-instruct")
-	if status, _ := postRun(t, srv.URL, alice, "abc-001", badHash, []byte(fixPatch)); status != 400 {
-		t.Fatalf("mismatched hash accepted: %d", status)
+	if _, e := submitValidated(c, db, aliceID, "abc-001", "blind", badHash, []byte(fixPatch)); !errors.As(e, &se) || se.code != "invalid_trace" {
+		t.Fatalf("mismatched hash accepted: %v", e)
 	}
-	submit := func(token string, patch []byte, total, turns int) string {
+	// Freestyle uploads over HTTP are refused (TestFreestyleUploadRefused); freestyle runs still
+	// come from admin demo-submit, through the same validation, and the grader grades them.
+	submit := func(uid string, patch []byte, total, turns int) string {
 		t.Helper()
-		status, v := postRun(t, srv.URL, token, "abc-001", makeTrace("abc-001", patch, total, turns, "qwen3:4b-instruct"), patch)
-		if status != 202 || v["status"] != "queued" {
-			t.Fatalf("submit: %d %v", status, v)
+		id, e := submitValidated(c, db, uid, "abc-001", "blind", makeTrace("abc-001", patch, total, turns, "qwen3:4b-instruct"), patch)
+		if e != nil {
+			t.Fatalf("submit: %v", e)
 		}
-		id := v["run_id"].(string)
 		if done, e := g.processNext(ctx); e != nil || !done {
 			t.Fatalf("process: %v %v", done, e)
 		}
 		return id
 	}
-	first := submit(alice, []byte(fixPatch), 100, 3)
+	first := submit(aliceID, []byte(fixPatch), 100, 3)
 	for name, want := range map[string][]byte{"trace.jsonl": makeTrace("abc-001", []byte(fixPatch), 100, 3, "qwen3:4b-instruct"), "final.patch": []byte(fixPatch)} {
 		stored, readErr := os.ReadFile(filepath.Join(c.dataDir, "runs", first, name))
 		if readErr != nil || !bytes.Equal(stored, want) {
-			t.Fatalf("HTTP submission stored %s incorrectly: %v", name, readErr)
+			t.Fatalf("submission stored %s incorrectly: %v", name, readErr)
 		}
 	}
-	second := submit(bob, []byte(fixPatch), 100, 3)
-	readBoard := func() string {
-		t.Helper()
-		res, e := http.Get(srv.URL + "/c/abc-001?board=informed&sort=tokens")
-		if e != nil {
-			t.Fatal(e)
+	second := submit(bobID, []byte(fixPatch), 100, 3)
+	third := submit(aliceID, []byte(fixPatch), 90, 4)
+	fourth := submit(bobID, []byte(fixPatch), 80, 5)
+	for _, id := range []string{second, third, fourth} {
+		var status string
+		if e := db.QueryRow("SELECT status FROM runs WHERE id=? AND track='freestyle'", id).Scan(&status); e != nil || status != "passed" {
+			t.Fatalf("run %s: %v %s", id, e, status)
 		}
-		defer res.Body.Close()
-		b, _ := io.ReadAll(res.Body)
-		if res.StatusCode != 200 {
-			t.Fatalf("board %d", res.StatusCode)
-		}
-		if bytes.Contains(b, []byte("@secret.test")) {
-			t.Fatal("email exposed")
-		}
-		return string(b)
 	}
-	board := readBoard()
-	if strings.Index(board, "/r/"+first) > strings.Index(board, "/r/"+second) || strings.Contains(board, "First Solve") {
-		t.Fatal("tie order wrong or a First Solve badge is shown")
-	}
-	third := submit(alice, []byte(fixPatch), 90, 4)
-	board = readBoard()
-	if strings.Contains(board, "<a href=\"/r/"+first+"\">View</a></td></tr>") || !strings.Contains(board, "/r/"+third) || !strings.Contains(board, "/r/"+second) {
-		t.Fatal("best-per-player wrong")
-	}
-	fourth := submit(bob, []byte(fixPatch), 80, 5)
-	board = readBoard()
-	if strings.Index(board, "/r/"+fourth) > strings.Index(board, "/r/"+third) || strings.Contains(board, "First Solve") {
-		t.Fatal("ranking wrong or a First Solve badge is shown")
-	}
-	failed := submit(alice, []byte(almostPatch), 70, 2)
+	failed := submit(aliceID, []byte(almostPatch), 70, 2)
 	req, _ := http.NewRequest("GET", srv.URL+"/api/runs/"+failed, nil)
 	req.Header.Set("Authorization", "Bearer "+alice)
 	res, e := http.DefaultClient.Do(req)
@@ -234,7 +214,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	if poll["status"] != "failed" || poll["hidden_result"].(map[string]any)["passed"] != float64(5) {
 		t.Fatalf("invalid fix result: %v", poll)
 	}
-	rejected := submit(alice, []byte(rejectPatch), 60, 2)
+	rejected := submit(aliceID, []byte(rejectPatch), 60, 2)
 	req, _ = http.NewRequest("GET", srv.URL+"/api/runs/"+rejected, nil)
 	req.Header.Set("Authorization", "Bearer "+alice)
 	res, e = http.DefaultClient.Do(req)
@@ -262,7 +242,7 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	}
 	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Fewest Tokens Blind</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) {
+	if !bytes.Contains(home, []byte("Fix it")) || !bytes.Contains(home, []byte("<th>Median tokens</th>")) || !bytes.Contains(home, []byte("<td class=\"mono\">·</td>")) || bytes.Contains(home, []byte("@secret.test")) {
 		t.Fatal("home challenge list wrong")
 	}
 	var count int
@@ -277,11 +257,12 @@ func TestSubmissionEndToEnd(t *testing.T) {
 	if e := deleteRun(c, db, fourth, true, &deletion); e != nil {
 		t.Fatal(e)
 	}
-	board = readBoard()
-	if strings.Contains(board, "/r/"+fourth) || !strings.Contains(board, "/r/"+third) {
-		t.Fatal("deleting later passing run did not update leaderboard")
+	if res, e := http.Get(srv.URL + "/r/" + fourth); e != nil || res.StatusCode != 404 {
+		t.Fatalf("deleted run still served: %v", e)
+	} else {
+		res.Body.Close()
 	}
-	t.Log("published immutable fixture; rejected tests/ patch and wrong hash before queue; graded pass and public-only fix; checked tie order, best per player, First Solve, poll API, and escaped pages")
+	t.Log("published immutable fixture; rejected tests/ patch and wrong hash before queue; graded pass and public-only fix; checked the poll API and escaped pages")
 }
 func TestDockerGrader(t *testing.T) {
 	if _, e := exec.LookPath("docker"); e != nil {

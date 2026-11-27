@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Model dots: one colour per model on a challenge, in order of first submission, the same on
-// every board, sort and model tag; no First Solve badge anywhere.
+// Model dots: one colour per model on a challenge, in order of first submission (the bench
+// board uses them); no First Solve badge anywhere.
 func TestModelColorsPerChallenge(t *testing.T) {
 	c, db, id := deleteFixture(t)
 	if _, e := db.Exec("UPDATE runs SET mode='blind',completed_at=submitted_at WHERE id=?", id); e != nil {
@@ -54,26 +54,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		}
 		return string(body)
 	}
-	blind := get("/c/abc-001?sort=tokens")
-	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span></td>`
-	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><span>late-model</span></td>`
-	if !strings.Contains(blind, rowModel) || !strings.Contains(blind, rowLate) || strings.Contains(blind, "model-dot c2") {
-		t.Fatalf("blind board dots wrong: %s", blind)
-	}
-	if !strings.Contains(blind, `<span class="model-dot c1" aria-hidden="true"></span>late-model</a>`) || strings.Contains(blind, `aria-hidden="true"></span>All models</a>`) {
-		t.Fatal("model tags should carry the dot, All models should not")
-	}
-	if strings.Index(blind, "<th>Model</th>") > strings.Index(blind, "<th>Player</th>") || !strings.Contains(blind, "<th>Rank</th><th>Model</th>") || !strings.Contains(blind, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>Prompts</th>") || !strings.Contains(blind, `<td class="quant mono">Q4</td><td class="mono">`) {
-		t.Fatal("model column must come before the player column")
-	}
-	informed := get("/c/abc-001?board=informed&sort=tokens")
-	if !strings.Contains(informed, `<span class="model-dot c2" aria-hidden="true"></span><span>third-model</span>`) || strings.Contains(informed, "model-dot c0") {
-		t.Fatalf("informed board must reuse the per-challenge colours: %s", informed)
-	}
-	if !strings.Contains(get("/c/abc-001?sort=time"), `<th>Rank</th><th>Model</th><th>Inference</th><th>Quant</th>`) {
-		t.Fatal("fastest board column order wrong")
-	}
-	for _, path := range []string{"/c/abc-001", "/c/abc-001?board=informed", "/u/Other"} {
+	for _, path := range []string{"/c/abc-001", "/u/Other"} {
 		if page := get(path); strings.Contains(page, "First Solve") || strings.Contains(page, "First solve") || strings.Contains(page, `class="badge"`) {
 			t.Fatalf("%s still shows First Solve", path)
 		}

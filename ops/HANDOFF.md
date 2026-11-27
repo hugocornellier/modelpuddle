@@ -36,6 +36,32 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### Benchmark-only site (branch `feat/benchmark-only`, 2026-11-26/27): read this first
+- Owner's decisions (2026-11-26 ~22:00 EST): the site is benchmark-only. The 87 old freestyle runs are DELETED with
+  their files after a fresh backup, and so are the demo players that only held them (made by
+  `ops/import-demo-runs.sh`, plus the two empty ones from the rejected gemma4 `cap_hit` uploads). The owner's account
+  and every real account stay. This reverses the earlier "old runs archived, never deleted" rule.
+- Site: no Track tabs, no Freestyle boards, record history or ranks. `/c/<id>` is the Benchmark board; an old link with
+  `track`, `board`, `sort`, `size` or `model` 301s to it (keeping `preset` and `prompt`). The home table shows the
+  minimal preset's benchmark numbers (Solved, Models, Leading model, Median tokens); Get started and Play it say
+  `puddle bench --preset minimal ... --submit`. Profiles count benchmark runs only.
+- Freestyle uploads (`puddle start`, `puddle submit`) are REFUSED with HTTP 410 `freestyle_closed` and a message
+  pointing to `puddle bench`, rather than stored and hidden: hidden runs would pile up unseen, and the grader claims
+  freestyle runs before bench runs, so they would delay the sweep. Validation, the grader and `admin demo-submit`
+  are unchanged.
+- CAVEAT: `puddle bench` is in CLI 0.4.0, which is NOT released (`sh ops/release.sh 0.4.0` needs the owner). Until it
+  ships, the released 0.3.6 can neither play the benchmark nor upload anything, and the site's commands do not work
+  for a new player. Release 0.4.0 together with (or before) this deploy.
+- The delete: `admin scrap-freestyle [--yes]` (`server/admin_scrap.go`, documented in `server/API.md` "Demo
+  players"), run on production by `sh ops/scrap-freestyle.sh` (dry run: stops both services, backs up the database
+  and every file the delete may remove into `/var/backups/modelpuddle/<UTC>-pre-scrap`, prints the plan, restarts),
+  then `sh ops/scrap-freestyle.sh --yes` (the same, then deletes only if the plan has exactly 87 freestyle runs,
+  checks integrity and foreign keys, restarts, self-tests). Restore steps are in the script's header; a restore
+  loses any benchmark run uploaded after that backup. Order: `sh ops/deploy-server.sh` (record `BACKUP=`), the dry
+  run, read it (the kept demo players and kept import directories are listed with the reason), then `--yes`.
+- Rehearsed on a fixture data dir (no production copy was available to the worker): pages before and after, the
+  redirects, the script with stubbed ssh/sudo/systemctl, the 87 guard and the restore.
+
 ### Deploy 2026-11-27 00:10 UTC (benchmark track): read this first
 - Production runs `feat/bench-combined` at a38802f (binary `vcs.revision` checked on the droplet), deployed with
   `sh ops/deploy-server.sh`, run by the owner from the integrate worktree; `release/new-challenges` is fast-forwarded

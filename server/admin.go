@@ -15,7 +15,7 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes] | admin tags [<challenge-id>] | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes] | admin tags [<challenge-id>] | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin scrap-freestyle [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes]")
 	}
 	switch args[1] {
 	case "set-tags":
@@ -108,6 +108,11 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 			return errors.New("usage: admin demo-purge [--yes]")
 		}
 		return demoPurge(c, db, len(args) == 3, os.Stdout)
+	case "scrap-freestyle":
+		if len(args) != 2 && (len(args) != 3 || args[2] != "--yes") {
+			return errors.New("usage: admin scrap-freestyle [--yes]")
+		}
+		return scrapFreestyle(c, db, len(args) == 3, os.Stdout)
 	case "set-run-mode":
 		if len(args) != 4 && (len(args) != 5 || args[4] != "--yes") {
 			return errors.New("usage: admin set-run-mode <run-id> blind|informed [--yes]")

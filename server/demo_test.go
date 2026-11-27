@@ -165,10 +165,10 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
 	for path, wants := range map[string][]string{
-		"/":                      {"<th>Fewest Tokens Blind</th>", `>80<small>`},
-		"/c/abc-001?sort=tokens": {"DemoPlayer", "Record history", "2 of 3 submissions passed"},
-		"/r/" + first:            {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`},
-		"/r/" + second:           {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
+		"/":             {"<th>Median tokens</th>"},
+		"/u/DemoPlayer": {"DemoPlayer"},
+		"/r/" + first:   {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`},
+		"/r/" + second:  {`Run by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
 	} {
 		res, getErr := http.Get(srv.URL + path)
 		if getErr != nil {
@@ -187,16 +187,6 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 		if strings.Contains(string(body), "@demo.invalid") || strings.Contains(string(body), `class="tag demo"`) {
 			t.Fatal("internal demo details shown")
 		}
-	}
-	res, err := http.Get(srv.URL + "/c/abc-001?sort=tokens")
-	if err != nil {
-		t.Fatal(err)
-	}
-	boardBytes, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	board := string(boardBytes)
-	if strings.Contains(board, `class="tag demo"`) || strings.Contains(board, "<th>Date</th>") || strings.Contains(board, `<td class="mono">2026-`) {
-		t.Fatal("board still shows demo labels or date column")
 	}
 	var list bytes.Buffer
 	if err = demoList(db, &list); err != nil {
@@ -277,13 +267,12 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(c.dataDir, "runs", realRun)); err != nil {
 		t.Fatal("real directory removed")
 	}
-	res, err = http.Get(srv.URL + "/")
+	res, err := http.Get(srv.URL + "/r/" + first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	home, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if strings.Contains(string(home), `class="tag demo"`) || !strings.Contains(string(home), ">110<small>·</small></td>") {
-		t.Fatal("home did not return to real best score after purge")
+	if res.StatusCode != 404 {
+		t.Fatalf("purged run page: %d", res.StatusCode)
 	}
 }

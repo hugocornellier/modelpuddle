@@ -22,7 +22,8 @@ import (
 
 // Benchmark runs come from `puddle bench`: every model gets the same preset prompt, no human
 // messages, and N seeded runs with its own sampler defaults. They are stored on the
-// "benchmark" track; every other upload is on the "freestyle" track (the archive).
+// "benchmark" track, the only one the site shows. Freestyle uploads are refused (410
+// freestyle_closed); admin demo-submit still stores runs on the "freestyle" track.
 
 var benchEndReasons = map[string]bool{"done": true, "cap_hit": true, "timeout": true}
 var benchPresetIDs = map[string]bool{"minimal": true, "guided": true, "custom": true}
@@ -926,7 +927,7 @@ const customListBody = `<section><h2 class="section-label">Custom prompts</h2><p
 
 const promptBody = `{{if .PromptVersions}}<nav class="tabs" aria-label="Prompt version">{{range .PromptVersions}}<a href="{{.URL}}"{{if $.Frame}} data-turbo-frame="leaderboard"{{end}} {{if .Selected}}aria-current="page"{{end}}>{{.Short}} · {{.Date}}</a>{{end}}</nav>{{end}}{{if .PromptText}}<details><summary>{{if eq .Preset "custom"}}Custom prompt{{else}}Prompt{{end}} {{.PromptShort}}</summary><pre>{{.PromptText}}</pre></details>{{end}}`
 
-const benchPageBody = `<div class="run-page"><a class="mono" href="/">← challenges</a><p class="eyebrow">benchmark</p><h1>Benchmark: all challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">{{.BenchExplanation}}<small>Across challenges: solved runs over all graded runs, summed per model.{{if .Builtin}} Every challenge counts the current version of this prompt, from the newest benchmark harness; older versions are on each challenge page.{{end}}</small></p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{end}}<p class="notice"><a href="/">Freestyle boards</a> (archived, early harness) are on each challenge page.</p></div>`
+const benchPageBody = `<div class="run-page"><a class="mono" href="/">← challenges</a><p class="eyebrow">benchmark</p><h1>Benchmark: all challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">{{.BenchExplanation}}<small>Across challenges: solved runs over all graded runs, summed per model.{{if .Builtin}} Every challenge counts the current version of this prompt, from the newest benchmark harness; older versions are on each challenge page.{{end}}</small></p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{end}}</div>`
 
 func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 	preset, prompt, ok := benchQuery(r)

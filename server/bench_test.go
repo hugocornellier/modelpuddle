@@ -242,6 +242,17 @@ func (env *benchEnv) bench(token string, o benchOpts) string {
 	return v["run_id"].(string)
 }
 
+// freestyle stores a freestyle run the way admin demo-submit does (HTTP uploads are refused),
+// grades the queue, and returns the run ID. name is "alice" or "bob".
+func (env *benchEnv) freestyle(name string, patch []byte, tokens int, model string) string {
+	env.t.Helper()
+	id, e := submitValidated(env.c, env.db, hash("dev:"+name), "abc-001", "informed", makeTrace("abc-001", patch, tokens, 1, model), patch)
+	if e != nil {
+		env.t.Fatalf("freestyle run: %v", e)
+	}
+	return id
+}
+
 func (env *benchEnv) get(path string) string {
 	env.t.Helper()
 	res, e := http.Get(env.srv.URL + path)
@@ -418,11 +429,17 @@ func TestBenchUploadValidation(t *testing.T) {
 	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "1", "mode", "informed"); status != 400 || !strings.Contains(v["error"].(map[string]any)["message"].(string), "blind") {
 		t.Fatalf("informed bench accepted: %d %v", status, v)
 	}
-	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch, start: map[string]any{"bench": "yes"}}), patch); status != 400 || !strings.Contains(v["error"].(map[string]any)["message"].(string), `bench must be a JSON boolean, not "yes"`) {
-		t.Fatalf("freestyle upload with a string bench: %d %v", status, v)
-	}
-	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch); status != 400 || v["error"].(map[string]any)["code"] != "invalid_trace" || !strings.Contains(v["error"].(map[string]any)["message"].(string), "upload it as a bench run") {
+	// Without bench=1 an upload is freestyle and refused, whatever its trace says; the trace
+	// checks below it still apply to admin demo-submit.
+	if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch); status != 410 || v["error"].(map[string]any)["code"] != "freestyle_closed" {
 		t.Fatalf("bench trace accepted without bench=1: %d %v", status, v)
+	}
+	var se submissionError
+	if _, e := submitValidated(env.c, env.db, hash("dev:alice"), "abc-001", "informed", benchTrace(benchOpts{patch: patch, start: map[string]any{"bench": "yes"}}), patch); !errors.As(e, &se) || !strings.Contains(se.message, `bench must be a JSON boolean, not "yes"`) {
+		t.Fatalf("freestyle run with a string bench: %v", e)
+	}
+	if _, e := submitValidated(env.c, env.db, hash("dev:alice"), "abc-001", "informed", benchTrace(benchOpts{patch: patch}), patch); !errors.As(e, &se) || se.code != "invalid_trace" || !strings.Contains(se.message, "upload it as a bench run") {
+		t.Fatalf("bench trace stored as freestyle: %v", e)
 	}
 	if status, _ := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch}), patch, "bench", "yes"); status != 400 {
 		t.Fatalf("bench=yes accepted: %d", status)
@@ -448,19 +465,21 @@ func TestBenchUploadValidation(t *testing.T) {
 	if status, v := env.post(env.alice, "abc-002", benchTrace(benchOpts{challenge: "abc-002", patch: patch, start: map[string]any{"num_ctx": 65536}}), patch, "bench", "1"); status != 400 || !strings.Contains(v["error"].(map[string]any)["message"].(string), "num_ctx 65536 does not match the challenge's 16384") {
 		t.Fatalf("abc-002 wrong num_ctx: %d %v", status, v)
 	}
-	// Freestyle uploads work as before, without the new field, and stay on the freestyle track.
+	// A freestyle upload is refused with a message the CLI prints; nothing is stored.
 	status, v := postRun(t, env.srv.URL, env.bob, "abc-001", makeTrace("abc-001", patch, 500, 2, "qwen3:8b"), patch)
-	if status != 202 || v["track"] != nil {
+	if errorBody, _ := v["error"].(map[string]any); status != 410 || errorBody["code"] != "freestyle_closed" {
 		t.Fatalf("freestyle upload: %d %v", status, v)
 	}
+	// Freestyle runs made by admin demo-submit validate as before and stay on the freestyle track.
+	freestyle := env.freestyle("bob", patch, 500, "qwen3:8b")
 	env.g.processNext(context.Background())
-	if e := env.db.QueryRow("SELECT track FROM runs WHERE id=?", v["run_id"]).Scan(&track); e != nil || track != "freestyle" {
+	if e := env.db.QueryRow("SELECT track FROM runs WHERE id=?", freestyle).Scan(&track); e != nil || track != "freestyle" {
 		t.Fatalf("freestyle run stored on %q: %v", track, e)
 	}
 	capHit := makeTrace("abc-001", patch, 500, 2, "qwen3:8b")
 	capHit = bytes.Replace(capHit, []byte(`"reason":"done"`), []byte(`"reason":"cap_hit"`), 1)
-	if status, _ := postRun(t, env.srv.URL, env.bob, "abc-001", capHit, patch); status != 400 {
-		t.Fatalf("freestyle cap_hit accepted: %d", status)
+	if _, e := submitValidated(env.c, env.db, hash("dev:bob"), "abc-001", "informed", capHit, patch); e == nil {
+		t.Fatal("freestyle cap_hit accepted")
 	}
 	var count int
 	env.db.QueryRow("SELECT count(*) FROM runs").Scan(&count)
@@ -546,9 +565,7 @@ func TestBenchGradingErrorsCountAsFailed(t *testing.T) {
 	env.g.grade = func(context.Context, string, string, []byte) (gradingResult, error) {
 		return gradingResult{}, gradeError{"grading_timeout", io.EOF}
 	}
-	if status, v := postRun(t, env.srv.URL, env.alice, "abc-001", makeTrace("abc-001", []byte(almostPatch), 50, 1, "freestyle-model"), []byte(almostPatch)); status != 202 {
-		t.Fatalf("freestyle upload: %d %v", status, v)
-	}
+	env.freestyle("alice", []byte(almostPatch), 50, "freestyle-model")
 	env.g.processNext(context.Background())
 	var status string
 	env.db.QueryRow("SELECT status FROM runs WHERE model_name='freestyle-model'").Scan(&status)
@@ -617,35 +634,26 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	}
 	// Freestyle uploads are not deduplicated.
 	for range 2 {
-		if status, v := postRun(t, env.srv.URL, env.alice, "abc-001", makeTrace("abc-001", []byte(fixPatch), 50, 1, "m"), []byte(fixPatch)); status != 202 {
-			t.Fatalf("freestyle upload: %d %v", status, v)
-		}
+		env.freestyle("alice", []byte(fixPatch), 50, "m")
 	}
 }
 
-// The profile's freestyle stats and best results ignore bench runs, which are counted on their
-// own, and Recent shows each run's track and stops at 50 runs.
-func TestProfileSeparatesBenchRuns(t *testing.T) {
+// The profile counts benchmark runs only, Recent labels a bench run with its prompt, and it
+// stops at 50 runs.
+func TestProfileCountsBenchRunsOnly(t *testing.T) {
 	env := newBenchEnv(t)
-	status, v := postRun(t, env.srv.URL, env.alice, "abc-001", makeTrace("abc-001", []byte(fixPatch), 500, 1, "freestyle-model"), []byte(fixPatch))
-	if status != 202 {
-		t.Fatalf("freestyle upload: %d %v", status, v)
-	}
+	freestyle := env.freestyle("alice", []byte(fixPatch), 500, "freestyle-model")
 	env.g.processNext(context.Background())
-	freestyle := v["run_id"].(string)
-	// The bench pass has fewer tokens: unfiltered, it would be Alice's best Blind result.
-	bench := env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(fixPatch), tokens: 300})
+	env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(fixPatch), tokens: 300})
 	env.bench(env.alice, benchOpts{model: "bench-model", patch: []byte(almostPatch), tokens: 300})
 	page := env.get("/u/Alice")
-	best := page[strings.Index(page, `aria-label="Best freestyle results"`):]
-	best = best[:strings.Index(best, "</table>")]
-	if !strings.Contains(best, "/r/"+freestyle) || strings.Contains(best, "/r/"+bench) || strings.Contains(best, "bench-model") {
-		t.Fatalf("best results must be freestyle only: %s", best)
-	}
-	for _, want := range []string{"<strong>1</strong><span>Runs</span>", "<strong>1</strong><span>Passed</span>", "<strong>1/2</strong><span>Benchmark runs solved</span>", "<td>Benchmark</td><td>minimal</td>", "<td>Freestyle</td><td>informed</td>"} {
+	for _, want := range []string{"<strong>2</strong><span>Benchmark runs</span>", "<strong>1</strong><span>Solved</span>", "<strong>1</strong><span>Challenges solved</span>", "<td>minimal</td>", "<th>Board</th>"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("profile lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "Best freestyle results") || strings.Contains(page, "<td>Freestyle</td>") || strings.Contains(page, "<th>Track</th>") {
+		t.Fatal("profile still shows the freestyle track")
 	}
 	if strings.Contains(page, "The 50 most recent runs.") {
 		t.Fatal("short profile says it is cut")
@@ -674,7 +682,11 @@ func TestGraderClaimOrderAndBenchQueueCap(t *testing.T) {
 			o := benchOpts{patch: []byte(fixPatch)}
 			status, v = env.post(token, "abc-001", benchTrace(o), o.patch, "bench", "1")
 		} else {
-			status, v = postRun(t, env.srv.URL, token, "abc-001", makeTrace("abc-001", []byte(fixPatch), 50, 1, "m"), []byte(fixPatch))
+			name := "alice"
+			if token == env.bob {
+				name = "bob"
+			}
+			return env.freestyle(name, []byte(fixPatch), 50, "m")
 		}
 		if status != 202 {
 			t.Fatalf("upload: %d %v", status, v)
@@ -729,9 +741,7 @@ func TestBenchBoardOneRowPerModel(t *testing.T) {
 	// llama3.2:3b solves 1 of 1: the best rate.
 	env.bench(env.alice, benchOpts{model: "llama3.2:3b", patch: []byte(fixPatch), tokens: 9000})
 	// A freestyle run never shows on the Benchmark board.
-	if status, v := postRun(t, env.srv.URL, env.alice, "abc-001", makeTrace("abc-001", []byte(fixPatch), 50, 1, "freestyle-only"), []byte(fixPatch)); status != 202 {
-		t.Fatalf("freestyle upload: %d %v", status, v)
-	}
+	env.freestyle("alice", []byte(fixPatch), 50, "freestyle-only")
 	env.g.processNext(context.Background())
 	page := env.get("/c/abc-001")
 	rows := benchRows(t, page)
@@ -744,15 +754,8 @@ func TestBenchBoardOneRowPerModel(t *testing.T) {
 	if strings.Contains(page, "freestyle-only") || strings.Contains(page, ">Alice<") || strings.Contains(page, ">Bob<") {
 		t.Fatal("benchmark board shows freestyle runs or players")
 	}
-	if !strings.Contains(page, `aria-current="page">Benchmark</a>`) || !strings.Contains(page, `href="/c/abc-001?track=freestyle"`) || !strings.Contains(page, "Freestyle (archived, early harness)") {
-		t.Fatal("track tabs wrong: Benchmark must be the default and Freestyle labelled as the archive")
-	}
-	freestyle := env.get("/c/abc-001?track=freestyle&board=informed&sort=tokens")
-	if !strings.Contains(freestyle, "freestyle-only") || strings.Contains(freestyle, "llama3.2:3b") || !strings.Contains(freestyle, `aria-current="page">Freestyle (archived, early harness)</a>`) {
-		t.Fatal("freestyle board must show only freestyle runs")
-	}
-	if legacy := env.get("/c/abc-001?board=blind"); !strings.Contains(legacy, `aria-label="Boards"`) {
-		t.Fatal("old board links must still open the freestyle board")
+	if strings.Contains(page, "track=freestyle") || strings.Contains(page, "Freestyle") || strings.Contains(page, `aria-label="Boards"`) {
+		t.Fatal("the challenge page still links to a Freestyle board")
 	}
 	// Overall: abc-002 adds a failed qwen3:8b run (first digest): 3 of 5 across 2 challenges.
 	env.bench(env.alice, benchOpts{challenge: "abc-002", patch: []byte(almostPatch), tokens: 1500})
@@ -943,7 +946,7 @@ func TestBenchRunModeAndCustomLabel(t *testing.T) {
 	if list := env.get("/bench/custom"); !strings.Contains(list, "labeled custom prompt, not Blind") {
 		t.Fatal("custom prompt list does not say its boards are not Blind")
 	}
-	if profile := env.get("/u/Alice"); !strings.Contains(profile, "<td>Benchmark</td><td>custom prompt</td>") {
+	if profile := env.get("/u/Alice"); !strings.Contains(profile, "<td>custom prompt</td>") {
 		t.Fatal("profile does not label the custom prompt run")
 	}
 }
@@ -1108,30 +1111,31 @@ func TestBenchMachineRecord(t *testing.T) {
 	}
 }
 
-// TestBenchRunsStayOffFreestyle seeds a freestyle pass and a better bench pass (fewer tokens,
-// measured time, another player and model) and checks every freestyle view leaves the bench
-// run out: home cards and acceptance, the freestyle board's model tabs, record history and
-// acceptance, and the freestyle run's rank.
-func TestBenchRunsStayOffFreestyle(t *testing.T) {
+// A freestyle run left in the database (before admin scrap-freestyle, or made by admin
+// demo-submit) shows on no board: the home row and the challenge page count bench runs only.
+func TestFreestyleRunsStayOffBoards(t *testing.T) {
 	env := newBenchEnv(t)
-	status, v := env.post(env.alice, "abc-001", makeTrace("abc-001", []byte(fixPatch), 5000, 1, "free-model"), []byte(fixPatch), "mode", "blind")
-	if status != 202 {
-		t.Fatalf("freestyle upload: %d %v", status, v)
-	}
-	free := v["run_id"].(string)
+	free := env.freestyle("alice", []byte(fixPatch), 5000, "free-model")
+	env.g.processNext(context.Background())
 	env.bench(env.bob, benchOpts{model: "bench-only-model", tokens: 900, patch: []byte(fixPatch)})
+	env.bench(env.bob, benchOpts{model: "bench-only-model", tokens: 1100, patch: []byte(almostPatch)})
 	home := env.get("/")
-	if !strings.Contains(home, ">5,000<small>") || strings.Contains(home, ">900<small>") || !strings.Contains(home, "<small>1 of 1</small>") || strings.Contains(home, "2.0 s") {
-		t.Fatal("home cards count a bench run")
-	}
-	for _, sort := range []string{"tokens", "time"} {
-		page := env.get("/c/abc-001?track=freestyle&board=blind&sort=" + sort)
-		if strings.Contains(page, "bench-only-model") || strings.Contains(page, "Bob") || !strings.Contains(page, "1 of 1 submissions passed") {
-			t.Fatalf("freestyle board (sort=%s) shows the bench run in its model tabs, record history or acceptance", sort)
+	row := home[strings.Index(home, `href="/c/abc-001"`):]
+	row = row[:strings.Index(row, "</tr>")]
+	for _, want := range []string{"50.0%<small>1 of 2 runs</small>", "<td class=\"mono\">1</td>", "bench-only-model<small class=\"mono\">1/2 solved</small>", "<td class=\"mono\">1,000</td>"} {
+		if !strings.Contains(row, want) {
+			t.Fatalf("home row lacks %q: %s", want, row)
 		}
 	}
-	if run := env.get("/r/" + free); !strings.Contains(run, "#1 fewest tokens") {
-		t.Fatal("the bench run outranks the freestyle run")
+	if strings.Contains(home, "free-model") || strings.Contains(home, "5,000") {
+		t.Fatal("home counts the freestyle run")
+	}
+	page := env.get("/c/abc-001")
+	if strings.Contains(page, "free-model") || strings.Contains(page, "Alice") || !strings.Contains(page, "1 of 2 benchmark runs solved (50.0%)") {
+		t.Fatal("challenge page shows or counts the freestyle run")
+	}
+	if run := env.get("/r/" + free); strings.Contains(run, "Board rank") {
+		t.Fatal("a freestyle run page still shows a board rank")
 	}
 }
 
@@ -1325,35 +1329,6 @@ func TestGraderRequeuesWhenDockerIsDown(t *testing.T) {
 	for i, want := range []time.Duration{20, 40, 80, 80} {
 		if gap := attempts[i+1].Sub(attempts[i]); gap < want*time.Millisecond {
 			t.Fatalf("attempt %d came %s after the one before, want at least %dms", i+2, gap, want)
-		}
-	}
-}
-
-// The home page's best and fastest subqueries read the freestyle-only indexes of migration 019
-// and need no sort, however many benchmark runs the table holds.
-func TestChallengeCardsUseFreestyleIndexes(t *testing.T) {
-	env := newBenchEnv(t)
-	rows, e := env.db.Query("EXPLAIN QUERY PLAN " + challengeCardsQuery)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if e = rows.Scan(&id, &parent, &unused, &detail); e != nil {
-			t.Fatal(e)
-		}
-		plan = append(plan, detail)
-	}
-	text := strings.Join(plan, "\n")
-	for _, want := range []string{
-		"SEARCH runs USING COVERING INDEX runs_freestyle_board (challenge_id=? AND mode=? AND status=?)",
-		"SEARCH runs USING COVERING INDEX runs_freestyle_fastest (challenge_id=? AND mode=? AND status=? AND inference_source=? AND inference_ms>?)",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("card query plan does not use %q:\n%s", want, text)
 		}
 	}
 }

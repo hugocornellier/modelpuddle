@@ -20,16 +20,16 @@ func TestLeaderboardFrameResponse(t *testing.T) {
 		a.routes().ServeHTTP(w, req)
 		return w
 	}
-	full := get("/c/abc-001?board=blind", "")
-	fragment := get("/c/abc-001?board=informed&sort=time", "leaderboard")
+	full := get("/c/abc-001", "")
+	fragment := get("/c/abc-001?preset=guided", "leaderboard")
 	if full.Code != http.StatusOK || fragment.Code != http.StatusOK {
 		t.Fatalf("full %d, frame %d", full.Code, fragment.Code)
 	}
 	if !bytes.Contains(full.Body.Bytes(), []byte(`<turbo-frame id="leaderboard"`)) || !bytes.Contains(full.Body.Bytes(), []byte(`data-turbo-frame="leaderboard"`)) {
 		t.Fatal("full page lacks navigable leaderboard frame")
 	}
-	if !bytes.HasPrefix(fragment.Body.Bytes(), []byte(`<turbo-frame id="leaderboard"`)) || !bytes.Contains(fragment.Body.Bytes(), []byte(`href="/c/abc-001?board=informed&amp;sort=time" data-turbo-frame="leaderboard" aria-current="page"`)) {
-		t.Fatal("frame response lacks selected Informed board")
+	if !bytes.HasPrefix(fragment.Body.Bytes(), []byte(`<turbo-frame id="leaderboard"`)) || !bytes.Contains(fragment.Body.Bytes(), []byte(`href="/c/abc-001?preset=guided" data-turbo-frame="leaderboard" aria-current="page"`)) {
+		t.Fatalf("frame response lacks the selected Guided preset: %s", fragment.Body.String())
 	}
 	if bytes.Contains(fragment.Body.Bytes(), []byte("<html")) || bytes.Contains(fragment.Body.Bytes(), []byte("Challenge facts")) || fragment.Body.Len() >= full.Body.Len() {
 		t.Fatal("frame response includes the page shell or sidebar")

@@ -51,19 +51,24 @@ func TestRunModesEndToEnd(t *testing.T) {
 	if e := db.QueryRow("SELECT count(*) FROM runs").Scan(&count); e != nil || count != 0 {
 		t.Fatal("invalid submissions created a run", e)
 	}
+	// A valid freestyle upload is refused (TestFreestyleUploadRefused); admin demo-submit stores
+	// freestyle runs with a mode, which the poll API and the run page show.
+	if status, body := postRunWithModes(t, srv.URL, alice, "abc-001", trace(100, "qwen3:4b-instruct"), patch, []string{"blind"}); status != 410 {
+		t.Fatalf("freestyle upload: %d %v", status, body)
+	}
 	submit := func(token string, total int, model string, modes []string, completed int64) string {
 		t.Helper()
-		status, body := postRunWithModes(t, srv.URL, token, "abc-001", trace(total, model), patch, modes)
-		if status != 202 {
-			t.Fatalf("submit: %d %v", status, body)
-		}
-		id := body["run_id"].(string)
 		wantMode := "informed"
 		if len(modes) != 0 {
 			wantMode = modes[0]
 		}
-		if body["mode"] != wantMode {
-			t.Fatalf("submit mode: %v", body)
+		user := hash("dev:alice")
+		if token == bob {
+			user = hash("dev:bob")
+		}
+		id, e := submitValidated(c, db, user, "abc-001", wantMode, trace(total, model), patch)
+		if e != nil {
+			t.Fatalf("submit: %v", e)
 		}
 		if _, e := db.Exec("UPDATE runs SET status='passed',completed_at=?,public_passed=3,public_total=3,hidden_passed=6,hidden_total=6 WHERE id=?", completed, id); e != nil {
 			t.Fatal(e)
@@ -85,7 +90,6 @@ func TestRunModesEndToEnd(t *testing.T) {
 		return id
 	}
 	firstBlind := submit(alice, 100, "qwen3:4b-instruct", []string{"blind"}, 1)
-	bestBlind := submit(alice, 90, "qwen3:4b-instruct", []string{"blind"}, 2)
 	firstInformed := submit(bob, 80, "qwen3:4b-instruct", nil, 3)
 	otherModel := submit(bob, 70, "other-model", []string{"informed"}, 4)
 	get := func(path string) string {
@@ -101,22 +105,8 @@ func TestRunModesEndToEnd(t *testing.T) {
 		}
 		return string(body)
 	}
-	blind := get("/c/abc-001?sort=tokens")
-	if !strings.Contains(blind, "/r/"+bestBlind) || strings.Contains(blind, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(blind, "<a href=\"/r/"+firstBlind+"\">View</a></td></tr>") || strings.Contains(blind, "First Solve") || !strings.Contains(blind, "?board=informed&amp;sort=tokens") {
-		t.Fatal("default Blind board, best per player or tabs wrong, or a First Solve badge is shown")
-	}
-	informed := get("/c/abc-001?board=informed&sort=tokens")
-	if !strings.Contains(informed, "<a href=\"/r/"+otherModel+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(informed, "<a href=\"/r/"+bestBlind+"\">View</a>") || !strings.Contains(informed, "?board=informed&amp;sort=tokens&amp;model=other-model") {
-		t.Fatal("Informed board or model tabs wrong")
-	}
-	if !strings.Contains(get("/c/abc-001?board=informed&sort=tokens&model=other-model"), "<a href=\"/r/"+otherModel+"\">View</a>") {
-		t.Fatal("model filter wrong")
-	}
 	if !strings.Contains(get("/r/"+firstBlind), "Mode: Blind") || !strings.Contains(get("/r/"+firstInformed), "Mode: Informed") || strings.Contains(get("/r/"+firstInformed), "First Solve") {
 		t.Fatal("run mode wrong or a First Solve badge is shown")
-	}
-	if !strings.Contains(get("/"), "<th>Fewest Tokens Blind</th>") || !strings.Contains(get("/"), ">90<small>·</small></td>") || !strings.Contains(blind, "4 of 4 submissions passed") {
-		t.Fatal("home score or all-run acceptance wrong")
 	}
 	var out bytes.Buffer
 	if e := setRunMode(db, firstInformed, "blind", false, &out); e != nil {
@@ -131,8 +121,8 @@ func TestRunModesEndToEnd(t *testing.T) {
 	if e := adminCommand(context.Background(), c, db, []string{"admin", "set-run-mode", firstInformed, "blind", "--yes"}); e != nil {
 		t.Fatal(e)
 	}
-	if !strings.Contains(get("/c/abc-001?sort=tokens"), "<a href=\"/r/"+firstInformed+"\">View</a>") || strings.Contains(get("/c/abc-001?board=informed&sort=tokens"), "<a href=\"/r/"+firstInformed+"\">View</a>") {
-		t.Fatal("relabel did not move run between boards")
+	if !strings.Contains(get("/r/"+firstInformed), "Mode: Blind") {
+		t.Fatal("relabel did not change the run's mode")
 	}
 	if strings.Contains(get("/r/"+otherModel), "First Solve") || strings.Contains(get("/r/"+firstBlind), "First Solve") {
 		t.Fatal("First Solve badge still shown on run pages")
@@ -178,16 +168,6 @@ func TestRunPresentationFormatting(t *testing.T) {
 	page := get("/r/" + id)
 	if !strings.Contains(page, "Mode: Blind") || !strings.Contains(page, "9,636 tokens") || !strings.Contains(page, "8,433 tokens in · 1,203 tokens out") || !strings.Contains(page, "<dt>Prompts</dt><dd class=\"big\">1</dd>") || strings.Contains(page, "Human turns") {
 		t.Fatalf("run formatting wrong: %s", page)
-	}
-	board := get("/c/abc-001?sort=tokens")
-	if !strings.Contains(board, "<th>Prompts</th>") || !strings.Contains(board, "9,636</span><span class=\"token-split mono\">8,433 tokens in</span><span class=\"token-split mono\">1,203 tokens out</span>") || strings.Contains(board, "(8,433/1,203)") {
-		t.Fatalf("board token formatting wrong: %s", board)
-	}
-	if !strings.Contains(board, `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><span>model</span></td>`) || !strings.Contains(board, `<td class="quant mono">Q4</td>`) {
-		t.Fatal("model cell or quant column wrong")
-	}
-	if !strings.Contains(get("/"), "<th>Fewest Tokens Blind</th>") || !strings.Contains(get("/"), ">9,636<small>·</small></td>") {
-		t.Fatal("home token formatting wrong")
 	}
 }
 

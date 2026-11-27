@@ -96,26 +96,11 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 }
 
-func TestRecordHistoryAndLedger(t *testing.T) {
+func TestRunLedger(t *testing.T) {
 	c, db, id := deleteFixture(t)
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	if _, e := db.Exec("UPDATE runs SET mode='blind',tokens_total=100,submitted_at=10,completed_at=10 WHERE id=?", id); e != nil {
 		t.Fatal(e)
-	}
-	for _, row := range []struct {
-		id         string
-		tokens, at int64
-	}{{strings.Repeat("b", 24), 90, 20}, {strings.Repeat("c", 24), 90, 30}, {strings.Repeat("d", 24), 70, 40}} {
-		if _, e := db.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row.id, "abc-001", "user", "passed", "blind", row.tokens, 0, row.tokens, 1, "model", "Q4", "digest", "v1", row.at, row.at); e != nil {
-			t.Fatal(e)
-		}
-	}
-	records, e := a.recordHistory("abc-001", "blind", "model")
-	if e != nil {
-		t.Fatal(e)
-	}
-	if len(records) != 3 || records[0].Tokens != "100" || records[1].Improvement != "10" || records[2].Improvement != "20" {
-		t.Fatalf("records: %+v", records)
 	}
 	trace := []byte("{\"event\":\"user.msg\",\"text\":\"<script>user</script>\"}\n{\"event\":\"llm.response\",\"text\":\"<b>model</b>\",\"prompt_eval_count\":1200,\"eval_count\":34}\n{\"event\":\"llm.response\",\"text\":\"second\",\"prompt_eval_count\":200,\"eval_count\":6}\n")
 	if e := os.WriteFile(filepath.Join(c.dataDir, "runs", id, "trace.jsonl"), trace, 0600); e != nil {
@@ -126,7 +111,7 @@ func TestRecordHistoryAndLedger(t *testing.T) {
 	}
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
-	for path, wants := range map[string][]string{"/c/abc-001?sort=tokens": {"Record history", "(-10)", "(-20)", "<th>Rank</th>"}, "/r/" + id: {"prompt 1,200", "completion 34", "total 1,234", "prompt 200", "completion 6", "total 1,440", "&lt;script&gt;user", "&lt;b&gt;model"}} {
+	for path, wants := range map[string][]string{"/r/" + id: {"prompt 1,200", "completion 34", "total 1,234", "prompt 200", "completion 6", "total 1,440", "&lt;script&gt;user", "&lt;b&gt;model"}} {
 		res, e := http.Get(srv.URL + path)
 		if e != nil {
 			t.Fatal(e)
@@ -164,7 +149,7 @@ func TestDesignEscapesPublicNames(t *testing.T) {
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
-	for _, path := range []string{"/", "/c/abc-001?sort=tokens", "/r/" + id} {
+	for _, path := range []string{"/", "/c/abc-001", "/r/" + id} {
 		res, e := http.Get(srv.URL + path)
 		if e != nil {
 			t.Fatal(e)
@@ -181,10 +166,10 @@ func TestDesignEscapesPublicNames(t *testing.T) {
 		if !strings.Contains(s, "&lt;b&gt;title") && path != "/r/"+id {
 			t.Fatalf("escaped title missing on %s", path)
 		}
-		if path != "/" && !strings.Contains(s, "&lt;i&gt;model&lt;/i&gt;") {
+		if path == "/r/"+id && !strings.Contains(s, "&lt;i&gt;model&lt;/i&gt;") {
 			t.Fatalf("escaped model missing on %s", path)
 		}
-		if path != "/" && !strings.Contains(s, "&lt;script&gt;name&lt;/script&gt;") {
+		if path == "/r/"+id && !strings.Contains(s, "&lt;script&gt;name&lt;/script&gt;") {
 			t.Fatalf("escaped player missing on %s", path)
 		}
 		if strings.Contains(s, "private@example.test") {
@@ -277,7 +262,7 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 		!strings.Contains(page[details:board], `Challenge facts`) ||
 		!strings.Contains(page[details:board], `Play it`) ||
 		!strings.Contains(page[details:board], `This challenge never changes.`) ||
-		!strings.Contains(page[board:], `aria-label="Track"`) {
+		!strings.Contains(page[board:], `aria-label="Preset"`) || strings.Contains(page[board:], `aria-label="Track"`) {
 		t.Fatal("challenge intro, board or details markup missing")
 	}
 	css, err := assets.ReadFile("static/style.css")

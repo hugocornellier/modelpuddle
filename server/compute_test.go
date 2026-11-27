@@ -19,7 +19,8 @@ import (
 // Least compute: nominal FLOPs (2 × active parameters × tokens) rank the board, with Fastest
 // first, Least compute second and Fewest tokens third; the run page shows the datapoint and
 // the home page the best Blind value.
-func TestLeastComputeBoardAndRunPage(t *testing.T) {
+// The run page shows nominal compute with the parameter count, or that it was not recorded.
+func TestComputeOnRunPage(t *testing.T) {
 	c, db, first := deleteFixture(t)
 	if _, e := db.Exec("UPDATE runs SET mode='blind',completed_at=1700000005000000000,inference_ms=10000,inference_source='measured',total_params=27000000000,active_params=27000000000 WHERE id=?", first); e != nil {
 		t.Fatal(e)
@@ -67,54 +68,12 @@ func TestLeastComputeBoardAndRunPage(t *testing.T) {
 		}
 		return string(body)
 	}
-	home := get("/c/abc-001?track=freestyle")
-	nav := home[strings.Index(home, `aria-label="Ranking"`):]
-	nav = nav[:strings.Index(nav, "</nav>")]
-	fastest, compute, tokens := strings.Index(nav, ">Fastest</a>"), strings.Index(nav, ">Least compute</a>"), strings.Index(nav, ">Fewest tokens</a>")
-	if fastest < 0 || compute < 0 || tokens < 0 || !(fastest < compute && compute < tokens) {
-		t.Fatalf("sort tabs must be Fastest, Least compute, Fewest tokens: %s", nav)
-	}
-	if !strings.Contains(nav, `sort=time" data-turbo-frame="leaderboard" aria-current="page">Fastest</a>`) || !strings.Contains(home, "<th>Inference</th>") {
-		t.Fatalf("Fastest must be the default category: %s", nav)
-	}
-	if strings.Index(home, "/r/"+bobWorse) < 0 || strings.Index(home, "/r/"+bobWorse) > strings.Index(home, "/r/"+first) || strings.Contains(home, "/r/"+carol) {
-		t.Fatal("fastest board should rank bob's 4.0 s run first and leave carol (no measured time) off")
-	}
-	board := get("/c/abc-001?sort=compute")
-	if !strings.Contains(board, "<th>Rank</th><th>Model</th><th>Compute</th><th>Quant</th>") || !strings.Contains(board, "Nominal compute: 2 × active parameters × tokens") {
-		t.Fatalf("compute board header or explanation missing: %s", board)
-	}
-	// first: 2 × 27e9 × 100 = 5.4 TFLOP; bob: 2 × 3e9 × 1000 = 6.0 TFLOP; bob's other run is 12 TFLOP.
-	if strings.Index(board, "/r/"+first) > strings.Index(board, "/r/"+bob) || strings.Contains(board, "/r/"+bobWorse) || strings.Contains(board, "/r/"+carol) {
-		t.Fatal("compute board order wrong: fixture run, then bob's best; carol has no parameter count")
-	}
-	for _, want := range []string{`<span class="token-value mono">5.4 TFLOP</span><span class="token-split mono score-secondary">100 tokens</span><span class="token-split mono score-secondary">27.0B active params</span>`, `<span class="token-value mono">6.0 TFLOP</span>`, `3.0B active params`, "5.4 TFLOP · 100 tokens", `sort=compute" data-turbo-frame="leaderboard" aria-current="page">Least compute</a>`} {
-		if !strings.Contains(board, want) {
-			t.Fatalf("compute board lacks %q: %s", want, board)
-		}
-	}
-	if strings.Contains(board, "<th>Hardware</th>") {
-		t.Fatal("compute board must not show hardware")
-	}
-	records, e := a.recordHistorySorted("abc-001", "blind", "", "compute")
-	if e != nil || len(records) != 2 || records[0].ComputeText != "6.0 TFLOP" || records[1].ComputeText != "5.4 TFLOP" || records[1].Improvement != "0.6 TFLOP" {
-		t.Fatalf("compute record history wrong: %+v %v", records, e)
-	}
 	run := get("/r/" + first)
-	for _, want := range []string{"<dt>Compute · nominal</dt><dd class=\"big\">5.4 TFLOP</dd><dd>27.0B active params</dd>", "<dt>Board rank</dt><dd class=\"big\">#2</dd><dd>fastest · #1 least compute · #2 fewest tokens</dd>"} {
-		if !strings.Contains(run, want) {
-			t.Fatalf("run page lacks %q: %s", want, run)
-		}
+	if !strings.Contains(run, "<dt>Compute · nominal</dt><dd class=\"big\">5.4 TFLOP</dd><dd>27.0B active params</dd>") || strings.Contains(run, "Board rank") {
+		t.Fatalf("run page compute wrong, or it still shows a freestyle board rank: %s", run)
 	}
-	if page := get("/r/" + carol); !strings.Contains(page, `<dd class="big">·</dd><dd>parameter count not recorded</dd>`) || !strings.Contains(page, `<dd class="big">·</dd><dd>fastest · · least compute · #1 fewest tokens</dd>`) {
+	if page := get("/r/" + carol); !strings.Contains(page, `<dd class="big">·</dd><dd>parameter count not recorded</dd>`) {
 		t.Fatalf("run without parameters wrong: %s", page)
-	}
-	index := get("/")
-	if !strings.Contains(index, "<th>Fastest Blind</th><th>Least Compute Blind</th><th>Fewest Tokens Blind</th>") || !strings.Contains(index, `<td class="mono">4.0 s</td><td class="mono">5.4 TFLOP</td><td class="mono">50<small>`) || !strings.Contains(index, "rank by inference time, by nominal compute, or by tokens") {
-		t.Fatalf("home columns wrong: %s", index)
-	}
-	if res, e := http.Get(srv.URL + "/c/abc-001?sort=flops"); e != nil || res.StatusCode != 400 {
-		t.Fatal("unknown sort must be rejected")
 	}
 }
 
