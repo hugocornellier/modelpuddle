@@ -45,7 +45,7 @@ func TestDurationMillisecondsRoundAndMissing(t *testing.T) {
 }
 
 func TestFakeOllamaSolvesABC001(t *testing.T) {
-	c, e := challenge.Load("../../../challenges/abc-001")
+	c, e := challenge.Load(testutil.PatientChallenge(t, "../../../challenges/abc-001"))
 	if e != nil {
 		t.Fatal(e)
 	}

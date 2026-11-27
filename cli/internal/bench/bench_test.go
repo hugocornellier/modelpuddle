@@ -88,7 +88,7 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 
 func loadABC(t *testing.T) challenge.Challenge {
 	t.Helper()
-	c, err := challenge.Load("../../../challenges/abc-001")
+	c, err := challenge.Load(testutil.PatientChallenge(t, "../../../challenges/abc-001"))
 	if err != nil {
 		t.Fatal(err)
 	}

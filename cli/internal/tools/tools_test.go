@@ -4,6 +4,7 @@ import (
 	"context"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/testutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,7 +205,7 @@ func TestNormalizeBuggyRepo(t *testing.T) {
 	}
 }
 func TestBuggyRepoPublicToolSummary(t *testing.T) {
-	c, e := challenge.Load("../../../challenges/abc-001")
+	c, e := challenge.Load(testutil.PatientChallenge(t, "../../../challenges/abc-001"))
 	if e != nil {
 		t.Fatal(e)
 	}
