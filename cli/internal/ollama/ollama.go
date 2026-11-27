@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -23,6 +24,16 @@ func FriendlyError(err error) error {
 		return errors.New(UnavailableMessage)
 	}
 	return err
+}
+
+// ToolCallParseError reports whether a chat error is the engine failing to parse the
+// model's own tool call. Ollama's XML tool-call parser (qwen3-coder, qwen3.5, glm-4.6)
+// buffers the call, and when the model writes it malformed it ends the stream with
+// encoding/xml's message ("XML syntax error on line 3: element <function> closed by
+// </parameter>", "... unexpected EOF") instead of the call. The raw call text never
+// reaches the client.
+func ToolCallParseError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "XML syntax error")
 }
 
 type Client struct {

@@ -53,3 +53,23 @@ func TestEngineVersionFromAPIOrNull(t *testing.T) {
 		t.Fatalf("engine without /api/version: %v", got)
 	}
 }
+
+// The messages are the ones Ollama 0.40.18 ended qwen3.5:4b's streams with in the Nov 27
+// sweep (runs 20261127T073307, T074256, T104633).
+func TestToolCallParseErrorMatchesOnlyTheEngineParser(t *testing.T) {
+	for _, msg := range []string{
+		"XML syntax error on line 3: element <function> closed by </parameter>",
+		"XML syntax error on line 6: element <function> closed by </parameter>",
+		"XML syntax error on line 6: unexpected EOF",
+		"failed to parse XML: XML syntax error on line 2: unexpected EOF",
+	} {
+		if !ToolCallParseError(errors.New(msg)) {
+			t.Errorf("%q not seen as a tool call parse error", msg)
+		}
+	}
+	for _, err := range []error{nil, errors.New("model runner has unexpectedly stopped, this may be due to resource limitations"), errors.New("Ollama stream ended without done"), &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}} {
+		if ToolCallParseError(err) {
+			t.Errorf("%v seen as a tool call parse error", err)
+		}
+	}
+}

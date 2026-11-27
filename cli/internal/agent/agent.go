@@ -284,6 +284,7 @@ func (a *Agent) work(ctx context.Context) error {
 			reqCtx, cancelReq = context.WithTimeout(ctx, a.RequestTimeout)
 		}
 		resp, latency, chunks, e := a.Client.Chat(reqCtx, req, a.OnText)
+		var parseErr error
 		timedOut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
 		cancelReq()
 		if a.Bench != nil && !a.Client.Think && resp.Message.Thinking != "" {
@@ -307,7 +308,13 @@ func (a *Agent) work(ctx context.Context) error {
 				}
 				return ctx.Err()
 			}
-			return e
+			if !ollama.ToolCallParseError(e) {
+				return e
+			}
+			// The engine could not parse the model's tool call: the model's mistake, not the
+			// harness's. The reply has no counts (the stream ended without done); any calls
+			// parsed before the bad one still run, and the model is told and goes on.
+			parseErr = e
 		}
 		for i := range resp.Message.ToolCalls {
 			resp.Message.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", a.Requests, i+1)
@@ -317,9 +324,15 @@ func (a *Agent) work(ctx context.Context) error {
 		a.InferenceMS += countedDurationMS(resp.PromptEvalDuration) + countedDurationMS(resp.EvalDuration)
 		thinking := thinkingEstimate(resp)
 		a.ThinkingTokens += thinking
-		a.Trace.Event("llm.response", map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens_est": nullableCount(thinking), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks})
+		reply := map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens_est": nullableCount(thinking), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks}
+		if parseErr != nil {
+			reply["tool_call_error"] = parseErr.Error()
+		}
+		a.Trace.Event("llm.response", reply)
 		a.Messages = append(a.Messages, resp.Message)
-		a.noteContext(resp)
+		if parseErr == nil {
+			a.noteContext(resp)
+		}
 		if a.OnReply != nil {
 			a.OnReply()
 		}
@@ -327,12 +340,13 @@ func (a *Agent) work(ctx context.Context) error {
 			return &TimeoutError{Limit: "run"}
 		}
 		calls := resp.Message.ToolCalls
-		if len(calls) == 0 && malformedCallText(resp.Message.Content) {
+		if parseErr != nil {
+			a.Trace.Event("llm.malformed", map[string]any{"text": resp.Message.Content, "tool_call_error": parseErr.Error()})
+		} else if len(calls) == 0 && malformedCallText(resp.Message.Content) {
 			a.Trace.Event("llm.malformed", map[string]any{"text": resp.Message.Content})
 			a.Messages = append(a.Messages, api.Message{Role: "user", Content: "Malformed tool call. Use the native tool-calling interface."})
 			continue
-		}
-		if len(calls) == 0 {
+		} else if len(calls) == 0 {
 			return nil
 		}
 		for _, call := range calls {
@@ -356,6 +370,9 @@ func (a *Agent) work(ctx context.Context) error {
 				path, _ := args["path"].(string)
 				a.OnTool(call.Function.Name, path, result.Summary)
 			}
+		}
+		if parseErr != nil {
+			a.Messages = append(a.Messages, api.Message{Role: "user", Content: "Malformed tool call: the engine could not parse it (" + parseErr.Error() + "). Call the tool again with well-formed arguments."})
 		}
 	}
 	return fmt.Errorf("model request cap reached")

@@ -31,7 +31,8 @@ const (
 )
 
 // fakeOllama answers chat request i (from 1) with reply(i); a reply of "" blocks until the
-// request is cancelled. It records each chat request's options and user messages.
+// request is cancelled, and one starting "raw:" is sent as the stream itself. It records
+// each chat request's options and user messages.
 type fakeOllama struct {
 	*httptest.Server
 	mu       sync.Mutex
@@ -70,6 +71,10 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			msg := reply(i)
 			if msg == "" {
 				<-r.Context().Done()
+				return
+			}
+			if raw, ok := strings.CutPrefix(msg, "raw:"); ok {
+				fmt.Fprint(w, raw)
 				return
 			}
 			fmt.Fprintf(w, `{"message":%s,"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2,"prompt_eval_duration":2000000,"eval_duration":3000000}`+"\n", msg)
@@ -448,5 +453,101 @@ func TestTableMediansAndSolved(t *testing.T) {
 	PrintTable(&b, rows)
 	if !strings.Contains(b.String(), "solved/N") || !strings.Contains(b.String(), "2/3") {
 		t.Fatalf("table:\n%s", b.String())
+	}
+}
+
+// parseFailures are the stream ends Ollama 0.40.18 sent qwen3.5:4b in the Nov 27 sweep, where
+// its tool-call parser could not read the model's call (dart-001, go-001, decompile-001).
+var parseFailures = []string{
+	"XML syntax error on line 3: element <function> closed by </parameter>",
+	"XML syntax error on line 6: element <function> closed by </parameter>",
+	"XML syntax error on line 6: unexpected EOF",
+}
+
+// malformedStream is how the engine streams such a reply: thinking, any calls it parsed
+// before the bad one, then the parser's error in place of the done line.
+func malformedStream(calls string, parseErr string) string {
+	stream := `{"message":{"role":"assistant","thinking":"I will read the file."},"done":false}` + "\n"
+	if calls != "" {
+		stream += `{"message":` + calls + `,"done":false}` + "\n"
+	}
+	b, _ := json.Marshal(map[string]string{"error": parseErr})
+	return "raw:" + stream + string(b) + "\n"
+}
+
+// A tool call the engine cannot parse is the model's mistake: the run goes on with the
+// model told what went wrong, the calls parsed before it still run, and the run ends as a
+// normal benchmark run that can be uploaded.
+func TestMalformedToolCallFromEngineParserContinuesTheRun(t *testing.T) {
+	for _, parseErr := range parseFailures {
+		t.Run(parseErr, func(t *testing.T) {
+			f := newFakeOllama(t, func(i int) string {
+				return []string{malformedStream(readCall, parseErr), fixCall, testCall, stopReply}[min(i, 4)-1]
+			})
+			line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line.Reason != "done" || !line.Solved || line.Error != "" || line.TotalTokens != 36 || line.InferenceMS != 15 {
+				t.Fatalf("line: %+v", line)
+			}
+			notice := f.messages[1][len(f.messages[1])-1]
+			if !strings.HasPrefix(notice, "Malformed tool call") || !strings.Contains(notice, parseErr) {
+				t.Fatalf("second request did not tell the model: %q", f.messages[1])
+			}
+			evs := events(t, line.RunDir)
+			assertBenchOrder(t, evs)
+			var reply, malformed map[string]any
+			for _, e := range evs {
+				if e["event"] == "llm.response" && reply == nil {
+					reply = e
+				}
+				if e["event"] == "llm.malformed" {
+					malformed = e
+				}
+			}
+			if reply["tool_call_error"] != parseErr || reply["prompt_eval_count"] != nil || reply["eval_count"] != nil || reply["thinking"] != "I will read the file." || len(reply["tool_calls"].([]any)) != 1 {
+				t.Fatalf("malformed reply: %v", reply)
+			}
+			if malformed == nil || malformed["tool_call_error"] != parseErr {
+				t.Fatalf("llm.malformed: %v", malformed)
+			}
+			if count(evs, "tool.result") != 3 {
+				t.Fatalf("the read_file call parsed before the bad one did not run: %d tool results", count(evs, "tool.result"))
+			}
+			if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A model that never writes a call the engine can parse ends on the request cap: a normal,
+// graded failure, never an error run.
+func TestRepeatedMalformedToolCallsEndOnACap(t *testing.T) {
+	f := newFakeOllama(t, func(int) string { return malformedStream("", parseFailures[0]) })
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "cap_hit" || line.Error != "" {
+		t.Fatalf("line: %+v", line)
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Any other error the engine sends mid-stream is still the harness's: the run ends as error.
+func TestOtherStreamErrorsStillEndAsError(t *testing.T) {
+	f := newFakeOllama(t, func(int) string {
+		return `raw:{"error":"model runner has unexpectedly stopped, this may be due to resource limitations or an internal error"}` + "\n"
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "error" || !strings.Contains(line.Error, "model runner") {
+		t.Fatalf("line: %+v", line)
 	}
 }
