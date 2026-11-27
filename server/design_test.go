@@ -127,7 +127,7 @@ func TestRecordHistoryAndLedger(t *testing.T) {
 	}
 	srv := httptest.NewServer(a.routes())
 	defer srv.Close()
-	for path, wants := range map[string][]string{"/c/abc-001?sort=tokens": {"Record history", "(-10)", "(-20)", "<th>Rank</th>"}, "/r/" + id: {"prompt 1,200", "completion 34", "total 1,234", "prompt 200", "completion 6", "total 1,440", "&lt;script&gt;user", "&lt;b&gt;model"}} {
+	for path, wants := range map[string][]string{"/c/abc-001?sort=tokens": {"Record history", "(-10)", "(-20)", "<th>Rank</th>"}, "/r/" + id: {"prompt 1,200", "completion 34", "total so far 1,234", "prompt 200", "completion 6", "total so far 1,440", "&lt;script&gt;user", "&lt;b&gt;model"}} {
 		res, e := http.Get(srv.URL + path)
 		if e != nil {
 			t.Fatal(e)
@@ -299,8 +299,8 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 	if _, err := db.Exec("UPDATE challenges SET harness_version='' WHERE id='abc-001'"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(get(), "<dt>Challenge harness</dt><dd>not pinned</dd>") {
-		t.Fatal("empty harness not said in words")
+	if page := get(); strings.Contains(page, "Challenge harness") || strings.Contains(page, "not pinned") {
+		t.Fatal("unpinned harness line shown")
 	}
 	if _, err := db.Exec("UPDATE challenges SET harness_version='v1' WHERE id='abc-001'"); err != nil {
 		t.Fatal(err)

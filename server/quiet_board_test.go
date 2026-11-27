@@ -101,7 +101,7 @@ func TestChallengeBoardThinkingTagFollowsThinkingSeen(t *testing.T) {
 	tag := `<span class="tag thinking">thinking</span>`
 	for _, sort := range []string{"time", "tokens"} {
 		table := boardTable(t, env.get("/c/abc-001?sort="+sort))
-		if !strings.Contains(table, "<span>qwen3:8b</span></a> "+tag) || !strings.Contains(table, "<span>old-model</span></a> "+tag) || strings.Contains(table, "<span>qwen3:4b-instruct</span></a> "+tag) || strings.Contains(table, "<span>old-model-off</span></a> "+tag) || strings.Count(table, tag) != 2 {
+		if !strings.Contains(table, "<span>qwen3:8b</span></a></span> "+tag) || !strings.Contains(table, "<span>old-model</span></a></span> "+tag) || strings.Contains(table, "<span>qwen3:4b-instruct</span></a></span> "+tag) || strings.Contains(table, "<span>old-model-off</span></a></span> "+tag) || strings.Count(table, tag) != 2 {
 			t.Fatalf("sort=%s: thinking tags: %s", sort, table)
 		}
 	}
@@ -121,7 +121,7 @@ func TestMachineRecordOtherCPU(t *testing.T) {
 	if e != nil || record.Machine.OtherCPUMedian == nil || *record.Machine.OtherCPUMedian != 40 || *record.Machine.OtherCPUMax != 150.25 || record.quiet() != true {
 		t.Fatalf("a quiet run with a high load average and little other CPU: %+v %v", record, e)
 	}
-	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); text != "other programs median 0.4 cores · max 1.5 · load median 60.5 · max 147.0 · 30 samples · 0 busy and 1 idle foreign model runners" {
+	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); text != "other programs median 0.4 cores · max 1.5 · load median 60.5 · max 147.0 · 30 samples · other model apps: 0 busy, 1 idle" {
 		t.Fatalf("machine text: %q", text)
 	}
 	for _, bad := range []any{-1, "40", nil, true} {

@@ -73,10 +73,23 @@
       .finally(function () { delete frame.dataset.syncing; });
   }
 
+  // markScrollers fades a scrolling table's right edge while more columns are off screen,
+  // and drops the "scroll sideways" hint from tables that fit.
+  function markScroller(box) {
+    var hidden = box.scrollWidth - box.clientWidth;
+    box.classList.toggle("fits", hidden <= 1);
+    box.classList.toggle("more", hidden - box.scrollLeft > 1);
+  }
+
+  function markScrollers() {
+    document.querySelectorAll(".table-scroll").forEach(markScroller);
+  }
+
   function updateShell() {
     updateButton();
     updateHeader();
     syncLeaderboard();
+    markScrollers();
   }
 
   document.addEventListener("click", function (event) {
@@ -91,5 +104,10 @@
   });
   document.addEventListener("DOMContentLoaded", updateShell);
   document.addEventListener("turbo:load", updateShell);
+  document.addEventListener("turbo:frame-load", markScrollers);
+  document.addEventListener("scroll", function (event) {
+    if (event.target.classList && event.target.classList.contains("table-scroll")) markScroller(event.target);
+  }, true);
+  addEventListener("resize", markScrollers);
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", updateButton);
 })();

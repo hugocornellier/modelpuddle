@@ -168,8 +168,8 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"/":                      {"<th>Fewest tokens</th>", `>80</td>`},
 		"/c/abc-001?sort=tokens": {"DemoPlayer", "Record history", "2 of 3 benchmark runs solved"},
-		"/r/" + first:            {`Player <a href="/u/DemoPlayer">DemoPlayer</a>`},
-		"/r/" + second:           {`Player <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
+		"/r/" + first:            {`by <a href="/u/DemoPlayer">DemoPlayer</a>`},
+		"/r/" + second:           {`by <a href="/u/DemoPlayer">DemoPlayer</a>`, "FAILED"},
 	} {
 		res, getErr := http.Get(srv.URL + path)
 		if getErr != nil {

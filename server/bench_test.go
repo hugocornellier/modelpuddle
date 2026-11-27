@@ -271,7 +271,7 @@ type parsedRow struct {
 	rank, model, digest, score, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string
 }
 
-var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">[^<]*</small>)?</td><td><span class="token-value mono">([^<]+)</span></td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?<td class="hardware-cell"[^>]*>([^<]*)</td>`)
+var benchRowPattern = regexp.MustCompile(`<tr><td>(\d+|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">[^<]*</small>)?</td><td><span class="token-value mono">([^<]+)</span></td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?<td class="hardware-cell"[^>]*>([^<]*)</td>`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -635,7 +635,7 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	if n != 8 {
 		t.Fatalf("%d runs stored, want 8", n)
 	}
-	if !strings.Contains(env.get("/bench"), "The runs are self-reported") {
+	if !strings.Contains(env.get("/bench"), "Self-reported runs, graded by the server") {
 		t.Fatal("/bench does not say the runs are self-reported")
 	}
 	// Freestyle uploads are not deduplicated.
@@ -958,7 +958,7 @@ func TestBenchRunModeAndCustomLabel(t *testing.T) {
 	if run := env.get("/r/" + id); !strings.Contains(run, "Benchmark, custom prompt</p>") || strings.Contains(run, "Blind") || !strings.Contains(board, "<summary>Custom prompt ") {
 		t.Fatal("custom prompt run or board not labeled custom prompt")
 	}
-	if list := env.get("/bench/custom"); !strings.Contains(list, "labeled custom prompt, not Minimal") {
+	if list := env.get("/bench/custom"); !strings.Contains(list, "never mixed with Minimal or Guided") {
 		t.Fatal("custom prompt list does not say its boards are not Minimal")
 	}
 	if profile := env.get("/u/Alice"); !strings.Contains(profile, "<td>custom prompt</td>") {
@@ -1044,10 +1044,10 @@ func TestBenchMachineRecord(t *testing.T) {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	for id, want := range map[string]string{
-		quietA:       `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · 0 busy and 1 idle foreign model runners · waited 1m1s for a quiet machine</dd>`,
-		busyRun:      `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · 1 busy and 0 idle foreign model runners · waited 30m0s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
+		quietA:       `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · other model apps: 0 busy, 1 idle · waited 1m1s for a quiet machine</dd>`,
+		busyRun:      `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · other model apps: 1 busy, 0 idle · waited 30m0s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
 		unknown:      `<dd class="big">unknown</dd><dd>not recorded</dd>`,
-		gateTimedOut: `<dd class="big">not quiet</dd><dd>load median 1.0 · max 3.0 · 5 samples · 0 busy foreign model runners · waited 30m0s for a quiet machine and ran anyway (gpu busy)</dd>`,
+		gateTimedOut: `<dd class="big">not quiet</dd><dd>load median 1.0 · max 3.0 · 5 samples · other model apps: 0 busy · waited 30m0s for a quiet machine and ran anyway (gpu busy)</dd>`,
 		gateOnly:     `<dd class="big">unknown</dd><dd>machine not sampled · waited 0 s for a quiet machine</dd>`,
 	} {
 		if page := env.get("/r/" + id); !strings.Contains(page, want) {
@@ -1200,7 +1200,7 @@ func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
 	for _, path := range []string{"/c/abc-001?preset=minimal", "/bench"} {
 		page := env.get(path)
 		rows := benchRows(t, page)
-		if len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span></a> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span></a> "+tag) {
+		if len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span></a></span> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span></a></span> "+tag) {
 			t.Fatalf("%s: only the qwen3:8b row, whose runs include thinking text, must be tagged thinking: %+v", path, rows)
 		}
 	}
@@ -1219,7 +1219,7 @@ func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
 	if _, e := env.db.Exec("UPDATE runs SET thinking_seen=NULL WHERE id=?", quiet); e != nil {
 		t.Fatal(e)
 	}
-	if page := env.get("/c/abc-001?preset=minimal"); strings.Count(page, tag) != 2 || !strings.Contains(page, "<span>qwen3:4b-instruct</span></a> "+tag) {
+	if page := env.get("/c/abc-001?preset=minimal"); strings.Count(page, tag) != 2 || !strings.Contains(page, "<span>qwen3:4b-instruct</span></a></span> "+tag) {
 		t.Fatal("a think run stored before migration 021 must keep its thinking tag")
 	}
 }

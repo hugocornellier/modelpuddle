@@ -50,7 +50,7 @@ func TestRunPageHeadlineTicketAndRecords(t *testing.T) {
 	page := env.get("/r/" + id)
 	for _, want := range []string{
 		"<title>qwen3:8b · abc-001 · ModelPuddle</title>",
-		`<h1><a href="/model/qwen3:8b">qwen3:8b</a> on <a href="/c/abc-001">abc-001</a>: passed, 2.0 s</h1>`,
+		`<h1><a href="/model/qwen3:8b">qwen3:8b</a> on <a href="/c/abc-001">abc-001</a>: passed, 2.0` + "\u00a0" + `s</h1>`,
 		`<div class="speaker">❯ SYSTEM PROMPT · THE TICKET</div><pre class="user-message">You are a coding agent.
 
 # Ticket
@@ -61,7 +61,7 @@ The total is &lt;wrong&gt;.</pre>`,
 			t.Errorf("run page lacks %q", want)
 		}
 	}
-	if fail := env.get("/r/" + failed); !strings.Contains(fail, `: failed, 2.0 s</h1>`) || !strings.Contains(fail, `<dd><span class="muted">not ranked: the run did not pass</span></dd>`) {
+	if fail := env.get("/r/" + failed); !strings.Contains(fail, `: failed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(fail, `<dd><span class="muted">not ranked: the run did not pass</span></dd>`) {
 		t.Error("a failed run needs failed in its headline and a worded rank")
 	}
 	board := env.get("/c/abc-001?sort=tokens")
@@ -78,12 +78,12 @@ func TestBoardCollapsesConstantColumns(t *testing.T) {
 	env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(fixPatch), tokens: 900, endFields: quietMachine(true)})
 	one := boardTable(t, env.get("/c/abc-001?sort=time"))
 	page := env.get("/c/abc-001?sort=time")
-	if strings.Contains(one, "<th>Player</th>") || strings.Contains(one, "<th>Hardware</th>") || strings.Contains(one, "<th>Prompts</th>") || !strings.Contains(page, `Every run here is by <a href="/u/Alice" target="_top">Alice</a>, on Apple M4 Max.`) {
+	if strings.Contains(one, "<th>By</th>") || strings.Contains(one, "<th>Hardware</th>") || strings.Contains(one, "<th>Prompts</th>") || !strings.Contains(page, `Every run here is by <a href="/u/Alice" target="_top">Alice</a>, on Apple M4 Max.`) {
 		t.Errorf("one player on one machine needs one line, not columns: %s", one)
 	}
 	env.bench(env.bob, benchOpts{model: "model-b", patch: []byte(fixPatch), tokens: 800, endFields: quietMachine(true)})
 	two := boardTable(t, env.get("/c/abc-001?sort=time"))
-	if !strings.Contains(two, "<th>Player</th>") || strings.Contains(env.get("/c/abc-001?sort=time"), "Every run here is by") {
+	if !strings.Contains(two, "<th>By</th>") || strings.Contains(env.get("/c/abc-001?sort=time"), "Every run here is by") {
 		t.Errorf("two players need the Player column back: %s", two)
 	}
 }
@@ -112,7 +112,7 @@ func TestHomeOrderAndOneRankingSiteWide(t *testing.T) {
 	}
 	overall := home[strings.Index(home, `id="overall"`):]
 	overall = overall[:strings.Index(overall, "</table>")]
-	homeOrder := modelOrder(regexp.MustCompile(`<td class="model-name"><a href="/model/([^"]+)">`), overall)
+	homeOrder := modelOrder(regexp.MustCompile(`<td class="model-name"><span class="model-line"><a href="/model/([^"]+)">`), overall)
 	bench := env.get("/bench")
 	bench = bench[strings.Index(bench, "<tbody"):]
 	bench = bench[:strings.Index(bench, "</tbody>")]
@@ -142,6 +142,8 @@ func TestCommandBoxesCopyAsCommands(t *testing.T) {
 	for path, want := range map[string]string{
 		"/":          "curl -fsSL https://modelpuddle.com/install.sh | sh\npuddle login\npuddle bench --preset minimal --challenges all --submit",
 		"/c/abc-001": "puddle login\npuddle bench --preset minimal --challenge abc-001 --submit",
+		// The guided board's empty state uses the same box (no inline code wider than a phone).
+		"/bench?preset=guided": "puddle bench --preset guided --challenges all --submit",
 	} {
 		page := env.get(path)
 		box := page[strings.Index(page, `<pre class="commands">`)+len(`<pre class="commands">`):]
@@ -177,7 +179,7 @@ func TestRunPageNudgesCLIAndTrimmedText(t *testing.T) {
 	if !strings.Contains(quiet, `<dt>CLI</dt><dd>unreleased build</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd>`) {
 		t.Error("the CLI line needs the version, or unreleased build for a dev build")
 	}
-	if !strings.Contains(quiet, `<div class="model-text">Looking at the code.</div>`) {
+	if !strings.Contains(quiet, `<div class="model-text"><p>Looking at the code.</p></div>`) {
 		t.Error("model text must be trimmed")
 	}
 }

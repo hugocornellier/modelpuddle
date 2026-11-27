@@ -1,0 +1,224 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// Each preset tab opens with its own intro, the intro is short and says what --submit
+// uploads only through /about, a row's View opens the model's profile, and the guided empty
+// state shows its command in the copyable box rather than as inline code.
+func TestBenchIntrosPerTabAndProfileLinks(t *testing.T) {
+	env := newBenchEnv(t)
+	run := env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch)})
+	intros := map[string]string{
+		"/bench":                    "The minimal prompt gives the model only the task",
+		"/bench?preset=guided":      "The guided prompt adds a work plan",
+		"/bench/custom":             "A person wrote each custom prompt",
+		"/c/abc-001?preset=minimal": "The minimal prompt gives the model only the task",
+		"/c/abc-001?preset=guided":  "The guided prompt adds a work plan",
+		"/c/abc-001?preset=custom":  "A person wrote each custom prompt",
+	}
+	others := []string{"The minimal prompt gives", "The guided prompt adds", "A person wrote each custom prompt"}
+	for path, want := range intros {
+		page := env.get(path)
+		intro := page[strings.Index(page, `<p class="board-explanation">`):]
+		intro = intro[:strings.Index(intro, "</p>")]
+		if !strings.Contains(intro, want) {
+			t.Errorf("%s: intro must open with %q: %s", path, want, intro)
+		}
+		for _, other := range others {
+			if other != want[:len(other)] && strings.Contains(intro, other) {
+				t.Errorf("%s: intro repeats another tab's %q", path, other)
+			}
+		}
+		if !strings.Contains(intro, `href="/about#uploads"`) || strings.Contains(intro, "picks which runs") {
+			t.Errorf("%s: intro must link to /about#uploads and not suggest cherry-picking: %s", path, intro)
+		}
+		if words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(intro, ""))); words > 75 {
+			t.Errorf("%s: intro has %d words, want it short", path, words)
+		}
+	}
+	board := env.get("/bench")
+	if !strings.Contains(board, `<th>Profile</th>`) || !strings.Contains(board, `<td><a href="/model/qwen3.5:9b" title="model profile">View</a></td>`) || strings.Contains(board, `href="/r/`+run+`">View`) {
+		t.Error("a /bench row's View must open the model profile, not one run")
+	}
+	guided := env.get("/bench?preset=guided")
+	if strings.Contains(guided, "<code>puddle bench") || !strings.Contains(guided, `<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands">`) {
+		t.Error("the guided empty state needs the command box")
+	}
+}
+
+// /about says how many seeds, who runs and uploads the benchmark and what --submit sends,
+// and its glossary covers the words the pages use.
+func TestAboutUploadsSeedsAndGlossary(t *testing.T) {
+	env := newBenchEnv(t)
+	page := env.get("/about")
+	for _, want := range []string{
+		"fixed seeds: at least 3 runs per challenge (seeds 1, 2 and 3 by default)",
+		`<h2 id="uploads">Who runs the benchmark</h2>`,
+		"So far every run on the boards was run and uploaded by Hugo",
+		"<code>puddle bench --submit</code> uploads every run that finishes (solved, failed, cap hit or timed out)",
+		"<code>puddle submit --bench</code>, so uploading only some runs is possible",
+		`<div id="tokens"><dt>Tokens in / out</dt>`,
+		`<div id="active-params"><dt>Active parameters</dt>`,
+		"A <strong>dense</strong> model uses all of them",
+		"The <strong>thinking setting</strong> is the player&#39;s choice per run: <strong>auto</strong>",
+		"no other model app (another Ollama or llama-server, say) is busy",
+		"<dt>Agentic mode</dt>",
+		`<a class="mono" href="/">← back to home</a>`,
+	} {
+		if !strings.Contains(page, want) && !strings.Contains(page, strings.ReplaceAll(want, "&#39;", "'")) {
+			t.Errorf("/about lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"a fixed seed", "The boards count it only", "Mode: Agentic"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("/about still says %q", gone)
+		}
+	}
+}
+
+// Back links all read "← back to <parent>", and a run's player is "by", never "Player".
+func TestBackLinksAndByLine(t *testing.T) {
+	env := newBenchEnv(t)
+	run := env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch)})
+	back := regexp.MustCompile(`>← ([^<]*)</a>`)
+	for path, want := range map[string]string{
+		"/c/abc-001":        "back to home",
+		"/bench":            "back to home",
+		"/about":            "back to home",
+		"/model/qwen3.5:9b": "back to leaderboard",
+		"/r/" + run:         "back to abc-001",
+	} {
+		page := env.get(path)
+		links := back.FindAllStringSubmatch(page, -1)
+		if len(links) == 0 {
+			t.Errorf("%s: no back link", path)
+		}
+		for _, l := range links {
+			if l[1] != want {
+				t.Errorf("%s: back link %q, want %q", path, l[1], want)
+			}
+		}
+		if strings.Contains(page, "Player <a") || strings.Contains(page, "<th>Player</th>") {
+			t.Errorf("%s: says Player where it should say by", path)
+		}
+	}
+	if !strings.Contains(env.get("/r/"+run), `<p class="run-meta">by <a href="/u/`) {
+		t.Error("the run page names its player with by")
+	}
+}
+
+// The overall board marks efficiency and speed as board places, and the profile labels its
+// median tokens apart from the best-run board ranks.
+func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch), endFields: quietMachine(true)})
+	for _, path := range []string{"/", "/model/qwen3.5:9b"} {
+		page := env.get(path)
+		if strings.Count(page, `<span class="board-place" title="a board place, not a raw value: 100 is first on every`) < 2 {
+			t.Errorf("%s: efficiency and speed need the board place hint", path)
+		}
+	}
+	profile := env.get("/model/qwen3.5:9b")
+	if !strings.Contains(profile, `<th title="median tokens of a solved run">Median tokens/solve</th>`) || !strings.Contains(profile, `<th title="each board ranks the model's best run">Board rank · best run</th>`) &&
+		!strings.Contains(profile, `<th title="each board ranks the model&#39;s best run">Board rank · best run</th>`) {
+		t.Error("the profile must label median tokens apart from best-run ranks")
+	}
+}
+
+// A Weakest pick among challenges that nothing tells apart (same solve rate, no Fewest
+// tokens place) lists every tied one, and an unsolved pick no longer says "not on the
+// Fewest tokens board".
+func TestWeakestPickListsTies(t *testing.T) {
+	row := func(id string, rate float64, rateText string, solved int, rank string, place int) modelChallengeRow {
+		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: rateText, Solved: solved, TokensRank: rank, tokensPlace: place, rate: rate, Graded: 3}
+	}
+	played := []modelChallengeRow{row("a-001", 1, "3/3", 3, "#1", 0), row("b-001", 0, "0/3", 0, "·", -1), row("c-001", 0, "0/3", 0, "·", -1)}
+	weak := pickText(played[2], played, false)
+	if weak.Label != "Weakest" || len(weak.Links) != 2 || weak.Links[0].ID != "b-001" || weak.Links[1].ID != "c-001" || weak.Detail != "0/3 solved each · tied" {
+		t.Errorf("tied unsolved weakest: %+v", weak)
+	}
+	strong := pickText(played[0], played, true)
+	if len(strong.Links) != 1 || strong.Links[0].ID != "a-001" || strong.Detail != "3/3 solved, its highest solve rate" {
+		t.Errorf("strongest: %+v", strong)
+	}
+	// Tied on rate but one has a board place: that one is picked alone, by place.
+	split := []modelChallengeRow{row("a-001", .5, "1/2", 1, "#1", 0), row("b-001", .5, "1/2", 1, "#3", 2)}
+	if p := pickText(split[1], split, false); len(p.Links) != 1 || p.Detail != "1/2 solved · #3 fewest tokens" {
+		t.Errorf("rate tie split by place: %+v", p)
+	}
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "m", patch: []byte(fixPatch)})
+	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "m", patch: []byte(almostPatch)})
+	if page := env.get("/model/m"); !strings.Contains(page, `<dt>Weakest</dt><dd class="big"><a href="/c/abc-002">abc-002</a></dd><dd>0/1 solved, its lowest solve rate</dd>`) || strings.Contains(page, "not on the Fewest tokens board") {
+		t.Error("profile pick markup wrong")
+	}
+}
+
+// Run pages: the model's Markdown renders as safe HTML (its own HTML stays text), the
+// ledger's running total says "so far", and neither the headline time nor the harness
+// version breaks across lines.
+func TestRunPageMarkdownLedgerAndNoBreaks(t *testing.T) {
+	env := newBenchEnv(t)
+	text := "## Plan\nThe bug is in **parse** and `a < b` fails.\n\n- read the file\n- fix <script>alert(1)</script>\n1. run tests\n\n```go\nif x < y {\n\t**not bold**\n}\n```\n<img src=x onerror=alert(2)>"
+	reply := map[string]any{"event": "llm.response", "text": text, "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
+	page := env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), late: []map[string]any{reply}}))
+	want := `<div class="model-text"><p><strong>Plan</strong></p><p>The bug is in <strong>parse</strong> and <code>a &lt; b</code> fails.</p><ul><li>read the file</li><li>fix &lt;script&gt;alert(1)&lt;/script&gt;</li></ul><ol><li>run tests</li></ol><pre><code>if x &lt; y {` + "\n\t" + `**not bold**` + "\n" + `}</code></pre><p>&lt;img src=x onerror=alert(2)&gt;</p></div>`
+	if !strings.Contains(page, want) {
+		i := strings.Index(page, `<div class="model-text">`)
+		t.Errorf("markdown:\n got %s\nwant %s", page[i:i+len(want)+40], want)
+	}
+	if strings.Contains(page, "<script>alert") || strings.Contains(page, "<img src=x") {
+		t.Error("model HTML must never pass through")
+	}
+	if !regexp.MustCompile(`<strong>total so far [0-9.,k]+</strong>`).MatchString(page) {
+		t.Error("the ledger total must say so far")
+	}
+	if !regexp.MustCompile(`: passed, [0-9.]+\x{00a0}(s|ms|min)</h1>`).MatchString(page) || !strings.Contains(page, `Bench harness <span class="nowrap">`) {
+		t.Error("the headline time and harness version must not break")
+	}
+}
+
+// Phones: board model names stay whole with the thinking badge under them, tables keep the
+// ranked column in view (natural width, no 760px floor), and scrolling tables fade at the
+// right edge while columns are hidden.
+func TestPhoneBoardsAndScrollFade(t *testing.T) {
+	css := string(mustAsset(t, "static/style.css"))
+	js := string(mustAsset(t, "static/theme.js"))
+	l := ".table-scroll table:not(.challenge-table):not(.model-challenges):not(.history-table)"
+	for _, want := range []string{
+		".tag{display:inline-block;white-space:nowrap;",
+		l + "{min-width:100%;width:max-content}",
+		l + " td.model-name{width:8.5rem}",
+		".table-scroll .model-line,.table-scroll .model-line a{white-space:nowrap;overflow-wrap:normal}",
+		".table-scroll .model-name .tag.thinking{display:table;margin:4px 0 0}",
+		".table-scroll.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)",
+		".table-scroll.fits::before{display:none}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+	if !strings.Contains(js, `box.classList.toggle("more", hidden - box.scrollLeft > 1)`) || !strings.Contains(js, `document.addEventListener("turbo:frame-load", markScrollers)`) {
+		t.Error("theme.js must mark scrolling tables")
+	}
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{model: "muse-glimmer:30b", patch: []byte(fixPatch), think: true, late: []map[string]any{thoughtReply}})
+	for _, path := range []string{"/bench", "/c/abc-001?preset=minimal", "/c/abc-001"} {
+		if page := env.get(path); !strings.Contains(page, `<span>muse-glimmer:30b</span></a></span>`) {
+			t.Errorf("%s: the model name needs its nowrap line", path)
+		}
+	}
+}
+
+func mustAsset(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := assets.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

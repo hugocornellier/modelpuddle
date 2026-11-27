@@ -56,16 +56,16 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		return string(body)
 	}
 	board := get("/c/abc-001?sort=tokens")
-	rowModel := `<td class="model-name"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/model"><span>model</span></a></td>`
-	rowLate := `<td class="model-name"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/late-model"><span>late-model</span></a></td>`
-	rowThird := `<td class="model-name"><span class="model-dot c2" aria-hidden="true"></span><a class="model-link" href="/model/third-model"><span>third-model</span></a></td>`
+	rowModel := `<td class="model-name"><span class="model-line"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/model"><span>model</span></a></span></td>`
+	rowLate := `<td class="model-name"><span class="model-line"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/late-model"><span>late-model</span></a></span></td>`
+	rowThird := `<td class="model-name"><span class="model-line"><span class="model-dot c2" aria-hidden="true"></span><a class="model-link" href="/model/third-model"><span>third-model</span></a></span></td>`
 	if !strings.Contains(board, rowModel) || !strings.Contains(board, rowLate) || !strings.Contains(board, rowThird) {
 		t.Fatalf("board dots wrong: %s", board)
 	}
 	if !strings.Contains(board, `<span class="model-dot c1" aria-hidden="true"></span>late-model</a>`) || strings.Contains(board, `aria-hidden="true"></span>All models</a>`) {
 		t.Fatal("model tags should carry the dot, All models should not")
 	}
-	if strings.Index(board, "<th>Model</th>") > strings.Index(board, "<th>Player</th>") || !strings.Contains(board, "<th>Rank</th><th>Model</th>") || !strings.Contains(board, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>Player</th>") || !strings.Contains(board, `<td class="quant mono">Q4</td><td class="mono">`) {
+	if strings.Index(board, "<th>Model</th>") > strings.Index(board, "<th>By</th>") || !strings.Contains(board, "<th>Rank</th><th>Model</th>") || !strings.Contains(board, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>By</th>") || !strings.Contains(board, `<td class="quant mono">Q4</td><td class="mono">`) {
 		t.Fatal("model column must come before the player column")
 	}
 	if bench := get("/c/abc-001?preset=minimal&sort=tokens"); !strings.Contains(bench, `model-dot c2`) {

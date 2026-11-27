@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 type traceBlock struct {
 	Kind, Text, Detail, Tool, Path, In, Out, Running string
+	HTML                                             template.HTML // a model message as safe Markdown
 	Inference                                        string
 	Thinking                                         string
 	Estimate                                         bool
@@ -45,6 +47,7 @@ func traceBlocks(b []byte) []traceBlock {
 			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · " + strings.ToUpper(field(v, "kind")), Text: field(v, "text"), User: true})
 		case "llm.response":
 			block := traceBlock{Kind: "MODEL", Text: strings.TrimSpace(field(v, "text")), Detail: strings.TrimSpace(field(v, "thinking")), Model: true}
+			block.HTML = modelMarkdown(block.Text)
 			timing := replyInference(v)
 			block.Inference, block.Estimate = formatInference(timing.MS, timing.Source)
 			var in, out int64
@@ -224,7 +227,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	// The headline: which model, on which challenge, and how it went.
 	outcome := status
 	if (status == "passed" || status == "failed") && inferenceMS.Valid {
-		outcome += ", " + inferenceText
+		outcome += ", " + strings.ReplaceAll(inferenceText, " ", "\u00a0") // "42.6 s" stays on one line
 	}
 	computeText := formatCompute(flops)
 	if !flops.Valid {

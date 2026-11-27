@@ -160,8 +160,8 @@ func TestModelProfilePage(t *testing.T) {
 		"<h1>qwen3.5:9b</h1>",
 		// Under 3 runs on each challenge, so not ranked yet.
 		`<dt>Overall rank</dt><dd class="big">provisional</dd><dd>score 70.0 · <a href="/#overall">overall board</a></dd>`,
-		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: under 3 runs on 2 challenges">prov.</span></td><td class="model-name"><a href="/model/qwen3.5:9b">qwen3.5:9b</a><small class="provisional">provisional: under 3 runs on 2 challenges</small>`,
-		`<td class="model-name"><a href="/model/hf.co/org/m:q4">hf.co/org/m:q4</a><small class="provisional">provisional: not run on 1 of 2 challenges</small>`,
+		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: under 3 runs on 2 challenges">prov.</span></td><td class="model-name"><span class="model-line"><a href="/model/qwen3.5:9b">qwen3.5:9b</a></span><small class="provisional">provisional: under 3 runs on 2 challenges</small>`,
+		`<td class="model-name"><span class="model-line"><a href="/model/hf.co/org/m:q4">hf.co/org/m:q4</a></span><small class="provisional">provisional: not run on 1 of 2 challenges</small>`,
 		`<dd class="big">2/3</dd>`,
 		`<dd class="big">2</dd><dd>in 1 of 3 runs · 1 cap hit · 0 timeouts</dd>`,
 		`<a class="mono" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
@@ -177,8 +177,8 @@ func TestModelProfilePage(t *testing.T) {
 		"<th>Least compute</th>", "Least compute is the fewest nominal FLOPs of a solved run.",
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
 		"<th>Score /100</th><th>Solved</th><th>Efficiency /100</th><th>Speed /100</th>",
-		`<td class="mono">100<small>tokens 100 · compute 100</small><small>~1.1k tokens/solve</small></td><td class="mono">100<small>median 2.0 s</small></td>`,
-		`<td class="mono">0<small>tokens 0 · compute n/a</small><small>~3.0k tokens/solve</small></td><td class="mono">0<small>no quiet run</small></td>`,
+		`<td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fewest tokens and Least compute board, 0 is last">100</span><small>tokens 100 · compute 100</small><small>~1.1k tokens/solve</small></td><td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fastest board, 0 is last">100</span><small>median 2.0 s</small></td>`,
+		`<td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fewest tokens and Least compute board, 0 is last">0</span><small>tokens 0 · compute n/a</small><small>~3.0k tokens/solve</small></td><td class="mono"><span class="board-place" title="a board place, not a raw value: 100 is first on every Fastest board, 0 is last">0</span><small>no quiet run</small></td>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
@@ -227,7 +227,7 @@ func TestModelProfilePage(t *testing.T) {
 	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<a href="/model/qwen3.5:9b">qwen3.5:9b</a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, "How it works") || strings.Contains(home, `class="current-model"`) {
 		t.Error("home must lead with the overall board, no row marked")
 	}
-	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a href="/c/abc-001">abc-001</a>: passed, 2.0 s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
+	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a href="/c/abc-001">abc-001</a>: passed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
 		t.Error("run page must lead with the model, the challenge and the outcome")
 	}
 	// hf.co/org/m:q4 has no parameter count: the column says so in words, and so do the ranks.

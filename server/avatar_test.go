@@ -235,7 +235,7 @@ func TestAvatarHeaderAndSettingsNavigation(t *testing.T) {
 		t.Fatal("settings navigation wrong")
 	}
 	cli := get("/settings/cli", cookies)
-	if !strings.Contains(cli, `href="/settings">← settings</a>`) {
+	if !strings.Contains(cli, `href="/settings">← back to settings</a>`) {
 		t.Fatal("Connected CLIs back link does not return to Settings")
 	}
 }
