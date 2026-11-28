@@ -1,0 +1,3 @@
+My grocery list gets mixed up as soon as I sort it or turn on Hide ticked. With Hide ticked on, I tapped the bin on Eggs and Bread was removed instead. With the list sorted by Name or Aisle, ticking a box, tapping + or −, or typing a note sometimes changes a different item from the one on that row. Notes wander too: after I remove an item, the item below it shows the removed item's note instead of its own.
+
+Whatever the sort order, and whether ticked items are hidden or not, every control on a row should change the item shown on that row, and each note should stay with its own item when I sort, hide or show ticked items, or remove something. I sometimes keep two lines with the same name, like Apples for a pie and Apples for lunches, and those need to stay separate too.
