@@ -35,10 +35,12 @@ import (
 // (shown as n/a, size unknown) rather than a last place it may not deserve. Tokens are not
 // scored on their own: they are not comparable across tokenizers, and compute already counts
 // them, weighted by model size.
-// Models are ordered by shown score, then the share of hidden tests passed (hiddenShare), then
-// name (boardBefore), the same on every page; that order never changes a place. Only models
-// with at least overallMinRuns graded runs on every challenge are ranked; the rest are listed
-// after them as provisional, with their score over the challenges they cover.
+// Models are ordered by shown score, then within a shared place by shown speed rating (faster
+// first, a model with no speed value after those with one), then the share of hidden tests
+// passed (hiddenShare), then name (boardBefore), the same on every page; that order never
+// changes a place. Only models with at least overallMinRuns graded runs on every challenge are
+// ranked; the rest are listed after them as provisional, with their score over the challenges
+// they cover.
 // The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
 const overallMinRuns = 3 // graded runs (seeds) a model needs on each challenge to be ranked
 
@@ -86,6 +88,12 @@ type overallRow struct {
 	Tied                    bool       // another ranked model has the same place
 	Tenths                  int        // the score as shown (ScoreText, one decimal), in tenths (shownTenths)
 	HiddenShare             float64    // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
+	SpeedShown              int        // the speed board score as shown (SpeedText), 0 to 100; -1: no speed value
+}
+
+// key is the row as boardBefore orders it.
+func (x overallRow) key(ranked bool) boardKey {
+	return boardKey{Ranked: ranked, Tenths: x.Tenths, Speed: x.SpeedShown, Hidden: x.HiddenShare, Model: x.Model}
 }
 
 // PlaceTitle is the place cell's tooltip.
@@ -139,20 +147,32 @@ func placeTitle(tied bool) string {
 	return title
 }
 
+// boardKey is what boardBefore orders a board row by.
+type boardKey struct {
+	Ranked bool
+	Tenths int     // the shown score in tenths (shownTenths)
+	Speed  int     // the shown speed rating, 0 to 100 (higher is faster); -1: no speed value
+	Hidden float64 // the hidden share (hiddenShare)
+	Model  string
+}
+
 // boardBefore is the one board order every page uses: ranked models first, then by shown
-// score (tenths), then by the share of hidden tests passed, then by name. Only the order
-// within a place depends on the hidden share. decided is false when the two rows are the same
+// score (tenths), then by shown speed rating (faster first; no speed value goes after any),
+// then by the share of hidden tests passed, then by name. Only the order within a place
+// depends on speed and the hidden share. decided is false when the two rows are the same
 // model, which a caller may order further.
-func boardBefore(aRanked, bRanked bool, aTenths, bTenths int, aHidden, bHidden float64, aModel, bModel string) (before, decided bool) {
+func boardBefore(a, b boardKey) (before, decided bool) {
 	switch {
-	case aRanked != bRanked:
-		return aRanked, true
-	case aTenths != bTenths:
-		return aTenths > bTenths, true
-	case aHidden != bHidden:
-		return aHidden > bHidden, true
-	case aModel != bModel:
-		return aModel < bModel, true
+	case a.Ranked != b.Ranked:
+		return a.Ranked, true
+	case a.Tenths != b.Tenths:
+		return a.Tenths > b.Tenths, true
+	case a.Speed != b.Speed: // -1 (none) is below every rating
+		return a.Speed > b.Speed, true
+	case a.Hidden != b.Hidden:
+		return a.Hidden > b.Hidden, true
+	case a.Model != b.Model:
+		return a.Model < b.Model, true
 	}
 	return false, false
 }
@@ -235,7 +255,7 @@ func placeOn(board []string, model string) int {
 }
 
 // overallScores computes and orders the overall board: ranked models by shown score (then the
-// hidden share, then name: boardBefore), then the provisional ones the same way.
+// speed rating, the hidden share and name: boardBefore), then the provisional ones the same way.
 func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
@@ -291,6 +311,10 @@ func overallScores(in overallInput) []overallRow {
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
 		x.SpeedText = fmt.Sprintf("%.0f", 100*x.Speed)
+		x.SpeedShown = -1
+		if speedN > 0 {
+			x.SpeedShown = int(math.RoundToEven(100 * x.Speed)) // as %.0f rounds it in SpeedText
+		}
 		switch {
 		case x.Total == 0:
 			x.Provisional = "no challenges"
@@ -317,7 +341,7 @@ func overallScores(in overallInput) []overallRow {
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
-		before, _ := boardBefore(ranked(a), ranked(b), a.Tenths, b.Tenths, a.HiddenShare, b.HiddenShare, a.Model, b.Model)
+		before, _ := boardBefore(a.key(ranked(a)), b.key(ranked(b)))
 		return before
 	})
 	keys := make([]placeRow, len(rows))

@@ -766,6 +766,7 @@ type benchRow struct {
 	Badge                             modelBadge
 	tenths                            int     // the model's shown score in tenths (shownTenths)
 	hidden                            float64 // the model's hidden share (hiddenShare), for the order of equal scores
+	speed                             int     // the model's shown speed rating (SpeedShown), for the order of equal scores
 	ranked                            bool
 	computePerSolve, tokensPerSolve   int64 // -1: no solves (compute: none with a parameter count)
 	bestTokens                        int64
@@ -799,9 +800,9 @@ func median(values []int64) int64 {
 // the same overallScores. Rows rank by their model's overall score (overallScores) over
 // the same runs, so /bench and the home page agree; places follow the shown score
 // (scorePlaces). Models the score leaves provisional come after the ranked ones. Rows are in
-// the home page's order (boardBefore: shown score, hidden share, name); rows of one model go
-// by solve rate, then compute per solve, then tokens per solve (for a row with no parameter
-// count), then more runs.
+// the home page's order (boardBefore: shown score, speed rating, hidden share, name); rows of
+// one model go by solve rate, then compute per solve, then tokens per solve (for a row with no
+// parameter count), then more runs.
 // With every the score counts every challenge (as the home page does); otherwise only
 // the challenges the runs cover.
 func (a *app) benchBoard(scope string, args []any, colors modelBadges, every bool) ([]benchRow, error) {
@@ -904,7 +905,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 		if x.Challenges < score.Covered { // another row of the model covers the rest
 			x.RowCoverage = fmt.Sprintf("this setup ran %d of %d challenges", x.Challenges, len(in.Challenges))
 		}
-		x.tenths, x.hidden = score.Tenths, score.HiddenShare
+		x.tenths, x.hidden, x.speed = score.Tenths, score.HiddenShare, score.SpeedShown
 		x.SpeedText, x.ComputeText = score.SpeedText, score.ComputeText
 		x.computePerSolve, x.tokensPerSolve, x.ComputePerSolve, x.MedianTime = -1, -1, "no solves", "no solves"
 		if len(g.tokens) > 0 {
@@ -935,7 +936,9 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 	}
 	sort.SliceStable(board, func(i, j int) bool {
 		a, b := board[i], board[j]
-		if before, decided := boardBefore(a.ranked, b.ranked, a.tenths, b.tenths, a.hidden, b.hidden, a.Model, b.Model); decided {
+		ka := boardKey{Ranked: a.ranked, Tenths: a.tenths, Speed: a.speed, Hidden: a.hidden, Model: a.Model}
+		kb := boardKey{Ranked: b.ranked, Tenths: b.tenths, Speed: b.speed, Hidden: b.hidden, Model: b.Model}
+		if before, decided := boardBefore(ka, kb); decided {
 			return before
 		}
 		if left, right := int64(a.Solved)*int64(b.Runs), int64(b.Solved)*int64(a.Runs); left != right {
