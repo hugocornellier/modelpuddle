@@ -146,7 +146,7 @@ type boardRow struct {
 	SizeText                       string
 	In, Out, Total, Turns          int64
 	InText, OutText, TotalText     string
-	Color                          int // palette index of the model's dot (see modelColors)
+	Badge                          modelBadge // the model's family logo and ring colour (see modelBadges)
 	Demo                           bool
 	TimeText, Hardware             string
 	TimeEstimate                   bool
@@ -368,7 +368,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid model")
 		return
 	}
-	colors, e := a.modelColors()
+	colors, e := a.modelBadges()
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -417,7 +417,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 			x.FirstUnranked = true
 		}
 		x.InText, x.OutText, x.TotalText = formatCount(x.In), formatCount(x.Out), formatCount(x.Total)
-		x.Color = colors[x.Model]
+		x.Badge = colors.of(x.Model)
 		x.Date = time.Unix(0, ts).UTC().Format("2006-01-02")
 		x.TimeText, x.TimeEstimate = formatInference(ms, source)
 		x.ComputeText, x.ActiveText = formatCompute(flops), "·"
@@ -467,8 +467,8 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	type tab struct {
 		Name, URL string
 		Selected  bool
-		Dot       bool // a model tag: show its colour dot
-		Color     int
+		Dot       bool // a model tag: show its badge
+		Badge     modelBadge
 	}
 	modelParam := ""
 	if model != "" {
@@ -480,7 +480,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		if models.Scan(&name) != nil {
 			continue
 		}
-		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?sort=" + order + sizeParam + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Color: colors[name]})
+		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?sort=" + order + sizeParam + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Badge: colors.of(name)})
 	}
 	var sortTabs []tab
 	for _, c := range rankings {
@@ -519,29 +519,4 @@ func contextWindowLabel(n int) string {
 		return fmt.Sprintf("%dK tokens", n/1024)
 	}
 	return fmt.Sprintf("%d tokens", n)
-}
-
-// modelColorCount is the size of the dot palette in style.css (.model-dot.c0 to .c19): 20 hues
-// that read on both themes, the most distinct first, so a site with up to 20 models never
-// shows two models in one colour.
-const modelColorCount = 20
-
-// modelColors gives every model a palette index, in order of its first-ever submission on any
-// challenge (cycling the palette), so a model has the same dot on every page: home, /bench,
-// each challenge board, sort and filter, and its profile. A new model takes the next colour.
-func (a *app) modelColors() (map[string]int, error) {
-	rows, err := a.db.Query("SELECT model_name FROM runs GROUP BY model_name ORDER BY MIN(submitted_at),model_name")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	colors := map[string]int{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		colors[name] = len(colors) % modelColorCount
-	}
-	return colors, rows.Err()
 }

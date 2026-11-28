@@ -131,17 +131,17 @@ func TestCouldNotRunExplained(t *testing.T) {
 	}
 }
 
-// The 20 model colours are clearly apart: every pair is at least 30 apart in CIELAB, where the
-// old palette had pairs (two yellows, two purples, two greens) under 16. A board of 16 models
+// The 14 ring colours are clearly apart: every pair is at least 30 apart in CIELAB, where an
+// old palette had pairs (two yellows, two purples, two greens) under 16. A family of up to 14 models
 // never repeats a colour.
 func TestModelPaletteDistinct(t *testing.T) {
-	if modelColorCount < 16 {
-		t.Fatalf("the palette has %d colours, under 16", modelColorCount)
+	if modelColourCount < 12 {
+		t.Fatalf("the palette has %d colours, under 12", modelColourCount)
 	}
 	css := string(mustAsset(t, "static/style.css"))
 	var labs [][3]float64
-	for i := 0; i < modelColorCount; i++ {
-		m := regexp.MustCompile(`\.model-dot\.c` + strconv.Itoa(i) + `\{background:#([0-9a-f]{6})\}`).FindStringSubmatch(css)
+	for i := 0; i < modelColourCount; i++ {
+		m := regexp.MustCompile(`--mc` + strconv.Itoa(i) + `:#([0-9a-f]{6})[;}]`).FindStringSubmatch(css)
 		if m == nil {
 			t.Fatalf("no colour for c%d", i)
 		}

@@ -30,7 +30,7 @@ const aboutBody = `<article class="privacy-page narrow about-page"><p class="eye
 <div id="quant"><dt>Quant</dt><dd>The quantization of the weights, such as Q4_K_M: how many bits each weight is stored in. Fewer bits make a model smaller and faster, sometimes at some cost in quality.</dd></div>
 <div id="thinking"><dt>Thinking</dt><dd>Whether the model reasoned before it answered. The benchmark leaves thinking on where the model supports it; runs that used it are tagged. The <strong>thinking setting</strong> is the player's choice per run: <strong>auto</strong> (the default: on when the model supports thinking), on or off.</dd></div>
 <div id="agentic"><dt>Agentic mode</dt><dd>The model works in a loop with tools (read, edit, run commands) until it stops, rather than answering once.</dd></div>
-</dl><p><a class="mono" href="/">← back to home</a></p></article>`
+</dl><h2 id="logos">Logos</h2><p>The badge before a model's name shows its maker's logo, ringed in a colour that is the model's own within that family. Logos are trademarks of their owners, used only to show who made each model; no endorsement is implied. A model whose maker has no listed logo shows a letter instead.</p><p><a class="mono" href="/">← back to home</a></p></article>`
 
 func (a *app) about(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, r, "About", aboutBody, nil)

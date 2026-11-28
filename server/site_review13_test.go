@@ -184,7 +184,7 @@ func TestOneCardWhenEveryChallengeTies(t *testing.T) {
 	}
 }
 
-// The dot palette has 20 colours that read on both themes, and a board of 16 models gives
+// The ring palette has 14 colours that read on both themes, and a family of 14 models gives
 // every one its own.
 func TestPaletteReadsOnBothThemes(t *testing.T) {
 	css := string(mustAsset(t, "static/style.css"))
@@ -205,8 +205,8 @@ func TestPaletteReadsOnBothThemes(t *testing.T) {
 	contrast := func(a, b float64) float64 { return (math.Max(a, b) + 0.05) / (math.Min(a, b) + 0.05) }
 	dark, light := luminance("12141d"), luminance("ffffff")
 	seen := map[string]bool{}
-	for i := 0; i < modelColorCount; i++ {
-		m := regexp.MustCompile(`\.model-dot\.c` + strconv.Itoa(i) + `\{background:#([0-9a-f]{6})\}`).FindStringSubmatch(css)
+	for i := 0; i < modelColourCount; i++ {
+		m := regexp.MustCompile(`--mc` + strconv.Itoa(i) + `:#([0-9a-f]{6})[;}]`).FindStringSubmatch(css)
 		if m == nil {
 			t.Fatalf("no colour for c%d", i)
 		}
@@ -218,33 +218,33 @@ func TestPaletteReadsOnBothThemes(t *testing.T) {
 			t.Errorf("c%d #%s is faint on one theme: %.1f on dark, %.1f on light", i, m[1], contrast(l, dark), contrast(l, light))
 		}
 	}
-	if modelColorCount != 20 || strings.Contains(css, ".model-dot.c20{") {
-		t.Error("the palette and modelColorCount must agree on 20 colours")
+	if modelColourCount != 14 || strings.Contains(css, "--mc14:") || strings.Contains(css, ".model-badge.c14{") {
+		t.Error("the palette and modelColourCount must agree on 14 colours")
 	}
 	env := newBenchEnv(t)
-	for i := 0; i < 16; i++ {
+	for i := 0; i < 14; i++ {
 		env.bench(env.alice, benchOpts{model: "m" + strconv.Itoa(i), patch: []byte(fixPatch)})
 	}
-	colors, e := (&app{c: env.c, db: env.db}).modelColors()
-	if e != nil || len(colors) != 16 {
+	colors, e := (&app{c: env.c, db: env.db}).modelBadges()
+	if e != nil || len(colors) != 14 {
 		t.Fatalf("colours: %v %v", colors, e)
 	}
 	used := map[int]bool{}
 	for _, c := range colors {
-		used[c] = true
+		used[c.Colour] = true
 	}
-	if len(used) != 16 {
-		t.Errorf("16 models must get 16 colours: %v", colors)
+	if len(used) != 14 {
+		t.Errorf("14 models of one family must get 14 colours: %v", colors)
 	}
 }
 
-// Durations and model names never wrap inside themselves, and the highlighted row rings its dot
+// Durations and model names never wrap inside themselves, and the highlighted row rings its badge
 // so a dark one still shows. On a phone the record history stacks its parts, and the score
 // caption and the Not ranked note wrap inside the screen instead of being cut.
 func TestNoWrapsInsideNamesAndDurations(t *testing.T) {
 	css := string(mustAsset(t, "static/style.css"))
 	global := globalCSS(css)
-	for _, want := range []string{".model-line,.model-line a{white-space:nowrap;overflow-wrap:normal}", "td.mono{white-space:nowrap}", "tr.current-model .model-dot{box-shadow:0 0 0 1.5px var(--text)}", "td.mono .end-note{white-space:normal}", ".record-history{overflow-wrap:break-word}"} {
+	for _, want := range []string{".model-line,.model-line a{white-space:nowrap;overflow-wrap:normal}", "td.mono{white-space:nowrap}", "tr.current-model .model-badge{box-shadow:0 0 0 1.5px var(--text)}", "td.mono .end-note{white-space:normal}", ".record-history{overflow-wrap:break-word}"} {
 		if !strings.Contains(global, want) {
 			t.Errorf("style lacks, on every screen, %q", want)
 		}

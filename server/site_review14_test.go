@@ -78,27 +78,28 @@ func TestUnreportedTokensLabel(t *testing.T) {
 	}
 }
 
-// A model keeps one dot colour on every page, by its first run on any challenge.
+// A model keeps one badge colour on every page, by its first run on any challenge (both models
+// here are in the "same" monogram family, so they take its first two colours).
 func TestModelColorSameOnEveryPage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix := []byte(fixPatch)
-	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "first", patch: fix})
-	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "second", patch: fix})
-	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "first", patch: fix})
+	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "same-first", patch: fix})
+	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "same-second", patch: fix})
+	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "same-first", patch: fix})
 	dot := func(page, model string) string {
-		m := regexp.MustCompile(`<span class="model-dot (c\d+)" aria-hidden="true"></span><a class="model-link" href="/model/` + model + `"`).FindStringSubmatch(page)
+		m := regexp.MustCompile(badgePattern + `<a class="model-link" href="/model/` + model + `"`).FindStringSubmatch(page)
 		if m == nil {
 			return ""
 		}
 		return m[1]
 	}
 	one, two := env.get("/c/abc-001"), env.get("/c/abc-002")
-	if dot(one, "first") != "c0" || dot(two, "first") != "c0" || dot(one, "second") != "c1" {
-		t.Errorf("first is c0 on both challenges and second c1: %q %q %q", dot(one, "first"), dot(two, "first"), dot(one, "second"))
+	if dot(one, "same-first") != "c0" || dot(two, "same-first") != "c0" || dot(one, "same-second") != "c1" {
+		t.Errorf("first is c0 on both challenges and second c1: %q %q %q", dot(one, "same-first"), dot(two, "same-first"), dot(one, "same-second"))
 	}
 	for _, path := range []string{"/", "/bench", "/c/abc-001?sort=tokens"} {
-		if page := env.get(path); dot(page, "first") != "c0" || dot(page, "second") != "c1" {
-			t.Errorf("%s: %q %q", path, dot(page, "first"), dot(page, "second"))
+		if page := env.get(path); dot(page, "same-first") != "c0" || dot(page, "same-second") != "c1" {
+			t.Errorf("%s: %q %q", path, dot(page, "same-first"), dot(page, "same-second"))
 		}
 	}
 }

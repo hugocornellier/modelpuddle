@@ -168,8 +168,8 @@ func TestModelProfilePage(t *testing.T) {
 		// Under 3 runs on each challenge, so not ranked yet.
 		// abc-001 1/1 and abc-002 1/2: (1 + 0.5)/2 = 75.
 		`<dt>Overall place</dt><dd><a href="/about#provisional">provisional</a>: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 75.0. 95% range 25.0 to 100.0 over 3 runs on 2 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd></div>`,
-		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></small>`,
-		`<td class="model-name"><span class="model-line"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`,
+		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-badge c0" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></small>`,
+		`<td class="model-name"><span class="model-line"><span class="model-badge c0 monogram" title="m (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`,
 		`<dd class="big">2/3</dd>`,
 		`<dt><a href="/about#nudges">Nudges</a></dt><dd class="big">2</dd><dd>in 1 of 3 runs · 1 <a href="/about#cap-hit">cap hit</a> · 0 timeouts</dd>`,
 		`<a class="mono cid" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
@@ -235,7 +235,7 @@ func TestModelProfilePage(t *testing.T) {
 		t.Error("board link for a tag with '/'")
 	}
 	home := env.get("/")
-	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, "How it works") || strings.Contains(home, `class="current-model"`) {
+	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<span class="model-badge c0" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, "How it works") || strings.Contains(home, `class="current-model"`) {
 		t.Error("home must lead with the overall board, no row marked")
 	}
 	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a class="cid" href="/c/abc-001">abc-001</a>: passed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {

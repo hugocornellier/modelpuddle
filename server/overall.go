@@ -75,17 +75,17 @@ type overallRow struct {
 	MedianTime              string      // median inference of a quiet solved run, "" when none
 	Peak                    *peakMemory // nil: not measured at the bench's context
 	PercentText             string
-	Provisional             string  // why the model is not ranked, "" when it is
-	ProvisionalDetail       string  // the same, challenge by challenge: "only 2 runs on webdev-001"
-	FirstProvisional        bool    // the first provisional row, under the board's divider
-	Color                   int     // the model's dot, as on /bench
-	Low, High               float64 // the score's 95% interval
-	RankLow, RankHigh       int     // the 95% rank range; 0 when provisional
-	IntervalText            string  // "81.0 to 100.0", shown on the profile only
-	RankRangeText           string  // "rank in redraws #2 to #4", "" when provisional; profile only
-	Tied                    bool    // another ranked model has the same place
-	Tenths                  int     // the score as shown (ScoreText, one decimal), in tenths (shownTenths)
-	HiddenShare             float64 // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
+	Provisional             string     // why the model is not ranked, "" when it is
+	ProvisionalDetail       string     // the same, challenge by challenge: "only 2 runs on webdev-001"
+	FirstProvisional        bool       // the first provisional row, under the board's divider
+	Badge                   modelBadge // the model's badge, as on /bench
+	Low, High               float64    // the score's 95% interval
+	RankLow, RankHigh       int        // the 95% rank range; 0 when provisional
+	IntervalText            string     // "81.0 to 100.0", shown on the profile only
+	RankRangeText           string     // "rank in redraws #2 to #4", "" when provisional; profile only
+	Tied                    bool       // another ranked model has the same place
+	Tenths                  int        // the score as shown (ScoreText, one decimal), in tenths (shownTenths)
+	HiddenShare             float64    // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
 }
 
 // PlaceTitle is the place cell's tooltip.
@@ -484,7 +484,7 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 	if e != nil {
 		return nil, in, nil, e
 	}
-	colors, e := a.modelColors()
+	colors, e := a.modelBadges()
 	if e != nil {
 		return nil, in, nil, e
 	}
@@ -496,7 +496,7 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 	provisional, sizeUnknown, peakUnknown := 0, false, false
 	for i := range board {
 		board[i].Current = board[i].Model == current
-		board[i].Color = colors[board[i].Model]
+		board[i].Badge = colors.of(board[i].Model)
 		if board[i].Rank == 0 {
 			provisional++
 		}
