@@ -50,7 +50,8 @@ type overallCount struct{ Graded, Solved int }
 // overallInput is what the score needs: the challenges, every model's run counts per
 // challenge, and each challenge board's ranked models in order, per ranking key
 // (rankings: "tokens", "compute", "time"); and for the typical values shown beside the
-// scores, each model's solved runs' compute and quiet solved runs' inference times.
+// scores, each model's solved runs' compute and, per challenge, its quiet solved runs'
+// inference times (typicalTime).
 type overallInput struct {
 	Challenges    []string
 	Counts        map[string]map[string]overallCount // model -> challenge -> counts
@@ -58,7 +59,7 @@ type overallInput struct {
 	Thinking      map[string]bool                    // model -> a board run showed thinking
 	HasParams     map[string]bool                    // model -> a board run has a parameter count
 	SolvedCompute map[string][]int64                 // model -> nominal FLOPs of each solved run with a parameter count
-	QuietMS       map[string][]int64                 // model -> inference ms of each quiet solved run
+	QuietMS       map[string]map[string][]int64      // model -> challenge -> inference ms of each quiet solved run
 	Hidden        map[string]map[string]float64      // model -> challenge -> hidden tests passed over its graded runs, 0 to 1 (hiddenCredit)
 }
 
@@ -74,7 +75,8 @@ type overallRow struct {
 	ScoreText, RateText     string
 	ComputeText, SpeedText  string      // the speed and compute ratings out of 100; ComputeText is "" without one
 	ComputePerSolve         string      // median nominal compute of a solved run, "" when none
-	MedianTime              string      // median inference of a quiet solved run, "" when none
+	TypicalTime             string      // typicalTime of the quiet solved runs, "" when none
+	TimeChallenges          int         // challenges with a quiet solved run, which TypicalTime is over
 	Peak                    *peakMemory // nil: not measured at the bench's context
 	PercentText             string
 	Provisional             string     // why the model is not ranked, "" when it is
@@ -230,6 +232,48 @@ func hiddenShare(counts map[string]overallCount, hidden map[string]float64, chal
 	return sum / float64(n)
 }
 
+// typicalTime is a model's typical time, shown beside its speed rating: on each challenge the
+// median inference of its quiet solved runs, then the geometric mean of those medians over the
+// challenges with at least one, so each challenge weighs the same and one long challenge does
+// not swamp the short ones. A pooled median over every run would hide that a model is faster on
+// most challenges. n is the number of challenges it is over; 0 when there are none.
+func typicalTime(byChallenge map[string][]int64) (ms int64, n int) {
+	logs := 0.0
+	for _, times := range byChallenge {
+		if len(times) == 0 {
+			continue
+		}
+		logs += math.Log(float64(max(median(times), 1)))
+		n++
+	}
+	if n == 0 {
+		return 0, 0
+	}
+	return int64(math.Round(math.Exp(logs / float64(n)))), n
+}
+
+// formatTypical shows a typical time as a measured inference time is shown ("19.1 s").
+func formatTypical(ms int64) string {
+	text, _ := formatInference(sql.NullInt64{Int64: ms, Valid: true}, sql.NullString{String: "measured", Valid: true})
+	return text
+}
+
+// typicalMeaning is the Speed column's header tooltip.
+const typicalMeaning = "typical time: the geometric mean over challenges of each challenge's median quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score)"
+
+// typicalTitle is a typical time's tooltip; it says how many challenges the time is over when
+// that is not all of them.
+func typicalTitle(n, total int) string {
+	title := "typical time: the geometric mean over challenges of each challenge's median quiet solved run"
+	if n < total {
+		title += fmt.Sprintf(", over %d of %d challenges", n, total)
+	}
+	return title
+}
+
+// TimeTitle is the typical time's tooltip.
+func (x overallRow) TimeTitle() string { return typicalTitle(x.TimeChallenges, x.Total) }
+
 // hiddenCredit is the SQL sum of the hidden tests a challenge's graded runs passed, out of the
 // challenge's full suite (s.size: the most hidden tests any run reported, as suiteSizes): a
 // solved run passes them all; a blank or collapsed total (a patch that broke the build reports
@@ -302,8 +346,8 @@ func overallScores(in overallInput) []overallRow {
 		if f := in.SolvedCompute[model]; len(f) > 0 {
 			x.ComputePerSolve = formatComputeShort(median(f))
 		}
-		if ms := in.QuietMS[model]; len(ms) > 0 {
-			x.MedianTime, _ = formatInference(sql.NullInt64{Int64: median(ms), Valid: true}, sql.NullString{String: "measured", Valid: true})
+		if ms, n := typicalTime(in.QuietMS[model]); n > 0 {
+			x.TypicalTime, x.TimeChallenges = formatTypical(ms), n
 		}
 		x.Score, _ = passRateScore(counts, in.Challenges)
 		x.Tenths, x.ScoreText = shownTenths(x.Score), scoreText(x.Score)
@@ -397,7 +441,7 @@ func (a *app) loadOverall() (overallInput, error) {
 // args) keeps: every challenge, or with played only the challenges those runs cover.
 // Challenges are in ID order, as on the home page.
 func (a *app) loadOverallWhere(where string, args []any, played bool) (overallInput, error) {
-	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedCompute: map[string][]int64{}, QuietMS: map[string][]int64{}, Hidden: map[string]map[string]float64{}}
+	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedCompute: map[string][]int64{}, QuietMS: map[string]map[string][]int64{}, Hidden: map[string]map[string]float64{}}
 	query, queryArgs := "SELECT id FROM challenges ORDER BY id", []any(nil)
 	if played {
 		query, queryArgs = "SELECT DISTINCT r.challenge_id FROM runs r WHERE r.status IN ('passed','failed') AND "+where+" ORDER BY r.challenge_id", args
@@ -447,17 +491,17 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 	if e = rows.Err(); e != nil {
 		return in, e
 	}
-	// Typical values: every solved run's compute, and the inference time of the quiet ones that
-	// the Fastest boards count (quietTime).
-	rows, e = a.db.Query(`SELECT r.model_name,r.compute_flops,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
+	// Typical values: every solved run's compute, and per challenge the inference time of the
+	// quiet ones that the Fastest boards count (quietTime).
+	rows, e = a.db.Query(`SELECT r.model_name,r.challenge_id,r.compute_flops,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
 	if e != nil {
 		return in, e
 	}
 	for rows.Next() {
-		var model string
+		var model, challenge string
 		var flops, ms sql.NullInt64
 		var quiet bool
-		if e = rows.Scan(&model, &flops, &ms, &quiet); e != nil {
+		if e = rows.Scan(&model, &challenge, &flops, &ms, &quiet); e != nil {
 			rows.Close()
 			return in, e
 		}
@@ -465,7 +509,10 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 			in.SolvedCompute[model] = append(in.SolvedCompute[model], flops.Int64)
 		}
 		if quiet && ms.Valid {
-			in.QuietMS[model] = append(in.QuietMS[model], ms.Int64)
+			if in.QuietMS[model] == nil {
+				in.QuietMS[model] = map[string][]int64{}
+			}
+			in.QuietMS[model][challenge] = append(in.QuietMS[model][challenge], ms.Int64)
 		}
 	}
 	rows.Close()

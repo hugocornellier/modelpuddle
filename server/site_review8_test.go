@@ -119,7 +119,7 @@ func TestBackLinksAndByLine(t *testing.T) {
 	}
 }
 
-// The overall board leads efficiency and speed with the raw medians and marks the board
+// The overall board leads efficiency and speed with the raw typical values and marks the board
 // place below as a small labelled place, and the profile labels its median tokens apart
 // from the best-run board ranks.
 func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
@@ -127,7 +127,7 @@ func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
 	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch), endFields: quietMachine(true)})
 	for _, path := range []string{"/", "/model/qwen3.5:9b"} {
 		page := env.get(path)
-		if !strings.Contains(page, `<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board`) || !strings.Contains(page, `<small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board`) || !strings.Contains(page, `<span class="token-value">2.0 s</span><small>median</small>`) {
+		if !strings.Contains(page, `<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board`) || !strings.Contains(page, `<small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board`) || !strings.Contains(page, `">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run`) || !strings.Contains(page, `">avg per challenge</small>`) {
 			t.Errorf("%s: efficiency and speed need the board place hint", path)
 		}
 	}

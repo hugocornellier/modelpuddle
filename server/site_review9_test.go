@@ -276,14 +276,30 @@ func chromePath(t *testing.T) string {
 }
 
 // browserDOM loads url in headless Chrome at the given width and returns the DOM once the
-// page's scripts have run.
+// page's scripts have run. Chrome's profile and temp files go in a short directory under /tmp:
+// its sockets live there, and a socket path over the Unix limit (104 bytes on macOS) breaks
+// Chrome when TMPDIR is long.
 func browserDOM(t *testing.T, chrome, url string, width int) string {
 	t.Helper()
+	dir, e := os.MkdirTemp("/tmp", "mpb")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, e := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--user-data-dir="+t.TempDir(), "--window-size="+strconv.Itoa(width)+",900", "--virtual-time-budget=3000", "--dump-dom", url).Output()
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--user-data-dir="+dir+"/u", "--crash-dumps-dir="+dir, "--window-size="+strconv.Itoa(width)+",900", "--virtual-time-budget=3000", "--dump-dom", url)
+	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
+	log, e := os.Create(dir + "/chrome.log") // a file, not a pipe a Chrome helper could hold open
 	if e != nil {
-		t.Fatalf("chrome %s: %v", url, e)
+		t.Fatal(e)
+	}
+	defer log.Close()
+	cmd.Stderr = log
+	out, e := cmd.Output()
+	if e != nil {
+		text, _ := os.ReadFile(dir + "/chrome.log")
+		t.Fatalf("chrome %s: %v: %s", url, e, text)
 	}
 	return string(out)
 }
