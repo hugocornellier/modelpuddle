@@ -33,7 +33,8 @@ file. The MIT licence covers LobeHub's drawings; the marks remain their owners' 
 | poolside-color.svg | Poolside (Laguna) |
 
 The one-colour files (ibm, openai, zai, xiaomimimo, liquid) draw in `currentColor`, which is
-black in an `<img>`, on the badge's light disc.
+black in an `<img>`, on the badge's light disc. The Gemma mark's pale blue gradient fades on the
+light disc, so it sits on the dark one.
 
 ## Hugging Face organisation avatars
 

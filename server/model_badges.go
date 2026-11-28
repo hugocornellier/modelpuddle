@@ -216,8 +216,8 @@ func (a *app) modelBadges() (modelBadges, error) {
 
 // badgeHTML renders a badge: the logo (or monogram) on a neutral disc, in a ring of the model's
 // colour, at size "" (boards), "medium" (a run page) or "large" (a model profile). The maker is
-// the hover title; screen readers skip the smaller badges, since the model name follows them,
-// and read the large one, which heads a profile, by its label.
+// the hover title; screen readers skip the small badges on boards, where the model name
+// follows each one, and read a page heading's badge by its label.
 func badgeHTML(b modelBadge, size string) template.HTML {
 	f := b.Family
 	if f == nil {
@@ -248,7 +248,7 @@ func badgeHTML(b modelBadge, size string) template.HTML {
 		inner = template.HTMLEscapeString(f.Monogram)
 	}
 	title := template.HTMLEscapeString(familyTitle(f))
-	if size == "large" {
+	if size != "" {
 		return template.HTML(`<span class="` + class + `" role="img" aria-label="` + title + `" title="` + title + `">` + inner + `</span>`)
 	}
 	return template.HTML(`<span class="` + class + `" title="` + title + `" aria-hidden="true">` + inner + `</span>`)

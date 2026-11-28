@@ -68,6 +68,11 @@ func TestShotsSeed(t *testing.T) {
 	bench("failededits", env.alice, benchOpts{model: "devstral:24b", late: []map[string]any{read, readResult, call, failed, call, failed}, endFields: quiet(100)})
 	empty := map[string]any{"event": "llm.response", "text": "", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
 	bench("timedout", env.bob, benchOpts{model: "devstral:24b", reason: "timeout", late: []map[string]any{read, readResult, empty}, endFields: quiet(100)})
+	// More makers for the badges: three Qwens and two Gemmas in all (one ring colour each within
+	// the family), logos on light and dark discs, a logo that fills its disc, and a monogram.
+	for i, m := range []string{"qwen3.5:9b", "qwen3.6:27b", "gemma4:e4b", "inkling-2-mini", "flint:40b", "ornith:9b", "bonsai-2", "granite4.1:8b", "lfm2.5:8b", "glm-4.7-flash"} {
+		bench("", env.bob, benchOpts{model: m, patch: patch, tokens: 5000 + 700*i, ms: 30000 + 4000*i, endFields: quiet(90)})
+	}
 	// Tested, not ranked: one final, one retrying, and gpt-oss:20b, which is benched above, so
 	// the section leaves it out.
 	for _, u := range []unrankedModel{

@@ -207,7 +207,7 @@ func TestBadgesOnEveryPage(t *testing.T) {
 	if board := env.get("/c/abc-001?sort=tokens"); !strings.Contains(board, qwen1+`qwen3.5:9b</a>`) || strings.Contains(board, `</span>All models</a>`) {
 		t.Error("the model tags carry the badge, All models does not")
 	}
-	if page := env.get("/r/" + run); !strings.Contains(page, `<div class="run-head"><span class="model-badge medium c0" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><h1><a href="/model/qwen3:8b">qwen3:8b</a>`) {
+	if page := env.get("/r/" + run); !strings.Contains(page, `<div class="run-head"><span class="model-badge medium c0" role="img" aria-label="Qwen (Alibaba)" title="Qwen (Alibaba)"><img src="/static/logos/qwen-color.svg" alt=""></span><h1><a href="/model/qwen3:8b">qwen3:8b</a>`) {
 		t.Error("the run page heads with the model's badge")
 	}
 	if page := env.get("/u/Alice"); !strings.Contains(page, `<td class="model-name"><span class="model-line">`+qwen0+`<span>qwen3:8b</span></span></td>`) {
