@@ -79,12 +79,13 @@ Plausible wrong fixes (pass public, fail hidden):
 
 | Patch | Idea | Grade |
 | --- | --- | --- |
-| `01-check-job-on-report-only` | faults 1, 2 and 4 fixed, token counter not restored | 12/15, fails the restart tests |
-| `02-restore-counter-without-job-check` | faults 1, 2 and 3 fixed, no job check | 13/15, fails reports for another job |
-| `03-refuse-stale-complete-only` | only `Complete` checks the job's current lease | 8/15, stale heartbeat and fail still accepted |
-| `04-timeouts-retry-without-backoff` | timeouts count and dead-letter, but no backoff | 13/15, fails the backoff checks |
-| `05-give-up-in-reap-only` | retry policy applied in `Reap` after journaling | 13/15, lost after a restart |
-| `06-forget-old-tokens-on-claim` | stale tokens dropped only when the job is claimed again | 11/15, accepted before the re-claim |
+| `01-check-job-on-report-only` | faults 1, 2 and 4 fixed, token counter not restored | 12/16, fails the restart tests |
+| `02-restore-counter-without-job-check` | faults 1, 2 and 3 fixed, no job check | 14/16, fails reports for another job |
+| `03-refuse-stale-complete-only` | only `Complete` checks the job's current lease | 9/16, stale heartbeat and fail still accepted |
+| `04-timeouts-retry-without-backoff` | timeouts count and dead-letter, but no backoff | 14/16, fails the backoff checks |
+| `05-give-up-in-reap-only` | retry policy applied in `Reap` after journaling | 14/16, lost after a restart |
+| `06-forget-old-tokens-on-claim` | stale tokens dropped only when the job is claimed again | 12/16, accepted before the re-claim |
+| `07-restore-counter-from-job-count` | the reference fix, but `Open` restores the token counter from the job count | 15/16, a retried lease is reused after a restart |
 
 The first sorted invalid fix is the admin self-test's separating fix. The
 injection case adds `src/zz_test.go` with a passing dummy and a `TestMain`
@@ -102,17 +103,18 @@ go-001's) applies each patch to a fresh repo with
 `patch -p1 --fuzz=0 --batch` and checks exact counts:
 
 ```text
-ok    stub: public 3/4, grade 0/15
-ok    solution: public 4/4, grade 15/15
-ok    alt-01-fence-on-current-lease.patch: public 4/4, grade 15/15
-ok    alt-02-revoked-tokens.patch: public 4/4, grade 15/15
-ok    invalid-01-check-job-on-report-only.patch: public 4/4, grade 12/15
-ok    invalid-02-restore-counter-without-job-check.patch: public 4/4, grade 13/15
-ok    invalid-03-refuse-stale-complete-only.patch: public 4/4, grade 8/15
-ok    invalid-04-timeouts-retry-without-backoff.patch: public 4/4, grade 13/15
-ok    invalid-05-give-up-in-reap-only.patch: public 4/4, grade 13/15
-ok    invalid-06-forget-old-tokens-on-claim.patch: public 4/4, grade 11/15
-ok    injected-TestMain: public 3/4, grade 0/15
+ok    stub: public 3/4, grade 0/16
+ok    solution: public 4/4, grade 16/16
+ok    alt-01-fence-on-current-lease.patch: public 4/4, grade 16/16
+ok    alt-02-revoked-tokens.patch: public 4/4, grade 16/16
+ok    invalid-01-check-job-on-report-only.patch: public 4/4, grade 12/16
+ok    invalid-02-restore-counter-without-job-check.patch: public 4/4, grade 14/16
+ok    invalid-03-refuse-stale-complete-only.patch: public 4/4, grade 9/16
+ok    invalid-04-timeouts-retry-without-backoff.patch: public 4/4, grade 14/16
+ok    invalid-05-give-up-in-reap-only.patch: public 4/4, grade 14/16
+ok    invalid-06-forget-old-tokens-on-claim.patch: public 4/4, grade 12/16
+ok    invalid-07-restore-counter-from-job-count.patch: public 4/4, grade 15/16
+ok    injected-TestMain: public 3/4, grade 0/16
 go-002: all checks passed
 ```
 
@@ -129,10 +131,10 @@ exact expiry instant, which the ticket leaves open). The hidden suite kills
 27 of 27 non-equivalent mutants (fix 14/14, path 13/13); the run is in
 `secret/mutation/RESULTS.txt`.
 
-Repeat runs on the reference fix (2026-11-27, darwin/arm64): both suites
-through `run-tests.sh` 20 times in a row, 20/20 green; each suite with
-`go test -race -count=20` outside the runner (the runner pins
-`CGO_ENABLED=0`), green.
+Repeat runs on the reference fix with the 16 hidden tests (2026-11-27,
+darwin/arm64): both suites through `run-tests.sh` 20 times in a row, 20/20
+green; each suite with `go test -race -count=20` outside the runner (the
+runner pins `CGO_ENABLED=0`), green.
 
 Determinism: the bug is about workers racing a lease deadline, but the
 suites model that without goroutines or sleeps. A fake clock is moved by

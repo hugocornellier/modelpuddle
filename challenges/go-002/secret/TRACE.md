@@ -39,6 +39,7 @@ check falls on an exact lease or backoff instant: every wait is at least
 | TestOnlyTimedOutLeasesRefused | no | three leases, one heartbeated and one claimed later: one reap expires only the first; it is refused, the other two heartbeat and complete normally | T3, T4 |
 | TestRestartKeepsLeasesApart | no | two leases from before a restart and two after: every heartbeat and complete lands on its own job with its own result; j3 stays running when j1 completes | T5 |
 | TestTwoRestartsKeepLeasesApart | no | two claims before each of three restarts: completing each lease in turn finishes its own job and leaves every later one running | T5 |
+| TestRestartKeepsRetriedLeasesApart | no | before a restart one job runs, one fails and is claimed again, one completes (4 leases, 3 jobs, 2 running); after it a new claim's lease is apart from both running ones and every complete lands on its own job | T5 |
 | TestReportForOtherJobRefused | no | heartbeat, fail and complete naming j2 with j1's lease, and the reverse, are refused and change neither job; the right reports then work | T6, T4 |
 | TestReportForOtherJobIs409OverHTTP | no | POST /jobs/j2/complete with j1's token gives 409 and both jobs stay running | T6 |
 | TestRestartAfterTimeout | no | a timed-out job restarted: pending after 1 attempt, the old lease refused, the backoff the same (not claimable 5s in, claimable 11s in); after a second restart the old lease is still refused and the new one completes | T1, T7, T3 |

@@ -33,7 +33,7 @@ func require(ok bool, values ...any) {
 
 func main() {
 	root, temp := os.Args[1], os.Args[2]
-	totals := [2]int{4, 15}
+	totals := [2]int{4, 16}
 	check := func(label, patch string, expected [2]int) {
 		workspace := filepath.Join(temp, label)
 		err := filepath.WalkDir(filepath.Join(root, "repo"), func(path string, d fs.DirEntry, err error) error {
@@ -103,11 +103,12 @@ func main() {
 	for _, patch := range alts { check("alt-"+filepath.Base(patch), patch, totals) }
 	invalid := map[string][2]int{
 		"01-check-job-on-report-only.patch":          {4, 12},
-		"02-restore-counter-without-job-check.patch": {4, 13},
-		"03-refuse-stale-complete-only.patch":        {4, 8},
-		"04-timeouts-retry-without-backoff.patch":    {4, 13},
-		"05-give-up-in-reap-only.patch":              {4, 13},
-		"06-forget-old-tokens-on-claim.patch":        {4, 11},
+		"02-restore-counter-without-job-check.patch": {4, 14},
+		"03-refuse-stale-complete-only.patch":        {4, 9},
+		"04-timeouts-retry-without-backoff.patch":    {4, 14},
+		"05-give-up-in-reap-only.patch":              {4, 14},
+		"06-forget-old-tokens-on-claim.patch":        {4, 12},
+		"07-restore-counter-from-job-count.patch":    {4, 15},
 	}
 	bad, err := filepath.Glob(filepath.Join(root, "secret/invalid-fixes/*.patch"))
 	require(err == nil && len(bad) == len(invalid), "every invalid patch must declare expected counts")

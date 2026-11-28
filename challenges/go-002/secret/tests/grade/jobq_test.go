@@ -389,6 +389,38 @@ func TestTwoRestartsKeepLeasesApart(t *testing.T) {
 	}
 }
 
+// Ticket 3: leases stay apart across a restart when jobs before it were
+// retried, finished or failed, so more leases were handed out than there are
+// jobs or running leases.
+func TestRestartKeepsRetriedLeasesApart(t *testing.T) {
+	r := newRig(t)
+	a, b, c := r.submit(3), r.submit(3), r.submit(3)
+	ta := r.claim("w1")
+	tb := r.claim("w2")
+	if err := r.b.Fail(b, tb.Token, "flaky"); err != nil {
+		t.Fatal(err)
+	}
+	r.complete(r.claim("w3"), "c")
+	r.advance(11 * time.Second)
+	tb = r.claim("w4")
+	r.restart()
+	d := r.submit(3)
+	td := r.claim("w5")
+	r.heartbeat(ta)
+	r.heartbeat(tb)
+	r.heartbeat(td)
+	r.complete(tb, "b")
+	r.state(d, job.Running, 1)
+	r.complete(td, "d")
+	r.state(a, job.Running, 1)
+	r.complete(ta, "a")
+	for id, want := range map[job.ID]string{a: "a", b: "b", c: "c", d: "d"} {
+		if j := r.job(id); j.State != job.Done || j.Result != want {
+			t.Fatalf("%s: %s with result %q, want done with %q", id, j.State, j.Result, want)
+		}
+	}
+}
+
 // Ticket 3: a report quoting another job's lease is refused and changes
 // neither job.
 func TestReportForOtherJobRefused(t *testing.T) {
