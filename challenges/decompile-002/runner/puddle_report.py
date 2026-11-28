@@ -2,15 +2,17 @@
 """Test runner for decompile challenges (puddle's run_tests contract).
 
 Builds the workspace's C++ (src/*.cpp plus tests/public/shim_*.cpp) into a shared library,
-runs every function's differential test in its own process (a crash or hang fails only that
-function), and writes a Vitest-style JSON report or prints a summary.
+checks what the translation imports (check_imports), runs every function's differential test
+in its own process (a crash or hang fails only that function), and writes a Vitest-style JSON
+report or prints a summary. The library itself only ever runs in runner/host, a child process
+that sees the inputs and never the original's results (difftest.py).
 
 Sets: "public" uses runner/config.json (seed, random cases) and tests/public; "grade" uses
 secret/tests/grade/config.json and the test module it names there, which only the grading
 server has.
 
 usage: puddle_report.py <public|grade> <workspace> <json-out | ->
-       puddle_report.py --one <index> <set> <lib> <json-out>      (internal)
+       puddle_report.py --one <index> <set> <lib> <host> <json-out>      (internal)
 """
 import json
 import os
@@ -30,7 +32,16 @@ CONFIG = json.loads((HERE / "config.json").read_text())
 TEST_MODULE, STUB_SOURCE = CONFIG["test_module"], CONFIG["stub_source"]
 BUILD_TIMEOUT, FUNCTION_TIMEOUT = 90, 120
 CXXFLAGS = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fwrapv",
-            "-fno-strict-aliasing", "-fPIC", "-shared"]
+            "-fno-strict-aliasing", "-fPIC"]
+LINUX = sys.platform.startswith("linux")
+# Symbols a translation's objects may import: C++ runtime names (mangled, _Z...), compiler and
+# loader helpers, libgcc's arithmetic helpers (__popcountdi2, __udivti3, ...), and the memory
+# builtins -O2 can emit. Any other C symbol (dlsym, popen, a Python API call) means the code
+# reaches outside its own logic. This is a second layer: the library already runs in a process
+# of its own that never holds the original's results (difftest.py).
+ALLOWED_IMPORTS = re.compile(r"_*(Z\w+|cxa_\w+|ITM_\w+|gmon_start__|memcpy|memmove|memset|memcmp|bzero"
+                             r"|stack_chk_\w+|dyld_stub_binder|Unwind_\w+|gxx_personality_v0|dso_handle"
+                             r"|tls_get_addr|GLOBAL_OFFSET_TABLE_|aarch64_\w+|[a-z]+(?:[sdtx]f|[sdt]i)[234])")
 
 
 def test_set(name):
@@ -70,12 +81,12 @@ def describe_input(case):
     return ", ".join(parts) if parts else "no arguments"
 
 
-def run_one(index, set_name, lib, out):
+def run_one(index, set_name, lib, host, out):
     mod = load_tests(set_name)
     import difftest
     cfg = test_set(set_name)
     test = mod.TESTS[index]
-    runner = difftest.Runner(HERE, lib)
+    runner = difftest.Runner(HERE, host, lib)
     result = {"name": test.name}
     try:
         ok, total, fails = runner.run_test(test, cfg["random_cases"], cfg["seed"])
@@ -84,39 +95,87 @@ def run_one(index, set_name, lib, out):
             i, case, mism = fails[0]
             result["message"] = (f"{total - ok} of {total} cases differ from the original. "
                                  f"First difference, input {describe_input(case)}: {'; '.join(mism[:3])}")
+    except difftest.HostError as ex:
+        result.update(ok=0, total=0, message=str(ex))
     except Exception as ex:
         result.update(ok=0, total=0, message=f"test error: {type(ex).__name__}: {ex}")
     pathlib.Path(out).write_text(json.dumps(result))
 
 
-def build(workspace, tmp):
+def compile_step(cmd, workspace, cwd=None):
+    """Runs one compiler command; returns None or a build-failure message."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=BUILD_TIMEOUT, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return f"build timed out after {BUILD_TIMEOUT} s"
+    return None if p.returncode == 0 else failure_message(p, workspace)
+
+
+def find_nm(cxx):
+    nm = shutil.which("nm")
+    if nm:
+        return nm
+    p = subprocess.run([cxx, "-dumpmachine"], capture_output=True, text=True, timeout=BUILD_TIMEOUT)
+    return shutil.which(p.stdout.strip() + "-nm") if p.returncode == 0 and p.stdout.strip() else None
+
+
+def check_imports(objects, set_name, cxx):
+    """The import gate: every symbol the translation's objects use must be defined in src/ or
+    be on ALLOWED_IMPORTS. The grade set fails closed when there is no nm."""
+    nm = find_nm(cxx)
+    if not nm:
+        return "build failed: the grader has no nm to check the build with" if set_name == "grade" else None
+    defined, used = set(), set()
+    for obj in objects:
+        p = subprocess.run([nm, "-g", obj], capture_output=True, text=True, timeout=BUILD_TIMEOUT)
+        if p.returncode != 0:
+            return "build failed: could not list the symbols of the build"
+        for ln in p.stdout.splitlines():
+            f = ln.split()
+            if len(f) == 2 and f[0] in ("U", "w", "v"):
+                used.add(f[1])
+            elif len(f) >= 3:
+                defined.add(f[-1])
+    bad = sorted({n.lstrip("_") for n in used - defined if not ALLOWED_IMPORTS.fullmatch(n)})
+    if bad:
+        return ("build failed: the translation calls code outside src/ (" + ", ".join(bad[:6]) +
+                "); a translation needs only its own arithmetic, loads and stores")
+    return None
+
+
+def build(workspace, tmp, set_name):
     cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
     if not cxx:
-        return None, "build failed: no C++ compiler (c++, g++ or clang++) on PATH"
-    lib = os.path.join(tmp, "libshim.so")
+        return None, None, "build failed: no C++ compiler (c++, g++ or clang++) on PATH"
+    lib, host, objdir = os.path.join(tmp, "libshim.so"), os.path.join(tmp, "host"), os.path.join(tmp, "obj")
+    os.mkdir(objdir)
     sources = sorted(str(p) for p in (workspace / "src").glob("*.cpp"))
     shims = sorted(str(p) for p in TESTS_DIR.glob("shim_*.cpp"))
-    cmd = [cxx] + CXXFLAGS + ["-I", str(workspace / "include")] + sources + shims + ["-o", lib]
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=BUILD_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return None, f"build timed out after {BUILD_TIMEOUT} s"
-    if p.returncode == 0:
-        return lib, None
+    err = compile_step([cxx] + CXXFLAGS + ["-I", str(workspace / "include"), "-c"] + sources, workspace, cwd=objdir)
+    objects = sorted(str(p) for p in pathlib.Path(objdir).glob("*.o"))
+    err = err or check_imports(objects, set_name, cxx)
+    err = err or compile_step([cxx] + CXXFLAGS + ["-shared", "-I", str(workspace / "include")] + objects + shims +
+                              (["-Wl,-z,defs"] if LINUX else []) + ["-o", lib], workspace)
+    err = err or compile_step([cxx, "-std=c++17", "-O2", str(HERE / "host.cpp"), "-o", host] +
+                              (["-ldl"] if LINUX else []), workspace)
+    return (None, None, err) if err else (lib, host, None)
+
+
+def failure_message(p, workspace):
     text = (p.stderr + p.stdout).replace(str(workspace) + "/", "")
     undefined = re.findall(r'^\s*"([^"]+)", referenced from:|undefined reference to [`\']([^\'"]+)', text, re.M)
     names = [a or b for a, b in undefined]
     if names:
-        return None, "build failed: link error, undefined symbol(s): " + ", ".join(dict.fromkeys(n.lstrip("_") for n in names))
+        return "build failed: link error, undefined symbol(s): " + ", ".join(dict.fromkeys(n.lstrip("_") for n in names))
     errors = [ln.strip() for ln in text.splitlines() if " error: " in ln or ln.startswith("error:")]
     errors = [e for e in errors if "linker command failed" not in e] or [ln.strip() for ln in text.splitlines() if ln.strip()][:3]
     msg = " | ".join(errors[:3]) + (f" | ({len(errors) - 3} more errors)" if len(errors) > 3 else "")
-    return None, "build failed: " + msg[:900]
+    return "build failed: " + msg[:900]
 
 
 def main(argv):
     if argv and argv[0] == "--one":
-        run_one(int(argv[1]), argv[2], argv[3], argv[4])
+        run_one(int(argv[1]), argv[2], argv[3], argv[4], argv[5])
         return 0
     if len(argv) != 3 or argv[0] not in ("public", "grade"):
         print(__doc__, file=sys.stderr)
@@ -131,13 +190,13 @@ def main(argv):
             test_set(set_name)
         except FileNotFoundError as ex:
             suite_message = str(ex)
-        lib, err = (None, suite_message) if suite_message else build(workspace, tmp)
+        lib, host, err = (None, None, suite_message) if suite_message else build(workspace, tmp, set_name)
         if err:
             suite_message = err
         else:
             for i, name in enumerate(names):
                 res_path = os.path.join(tmp, f"result-{i}.json")
-                cmd = [sys.executable, "-I", str(pathlib.Path(__file__).resolve()), "--one", str(i), set_name, lib, res_path]
+                cmd = [sys.executable, "-I", str(pathlib.Path(__file__).resolve()), "--one", str(i), set_name, lib, host, res_path]
                 try:
                     p = subprocess.run(cmd, capture_output=True, text=True, timeout=FUNCTION_TIMEOUT)
                 except subprocess.TimeoutExpired:

@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 """Differential tests: the original PowerPC function (ppcrun, Unicorn) against the player's
-C++ build (ctypes on a shared library of extern "C" wrappers), same inputs, compared result
-by result. Byte order is handled here: buffers are packed big-endian for the PowerPC side and
-native for the host, from the same Python values."""
-import ctypes
+C++ build (a shared library of extern "C" wrappers), same inputs, compared result by result.
+Byte order is handled here: buffers are packed big-endian for the PowerPC side and native for
+the host, from the same Python values.
+
+The player's library never runs in this process. runner/host (host.cpp) loads it in a child
+process that receives only each case's inputs and returns only its outputs, and it has exited
+before the original runs, so the child cannot read the expected results from anywhere."""
+import os
 import random
 import re
+import signal
 import struct
+import subprocess
+import tempfile
 
 import ppcrun
+
+HOST_TIMEOUT = 60
 
 
 def s32(v):
@@ -46,7 +55,8 @@ def element_offsets(fmt):
     return offs
 
 
-RET = {"u32": ctypes.c_uint32, "i32": ctypes.c_int32, "none": None}
+class HostError(Exception):
+    """The player's process failed as a whole (crash, hang or early exit)."""
 
 
 class FunctionTest:
@@ -58,8 +68,14 @@ class FunctionTest:
         self.name, self.sym, self.host, self.args, self.ret = name, sym, host, args, ret
         self.edge, self.rnd, self.compare = edge or (lambda: []), rnd, compare
 
-    def run(self, emu, lib, case):
-        items = self.args(case)
+    def request(self, items):
+        """The host's request line: the wrapper's name and the inputs, nothing else."""
+        parts = [self.host]
+        for it in items:
+            parts.append("b" + struct.pack("<" + it.fmt, *it.values).hex() if isinstance(it, Buf) else f"i{s32(it.value)}")
+        return " ".join(parts)
+
+    def run(self, emu, items, hres, hraw):
         addrs, pargs = {}, []
         for it in items:
             if isinstance(it, Buf):
@@ -69,20 +85,17 @@ class FunctionTest:
                 pargs.append(u32(it.value))
         r3 = emu.call(self.sym, pargs)
         pbufs = {it.name: struct.unpack(">" + it.fmt, emu.read(addrs[it.name], it.size)) for it in items if isinstance(it, Buf)}
-        hbufs = {it.name: ctypes.create_string_buffer(struct.pack("<" + it.fmt, *it.values), it.size) for it in items if isinstance(it, Buf)}
-        fn = lib[self.host]
-        fn.restype = RET[self.ret]
-        fn.argtypes = [ctypes.c_void_p if isinstance(it, Buf) else ctypes.c_int32 for it in items]
-        hres = fn(*[ctypes.cast(hbufs[it.name], ctypes.c_void_p) if isinstance(it, Buf) else ctypes.c_int32(s32(it.value)) for it in items])
+        bufs = [it for it in items if isinstance(it, Buf)]
+        hbufs = {it.name: raw for it, raw in zip(bufs, hraw)}
         mism = []
         if self.ret != "none":
             pv, hv = (u32(r3), u32(hres)) if self.ret == "u32" else (s32(r3), s32(hres))
             if pv != hv:
                 mism.append(f"return value: original {pv:#x}, yours {hv:#x}" if self.ret == "u32" else f"return value: original {pv}, yours {hv}")
-        for it in items:
-            if not isinstance(it, Buf) or (self.compare is not None and it.name not in self.compare):
+        for it in bufs:
+            if self.compare is not None and it.name not in self.compare:
                 continue
-            hv = struct.unpack("<" + it.fmt, hbufs[it.name].raw[:it.size])
+            hv = struct.unpack("<" + it.fmt, hbufs[it.name])
             pv = pbufs[it.name]
             if pv != hv:
                 offs = element_offsets(it.fmt)
@@ -94,18 +107,45 @@ class FunctionTest:
         return mism
 
 
+def run_host(host, lib, lines, nbufs):
+    """Runs every request in one child process; returns [(r3, [raw bytes per Buf])]."""
+    with tempfile.TemporaryDirectory(prefix="decompile-host-") as cwd:
+        try:
+            p = subprocess.run([host, lib], input="".join(ln + "\n" for ln in lines), capture_output=True,
+                               text=True, timeout=HOST_TIMEOUT, cwd=cwd, env={"PATH": "/usr/bin:/bin"})
+        except subprocess.TimeoutExpired:
+            raise HostError(f"timed out after {HOST_TIMEOUT} s (an endless loop?)")
+    if p.returncode < 0:
+        raise HostError(f"your code crashed the test process ({signal.Signals(-p.returncode).name})")
+    out = p.stdout.splitlines()
+    if p.returncode != 0 or len(out) != len(lines):
+        raise HostError(f"your code ended the test process early (exit status {p.returncode}, "
+                        f"{len(out)} of {len(lines)} cases answered)")
+    results = []
+    for ln, n in zip(out, nbufs):
+        f = ln.split(" ")
+        if len(f) != n + 1:
+            raise HostError("your code wrote to the test process's output")
+        results.append((int(f[0]), [b"" if x == "-" else bytes.fromhex(x) for x in f[1:]]))
+    return results
+
+
 class Runner:
-    def __init__(self, runner_dir, shim):
-        self.emu = ppcrun.PPC(runner_dir)
-        self.lib = ctypes.CDLL(str(shim))
+    def __init__(self, runner_dir, host, lib):
+        self.runner_dir, self.host, self.lib = runner_dir, os.path.abspath(host), os.path.abspath(lib)
 
     def run_test(self, test, n_random, seed):
         rnd = random.Random(seed)
         cases = list(test.edge()) + [test.rnd(rnd) for _ in range(n_random)]
+        items = [test.args(case) for case in cases]
+        nbufs = [sum(isinstance(it, Buf) for it in its) for its in items]
+        answers = run_host(self.host, self.lib, [test.request(its) for its in items], nbufs)
+        # The original runs only now, after the player's process has exited.
+        emu = ppcrun.PPC(self.runner_dir)
         fails = []
-        for i, case in enumerate(cases):
-            self.emu.reset_scratch()
-            mism = test.run(self.emu, self.lib, case)
+        for i, (case, its, (hres, hraw)) in enumerate(zip(cases, items, answers)):
+            emu.reset_scratch()
+            mism = test.run(emu, its, hres, hraw)
             if mism:
                 fails.append((i, case, mism))
         return len(cases) - len(fails), len(cases), fails
