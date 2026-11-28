@@ -77,7 +77,7 @@ Build it in Next.js + Tailwind so I can preview it, but treat it as a static moc
 - Hidden tests are only ever shown as a count ("hidden 6/6"), never by name.
 - **No em dashes anywhere in the UI.** Use periods, commas, colons, or the middle dot `·`.
 - Sentence case, short plain sentences. Small-caps mono labels are fine (LEADERBOARD, RUN SUMMARY).
-- Keep the headline exactly: "A place to get better at guiding local models."
+- Keep the headline exactly: "Local models, real coding bugs, server-graded."
 
 ## Pages
 

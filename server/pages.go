@@ -48,12 +48,19 @@ func embeddedTheme() ([]byte, string) {
 	return b, styleDigest(b)
 }
 
-const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><meta name="asset-version" content="{{.AssetVersion}}" data-turbo-track="reload"><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body data-nav="{{.Nav}}">
+// siteTagline heads the home page, and siteDescription, which starts with it, is every page's
+// meta and og:description.
+const (
+	siteTagline     = "Local models, real coding bugs, server-graded."
+	siteDescription = siteTagline + " Run a local model on real, immutable coding challenges; the server replays each patch and runs the full test suite."
+)
+
+const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><meta name="description" content="{{.Description}}"><meta property="og:description" content="{{.Description}}"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><meta name="asset-version" content="{{.AssetVersion}}" data-turbo-track="reload"><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body data-nav="{{.Nav}}">
 <header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><nav aria-label="Primary"><a href="/" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a><a href="/bench" {{if .BenchCurrent}}aria-current="page"{{end}}>Benchmark</a><a href="/about" {{if .AboutCurrent}}aria-current="page"{{end}}>About</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button><div class="account">{{if .Signed}}<details class="account-menu"><summary aria-label="Account menu"><span class="avatar avatar-small {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span></summary><div class="account-dropdown"><strong>{{.Name}}</strong><a href="/u/{{.Name}}" {{if .ProfileCurrent}}aria-current="page"{{end}}>Profile</a><a href="/settings" {{if .SettingsCurrent}}aria-current="page"{{end}}>Settings</a><form method="post" action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div></details>{{else}}<a href="/auth/google/start" data-turbo="false">Sign in</a>{{end}}</div></header>
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
-var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }, "cids": cids}
+var pageFuncs = template.FuncMap{"modelURL": modelURL, "tagline": func() string { return siteTagline }, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }, "cids": cids}
 
 // inlineCID is a challenge ID inside running text (safeID with at least one hyphen, as every
 // challenge ID has): "sql-001", "webdev-001".
@@ -94,7 +101,7 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 			nav = append(nav, name)
 		}
 	}
-	t.Execute(w, map[string]any{"Title": title, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "AssetVersion": assetVersion, "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "Nav": strings.Join(nav, " "), "ChallengesCurrent": current["challenges"], "AboutCurrent": current["about"], "ProfileCurrent": current["profile"], "SettingsCurrent": current["settings"], "BenchCurrent": current["bench"]})
+	t.Execute(w, map[string]any{"Title": title, "Description": siteDescription, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "AssetVersion": assetVersion, "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "Nav": strings.Join(nav, " "), "ChallengesCurrent": current["challenges"], "AboutCurrent": current["about"], "ProfileCurrent": current["profile"], "SettingsCurrent": current["settings"], "BenchCurrent": current["bench"]})
 }
 
 func renderLeaderboardFrame(w http.ResponseWriter, data any) {
@@ -172,7 +179,7 @@ func (a *app) font(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-const homeBody = `<div class="home-layout"><section class="hero"><div><p class="eyebrow">≋ modelpuddle</p><h1>A place to get better at guiding local models.</h1>{{if .Signed}}<p class="muted">Signed in as <a href="/u/{{.Name}}">{{.Name}}</a></p>{{else}}<a class="button primary" href="/auth/google/start" data-turbo="false">Sign in with Google</a>{{end}}</div><div><h2 class="section-label">Get started</h2><pre class="commands"><span class="ps">$ </span>curl -fsSL \
+const homeBody = `<div class="home-layout"><section class="hero"><div><p class="eyebrow">≋ modelpuddle</p><h1>{{tagline}}</h1>{{if .Signed}}<p class="muted">Signed in as <a href="/u/{{.Name}}">{{.Name}}</a></p>{{else}}<a class="button primary" href="/auth/google/start" data-turbo="false">Sign in with Google</a>{{end}}</div><div><h2 class="section-label">Get started</h2><pre class="commands"><span class="ps">$ </span>curl -fsSL \
   https://modelpuddle.com/install.sh | sh
 <span class="ps">$ </span>puddle login
 <span class="ps">$ </span>puddle bench --preset minimal \

@@ -180,3 +180,21 @@ func TestSiteReview16SmallFixes(t *testing.T) {
 		t.Error("the glossary tells an unreleased build from a development build")
 	}
 }
+
+// The tagline heads the home page, and every page's meta and og:description start with it.
+func TestTaglineOnHomeAndMeta(t *testing.T) {
+	env := newBenchEnv(t)
+	const tagline = "Local models, real coding bugs, server-graded."
+	home := env.get("/")
+	if !strings.Contains(home, "<h1>"+tagline+"</h1>") || strings.Contains(home, "guiding local models") {
+		t.Error("the home hero carries the tagline")
+	}
+	for _, path := range []string{"/", "/bench", "/about", "/c/abc-001"} {
+		page := env.get(path)
+		for _, tag := range []string{`<meta name="description" content="` + tagline + ` `, `<meta property="og:description" content="` + tagline + ` `} {
+			if !strings.Contains(page, tag) || strings.Count(page, tag) != 1 {
+				t.Errorf("%s lacks %s", path, tag)
+			}
+		}
+	}
+}
