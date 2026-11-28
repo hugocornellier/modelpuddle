@@ -164,6 +164,72 @@ func TestDeterministicAndCaps(t *testing.T) {
 		}
 	}
 }
+func TestRootPathsListTheWorkspace(t *testing.T) {
+	r := fixture(t)
+	os.Remove(filepath.Join(r.Workspace, "escape"))
+	ctx := context.Background()
+	for _, p := range []any{nil, "", ".", "./", "./.", "src/.."} {
+		args := map[string]any{}
+		if p != nil {
+			args["path"] = p
+		}
+		list, e := r.Call(ctx, "list_files", args)
+		if p == "src/.." {
+			if e == nil {
+				t.Fatalf("list %q accepted", p)
+			}
+			continue
+		}
+		if e != nil || list.Output != "outside.ts\nsrc/a.ts" {
+			t.Fatalf("list %v: %q %v", p, list.Output, e)
+		}
+		args["text"] = "beta"
+		hits, e := r.Call(ctx, "search", args)
+		if e != nil || hits.Output != "src/a.ts:2: beta" {
+			t.Fatalf("search %v: %q %v", p, hits.Output, e)
+		}
+	}
+	for _, p := range []string{"./src", "src/", "./src/"} {
+		list, e := r.Call(ctx, "list_files", map[string]any{"path": p})
+		if e != nil || list.Output != "src/a.ts" {
+			t.Fatalf("list %q: %q %v", p, list.Output, e)
+		}
+	}
+	for _, p := range []string{"/", "/workspace", "..", "../", "./..", "escape/.."} {
+		if _, e := r.Call(ctx, "list_files", map[string]any{"path": p}); e == nil {
+			t.Fatalf("list %q accepted", p)
+		}
+	}
+}
+func TestDirectoryAndMissingPathErrors(t *testing.T) {
+	r := fixture(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"read_file", map[string]any{"path": "src"}, "path is a directory; use list_files"},
+		{"read_file", map[string]any{"path": "src/"}, "path is a directory; use list_files"},
+		{"read_file", map[string]any{"path": "."}, "path is the workspace root, not a file"},
+		{"read_file", map[string]any{"path": "src/missing.ts"}, "file not found"},
+		{"edit_file", map[string]any{"path": "src/.", "old_text": "a", "new_text": "b"}, "edit outside allowed paths"},
+		{"list_files", map[string]any{"path": "test"}, `cannot list path "test": not found`},
+		{"search", map[string]any{"path": "test", "text": "x"}, `cannot search path "test": not found`},
+	} {
+		_, e := r.Call(ctx, tc.name, tc.args)
+		if e == nil || !strings.Contains(e.Error(), tc.want) {
+			t.Errorf("%s %v: %v, want %q", tc.name, tc.args, e, tc.want)
+		}
+	}
+	if e := os.Mkdir(filepath.Join(r.Workspace, "src", "sub"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	_, e := r.Call(ctx, "edit_file", map[string]any{"path": "src/sub", "old_text": "a", "new_text": "b"})
+	if e == nil || !strings.Contains(e.Error(), "path is a directory") {
+		t.Fatalf("edit on a directory: %v", e)
+	}
+}
 func TestNormalize(t *testing.T) {
 	b, e := os.ReadFile("testdata/vitest.json")
 	if e != nil {

@@ -69,7 +69,13 @@ func (r Runner) resolve(path string, allowEmpty bool) (string, error) {
 		}
 	}
 	clean := filepath.Clean(path)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || clean == "." {
+	if clean == "." && allowEmpty {
+		return r.Workspace, nil
+	}
+	if clean == "." {
+		return "", fmt.Errorf("path is the workspace root, not a file")
+	}
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
 		return "", fmt.Errorf("path escapes workspace")
 	}
 	full := filepath.Join(r.Workspace, clean)
@@ -161,7 +167,7 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 			return nil
 		})
 		if e != nil {
-			return Result{}, fmt.Errorf("cannot list path %q", path)
+			return Result{}, walkError("list", path, e)
 		}
 		sort.Strings(files)
 		res := r.cap(name, strings.Join(files, "\n"))
@@ -213,7 +219,7 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 			return nil
 		})
 		if e != nil {
-			return Result{}, fmt.Errorf("cannot search path %q", path)
+			return Result{}, walkError("search", path, e)
 		}
 		res := r.cap(name, strings.Join(hits, "\n"))
 		res.Summary = fmt.Sprintf("%d matches", len(hits))
@@ -225,6 +231,9 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 		}
 		p, e := r.resolve(path, false)
 		if e != nil {
+			return Result{}, e
+		}
+		if e = notDir(p); e != nil {
 			return Result{}, e
 		}
 		b, e := os.ReadFile(p)
@@ -280,6 +289,9 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 		if old == "" {
 			return Result{}, fmt.Errorf("old_text empty")
 		}
+		if e = notDir(p); e != nil {
+			return Result{}, e
+		}
 		b, e := os.ReadFile(p)
 		if e != nil {
 			return Result{}, fileError(e)
@@ -314,6 +326,18 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 	default:
 		return Result{}, fmt.Errorf("unknown tool %q", name)
 	}
+}
+func notDir(p string) error {
+	if info, e := os.Stat(p); e == nil && info.IsDir() {
+		return fmt.Errorf("path is a directory; use list_files to see its files")
+	}
+	return nil
+}
+func walkError(verb, path string, e error) error {
+	if errors.Is(e, os.ErrNotExist) {
+		return fmt.Errorf("cannot %s path %q: not found", verb, path)
+	}
+	return fmt.Errorf("cannot %s path %q", verb, path)
 }
 func fileError(e error) error {
 	if errors.Is(e, os.ErrNotExist) {
