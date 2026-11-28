@@ -231,7 +231,8 @@ func TestPhoneBoardsAndScrollFade(t *testing.T) {
 	}
 }
 
-// /bench gives each model its own dot colour, the same palette order the challenge boards use.
+// /bench gives each model its own dot colour, the same the challenge boards use: all four are in
+// the "m" family, and m-three's colourStart (2) is m-two's, so it takes the next free colour, 3.
 func TestBenchBoardDotsPerModel(t *testing.T) {
 	env := newBenchEnv(t)
 	for _, m := range []string{"m-one", "m-two", "m-three"} {
@@ -243,7 +244,7 @@ func TestBenchBoardDotsPerModel(t *testing.T) {
 	for _, m := range dot.FindAllStringSubmatch(env.get("/bench"), -1) {
 		got[m[2]] = m[1]
 	}
-	if want := map[string]string{"m-one": "c0", "m-two": "c1", "m-three": "c2", "m-four": "c3"}; len(got) != 4 || got["m-one"] != want["m-one"] || got["m-two"] != want["m-two"] || got["m-three"] != want["m-three"] || got["m-four"] != want["m-four"] {
+	if want := map[string]string{"m-one": "c10", "m-two": "c2", "m-three": "c3", "m-four": "c0"}; len(got) != 4 || got["m-one"] != want["m-one"] || got["m-two"] != want["m-two"] || got["m-three"] != want["m-three"] || got["m-four"] != want["m-four"] {
 		t.Errorf("/bench dots %v, want %v", got, want)
 	}
 	board := map[string]string{}

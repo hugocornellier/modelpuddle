@@ -174,7 +174,7 @@ func TestRunPresentationFormatting(t *testing.T) {
 	if strings.Contains(board, "<th>Prompts</th>") || !strings.Contains(board, "9,636</span><span class=\"token-split mono\">8,433 tokens in</span><span class=\"token-split mono\">1,203 tokens out</span>") || strings.Contains(board, "(8,433/1,203)") {
 		t.Fatalf("board token formatting wrong: %s", board)
 	}
-	if !strings.Contains(board, `<td class="model-name"><span class="model-line"><span class="model-badge c0 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model"><span>model</span></a></span></td>`) || !strings.Contains(board, `<td class="quant mono">Q4</td>`) {
+	if !strings.Contains(board, `<td class="model-name"><span class="model-line"><span class="model-badge c9 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model"><span>model</span></a></span></td>`) || !strings.Contains(board, `<td class="quant mono">Q4</td>`) {
 		t.Fatal("model cell or quant column wrong")
 	}
 	if !strings.Contains(get("/"), "<th>Fewest tokens</th>") || !strings.Contains(get("/"), ">9,636</td>") {

@@ -79,7 +79,7 @@ func TestUnreportedTokensLabel(t *testing.T) {
 }
 
 // A model keeps one badge colour on every page, by its first run on any challenge (both models
-// here are in the "same" monogram family, so they take its first two colours).
+// here are in the "same" monogram family; their colourStarts, 11 and 1, are both free).
 func TestModelColorSameOnEveryPage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix := []byte(fixPatch)
@@ -94,11 +94,11 @@ func TestModelColorSameOnEveryPage(t *testing.T) {
 		return m[1]
 	}
 	one, two := env.get("/c/abc-001"), env.get("/c/abc-002")
-	if dot(one, "same-first") != "c0" || dot(two, "same-first") != "c0" || dot(one, "same-second") != "c1" {
-		t.Errorf("first is c0 on both challenges and second c1: %q %q %q", dot(one, "same-first"), dot(two, "same-first"), dot(one, "same-second"))
+	if dot(one, "same-first") != "c11" || dot(two, "same-first") != "c11" || dot(one, "same-second") != "c1" {
+		t.Errorf("first is c11 on both challenges and second c1: %q %q %q", dot(one, "same-first"), dot(two, "same-first"), dot(one, "same-second"))
 	}
 	for _, path := range []string{"/", "/bench", "/c/abc-001?sort=tokens"} {
-		if page := env.get(path); dot(page, "same-first") != "c0" || dot(page, "same-second") != "c1" {
+		if page := env.get(path); dot(page, "same-first") != "c11" || dot(page, "same-second") != "c1" {
 			t.Errorf("%s: %q %q", path, dot(page, "same-first"), dot(page, "same-second"))
 		}
 	}

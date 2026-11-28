@@ -9,8 +9,8 @@ import (
 )
 
 // Model badges: one colour per model within its family (these three share the "model"
-// monogram), in order of first submission, the same on every board, sort and model tag; no
-// First Solve badge anywhere.
+// monogram), given in order of first submission from each one's colourStart (9, 6 and 3, all
+// free), the same on every board, sort and model tag; no First Solve badge anywhere.
 func TestModelColorsPerChallenge(t *testing.T) {
 	c, db, id := deleteFixture(t)
 	if _, e := db.Exec("UPDATE runs SET mode='blind',completed_at=submitted_at WHERE id=?", id); e != nil {
@@ -20,7 +20,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		t.Fatal(e)
 	}
 	// A failed run of a newer model submitted before the second model's passing run: colours
-	// follow first submission of any run, so "model-late" is c1 and "model-third" c2.
+	// follow first submission of any run, so "model-late" is coloured before "model-third".
 	for _, row := range []struct {
 		id, user, status, mode, model string
 		at                            int64
@@ -39,7 +39,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(colors) != 3 || colors.of("model").Colour != 0 || colors.of("model-late").Colour != 1 || colors.of("model-third").Colour != 2 {
+	if len(colors) != 3 || colors.of("model").Colour != 9 || colors.of("model-late").Colour != 6 || colors.of("model-third").Colour != 3 {
 		t.Fatalf("colours: %v", colors)
 	}
 	srv := httptest.NewServer(a.routes())
@@ -57,19 +57,19 @@ func TestModelColorsPerChallenge(t *testing.T) {
 		return string(body)
 	}
 	board := get("/c/abc-001?sort=tokens")
-	rowModel := `<td class="model-name"><span class="model-line"><span class="model-badge c0 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model"><span>model</span></a></span></td>`
-	rowLate := `<td class="model-name"><span class="model-line"><span class="model-badge c1 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model-late"><span>model-late</span></a></span></td>`
-	rowThird := `<td class="model-name"><span class="model-line"><span class="model-badge c2 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model-third"><span>model-third</span></a></span></td>`
+	rowModel := `<td class="model-name"><span class="model-line"><span class="model-badge c9 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model"><span>model</span></a></span></td>`
+	rowLate := `<td class="model-name"><span class="model-line"><span class="model-badge c6 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model-late"><span>model-late</span></a></span></td>`
+	rowThird := `<td class="model-name"><span class="model-line"><span class="model-badge c3 monogram" title="model (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/model-third"><span>model-third</span></a></span></td>`
 	if !strings.Contains(board, rowModel) || !strings.Contains(board, rowLate) || !strings.Contains(board, rowThird) {
 		t.Fatalf("board dots wrong: %s", board)
 	}
-	if !strings.Contains(board, `<span class="model-badge c1 monogram" title="model (maker not listed)" aria-hidden="true">M</span>model-late</a>`) || strings.Contains(board, `</span>All models</a>`) {
+	if !strings.Contains(board, `<span class="model-badge c6 monogram" title="model (maker not listed)" aria-hidden="true">M</span>model-late</a>`) || strings.Contains(board, `</span>All models</a>`) {
 		t.Fatal("model tags should carry the dot, All models should not")
 	}
 	if strings.Index(board, "<th>Model</th>") > strings.Index(board, "<th>By</th>") || !strings.Contains(board, "<th>Rank</th><th>Model</th>") || !strings.Contains(board, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>By</th>") || !strings.Contains(board, `<td class="quant mono">Q4</td><td class="mono">`) {
 		t.Fatal("model column must come before the player column")
 	}
-	if bench := get("/c/abc-001?preset=minimal&sort=tokens"); !strings.Contains(bench, `<span class="model-badge c2 monogram"`) {
+	if bench := get("/c/abc-001?preset=minimal&sort=tokens"); !strings.Contains(bench, `<span class="model-badge c3 monogram"`) {
 		t.Fatalf("preset board must reuse the per-challenge colours: %s", bench)
 	}
 	if !strings.Contains(get("/c/abc-001?sort=time"), `<th>Rank</th><th>Model</th><th>Inference</th><th>Quant</th>`) {

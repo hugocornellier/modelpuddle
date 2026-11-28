@@ -76,9 +76,65 @@ func TestFamilyOf(t *testing.T) {
 	}
 }
 
-// Colours are kept, not worked out from position: a model's colour is the lowest free one in
-// its family when it is first seen, oldest first run first, and a model added later (even one
-// with an older run) never changes another's. "qwen3" and "qwen3:latest" are one model.
+// A model's colour search starts at a fixed hash of its colour key, so "qwen3" and
+// "qwen3:latest" start alike, every run and every server gives the same start, and the first
+// model of a family is not always colour 0.
+func TestModelColourStart(t *testing.T) {
+	for m, want := range map[string]int{"qwen3:8b": 8, "qwen3.5:9b": 4, "qwen3": 0, "qwen3:latest": 0, "gemma4:12b": 2, "gemma4:e4b": 4, "mystery:7b": 10, "m-two": 2, "m-three": 2} {
+		if got := colourStart(m); got != want {
+			t.Errorf("colourStart(%q) = %d, want %d", m, got, want)
+		}
+	}
+	starts := map[int]bool{}
+	for _, m := range realBoardModels {
+		c := colourStart(m)
+		if c < 0 || c >= modelColourCount || colourStart(m) != c || colourStart(m+":latest") != c {
+			t.Errorf("colourStart(%q) = %d: out of the palette, unstable, or not the :latest one's", m, c)
+		}
+		starts[c] = true
+	}
+	if len(starts) < 10 {
+		t.Errorf("the %d board models start at only %d colours: %v", len(realBoardModels), len(starts), starts)
+	}
+}
+
+// nextColour takes the start when the family does not show it, else probes forward round the
+// palette; once the family shows every colour it repeats the start's, under a new index.
+func TestNextColour(t *testing.T) {
+	set := func(xs ...int) map[int]bool {
+		m := map[int]bool{}
+		for _, x := range xs {
+			m[x] = true
+		}
+		return m
+	}
+	all := set(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+	for _, c := range []struct {
+		start int
+		used  map[int]bool
+		want  int
+	}{
+		{5, nil, 5},
+		{5, set(3), 5},
+		{5, set(5), 6},
+		{5, set(5, 6, 7), 8},
+		{13, set(13), 0},
+		{12, set(12, 13, 0, 1), 2},
+		{4, set(18), 5}, // 18 shows as 4
+		{4, all, 18},
+		{4, set(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 18), 32},
+		{0, all, 14},
+	} {
+		if got := nextColour(c.start, c.used); got != c.want {
+			t.Errorf("nextColour(%d, %v) = %d, want %d", c.start, c.used, got, c.want)
+		}
+	}
+}
+
+// Colours are kept, not worked out from position: a model's colour is its colourStart, or the
+// next one its family does not show, when it is first seen, oldest first run first, and a model
+// added later (even one with an older run) never changes another's. "qwen3" and "qwen3:latest"
+// are one model.
 func TestModelColoursStable(t *testing.T) {
 	env := newBenchEnv(t)
 	a := &app{c: env.c, db: env.db}
@@ -90,14 +146,15 @@ func TestModelColoursStable(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	want := map[string]int{"qwen3:8b": 0, "qwen3.5:9b": 1, "qwen3": 2, "gemma4:12b": 0, "gemma4:e4b": 1, "mystery:7b": 0}
+	want := map[string]int{"qwen3:8b": 8, "qwen3.5:9b": 4, "qwen3": 0, "gemma4:12b": 2, "gemma4:e4b": 4, "mystery:7b": 10}
 	for m, c := range want {
 		if got := before.of(m); got.Colour != c || got.Family.ID != familyOf(m).ID {
 			t.Errorf("%s: %+v, want colour %d", m, got, c)
 		}
 	}
 	env.bench(env.alice, benchOpts{model: "qwen3:latest", patch: fix})
-	// A new Qwen whose first run is older than every other run still takes the next free index.
+	// A new Qwen whose first run is older than every other run is coloured after them, from its
+	// own start: qwen3.6:27b starts at 5, free.
 	env.bench(env.alice, benchOpts{model: "qwen3.6:27b", patch: fix})
 	if _, e = env.db.Exec("UPDATE runs SET submitted_at=1 WHERE model_name='qwen3.6:27b'"); e != nil {
 		t.Fatal(e)
@@ -114,20 +171,20 @@ func TestModelColoursStable(t *testing.T) {
 	if after.of("qwen3:latest") != after.of("qwen3") || len(after) != 7 {
 		t.Errorf("qwen3:latest is qwen3: %+v %+v, %d models", after.of("qwen3:latest"), after.of("qwen3"), len(after))
 	}
-	if after.of("qwen3.6:27b").Colour != 3 {
-		t.Errorf("the fourth Qwen takes colour 3: %+v", after.of("qwen3.6:27b"))
+	if after.of("qwen3.6:27b").Colour != 5 {
+		t.Errorf("qwen3.6:27b takes its start, 5: %+v", after.of("qwen3.6:27b"))
 	}
-	// Sixteen Qwens never share an index; past the palette size the shown colours wrap.
+	// Sixteen Qwens never share an index; the first fourteen show every colour, and past the
+	// palette size the shown colours repeat. Colours given before never change.
 	for i := 0; i < 12; i++ {
 		env.bench(env.alice, benchOpts{model: "qwen-extra" + strconv.Itoa(i), patch: fix})
+		for m, c := range want {
+			if b := must(a.modelBadges()).of(m); b.Colour != c {
+				t.Errorf("%s changed colour to %d when qwen-extra%d was added", m, b.Colour, i)
+			}
+		}
 	}
 	var n, distinct int
-	if e = env.db.QueryRow("SELECT count(*),count(DISTINCT colour_index) FROM model_colours WHERE family='qwen'").Scan(&n, &distinct); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = a.modelBadges(); e != nil {
-		t.Fatal(e)
-	}
 	if e = env.db.QueryRow("SELECT count(*),count(DISTINCT colour_index) FROM model_colours WHERE family='qwen'").Scan(&n, &distinct); e != nil || n != 16 || distinct != 16 {
 		t.Errorf("16 Qwens need 16 indexes: %d %d %v", n, distinct, e)
 	}
@@ -144,8 +201,49 @@ func TestModelColoursStable(t *testing.T) {
 	if _, e = env.db.Exec("UPDATE model_colours SET family='x-gemma',colour_index=7 WHERE model_name='gemma4:e4b'"); e != nil {
 		t.Fatal(e)
 	}
-	if b := must(a.modelBadges()).of("gemma4:e4b"); b.Family.ID != "gemma" || b.Colour != 1 {
+	if b := must(a.modelBadges()).of("gemma4:e4b"); b.Family.ID != "gemma" || b.Colour != 4 {
 		t.Errorf("gemma4:e4b back in Gemma: %+v", b)
+	}
+}
+
+// realBoardModels is the live board's models in order of first run (Nov 28).
+var realBoardModels = []string{"muse-glimmer:30b", "inkling-2-mini", "gemma4:12b", "glm-4.7-flash", "qwen3.5:9b", "ornith:35b", "bonsai-2", "ornith:9b", "qwen3.5:4b", "nemotron-3.5-bolt:e4b", "mimo-v2.6:9b", "qwen3:4b-instruct", "qwen3:8b", "nemotron-3-nano:4b", "gemma4:e2b", "llama3.2:3b", "nemotron-cascade-2:30b", "flint:40b", "lfm2.5:24b"}
+
+// The live board's models, coloured in their first-run order, get these colours: unique within
+// each family, the first of each family not always 0, and the top six all different.
+func TestModelColoursRealBoard(t *testing.T) {
+	env := newBenchEnv(t)
+	a := &app{c: env.c, db: env.db}
+	for i, m := range realBoardModels {
+		env.bench(env.alice, benchOpts{model: m, patch: []byte(fixPatch)})
+		if _, e := env.db.Exec("UPDATE runs SET submitted_at=? WHERE model_name=?", int64(1000+i), m); e != nil {
+			t.Fatal(e)
+		}
+	}
+	badges := must(a.modelBadges())
+	want := []int{7, 5, 2, 3, 4, 8, 13, 9, 11, 8, 6, 9, 8, 7, 0, 5, 3, 5, 6}
+	byFamily := map[string]map[int]string{}
+	firstOfFamily := map[int]bool{}
+	top := map[int]bool{}
+	for i, m := range realBoardModels {
+		b := badges.of(m)
+		if b.Colour != want[i] {
+			t.Errorf("%s (%s) is c%d, want c%d", m, b.Family.ID, b.Colour, want[i])
+		}
+		if byFamily[b.Family.ID] == nil {
+			byFamily[b.Family.ID] = map[int]string{}
+			firstOfFamily[b.Colour] = true
+		}
+		if other, ok := byFamily[b.Family.ID][b.Colour]; ok {
+			t.Errorf("%s and %s share c%d in %s", other, m, b.Colour, b.Family.ID)
+		}
+		byFamily[b.Family.ID][b.Colour] = m
+		if i < 6 {
+			top[b.Colour] = true
+		}
+	}
+	if len(firstOfFamily) < 6 || len(top) != 6 {
+		t.Errorf("first of each family uses %v, top six %v", firstOfFamily, top)
 	}
 }
 
@@ -156,27 +254,56 @@ func must(b modelBadges, e error) modelBadges {
 	return b
 }
 
-// Migration 025 adds model_colours once; reopening the database keeps the colours.
+// Migration 025 adds model_colours and 026 clears it once, so colours given under the old
+// lowest-free rule are given again from colourStart; reopening the database keeps the colours.
 func TestModelColoursMigrationOnce(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "gemma4:12b", patch: []byte(fixPatch)})
-	if _, e := (&app{c: env.c, db: env.db}).modelBadges(); e != nil {
+	a := &app{c: env.c, db: env.db}
+	if _, e := a.modelBadges(); e != nil {
 		t.Fatal(e)
 	}
 	again, e := openDB(env.c.dataDir)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer again.Close()
 	var versions, rows, index int
-	if e = again.QueryRow("SELECT count(*) FROM schema_migrations WHERE version='025_model_colours'").Scan(&versions); e != nil || versions != 1 {
-		t.Fatalf("025 recorded %d times: %v", versions, e)
+	if e = again.QueryRow("SELECT count(*) FROM schema_migrations WHERE version IN ('025_model_colours','026_model_colours_mixed')").Scan(&versions); e != nil || versions != 2 {
+		t.Fatalf("025 and 026 recorded %d times: %v", versions, e)
 	}
-	if e = again.QueryRow("SELECT count(*),MAX(colour_index) FROM model_colours WHERE model_name='gemma4:12b' AND family='gemma'").Scan(&rows, &index); e != nil || rows != 1 || index != 0 {
+	if e = again.QueryRow("SELECT count(*),MAX(colour_index) FROM model_colours WHERE model_name='gemma4:12b' AND family='gemma'").Scan(&rows, &index); e != nil || rows != 1 || index != 2 {
 		t.Fatalf("gemma4:12b kept: %d rows, index %d, %v", rows, index, e)
 	}
-	if _, e = again.Exec("INSERT INTO model_colours(model_name,family,colour_index,assigned_at) VALUES('other','gemma',0,1)"); e == nil {
+	if _, e = again.Exec("INSERT INTO model_colours(model_name,family,colour_index,assigned_at) VALUES('other','gemma',2,1)"); e == nil {
 		t.Error("two models of one family must not share an index")
+	}
+	// A database from before 026, with a colour from the old rule: 026 clears it on open, and the
+	// model is coloured from its start on the next page.
+	if _, e = again.Exec("DELETE FROM model_colours; INSERT INTO model_colours(model_name,family,colour_index,assigned_at) VALUES('gemma4:12b','gemma',0,1); DELETE FROM schema_migrations WHERE version='026_model_colours_mixed'"); e != nil {
+		t.Fatal(e)
+	}
+	again.Close()
+	upgraded, e := openDB(env.c.dataDir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer upgraded.Close()
+	if e = upgraded.QueryRow("SELECT count(*) FROM model_colours").Scan(&rows); e != nil || rows != 0 {
+		t.Fatalf("026 leaves %d rows: %v", rows, e)
+	}
+	if b := must((&app{c: env.c, db: upgraded}).modelBadges()).of("gemma4:12b"); b.Colour != 2 {
+		t.Fatalf("gemma4:12b recoloured from its start: %+v", b)
+	}
+	if _, e = upgraded.Exec("INSERT INTO model_colours(model_name,family,colour_index,assigned_at) VALUES('later','x-later',0,1)"); e != nil {
+		t.Fatal(e)
+	}
+	third, e := openDB(env.c.dataDir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer third.Close()
+	if e = third.QueryRow("SELECT count(*) FROM model_colours").Scan(&rows); e != nil || rows != 2 {
+		t.Fatalf("026 ran again: %d rows left, %v", rows, e)
 	}
 }
 
@@ -189,13 +316,13 @@ func TestBadgesOnEveryPage(t *testing.T) {
 	run := env.bench(env.alice, benchOpts{model: "qwen3:8b", patch: fix})
 	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: fix})
 	env.bench(env.alice, benchOpts{model: "mystery:7b", patch: fix})
-	qwen0 := `<span class="model-badge c0" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span>`
-	qwen1 := `<span class="model-badge c1" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span>`
-	mystery := `<span class="model-badge c0 monogram" title="mystery (maker not listed)" aria-hidden="true">M</span>`
+	qwen8 := `<span class="model-badge c8" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span>`
+	qwen4 := `<span class="model-badge c4" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span>`
+	mystery := `<span class="model-badge c10 monogram" title="mystery (maker not listed)" aria-hidden="true">M</span>`
 	home := env.get("/")
 	overall := home[strings.Index(home, `<section id="overall"`):]
 	for path, page := range map[string]string{"/ overall": overall[:strings.Index(overall, "</section>")], "/bench": env.get("/bench"), "/c/abc-001": env.get("/c/abc-001"), "/c/abc-001?sort=tokens": env.get("/c/abc-001?sort=tokens")} {
-		for _, want := range []string{qwen0 + `<a class="model-link" href="/model/qwen3:8b"`, qwen1 + `<a class="model-link" href="/model/qwen3.5:9b"`, mystery + `<a class="model-link" href="/model/mystery:7b"`} {
+		for _, want := range []string{qwen8 + `<a class="model-link" href="/model/qwen3:8b"`, qwen4 + `<a class="model-link" href="/model/qwen3.5:9b"`, mystery + `<a class="model-link" href="/model/mystery:7b"`} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s lacks %s", path, want)
 			}
@@ -204,20 +331,20 @@ func TestBadgesOnEveryPage(t *testing.T) {
 			t.Errorf("%s still has a dot", path)
 		}
 	}
-	if board := env.get("/c/abc-001?sort=tokens"); !strings.Contains(board, qwen1+`qwen3.5:9b</a>`) || strings.Contains(board, `</span>All models</a>`) {
+	if board := env.get("/c/abc-001?sort=tokens"); !strings.Contains(board, qwen4+`qwen3.5:9b</a>`) || strings.Contains(board, `</span>All models</a>`) {
 		t.Error("the model tags carry the badge, All models does not")
 	}
-	if page := env.get("/r/" + run); !strings.Contains(page, `<div class="run-head"><span class="model-badge medium c0" role="img" aria-label="Qwen (Alibaba)" title="Qwen (Alibaba)"><img src="/static/logos/qwen-color.svg" alt=""></span><h1><a href="/model/qwen3:8b">qwen3:8b</a>`) {
+	if page := env.get("/r/" + run); !strings.Contains(page, `<div class="run-head"><span class="model-badge medium c8" role="img" aria-label="Qwen (Alibaba)" title="Qwen (Alibaba)"><img src="/static/logos/qwen-color.svg" alt=""></span><h1><a href="/model/qwen3:8b">qwen3:8b</a>`) {
 		t.Error("the run page heads with the model's badge")
 	}
-	if page := env.get("/u/Alice"); !strings.Contains(page, `<td class="model-name"><span class="model-line">`+qwen0+`<span>qwen3:8b</span></span></td>`) {
+	if page := env.get("/u/Alice"); !strings.Contains(page, `<td class="model-name"><span class="model-line">`+qwen8+`<span>qwen3:8b</span></span></td>`) {
 		t.Error("Best results carries the badge")
 	}
 	profile := env.get("/model/qwen3.5:9b")
-	if !strings.Contains(profile, `<div class="model-head"><span class="model-badge large c1" role="img" aria-label="Qwen (Alibaba)" title="Qwen (Alibaba)"><img src="/static/logos/qwen-color.svg" alt=""></span><div><p class="eyebrow">model profile</p><h1>qwen3.5:9b</h1><p class="model-maker">Qwen (Alibaba)</p></div></div>`) {
+	if !strings.Contains(profile, `<div class="model-head"><span class="model-badge large c4" role="img" aria-label="Qwen (Alibaba)" title="Qwen (Alibaba)"><img src="/static/logos/qwen-color.svg" alt=""></span><div><p class="eyebrow">model profile</p><h1>qwen3.5:9b</h1><p class="model-maker">Qwen (Alibaba)</p></div></div>`) {
 		t.Error("the profile heads with the large badge and the maker")
 	}
-	if !strings.Contains(env.get("/model/mystery:7b"), `<span class="model-badge large c0 monogram" role="img" aria-label="mystery (maker not listed)" title="mystery (maker not listed)">M</span>`) {
+	if !strings.Contains(env.get("/model/mystery:7b"), `<span class="model-badge large c10 monogram" role="img" aria-label="mystery (maker not listed)" title="mystery (maker not listed)">M</span>`) {
 		t.Error("an unknown maker's profile shows its monogram")
 	}
 	if about := env.get("/about"); !strings.Contains(about, `<h2 id="logos">Logos</h2>`) || !strings.Contains(about, "Logos are trademarks of their owners, used only to show who made each model; no endorsement is implied.") {

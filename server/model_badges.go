@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"html/template"
 	"net/http"
 	"path"
@@ -84,8 +85,7 @@ func familyOf(model string) *modelFamily {
 	return &modelFamily{ID: "x-" + word, Name: word, Monogram: strings.ToUpper(word[:1])}
 }
 
-// modelColourCount is the size of the ring palette in style.css (--mc0 to --mc13): the most
-// distinct colours first, since most families have only a few models.
+// modelColourCount is the size of the ring palette in style.css (--mc0 to --mc13).
 const modelColourCount = 14
 
 // modelBadge is what a page shows before a model's name: its family's logo, ringed in the
@@ -110,13 +110,49 @@ func (b modelBadges) of(model string) modelBadge {
 // colourKey is the name a colour is kept under: "qwen3" and "qwen3:latest" are one model.
 func colourKey(model string) string { return peakKey(model) }
 
+// modelColourSalt seeds colourStart's hash. It is fixed: changing it would move where every
+// model not yet coloured starts (kept colours stay as they are).
+const modelColourSalt = "mp:"
+
+// colourStart is where a model's colour search starts: FNV-1a (32-bit) of the salt and its
+// colour key, mod the palette size. It looks random, so the first model of each family is not
+// always the same colour, but is the same on every server and every run.
+func colourStart(model string) int {
+	h := fnv.New32a()
+	h.Write([]byte(modelColourSalt + colourKey(model)))
+	return int(h.Sum32() % modelColourCount)
+}
+
+// nextColour gives a model starting at start the first colour its family does not show yet,
+// probing start, start+1 and on round the palette. When the family already shows every colour
+// it repeats start's, kept under the next index the family has not used (start plus a multiple
+// of the palette size), since model_colours keeps each index once per family.
+func nextColour(start int, used map[int]bool) int {
+	shown := map[int]bool{}
+	for i := range used {
+		shown[i%modelColourCount] = true
+	}
+	for k := 0; k < modelColourCount; k++ {
+		if c := (start + k) % modelColourCount; !shown[c] {
+			return c
+		}
+	}
+	i := start
+	for used[i] {
+		i += modelColourCount
+	}
+	return i
+}
+
 var modelColourMu sync.Mutex
 
 // modelBadges gives every model with a run its badge. Colours are kept in model_colours: a
-// model seen for the first time takes the lowest free index in its family, models in order of
+// model seen for the first time takes nextColour from its colourStart, models in order of
 // their first run, so adding a model never changes another's colour, and two models of one
 // family never share one until the family outgrows the palette. A model whose family changed
-// (model_families.json learned its maker) is given a colour in its new family.
+// (model_families.json learned its maker) is given a colour in its new family. This is the only
+// place colours are given; the mutex and one transaction keep concurrent pages from racing, and
+// UNIQUE(family,colour_index) backs them.
 func (a *app) modelBadges() (modelBadges, error) {
 	modelColourMu.Lock()
 	defer modelColourMu.Unlock()
@@ -192,10 +228,7 @@ func (a *app) modelBadges() (modelBadges, error) {
 			if used[family] == nil {
 				used[family] = map[int]bool{}
 			}
-			i := 0
-			for used[family][i] {
-				i++
-			}
+			i := nextColour(colourStart(name), used[family])
 			used[family][i] = true
 			if _, e = tx.Exec("INSERT INTO model_colours(model_name,family,colour_index,assigned_at) VALUES(?,?,?,?) ON CONFLICT(model_name) DO UPDATE SET family=excluded.family,colour_index=excluded.colour_index,assigned_at=excluded.assigned_at", name, family, i, now()); e != nil {
 				tx.Rollback()
