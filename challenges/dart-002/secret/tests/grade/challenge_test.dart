@@ -1,270 +1,212 @@
+import 'package:daybook/daybook.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tallysheet/tallysheet.dart';
 
-const spending = [310, 275, 420, 380, 290, 515, 600, 330, 410, 365, 290, 700];
-const months = 'B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13';
+/// A calendar file with one event. [eol] is the line ending: Windows by
+/// default, '\n' for a file with Unix line endings.
+String teamFile(List<String> eventLines, {String eol = '\r\n'}) => [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Example Corp//Team Calendar//EN',
+      'BEGIN:VEVENT',
+      'UID:team-1@example.org',
+      'DTSTART:20261203T093000',
+      'DTEND:20261203T100000',
+      ...eventLines,
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join(eol);
 
-/// The budget from the ticket: income in B1, one month per row in B2:B13,
-/// the total in B14, what is left in B15 and the savings rate in B17.
-Sheet budget({bool rateTypedFirst = false}) {
-  final sheet = Sheet()..set('B1', '52000');
-  for (var i = 0; i < 12; i++) {
-    sheet.set('B${i + 2}', '${spending[i]}');
-  }
-  sheet.set('B14', '=SUM(B2:B13)');
-  if (rateTypedFirst) {
-    sheet
-      ..set('B17', '=B15/B1')
-      ..set('B15', '=B1-B14');
-  } else {
-    sheet
-      ..set('B15', '=B1-B14')
-      ..set('B17', '=B15/B1');
-  }
-  return sheet;
-}
-
-double total(Sheet sheet) => [
-      for (final cell in months.split(' ')) sheet.number(cell) ?? 0,
-    ].fold(0.0, (a, b) => a + b);
-
-void expectReopenedMatches(Sheet sheet, String area) {
-  final reopened = sheetFromCsv(sheetToCsv(sheet));
-  for (final cell in CellRange.parse(area).cells) {
-    expect(sheet.display('$cell'), reopened.display('$cell'),
-        reason: 'cell $cell');
-  }
+Event onlyEvent(String source) {
+  final calendar = parseCalendar(source);
+  expect(calendar.warnings, isEmpty);
+  expect(calendar.events, hasLength(1));
+  return calendar.events.single;
 }
 
 void main() {
-  test('formulas show their result when typed', () {
-    final sheet = budget();
-    expect(sheet.number('B14'), 4885);
-    expect(sheet.number('B15'), 47115);
-    expect(sheet.number('B17'), closeTo(47115 / 52000, 1e-12));
+  test('an event shows in the agenda', () {
+    final calendar = parseCalendar(teamFile([
+      'SUMMARY:Standup',
+      'LOCATION:Room 4',
+      'DESCRIPTION:Daily check-in with the platform team. Please be on ti',
+      ' me.',
+    ]));
+    expect(calendar.warnings, isEmpty);
+    expect(
+      formatAgenda(buildAgenda(calendar, from: CalDate(2026, 12, 1))),
+      'Thu 3 Dec 2026\n'
+      '  09:30-10:00  Standup @ Room 4\n'
+      '               Daily check-in with the platform team. Please be on time.\n',
+    );
   });
 
-  test('changing January or December updates the total', () {
-    final sheet = budget();
-    sheet.set('B2', '1310');
-    expect(sheet.number('B14'), 5885);
-    sheet.set('B13', '0');
-    expect(sheet.number('B14'), 5185);
+  group('wrapped lines', () {
+    test('a wrap just before a space keeps the space', () {
+      final event = onlyEvent(teamFile([
+        'SUMMARY:Quarterly review',
+        'DESCRIPTION:Quarterly review of the roadmap. Bring your',
+        '  laptop and charger.',
+      ]));
+      expect(event.description, 'Quarterly review of the roadmap. Bring your laptop and charger.');
+    });
+
+    test('a wrap before a space keeps it in titles and locations', () {
+      final calendar = parseCalendar(teamFile([
+        'SUMMARY:Planning session for the new',
+        '  office',
+        r'LOCATION:Building B\,',
+        '  second floor',
+      ]));
+      expect(calendar.warnings, isEmpty);
+      final event = calendar.events.single;
+      expect(event.summary, 'Planning session for the new office');
+      expect(event.location, 'Building B, second floor');
+      expect(
+        formatAgenda(buildAgenda(calendar, from: CalDate(2026, 12, 3), days: 1)),
+        'Thu 3 Dec 2026\n'
+        '  09:30-10:00  Planning session for the new office @ Building B, second floor\n',
+      );
+    });
+
+    test('a wrap inside a word joins the word', () {
+      final event = onlyEvent(teamFile([
+        'SUMMARY:Retro',
+        ' spective',
+        'DESCRIPTION:Ple',
+        ' ase come with one thing that went well.',
+      ]));
+      expect(event.summary, 'Retrospective');
+      expect(event.description, 'Please come with one thing that went well.');
+    });
+
+    test('a line wrapped several times keeps every space', () {
+      final event = onlyEvent(teamFile([
+        'DESCRIPTION:We will go over the',
+        r'  numbers for Q3\, then ',
+        r' the hiring plan\, and fin',
+        ' ish with',
+        '  questions.',
+      ]));
+      expect(event.description, 'We will go over the numbers for Q3, then the hiring plan, and finish with questions.');
+    });
+
+    test('a tab-wrapped description is complete, with no warning', () {
+      final calendar = parseCalendar(teamFile([
+        'SUMMARY:First day',
+        'DESCRIPTION:Bring the signed contract to the front des',
+        '\tk on your first day.',
+      ]));
+      expect(calendar.warnings, isEmpty);
+      expect(calendar.events.single.description, 'Bring the signed contract to the front desk on your first day.');
+    });
+
+    test('after a tab wrap, a space is part of the text', () {
+      final event = onlyEvent(teamFile([
+        'SUMMARY:Welcome lunch for the new',
+        '\t hires',
+        'DESCRIPTION:Lunch is on the',
+        '\t third floor.',
+      ]));
+      expect(event.summary, 'Welcome lunch for the new hires');
+      expect(event.description, 'Lunch is on the third floor.');
+    });
+
+    test('wrapped lines work with Unix line endings', () {
+      final calendar = parseCalendar(teamFile([
+        'SUMMARY:Quarterly',
+        '  review',
+        'DESCRIPTION:Bring your',
+        '  laptop and charger. The room is on the',
+        '\t third floor.',
+      ], eol: '\n'));
+      expect(calendar.warnings, isEmpty);
+      final event = calendar.events.single;
+      expect(event.summary, 'Quarterly review');
+      expect(event.description, 'Bring your laptop and charger. The room is on the third floor.');
+    });
   });
 
-  test('changing March updates the total', () {
-    final sheet = budget();
-    sheet.set('B4', '1420');
-    expect(sheet.number('B14'), 5885);
-    expect(sheet.number('B15'), 46115);
+  group('backslashes and escapes', () {
+    test('a share path in a description keeps its backslashes', () {
+      final calendar = parseCalendar(teamFile([
+        'SUMMARY:IT setup',
+        r'DESCRIPTION:Your files are on \\\\fs01\\new-hires\\notes.txt',
+      ]));
+      expect(calendar.warnings, isEmpty);
+      expect(calendar.events.single.description, r'Your files are on \\fs01\new-hires\notes.txt');
+      expect(
+        formatAgenda(buildAgenda(calendar, from: CalDate(2026, 12, 3), days: 1)),
+        'Thu 3 Dec 2026\n'
+        '  09:30-10:00  IT setup\n'
+        '               Your files are on \\\\fs01\\new-hires\\notes.txt\n',
+      );
+    });
+
+    test('a backslash before n, a comma or a semicolon stays a backslash', () {
+      final event = onlyEvent(teamFile([
+        r'DESCRIPTION:Type \\n for a new line\, \\, for a comma and \\; for a semicolon.',
+      ]));
+      expect(event.description, r'Type \n for a new line, \, for a comma and \; for a semicolon.');
+    });
+
+    test('\\n and \\N in a description are line breaks', () {
+      final event = onlyEvent(teamFile([r'DESCRIPTION:Agenda:\nBudget\NHiring']));
+      expect(event.description, 'Agenda:\nBudget\nHiring');
+    });
+
+    test('escaped commas and semicolons show in titles, locations and descriptions', () {
+      final event = onlyEvent(teamFile([
+        r'SUMMARY:Lunch\; then review',
+        r'LOCATION:Room 4\, Building B',
+        r'DESCRIPTION:Bring snacks\, drinks\; and plates.',
+      ]));
+      expect(event.summary, 'Lunch; then review');
+      expect(event.location, 'Room 4, Building B');
+      expect(event.description, 'Bring snacks, drinks; and plates.');
+    });
+
+    test('a share path in a title or location keeps its backslashes', () {
+      final event = onlyEvent(teamFile([
+        r'SUMMARY:Clean up \\\\fs01\\old',
+        r'LOCATION:\\\\fs01\\rooms\\4',
+      ]));
+      expect(event.summary, r'Clean up \\fs01\old');
+      expect(event.location, r'\\fs01\rooms\4');
+    });
   });
 
-  test('changing any month in between updates the total', () {
-    final sheet = budget();
-    for (var row = 3; row <= 12; row++) {
-      sheet.set('B$row', '${row * 100}');
-      expect(sheet.number('B14'), total(sheet), reason: 'after B$row');
-    }
-    expect(sheet.number('B14'), 310 + 700 + 7500);
+  group('categories', () {
+    test('a category with an escaped comma stays whole', () {
+      final event = onlyEvent(teamFile(['SUMMARY:One to one', r'CATEGORIES:Lee\, Sam,Planning']));
+      expect(event.categories, ['Lee, Sam', 'Planning']);
+    });
+
+    test('commas without a backslash separate categories', () {
+      final event = onlyEvent(teamFile(['SUMMARY:Standup', 'CATEGORIES:Ops,Planning,Q3']));
+      expect(event.categories, ['Ops', 'Planning', 'Q3']);
+    });
   });
 
-  test('clearing a month updates the total', () {
-    final sheet = budget();
-    sheet.clear('B7');
-    expect(sheet.number('B14'), 4885 - 515);
-    sheet.clear('B10');
-    expect(sheet.number('B14'), 4885 - 515 - 410);
-    expect(sheet.number('B15'), 52000 - 3960);
-  });
-
-  test('row sums follow every cell in the row', () {
-    final sheet = Sheet();
-    for (var i = 0; i < 12; i++) {
-      sheet.set('${columnLetters(i + 3)}2', '${spending[i]}');
-    }
-    sheet.set('O2', '=SUM(C2:N2)');
-    expect(sheet.number('O2'), 4885);
-    sheet.set('F2', '1000');
-    expect(sheet.number('O2'), 4885 - 380 + 1000);
-    sheet.clear('J2');
-    expect(sheet.number('O2'), 4885 - 380 + 1000 - 330);
-  });
-
-  test('block sums follow every cell in the block', () {
-    final sheet = Sheet();
-    for (var row = 2; row <= 13; row++) {
-      for (final column in ['B', 'C', 'D']) {
-        sheet.set('$column$row', '10');
-      }
-    }
-    sheet.set('F1', '=SUM(B2:D13)');
-    expect(sheet.number('F1'), 360);
-    sheet.set('C7', '110');
-    expect(sheet.number('F1'), 460);
-    sheet.set('D2', '30');
-    expect(sheet.number('F1'), 480);
-    sheet.set('B13', '0');
-    expect(sheet.number('F1'), 470);
-    sheet.clear('C12');
-    expect(sheet.number('F1'), 460);
-  });
-
-  test('the savings rate uses the new amount left over', () {
-    for (final rateTypedFirst in [false, true]) {
-      final sheet = budget(rateTypedFirst: rateTypedFirst);
-      sheet.set('B1', '60000');
-      expect(sheet.number('B15'), 55115);
-      expect(sheet.number('B17'), closeTo(55115 / 60000, 1e-12),
-          reason: 'rate typed first: $rateTypedFirst');
-    }
-  });
-
-  test('formulas reached through a longer chain of formulas', () {
-    for (final sumTypedFirst in [false, true]) {
-      final sheet = Sheet()..set('A1', '10');
-      if (sumTypedFirst) sheet.set('D1', '=A1+C1');
-      sheet
-        ..set('B1', '=A1*2')
-        ..set('C1', '=B1+1');
-      if (!sumTypedFirst) sheet.set('D1', '=A1+C1');
-      expect(sheet.number('D1'), 31);
-      sheet.set('A1', '20');
-      expect(sheet.number('C1'), 41);
-      expect(sheet.number('D1'), 61, reason: 'sum typed first: $sumTypedFirst');
-    }
-  });
-
-  test('formulas above, left of or between the cells they use', () {
-    final sheet = Sheet()
-      ..set('A1', '=A2*2')
-      ..set('A2', '=A3+A4')
-      ..set('A3', '=A4*10')
-      ..set('A4', '1');
-    expect(sheet.number('A1'), 22);
-    sheet.set('A4', '2');
-    expect(sheet.number('A3'), 20);
-    expect(sheet.number('A2'), 22);
-    expect(sheet.number('A1'), 44);
-
-    sheet
-      ..set('E5', '=SUM(F5:H5)')
-      ..set('F5', '4')
-      ..set('H5', '=F5*3');
-    expect(sheet.number('E5'), 16);
-    sheet.set('F5', '5');
-    expect(sheet.number('H5'), 15);
-    expect(sheet.number('E5'), 20);
-
-    sheet
-      ..set('B8', '7')
-      ..set('D8', '5')
-      ..set('C8', '=B8+D8')
-      ..set('C7', '=C9*2')
-      ..set('C9', '4');
-    expect(sheet.number('C8'), 12);
-    expect(sheet.number('C7'), 8);
-    sheet.set('D8', '6');
-    expect(sheet.number('C8'), 13);
-  });
-
-  test('sums over months that are formulas themselves', () {
-    final sheet = budget()..set('B8', '=B7*2');
-    expect(sheet.number('B14'), 4885 - 600 + 1030);
-    sheet.set('B7', '100');
-    expect(sheet.number('B8'), 200);
-    expect(sheet.number('B14'), 4885 - 515 - 600 + 100 + 200);
-    expect(sheet.number('B15'), 52000 - 4070);
-    expect(sheet.number('B17'), closeTo((52000 - 4070) / 52000, 1e-12));
-  });
-
-  test('undo and redo keep the total current', () {
-    final sheet = budget();
-    sheet.set('B4', '1420');
-    expect(sheet.undo(), isTrue);
-    expect(sheet.number('B14'), 4885);
-    expect(sheet.number('B15'), 47115);
-    expect(sheet.redo(), isTrue);
-    expect(sheet.number('B14'), 5885);
-    sheet.clear('B9');
-    expect(sheet.number('B14'), 5555);
-    expect(sheet.undo(), isTrue);
-    expect(sheet.number('B14'), 5885);
-  });
-
-  test('undo and redo keep the savings rate current', () {
-    for (final rateTypedFirst in [false, true]) {
-      final sheet = budget(rateTypedFirst: rateTypedFirst)..set('B1', '60000');
-      final reason = 'rate typed first: $rateTypedFirst';
-      expect(sheet.undo(), isTrue);
-      expect(sheet.number('B15'), 47115);
-      expect(sheet.number('B17'), closeTo(47115 / 52000, 1e-12),
-          reason: reason);
-      expect(sheet.redo(), isTrue);
-      expect(sheet.number('B17'), closeTo(55115 / 60000, 1e-12),
-          reason: reason);
-    }
-  });
-
-  test('circular references show #CYCLE! and so do formulas that use them',
-      () {
-    final sheet = Sheet()
-      ..set('D1', '=A1*2')
-      ..set('A1', '=B1+1')
-      ..set('B1', '=C1+1')
-      ..set('E1', '=D1+1')
-      ..set('C1', '=A1+1');
-    for (final cell in ['A1', 'B1', 'C1', 'D1', 'E1']) {
-      expect(sheet.display(cell), '#CYCLE!', reason: cell);
-    }
-    sheet.set('C1', '5');
-    expect(sheet.number('B1'), 6);
-    expect(sheet.number('A1'), 7);
-    expect(sheet.number('D1'), 14);
-    expect(sheet.number('E1'), 15);
-  });
-
-  test('a sum that includes itself through a cell in its range is circular',
-      () {
-    final sheet = Sheet()
-      ..set('E2', '1')
-      ..set('E4', '3')
-      ..set('E1', '=SUM(E2:E4)')
-      ..set('F1', '=E1+1')
-      ..set('E3', '=E1/2');
-    for (final cell in ['E1', 'E3', 'F1']) {
-      expect(sheet.display(cell), '#CYCLE!', reason: cell);
-    }
-    sheet.set('E3', '2');
-    expect(sheet.number('E1'), 6);
-    expect(sheet.number('F1'), 7);
-  });
-
-  test('every edit, undo and redo matches the sheet saved and opened again',
-      () {
-    final sheet = budget(rateTypedFirst: true);
-    final steps = <void Function()>[
-      () => sheet.set('C2', '=B2*12'),
-      () => sheet.set('C14', '=SUM(C2:C13)'),
-      () => sheet.set('C3', '=B3+C2'),
-      () => sheet.set('A20', '=C14-B14'),
-      () => sheet.set('B6', '=B5+B4'),
-      () => sheet.set('B4', '77'),
-      () => sheet.set('D1', '=SUM(B2:C13)/2'),
-      () => sheet.clear('B5'),
-      () => sheet.set('B1', '41000'),
-      () => sheet.undo(),
-      () => sheet.set('B12', '=A20/100'),
-      () => sheet.set('C2', '5'),
-      () => sheet.undo(),
-      () => sheet.undo(),
-      () => sheet.redo(),
-      () => sheet.set('B2', '=B13+1'),
-      () => sheet.set('B13', '9'),
-    ];
-    for (var i = 0; i < steps.length; i++) {
-      steps[i]();
-      expectReopenedMatches(sheet, 'A1:D20');
-    }
-    expect(sheet.number('B2'), 10);
+  test('exporting and importing gives back the same text', () {
+    final event = Event(
+      uid: 'onboarding-7@example.org',
+      start: CalDateTime(CalDate(2026, 12, 7), CalTime(10, 0)),
+      end: CalDateTime(CalDate(2026, 12, 7), CalTime(11, 30)),
+      summary: 'Onboarding for the new hires in the platform team, with a lunch in the cafeteria afterwards',
+      location: 'Building B, second floor; room 4 next to the kitchen, past the front desk on the left',
+      description: r'Your files are on \\fs01\new-hires\notes.txt; the forms, the handbook and the badge '
+          'request are in the same folder.\n'
+          r'Type \n in the chat to start a new line, and bring your laptop, charger and a photo ID.',
+      categories: ['Lee, Sam', 'Planning', 'Onboarding'],
+    );
+    final text = writeCalendar(Calendar(events: [event]));
+    final back = parseCalendar(text);
+    expect(back.warnings, isEmpty);
+    final copy = back.events.single;
+    expect(copy.summary, event.summary);
+    expect(copy.location, event.location);
+    expect(copy.description, event.description);
+    expect(copy.categories, event.categories);
   });
 }

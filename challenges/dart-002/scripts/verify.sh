@@ -15,14 +15,17 @@ import tempfile
 
 root = Path(sys.argv[1])
 totals = (4, 16)
-stub = (3, 3)
+stub = (3, 6)
 invalid = {
-    "01-ranges-only.patch": (4, 10),
-    "02-column-ranges.patch": (4, 12),
-    "03-sorted-breadth-first.patch": (4, 13),
-    "04-setcell-only.patch": (4, 14),
-    "05-preorder-depth-first.patch": (4, 10),
+    "01-space-only-fold.patch": (4, 13),
+    "02-fold-only.patch": (4, 12),
+    "03-crlf-only-unfold.patch": (4, 15),
+    "04-raw-text-values.patch": (4, 12),
+    "05-split-before-decode-naive.patch": (4, 14),
+    "06-keep-literal-newlines.patch": (4, 13),
 }
+# A hung test run fails the check instead of stalling the script.
+TIMEOUT = 600
 
 with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:
     temp = Path(temp)
@@ -34,13 +37,14 @@ with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:
             with patch.open("rb") as source:
                 subprocess.run(["patch", "-p1", "--fuzz=0", "--batch"],
                                cwd=workspace, stdin=source, check=True,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
         counts = []
         for index, mode in enumerate(("public", "grade")):
             output = temp / (label + "-" + mode + ".json")
             env = dict(os.environ, VITEST_JSON_OUTPUT=str(output))
             run = subprocess.run([str(root / "scripts/run-tests.sh"), mode, str(workspace)],
-                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 timeout=TIMEOUT)
             if not output.is_file():
                 raise AssertionError(label + ": missing report: " + run.stderr)
             report = json.loads(output.read_text(encoding="utf-8"))
@@ -91,7 +95,8 @@ with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:
         (probe / "tests/public/challenge_test.dart").write_text(source)
         output = temp / (label + '.json')
         run = subprocess.run([str(probe / 'scripts/run-tests.sh'), 'public', str(probe / 'repo')],
-                             env=dict(os.environ, VITEST_JSON_OUTPUT=str(output)), capture_output=True, text=True)
+                             env=dict(os.environ, VITEST_JSON_OUTPUT=str(output)), capture_output=True, text=True,
+                             timeout=TIMEOUT)
         assert output.is_file(), (label, run.stderr)
         report = json.loads(output.read_text())
         assert run.returncode == 1 and report['numTotalTests'] > 0 and report['numFailedTests'] > 0 and not report['success'], (label, report, run.stderr)

@@ -4,9 +4,9 @@ Run with the pinned runtime, from anywhere:
     PATH=<runtime bin>:$PATH PUB_CACHE=<runtime>/pub-cache python3 -I -B secret/mutation/mutate.py
 
 Builds the reference tree (repo + secret/solution.patch), then makes one mutant
-per rule and occurrence in the code the fix touches or relies on: range
-expansion in referencedCells, CellRange.cells, the recalculation order, cycle
-detection, and the sheet's recalculate, undo and redo paths. Runs
+per rule and occurrence in the code the fix touches or relies on: line
+splitting and unfolding, TEXT unescaping, TEXT list splitting, value decoding,
+the description cleanup, TEXT escaping and line folding on export. Runs
 scripts/run-tests.sh grade on each mutant, one at a time, and reports killed,
 survived and the declared equivalent mutants. Fails unless at least 90% of the
 non-equivalent mutants are killed and every declared equivalent really survives.
@@ -21,91 +21,88 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-REFERENCES = "lib/src/references.dart"
-ADDRESS = "lib/src/address.dart"
-GRAPH = "lib/src/graph.dart"
-SHEET = "lib/src/sheet.dart"
+SOURCE_LINES = "lib/src/ics/source_lines.dart"
+CODEC = "lib/src/ics/text_codec.dart"
+VALUES = "lib/src/ics/property_values.dart"
+CLEANUP = "lib/src/model/text_cleanup.dart"
+WRITER = "lib/src/ics/writer.dart"
+# A grade run that takes longer than this is a hung mutant, and counts as killed.
+TIMEOUT = 300
 
 # (file, region start, region end, rules). Each rule replaces one occurrence
 # of the old text inside the region.
 TARGETS = [
-    (REFERENCES, "Set<CellAddress> referencedCells(", "/// The function names", [
-        ("i + 2 < tokens.length", "i + 1 < tokens.length"),
-        ("i + 2 < tokens.length", "i + 3 < tokens.length"),
-        ("tokens[i + 1].kind == TokenKind.colon", "tokens[i + 1].kind != TokenKind.colon"),
-        ("tokens[i + 1].kind == TokenKind.colon &&", "tokens[i + 1].kind == TokenKind.colon ||"),
-        ("tokens[i + 2].kind == TokenKind.cell", "true"),
-        ("tokens[i + 2].kind == TokenKind.cell", "tokens[i + 2].kind != TokenKind.cell"),
-        ("cells.addAll(CellRange(cell, end).cells);", "cells.addAll([cell, end]);"),
-        ("cells.addAll(CellRange(cell, end).cells);", "cells.add(cell);"),
-        ("cells.addAll(CellRange(cell, end).cells);", "cells.add(end);"),
-        ("CellRange(cell, end)", "CellRange(cell, cell)"),
-        ("CellRange(cell, end)", "CellRange(end, end)"),
-        ("CellRange(cell, end).cells", "CellRange(cell, end).cells.skip(1)"),
-        ("CellRange(cell, end).cells", "CellRange(cell, end).cells.take(1)"),
-        ("      i += 2;\n", ""),
-        ("      cells.add(cell);\n", ""),
+    (SOURCE_LINES, "final _lineBreak", "/// Splits [source]", [
+        (r"r'\r\n|\n|\r'", r"r'\r\n'"),
+        (r"r'\r\n|\n|\r'", r"r'\n'"),
+        (r"r'\r\n|\n|\r'", r"r'\n|\r'"),
     ]),
-    (ADDRESS, "Iterable<CellAddress> get cells sync*", "/// The smallest range", [
-        ("row <= end.row", "row < end.row"),
-        ("column <= end.column", "column < end.column"),
-        ("var row = start.row", "var row = start.row + 1"),
-        ("var column = start.column", "var column = start.column + 1"),
-        ("yield CellAddress(row, column);", "yield CellAddress(row, start.column);"),
-        ("yield CellAddress(row, column);", "yield CellAddress(start.row, column);"),
+    (SOURCE_LINES, "List<SourceLine> unfoldLines(", "return lines;", [
+        ("(text.startsWith(' ') || text.startsWith('\\t'))", "text.startsWith(' ')"),
+        ("(text.startsWith(' ') || text.startsWith('\\t'))", "text.startsWith('\\t')"),
+        ("text.startsWith(' ') || text.startsWith('\\t')", "text.startsWith(' ') && text.startsWith('\\t')"),
+        ("text.substring(1)", "text.trimLeft()"),
+        ("text.substring(1)", "text"),
+        ("text.substring(1)", "text.substring(2)"),
+        ("lines.last = lines.last.extend(text.substring(1));", "lines.add(SourceLine(i + 1, text));"),
+        ("lines.last.extend(text.substring(1))", "lines.last.extend(' ${text.substring(1)}')"),
+        ("    if (text.isEmpty) continue;\n", ""),
     ]),
-    (GRAPH, "List<CellAddress> recalcOrder(", "/// [cells] ordered", [
-        ("final seen = <CellAddress>{changed};", "final seen = <CellAddress>{};"),
-        ("if (seen.add(reader)) visit(reader);", "if (!seen.contains(reader)) visit(reader);"),
-        ("if (seen.add(reader)) visit(reader);", "seen.add(reader);"),
-        ("      finished.add(cell);\n", ""),
-        ("    finished.removeLast();\n", ""),
-        ("finished.removeLast();", "finished.removeAt(0);"),
-        ("return finished.reversed.toList();", "return finished;"),
-        ("return finished.reversed.toList();", "return finished.reversed.skip(1).toList();"),
-        ("for (final reader in dependentsOf(cell)) {\n        if (seen.add(reader)) visit(reader);\n      }\n      finished.add(cell);",
-         "finished.add(cell);\n      for (final reader in dependentsOf(cell)) {\n        if (seen.add(reader)) visit(reader);\n      }"),
+    (CODEC, "String unescapeText(", "/// Splits a list", [
+        ("  if (!raw.contains(r'\\')) return raw;\n", ""),
+        ("case 'n' || 'N':", "case 'n':"),
+        ("case 'n' || 'N':", "case 'N':"),
+        ("out.write('\\n');", "out.write(r'\\n');"),
+        ("case r'\\' || ';' || ',':", "case ';' || ',':"),
+        ("case r'\\' || ';' || ',':", "case r'\\' || ',':"),
+        ("case r'\\' || ';' || ',':", "case r'\\' || ';':"),
+        ("out.write(next);", "out.write(char);"),
+        ("    i++;\n", ""),
     ]),
-    (GRAPH, "bool isInCycle(", "/// The formula cells to recalculate", [
-        ("if (next == cell) return true;", "if (next == cell) return false;"),
-        ("final pending = [...precedentsOf(cell)];", "final pending = [cell];"),
-        ("if (seen.add(next)) pending.addAll(precedentsOf(next));", "seen.add(next);"),
+    (CODEC, "List<String> splitTextList(", "/// Encodes", [
+        ("    if (raw[i] == r'\\') {\n      i++;\n    } else if", "    if"),
+        ("      i++;\n", ""),
+        ("start = i + 1;", "start = i;"),
+        ("raw.substring(start, i)", "raw.substring(start, i + 1)"),
+        ("  items.add(raw.substring(start));\n", ""),
     ]),
-    (SHEET, "bool undo()", "/// Saves [input] as the content", [
-        ("(edit.address, edit.before)", "(edit.address, edit.after)"),
-        ("(edit.address, edit.after)", "(edit.address, edit.before)"),
-        ("    for (final (address, _) in inputs) {\n      _recalculateFrom(address);\n    }\n", ""),
-        ("_recalculateFrom(address);", "_refresh(address, _evaluate(address));"),
+    (VALUES, "PropertyValue decodeValue(", "case ValueKind.integer", [
+        ("TextValue(unescapeText(raw))", "TextValue(raw)"),
+        ("splitTextList(raw).map(unescapeText).toList()", "splitTextList(raw)"),
+        ("splitTextList(raw).map(unescapeText).toList()", "unescapeText(raw).split(',')"),
+        ("splitTextList(raw).map(unescapeText).toList()", "splitTextList(unescapeText(raw))"),
+        ("splitTextList(raw).map(unescapeText).toList()", "raw.split(',').map(unescapeText).toList()"),
     ]),
-    (SHEET, "CellValue _evaluate(", "void _refresh(", [
-        ("        if (_graph.isInCycle(address)) return ErrorValue.cycle;\n", ""),
-        ("    _refresh(changed, _evaluate(changed));\n", ""),
-        ("_graph.recalcOrder(changed))", "_graph.recalcOrder(changed).reversed)"),
-        ("_graph.recalcOrder(changed))", "_graph.recalcOrder(changed).skip(1))"),
-        ("_graph.recalcOrder(changed))", "_graph.dependentsOf(changed))"),
-        ("_graph.recalcOrder(changed))", "_graph.allDependents(changed))"),
+    (CLEANUP, "String cleanMultiline(", "final lines", [
+        ("text.replaceAll(_lineBreaks, '\\n')", "text.replaceAll(r'\\n', '\\n').replaceAll(_lineBreaks, '\\n')"),
+        ("text.replaceAll(_lineBreaks, '\\n')", "text.replaceAll(r'\\\\', '\\\\').replaceAll(_lineBreaks, '\\n')"),
     ]),
-    (SHEET, "void setCell(", "/// Clears every cell", [
-        ("    _recalculateFrom(address);\n", ""),
-        ("_store(address, input);\n    _recalculateFrom(address);", "_recalculateFrom(address);\n    _store(address, input);"),
+    (CODEC, "String escapeText(", "/// Removes the `^`", [
+        ("out.write(r'\\\\');", "out.write(r'\\');"),
+        ("out.write(r'\;');", "out.write(';');"),
+        ("out.write(r'\\,');", "out.write(',');"),
+        ("out.write(r'\\n');", "out.write('\\n');"),
+    ]),
+    (WRITER, "String foldLine(", "bool _isHighSurrogate", [
+        ("if (start > 0) out.write(' ');", "if (start > 0) out.write('\\t');"),
+        ("if (start > 0) out.write(' ');", "if (start > 0) out.write('  ');"),
+        ("    if (start > 0) out.write(' ');\n", ""),
+        ("start = end;", "start = end - 1;"),
     ]),
 ]
 
 # Mutant id -> why it cannot change any behaviour the ticket states.
 EQUIVALENT = {
-    "references.dart:i + 1 < tokens.length#1":
-        "the token list always ends with an end token, so when tokens[i + 1] is a colon tokens[i + 2] exists",
-    "references.dart:i + 3 < tokens.length#1":
-        "only differs for a formula that ends in a range outside any function, such as =B2:B13; a range of more"
-        " than one cell is #VALUE! there whatever its cells hold, a case the ticket never describes",
-    "references.dart:true#1":
-        "only differs for text such as =A1:5 that does not parse; the ticket never describes such formulas",
-    "references.dart:delete i += 2;#1":
-        "the colon is skipped anyway and the far corner is already in the range",
-    "graph.dart:delete finished.removeLast();#1":
-        "the changed cell is then recalculated once more first, giving the value it was just given",
-    "graph.dart:final seen = <CellAddress>{};#1":
-        "the changed cell can only be reached again through a cycle; it is then listed twice and its value is #CYCLE! either way",
+    r"source_lines.dart(_lineBreak):r'\n|\r'#1":
+        "a CRLF then also gives an empty physical line, which is skipped, so the folds join as before;"
+        " only the line numbers in warnings change",
+    r"text_codec.dart(unescapeText):delete if (!raw.contains(r'\')) return raw;#1":
+        "a fast path: without a backslash the scanner copies the text unchanged",
+    "text_codec.dart(escapeText):out.write(';');#1":
+        "the reader takes everything after the first unquoted colon as the value and keeps a bare semicolon"
+        " in TEXT, so an unescaped semicolon still reads back the same",
+    r"writer.dart(foldLine):if (start > 0) out.write('\t');#1":
+        "the ticket says a tab marks a wrap exactly like a space, so a tab-folded export reads back the same",
 }
 
 
@@ -130,8 +127,11 @@ def grade(workspace, temp):
     if out.exists():
         out.unlink()
     env = dict(os.environ, VITEST_JSON_OUTPUT=str(out))
-    subprocess.run([str(ROOT / "scripts/run-tests.sh"), "grade", str(workspace)], env=env,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        subprocess.run([str(ROOT / "scripts/run-tests.sh"), "grade", str(workspace)], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return 0, -1
     report = json.loads(out.read_text(encoding="utf-8"))
     return report["numPassedTests"], report["numTotalTests"]
 
@@ -148,7 +148,7 @@ def main():
         plan = []
         for path, first, last, rules in TARGETS:
             text = (ref / path).read_text(encoding="utf-8")
-            tag = Path(path).name
+            tag = "%s(%s)" % (Path(path).name, first.split("(")[0].split()[-1])
             plan += [(mid, path, mutated) for mid, mutated in mutants(text, rules, tag, (first, last))]
         ids = [mid for mid, _, _ in plan]
         assert len(ids) == len(set(ids)), "duplicate mutant ids"

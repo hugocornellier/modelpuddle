@@ -1,7 +1,7 @@
 id: dart-002
 kind: flutter
 status: draft
-title: Budget totals go stale after I edit a month
+title: Imported events lose spaces and backslashes
 difficulty: hard
 description: description.md
 allowed_paths: [lib/]

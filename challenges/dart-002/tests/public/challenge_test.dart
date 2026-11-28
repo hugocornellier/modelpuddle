@@ -1,43 +1,73 @@
+import 'package:daybook/daybook.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tallysheet/tallysheet.dart';
 
-const spending = [310, 275, 420, 380, 290, 515, 600, 330, 410, 365, 290, 700];
+/// A calendar file with one event, written with Windows line endings.
+String teamFile(List<String> eventLines) => [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Example Corp//Team Calendar//EN',
+      'BEGIN:VEVENT',
+      'UID:team-1@example.org',
+      'DTSTART:20261203T093000',
+      'DTEND:20261203T100000',
+      ...eventLines,
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
 
-Sheet budget() {
-  final sheet = Sheet()..set('B1', '52000');
-  for (var i = 0; i < 12; i++) {
-    sheet.set('B${i + 2}', '${spending[i]}');
-  }
-  return sheet
-    ..set('B14', '=SUM(B2:B13)')
-    ..set('B15', '=B1-B14')
-    ..set('B17', '=B15/B1');
+Event onlyEvent(String source) {
+  final calendar = parseCalendar(source);
+  expect(calendar.warnings, isEmpty);
+  expect(calendar.events, hasLength(1));
+  return calendar.events.single;
 }
 
 void main() {
-  test('the budget shows its totals', () {
-    final sheet = budget()
-      ..setFormat('B1:B15', NumberFormat.pattern(r'$#,##0.00'))
-      ..setFormat('B17', NumberFormat.pattern('0.0%'));
-    expect(sheet.display('B14'), r'$4,885.00');
-    expect(sheet.display('B15'), r'$47,115.00');
-    expect(sheet.display('B17'), '90.6%');
+  test('an event shows in the agenda', () {
+    final calendar = parseCalendar(teamFile([
+      'SUMMARY:Standup',
+      'LOCATION:Room 4',
+      'DESCRIPTION:Daily check-in with the platform team. Please be on ti',
+      ' me.',
+    ]));
+    expect(calendar.warnings, isEmpty);
+    expect(
+      formatAgenda(buildAgenda(calendar, from: CalDate(2026, 12, 1))),
+      'Thu 3 Dec 2026\n'
+      '  09:30-10:00  Standup @ Room 4\n'
+      '               Daily check-in with the platform team. Please be on time.\n',
+    );
   });
 
-  test('changing income updates what is left', () {
-    final sheet = budget()..set('B1', '60000');
-    expect(sheet.number('B15'), 55115);
+  test('a wrap just before a space keeps the space', () {
+    final event = onlyEvent(teamFile([
+      'SUMMARY:Quarterly review',
+      'DESCRIPTION:Quarterly review of the roadmap. Bring your',
+      '  laptop and charger.',
+    ]));
+    expect(event.description, 'Quarterly review of the roadmap. Bring your laptop and charger.');
   });
 
-  test('a saved budget opens with the same numbers', () {
-    final reopened = sheetFromCsv(sheetToCsv(budget()));
-    expect(reopened.input('B14'), '=SUM(B2:B13)');
-    expect(reopened.number('B14'), 4885);
-    expect(reopened.number('B15'), 47115);
+  test('categories show after the title', () {
+    final event = onlyEvent(teamFile(['SUMMARY:Standup', 'CATEGORIES:Ops,Planning']));
+    expect(event.categories, ['Ops', 'Planning']);
+    expect(titleLine(event), 'Standup [Ops, Planning]');
   });
 
-  test('changing March updates the total', () {
-    final sheet = budget()..set('B4', '1420');
-    expect(sheet.number('B14'), 5885);
+  test('a line break in a description starts a new line', () {
+    final calendar = parseCalendar(teamFile([
+      'SUMMARY:Budget meeting',
+      r'DESCRIPTION:Agenda:\n1. Budget\n2. Hiring',
+    ]));
+    expect(calendar.events.single.description, 'Agenda:\n1. Budget\n2. Hiring');
+    expect(
+      formatAgenda(buildAgenda(calendar, from: CalDate(2026, 12, 3), days: 1)),
+      'Thu 3 Dec 2026\n'
+      '  09:30-10:00  Budget meeting\n'
+      '               Agenda:\n'
+      '               1. Budget\n'
+      '               2. Hiring\n',
+    );
   });
 }

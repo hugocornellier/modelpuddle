@@ -2,54 +2,56 @@
 
 Ticket sentences (description.md), numbered:
 
-- **T1** "I keep my household budget in a tallysheet Sheet. B2:B13 holds what I spent each month and B14 is =SUM(B2:B13)."
-- **T2** "When I change January (B2) or December (B13), B14 updates."
-- **T3** "When I change or clear any month in between, B14 keeps the old total."
-- **T4** "Sums over a row, like =SUM(C2:N2), and over a block, like =SUM(B2:D13), go stale the same way."
-- **T5** "B1 is my income, B15 is =B1-B14 and B17 is =B15/B1. After I change B1, B15 shows the new amount but B17 is
-  sometimes still worked out from the old B15. It does not happen on every sheet."
-- **T6** "Saving the sheet to CSV and opening it again shows the right numbers."
-- **T7** "Undo and redo have the same problems."
-- **T8** "What I expect: after any edit, undo or redo, every formula shows the result for what the cells it uses hold
-  now, whether it uses them directly or through other formulas, and wherever those cells are on the sheet."
-- **T9** "Cells caught in a circular reference show #CYCLE!, and so do formulas that use them. That works today and
-  should keep working."
+- **T1** "I use daybook to import our team calendars (.ics files) with parseCalendar and print them with formatAgenda."
+- **T2** "Long lines lose spaces. The calendar server wraps long lines, and when a wrap falls just before a space, the
+  two words get glued together: "Bring your laptop and charger." shows as "Bring yourlaptop and charger." This
+  happens in titles, locations and descriptions."
+- **T3** "A wrap in the middle of a word has to keep joining the word, like it does now."
+- **T4** "Our office calendar export wraps lines with a tab instead of a space. Those events lose the rest of the text
+  after the wrap, and parseCalendar gives me a warning about a line it cannot read. A line that starts with a space
+  or a tab continues the line before it, and there should be no warning."
+- **T5** "Only the one space or tab at the start of a wrapped line marks the wrap. Everything after it, including
+  another space, is part of the text."
+- **T6** "Files with Windows line endings and files with Unix line endings should both work."
+- **T7** "Our onboarding event links to the share `\\fs01\new-hires`, which the file stores with every backslash
+  doubled (`\\\\fs01\\new-hires`). The description shows `\fs01` and then `ew-hires` on a new line."
+- **T8** "Titles, locations and descriptions should show exactly the text that was saved: a doubled backslash is one
+  backslash, even when an n, a comma or a semicolon comes right after it."
+- **T9** "A `\n` or `\N` is a line break, and `\,` and `\;` are a comma and a semicolon, in all three alike."
+- **T10** "`CATEGORIES:Lee\, Sam,Planning` should give two categories, "Lee, Sam" and "Planning", not three. A comma
+  without a backslash in front separates categories."
+- **T11** "If I export a calendar with writeCalendar and import the file again with parseCalendar, I should get back
+  the same titles, locations, descriptions and categories."
 
-All 16 hidden tests are in `secret/tests/grade/challenge_test.dart`. The grader also runs the 4 public tests.
-The public "changing March" test is repeated in the grade suite; the public income and CSV tests are covered
-there by the savings-rate and CSV oracle tests; the public display test (number formats) is kept out of the
-grade suite because the ticket says nothing about formats. Every test drives the public `Sheet` API
-(`set`, `clear`, `undo`, `redo`, `number`, `display`) and, for T6, `sheetToCsv` and `sheetFromCsv`. The budget
-helper builds the ticket's sheet: income 52000 in B1, twelve months in B2:B13 (total 4885), B14, B15 and B17
-as in T1 and T5. `budget(rateTypedFirst: true)` types B17 before B15, the "not on every sheet" case of T5.
+All 16 hidden tests are in `secret/tests/grade/challenge_test.dart`. The grader also runs the 4 public tests: the
+public agenda and "wrap just before a space" tests are repeated in the grade suite, the public categories test is
+covered by the plain categories test, and the public line break test by the `\n` and `\N` test. Every test drives
+the public API only (`parseCalendar`, `writeCalendar`, `buildAgenda`, `formatAgenda`, `titleLine`, `Event`,
+`Calendar`, `CalDate`, `CalTime`, `CalDateTime`). The `teamFile` helper builds one VEVENT in a calendar file with
+Windows line endings, or Unix ones with `eol: '\n'`; `onlyEvent` also checks that there are no warnings.
 
 | Hidden test | What it checks | Enforces |
 |---|---|---|
-| `formulas show their result when typed` | B14, B15, B17 right on the fresh budget | T1, T5 (baseline, passes on the stub) |
-| `changing January or December updates the total` | B2 and B13 edits move B14 | T2 (what works today, passes on the stub) |
-| `changing March updates the total` (also public) | B4 edit moves B14 and B15 | T3, T8 |
-| `changing any month in between updates the total` | each of B3 to B12 changed in turn; B14 always equals the month sum | T3, T8 |
-| `clearing a month updates the total` | clearing B7 then B10 lowers B14, and B15 through it | T3 ("or clear"), T8 |
-| `row sums follow every cell in the row` | O2 =SUM(C2:N2): interior cells F2 changed and J2 cleared | T4 (row) |
-| `block sums follow every cell in the block` | F1 =SUM(B2:D13): interior C7, corner-row D2, corner B13 and interior C12 | T4 (block) |
-| `the savings rate uses the new amount left over` | after B1 changes, B17 equals new B15 / B1, with B15 typed before and after B17 | T5, T8 ("through other formulas") |
-| `formulas reached through a longer chain of formulas` | D1 =A1+C1 where C1 reads B1 reads A1, typed first and last; A1 changed | T5 ("sometimes"), T8 ("directly or through other formulas") |
-| `formulas above, left of or between the cells they use` | A1 reads A2 reads A3 reads A4, all above their inputs; E5 =SUM(F5:H5) with H5 =F5*3; C8 =B8+D8 between its inputs | T8 ("wherever those cells are on the sheet") |
-| `sums over months that are formulas themselves` | B8 =B7*2 inside the summed range; B7 changed: B8, B14, B15, B17 | T3, T5, T8 |
-| `undo and redo keep the total current` | undo/redo of a B4 edit and of clearing B9 | T7 with T3, T8 |
-| `undo and redo keep the savings rate current` | undo/redo of the B1 change, both typing orders | T7 with T5, T8 |
-| `circular references show #CYCLE! and so do formulas that use them` | A1, B1, C1 cycle plus D1 and E1 that use it; then C1 made a number: all show numbers | T9 (passes on the stub), T8 after the cycle is broken |
-| `a sum that includes itself through a cell in its range is circular` | E1 =SUM(E2:E4) with E3 =E1/2: E1, E3 and F1 =E1+1 show #CYCLE!; then E3 made a number | T9 ("cells caught in a circular reference"), T4 |
-| `every edit, undo and redo matches the sheet saved and opened again` | 17 mixed edits, clears, undos and redos; after each, every cell of A1:D20 displays what the CSV round trip of the same sheet displays | T6 (reopening is right), T7, T8 |
+| `an event shows in the agenda` | agenda text for one event, description wrapped mid-word | T1, T3 (baseline, passes on the stub) |
+| `a wrap just before a space keeps the space` (also public) | the ticket's "Bring your laptop" description | T2 |
+| `a wrap before a space keeps it in titles and locations` | title and location wrapped before a space; agenda line | T2 ("titles, locations"), T9 (`\,`) |
+| `a wrap inside a word joins the word` | title and description wrapped mid-word | T3 (passes on the stub) |
+| `a line wrapped several times keeps every space` | four wraps, before spaces, after a trailing space and mid-word | T2, T3, T5 |
+| `a tab-wrapped description is complete, with no warning` | a tab wrap mid-word; no warning | T4 |
+| `after a tab wrap, a space is part of the text` | tab then space in a title and a description | T4, T5 |
+| `wrapped lines work with Unix line endings` | space and tab wraps in an LF-only file; no warning | T6 with T2, T4, T5 |
+| `a share path in a description keeps its backslashes` | the ticket's share path; agenda text | T7, T8 |
+| `a backslash before n, a comma or a semicolon stays a backslash` | `\\n`, `\\,` and `\\;` in a description | T8 ("even when an n, a comma or a semicolon comes right after it") |
+| `\n and \N in a description are line breaks` | both escapes | T9 (passes on the stub) |
+| `escaped commas and semicolons show in titles, locations and descriptions` | `\,` and `\;` in all three | T9 ("in all three alike", passes on the stub) |
+| `a share path in a title or location keeps its backslashes` | doubled backslashes in a title and a location | T8 ("titles, locations", passes on the stub) |
+| `a category with an escaped comma stays whole` | the ticket's `Lee\, Sam,Planning` | T10 |
+| `commas without a backslash separate categories` | `Ops,Planning,Q3` | T10 (passes on the stub) |
+| `exporting and importing gives back the same text` | writeCalendar then parseCalendar of an event whose title, location and description are longer than one line, with a share path, a literal backslash-n, commas, semicolons, a line break and a category with a comma; no warning | T11 with T2, T8, T10 |
 
-Notes on scope:
-
-- The CSV oracle (last test) only uses T6's own claim: a sheet saved and opened again shows the right numbers.
-  `Sheet.load` evaluates the whole sheet in dependency order, and with ranges fixed it is right by T8.
-- The two circular-reference tests only use T9's two cases: cells in the cycle, and formulas that use them.
-  The range case is a cycle by T4 and T8 (a range reads every cell in it).
-
-Things the tests deliberately do not check, because the ticket does not state them: listener calls, number
-formats beyond the public display test, CSV quoting, fill and copy, formulas that do not parse, `#REF!`,
-batches and `clearRange` as undo steps, function results other than SUM and arithmetic, the order of
-`dependentsOf`/`precedentsOf`, and performance.
+No hidden test checks anything the ticket does not state: line lengths, where the writer wraps, unknown escapes,
+trailing backslashes, blank lines and trailing spaces in descriptions, line numbers in warnings, alarms,
+recurrence, attendees and the agenda's other layout options are all left untested. In the round trip test the
+title is long enough that the writer's wrap falls just before a space ("with a| lunch"), so the export also
+exercises T2: a fix of only the escaping bugs fails it (checked at authoring). The test does not check where the
+writer wraps.
