@@ -204,8 +204,17 @@ func TestMalformedCallText(t *testing.T) {
 		{`<function_call>{"name":"run_tests","arguments":{}}</function_call>`, true},
 		{`{"name":"run_tests","arguments":{}}`, true},
 		{"```json\n{\"name\":\"run_tests\",\"arguments\":{}}\n```", true},
+		{`{"name":"run_tests","arguments":{}}</arg_value></tool_call>`, true},
+		{"edit_file<arg_key>path</arg_key><arg_value>lib/a.dart</arg_value></tool_call>", true},
+		{`{"name":"edit_file","arguments</arg_key><arg_value>{"path":"lib/a.dart"}`, true},
+		{`{"name": "edit_file", "parameters": {"path": "src/a.ts", "old_text": "a", "new_text": "b"}}`, true},
+		{"I will make the change.\n\n{\"name\": \"edit_file\", \"parameters\": {\"new_text\":\"cut off", true},
+		{"```\n{\"name\": \"list_files\", \"parameters\": {\"path\": \"src\"}}\n```", true},
 		{"I would like to call a tool, but have not done so.", false},
 		{`{"name":"run_tests"}`, false},
+		{"Fixed: `formatDuration` now pads minutes. All tests pass.", false},
+		{`The config is {"name": "app", "version": 2}.`, false},
+		{"Use `<tool>` tags in HTML? No, the bug was in arg parsing.", false},
 	}
 	for _, tc := range cases {
 		if got := malformedCallText(tc.text); got != tc.want {

@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -434,14 +435,22 @@ func (a *Agent) guardedCall(ctx context.Context, name string, args map[string]an
 	}
 	return res, e
 }
+
+// callStart matches the start of a JSON call written as text, anywhere in a reply and
+// even when the rest of it is cut off or broken.
+var callStart = regexp.MustCompile(`\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"(arguments|parameters)"\s*:`)
+
+// malformedCallText reports whether a reply with no native tool calls still holds a tool
+// call written as text, in any of the formats models use, so every format gets the same
+// notice instead of the run ending as if the model had stopped.
 func malformedCallText(s string) bool {
 	lower := strings.ToLower(s)
-	for _, tag := range []string{"<tool_call>", "<function-call>", "<function_call>"} {
+	for _, tag := range []string{"<tool_call>", "</tool_call>", "<arg_key>", "<arg_value>", "<function-call>", "<function_call>"} {
 		if strings.Contains(lower, tag) {
 			return true
 		}
 	}
-	if callJSON(s) {
+	if callJSON(s) || callStart.MatchString(s) {
 		return true
 	}
 	for rest := s; ; {
@@ -472,7 +481,8 @@ func callJSON(s string) bool {
 	}
 	_, name := obj["name"]
 	_, args := obj["arguments"]
-	return name && args
+	_, params := obj["parameters"]
+	return name && (args || params)
 }
 func (a *Agent) Patch() (string, error) {
 	var names []string
