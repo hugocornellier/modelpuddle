@@ -349,7 +349,10 @@ func FormatVerdict(v Verdict) string {
 		counts = v.PublicResult
 	}
 	result := "Tests could not run"
-	if counts != nil && counts.Total > 0 {
+	if v.Status == "failed" && v.Error != nil && v.Error.Code == "no_patch" {
+		// The model changed no file, so nothing was graded: the run page says the same.
+		result = "No patch"
+	} else if counts != nil && counts.Total > 0 {
 		if counts.Passed == counts.Total {
 			result = "All tests passed"
 		} else {
