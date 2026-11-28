@@ -352,12 +352,60 @@ type Failure struct {
 }
 
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-var absPathPattern = regexp.MustCompile(`/[^\s:]+`)
 
-func firstLine(s string) string {
-	line := strings.Split(strings.TrimSpace(s), "\n")[0]
-	line = ansiPattern.ReplaceAllString(line, "")
-	return absPathPattern.ReplaceAllString(line, "<path>")
+// absPathPattern matches an absolute path (or file:// URL) where a path can start, so the
+// run's temporary directories stay out of the output while relative paths such as
+// lib/main.dart:5:3 or example.com/todos stay readable.
+var absPathPattern = regexp.MustCompile(`(^|[\s"'(\[<=])(?:file://)?/[^\s:"')\]>]*`)
+
+// noiseLine matches lines that only fill the output: stack frames (Dart "#3 ..." and
+// "test/x.dart 6:5  main", JavaScript "at f (file:3:9)"), Dart's stack header and async
+// markers, and Go's test progress lines.
+var noiseLine = regexp.MustCompile(`^(#\d+\s|at\s.*:\d+\)?$|(package:\S+|\S+\.dart \d+(:\d+)?)\s+\S|<asynchronous suspension>|When the exception was thrown, this was the stack|=== (RUN|PAUSE|CONT|NAME)\b|--- FAIL: )`)
+
+// ruleRun is a long run of box-drawing characters, as in Flutter's exception banners.
+var ruleRun = regexp.MustCompile(`[═─━]{4,}`)
+
+// Per failure, the message keeps at most this many lines and bytes: enough for an
+// expected/actual pair or a compiler error with its location.
+const failureLines, failureBytes = 12, 1000
+
+func scrubPaths(s string) string {
+	return absPathPattern.ReplaceAllStringFunc(s, func(m string) string {
+		lead := absPathPattern.FindStringSubmatch(m)[1]
+		path := strings.TrimRight(m[len(lead):], "/")
+		if base := filepath.Base(strings.TrimPrefix(path, "file://")); base != "/" && base != "." {
+			return lead + "<path>/" + base
+		}
+		return lead + "<path>"
+	})
+}
+
+// failureText is the part of a test failure message the model sees: its lines without
+// colour codes, temporary paths, stack frames and progress noise, capped by failureLines
+// and failureBytes, continuation lines indented under the first.
+func failureText(s string) string {
+	var lines []string
+	size := 0
+	for _, line := range strings.Split(ansiPattern.ReplaceAllString(s, ""), "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if strings.TrimSpace(line) == "" || noiseLine.MatchString(strings.TrimSpace(line)) {
+			continue
+		}
+		line = ruleRun.ReplaceAllString(scrubPaths(line), "═══")
+		if len(lines) == failureLines || size+len(line) > failureBytes {
+			if len(lines) == 0 {
+				line = strings.ToValidUTF8(line[:failureBytes], "") + "..."
+			} else {
+				line = "..."
+			}
+			lines = append(lines, line)
+			break
+		}
+		lines = append(lines, line)
+		size += len(line) + 1
+	}
+	return strings.Join(lines, "\n  ")
 }
 
 type TestSummary struct {
@@ -413,7 +461,7 @@ func Normalize(b []byte) (TestSummary, error) {
 	for _, file := range report.TestResults {
 		if file.Message != "" && len(file.AssertionResults) == 0 {
 			s.SuiteErrors++
-			s.Failures = append(s.Failures, Failure{filepath.Base(file.Name), firstLine(file.Message)})
+			s.Failures = append(s.Failures, Failure{filepath.Base(file.Name), failureText(file.Message)})
 		}
 		for _, a := range file.AssertionResults {
 			if a.Status != "failed" {
@@ -423,9 +471,10 @@ func Normalize(b []byte) (TestSummary, error) {
 			if title == "" {
 				title = a.Title
 			}
+			title = scrubPaths(title)
 			msg := ""
 			if len(a.FailureMessages) > 0 {
-				msg = firstLine(a.FailureMessages[0])
+				msg = failureText(a.FailureMessages[0])
 			}
 			s.Failures = append(s.Failures, Failure{title, msg})
 		}

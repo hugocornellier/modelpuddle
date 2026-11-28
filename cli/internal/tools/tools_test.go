@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/testutil"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestPlayerResultDoesNotChangeToolOutput(t *testing.T) {
@@ -270,6 +273,67 @@ func TestNormalizeBuggyRepo(t *testing.T) {
 		t.Fatalf("suite errors=%d; summary=%q", s.SuiteErrors, s.String())
 	}
 }
+
+// TestNormalizeKeepsFailureDetail covers the reporters' real message shapes: the line that
+// says what went wrong is rarely the first one.
+func TestNormalizeKeepsFailureDetail(t *testing.T) {
+	report := func(title, message string) []byte {
+		b, e := json.Marshal(map[string]any{"numPassedTests": 0, "numFailedTests": 1, "numTotalTests": 1, "testResults": []any{map[string]any{"name": "/tmp/x/suite", "assertionResults": []any{map[string]any{"fullName": title, "status": "failed", "failureMessages": []string{message}}}}}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	cases := []struct{ name, title, message, want string }{
+		{"flutter", "added item appears in the list",
+			"Test failed. See exception logs above.\nThe test description was: added item appears in the list\n\x1b[31m══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══════════════════════════════════\x1b[0m\nThe following TestFailure was thrown running a test:\nExpected: exactly one matching candidate\n  Actual: _TextWidgetFinder:<Found 0 widgets with text \"milk\": []>\n   Which: means none were found but one was expected\n\nWhen the exception was thrown, this was the stack:\n#4      main.<anonymous closure> (file:///private/var/folders/x/puddle-flutter.1/repo/test/challenge_test.dart:14:5)\n<asynchronous suspension>\n",
+			"added item appears in the list: Test failed. See exception logs above.\n  The test description was: added item appears in the list\n  ══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞═══\n  The following TestFailure was thrown running a test:\n  Expected: exactly one matching candidate\n    Actual: _TextWidgetFinder:<Found 0 widgets with text \"milk\": []>\n     Which: means none were found but one was expected"},
+		{"go", "TestSecondPage",
+			"=== RUN   TestSecondPage\n    todos_test.go:14: Page(2, 3) = [4 5 6], want [3 4 5]\n--- FAIL: TestSecondPage (0.00s)",
+			"TestSecondPage:     todos_test.go:14: Page(2, 3) = [4 5 6], want [3 4 5]"},
+		{"go build", "go test",
+			"No tests discovered or go test failed: # example.com/todos [example.com/todos.test]\n./todos.go:9:2: declared and not used: start\nFAIL\texample.com/todos [build failed]",
+			"go test: No tests discovered or go test failed: # example.com/todos [example.com/todos.test]\n  ./todos.go:9:2: declared and not used: start\n  FAIL\texample.com/todos [build failed]"},
+		{"dart expect", "formats hours",
+			"Expected: '1:05:09'\n  Actual: '65:09'\n   Which: is different.\n\npackage:matcher expect\ntest/challenge_test.dart 6:5  main.<fn>\n",
+			"formats hours: Expected: '1:05:09'\n    Actual: '65:09'\n     Which: is different."},
+		{"dart load", "loading /private/var/folders/x/puddle-dart.2/repo/test/challenge_test.dart",
+			"Failed to load \"/private/var/folders/x/puddle-dart.2/repo/test/challenge_test.dart\":\nlib/format_duration.dart:5:10: Error: Expected ';' after this.\n  return x\n         ^",
+			"loading <path>/challenge_test.dart: Failed to load \"<path>/challenge_test.dart\":\n  lib/format_duration.dart:5:10: Error: Expected ';' after this.\n    return x\n           ^"},
+		{"vitest", "makes one request",
+			"AssertionError: expected \"vi.fn()\" to be called 1 times, but got 3 times\n    at /tmp/w/tests/one-request.test.tsx:40:21\n    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
+			"makes one request: AssertionError: expected \"vi.fn()\" to be called 1 times, but got 3 times"},
+	}
+	for _, c := range cases {
+		s, e := Normalize(report(c.title, c.message))
+		if e != nil {
+			t.Fatalf("%s: %v", c.name, e)
+		}
+		if got := strings.TrimPrefix(s.String(), "0 passed, 1 failed, 1 total\n"); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestFailureTextCaps keeps a long failure to failureLines lines and failureBytes bytes.
+func TestFailureTextCaps(t *testing.T) {
+	var many []string
+	for i := range 40 {
+		many = append(many, fmt.Sprintf("line %d", i))
+	}
+	got := strings.Split(failureText(strings.Join(many, "\n")), "\n")
+	if len(got) != failureLines+1 || got[failureLines] != "  ..." || got[0] != "line 0" {
+		t.Fatalf("line cap: %q", got)
+	}
+	long := failureText(strings.Repeat("é", failureBytes))
+	if !utf8.ValidString(long) || !strings.HasSuffix(long, "...") || len(long) > failureBytes+3 {
+		t.Fatalf("byte cap: %d bytes, valid %v", len(long), utf8.ValidString(long))
+	}
+	if got := failureText("x\n" + strings.Repeat("y", failureBytes)); got != "x\n  ..." {
+		t.Fatalf("byte cap after the first line: %q", got)
+	}
+}
+
 func TestBuggyRepoPublicToolSummary(t *testing.T) {
 	c, e := challenge.Load(testutil.PatientChallenge(t, "../../../challenges/abc-001"))
 	if e != nil {
