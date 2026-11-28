@@ -15,8 +15,11 @@ import (
 // Peak memory is what the engine holds for a loaded model: weights, the KV cache for the
 // context length it was loaded with, and runtime buffers (Ollama's GET /api/ps "size"). It
 // grows with the context, so a reading counts only at the context the bench asks for, and a
-// model's shown peak is the largest reading there: from its quiet bench runs (run.end
-// engine_memory, migration 022) and from rows an admin imported with import-peak-memory.
+// model's shown peak is the largest reading there: from rows an admin imported with
+// import-peak-memory, and from the quiet bench runs (run.end engine_memory, migration 022) of
+// the players on the peak memory uploader list (migration 024, admin peak-memory-uploader).
+// Readings are client-reported and the shown peak only ever grows, so one wrong upload from
+// anyone else would pin a wrong value; every run's reading is still stored.
 
 // peakMeaning is the Peak memory column's tooltip.
 const peakMeaning = "the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it"
@@ -126,7 +129,7 @@ func peakMemories(db *sql.DB) (map[string]peakMemory, int64, error) {
 		return nil, 0, e
 	}
 	peaks := map[string]peakMemory{}
-	rows, e := db.Query(`SELECT r.model_name,r.peak_mem_bytes,r.peak_mem_vram_bytes,r.peak_mem_context,COALESCE(r.model_quant,'') FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND r.machine_quiet=1 AND r.peak_mem_bytes IS NOT NULL AND r.peak_mem_num_ctx=?
+	rows, e := db.Query(`SELECT r.model_name,r.peak_mem_bytes,r.peak_mem_vram_bytes,r.peak_mem_context,COALESCE(r.model_quant,'') FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND r.machine_quiet=1 AND r.peak_mem_bytes IS NOT NULL AND r.peak_mem_num_ctx=? AND r.user_id IN (SELECT user_id FROM peak_memory_uploaders)
 		UNION ALL SELECT model_name,size_bytes,size_vram_bytes,context_length,quant FROM model_peak_memory WHERE num_ctx=?`, numCtx, numCtx)
 	if e != nil {
 		return nil, 0, e
@@ -268,5 +271,79 @@ func importPeakMemory(db *sql.DB, path string, yes bool, out io.Writer) error {
 		return e
 	}
 	_, e = fmt.Fprintf(out, "Stored %d readings, from %d lines.\n", len(changes), len(parsed))
+	return e
+}
+
+// peakMemoryUploader lists, adds or removes a player on the peak memory uploader list. Adding
+// or removing previews unless yes.
+func peakMemoryUploader(db *sql.DB, action, name string, yes bool, out io.Writer) error {
+	if action == "list" {
+		rows, e := db.Query("SELECT u.name FROM peak_memory_uploaders p JOIN users u ON u.id=p.user_id ORDER BY u.name COLLATE NOCASE")
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			var player string
+			if e = rows.Scan(&player); e != nil {
+				return e
+			}
+			if _, e = fmt.Fprintln(out, player); e != nil {
+				return e
+			}
+			n++
+		}
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		_, e = fmt.Fprintf(out, "%d peak memory uploaders.\n", n)
+		return e
+	}
+	var id, player string
+	var listed bool
+	e := db.QueryRow("SELECT id,name,EXISTS(SELECT 1 FROM peak_memory_uploaders WHERE user_id=users.id) FROM users WHERE name=? COLLATE NOCASE", name).Scan(&id, &player, &listed)
+	if errors.Is(e, sql.ErrNoRows) {
+		return fmt.Errorf("user not found: %s", name)
+	}
+	if e != nil {
+		return e
+	}
+	numCtx, e := benchContext(db)
+	if e != nil {
+		return e
+	}
+	var readings int
+	if e = db.QueryRow("SELECT count(*) FROM runs WHERE user_id=? AND track='benchmark' AND status IN ('passed','failed') AND machine_quiet=1 AND peak_mem_bytes IS NOT NULL AND peak_mem_num_ctx=?", id, numCtx).Scan(&readings); e != nil {
+		return e
+	}
+	if _, e = fmt.Fprintf(out, "Player: %s (%d quiet bench runs with a peak memory reading at %s)\n", player, readings, contextShort(numCtx)); e != nil {
+		return e
+	}
+	change := "added to the list"
+	if action == "remove" {
+		change = "removed from the list"
+	}
+	if listed == (action == "add") {
+		where := "not on the list"
+		if listed {
+			where = "on the list"
+		}
+		_, e = fmt.Fprintf(out, "Nothing to do: %s is %s.\n", player, where)
+		return e
+	}
+	if !yes {
+		_, e = fmt.Fprintf(out, "Dry run: %s would be %s.\n", player, change)
+		return e
+	}
+	if action == "add" {
+		_, e = db.Exec("INSERT INTO peak_memory_uploaders(user_id,added_at) VALUES(?,?)", id, now())
+	} else {
+		_, e = db.Exec("DELETE FROM peak_memory_uploaders WHERE user_id=?", id)
+	}
+	if e != nil {
+		return e
+	}
+	_, e = fmt.Fprintf(out, "%s %s.\n", player, change)
 	return e
 }

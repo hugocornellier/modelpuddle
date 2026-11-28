@@ -15,7 +15,7 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes] | admin tags [<challenge-id>] | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin scrap-freestyle [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin import-peak-memory <peak.tsv> [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes] | admin import-unranked <file.tsv> [--yes]")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes] | admin tags [<challenge-id>] | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin scrap-freestyle [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin import-peak-memory <peak.tsv> [--yes] | admin peak-memory-uploader list | admin peak-memory-uploader add|remove <name> [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes] | admin import-unranked <file.tsv> [--yes]")
 	}
 	switch args[1] {
 	case "set-tags":
@@ -84,6 +84,14 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 			return errors.New("usage: admin import-peak-memory <peak.tsv> [--yes]")
 		}
 		return importPeakMemory(db, args[2], len(args) == 4, os.Stdout)
+	case "peak-memory-uploader":
+		switch {
+		case len(args) == 3 && args[2] == "list":
+			return peakMemoryUploader(db, "list", "", false, os.Stdout)
+		case (len(args) == 4 || (len(args) == 5 && args[4] == "--yes")) && (args[2] == "add" || args[2] == "remove"):
+			return peakMemoryUploader(db, args[2], args[3], len(args) == 5, os.Stdout)
+		}
+		return errors.New("usage: admin peak-memory-uploader list | admin peak-memory-uploader add|remove <name> [--yes]")
 	case "backfill-compute":
 		if len(args) > 3 || (len(args) == 3 && args[2] != "--yes") {
 			return errors.New("usage: admin backfill-compute [--yes]")

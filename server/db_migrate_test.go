@@ -53,4 +53,10 @@ func TestOpenDBConcurrentMigrations(t *testing.T) {
 	if e = db.QueryRow("SELECT count(*) FROM pragma_table_info('runs') WHERE name='peak_mem_num_ctx'").Scan(&peak); e != nil || peak != 1 {
 		t.Fatalf("migration 022 not applied: %d %v", peak, e)
 	}
+	for _, table := range []string{"unranked_models", "peak_memory_uploaders"} {
+		var n int
+		if e = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&n); e != nil || n != 1 {
+			t.Fatalf("table %s missing: %d %v", table, n, e)
+		}
+	}
 }

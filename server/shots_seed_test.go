@@ -34,6 +34,10 @@ func TestShotsSeed(t *testing.T) {
 	quiet := func(peak float64) map[string]any {
 		return map[string]any{"machine": map[string]any{"load_max": 3.0, "load_median": 2.0, "other_cpu_max": peak, "other_cpu_median": 40.0, "samples": 30, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": true}, "quiet_gate": map[string]any{"waited_ms": 42000, "timed_out": false}}
 	}
+	// The seeded runs' readings are shown only from players on the uploader list.
+	for _, name := range []string{"Alice", "Bob"} {
+		addPeakUploader(t, env.db, name)
+	}
 	// withPeak adds run.end engine_memory at the 64K bench context (abc-001's context_window).
 	withPeak := func(fields map[string]any, size, vram int64) map[string]any {
 		fields["engine_memory"] = map[string]any{"size_bytes": size, "size_vram_bytes": vram, "context_length": 65536, "quantization_level": "Q4_K_M", "samples": 10}

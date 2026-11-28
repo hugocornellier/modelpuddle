@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,11 +22,21 @@ func ornithMemory(size, vram, context int64) map[string]any {
 	return map[string]any{"size_bytes": size, "size_vram_bytes": vram, "context_length": context, "quantization_level": "Q4_K_M", "samples": 12}
 }
 
+// addPeakUploader puts a player on the peak memory uploader list.
+func addPeakUploader(t *testing.T, db *sql.DB, name string) {
+	t.Helper()
+	if e := peakMemoryUploader(db, "add", name, true, io.Discard); e != nil {
+		t.Fatal(e)
+	}
+}
+
 // A bench run's engine_memory is stored with the num_ctx it asked for, and a model's peak is
-// the largest quiet reading at the bench context (abc-001's 64K here): busy runs and runs
-// at another context (abc-002's 16k) are left out, and a model without one shows n/a.
+// the largest quiet reading at the bench context (abc-001's 64K here) from a listed uploader:
+// busy runs and runs at another context (abc-002's 16k) are left out, and a model without one
+// shows n/a.
 func TestPeakMemoryFromBenchRuns(t *testing.T) {
 	env := newBenchEnv(t)
+	addPeakUploader(t, env.db, "Alice")
 	patch := []byte(fixPatch)
 	if n, e := benchContext(env.db); e != nil || n != 65536 {
 		t.Fatalf("bench context %d %v, want 65536", n, e)
@@ -107,6 +118,109 @@ func TestEngineMemoryValidation(t *testing.T) {
 	for _, fields := range []map[string]any{{"engine_memory": nil}, {}} {
 		if status, v := env.post(env.alice, "abc-001", benchTrace(benchOpts{patch: patch, endFields: fields}), patch, "bench", "1"); status != 202 {
 			t.Errorf("%v: %d %v", fields, status, v)
+		}
+	}
+}
+
+// Readings are client-reported and the shown peak only grows, so only listed uploaders' runs
+// count: an unlisted player's larger quiet reading is stored but not shown, until an admin
+// adds that player; removing the player takes it off again. Imported rows always count.
+func TestPeakMemoryTrustedUploaders(t *testing.T) {
+	env := newBenchEnv(t)
+	patch := []byte(fixPatch)
+	env.bench(env.alice, benchOpts{model: "ornith:35b", patch: patch, endFields: withMemory(true, ornithMemory(22000000000, 22000000000, 65536))})
+	wrong := env.bench(env.bob, benchOpts{model: "ornith:35b", patch: patch, endFields: withMemory(true, ornithMemory(90000000000, 90000000000, 65536))})
+	env.bench(env.bob, benchOpts{model: "bobonly:7b", patch: patch, endFields: withMemory(true, ornithMemory(5000000000, 5000000000, 65536))})
+	var stored int64
+	if e := env.db.QueryRow("SELECT peak_mem_bytes FROM runs WHERE id=?", wrong).Scan(&stored); e != nil || stored != 90000000000 {
+		t.Fatalf("an unlisted player's reading must still be stored: %d %v", stored, e)
+	}
+	shown := func() map[string]peakMemory {
+		t.Helper()
+		peaks, _, e := peakMemories(env.db)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return peaks
+	}
+	if peaks := shown(); len(peaks) != 0 {
+		t.Fatalf("nobody is listed, so no run reading is shown: %+v", peaks)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if e := peakMemoryUploader(env.db, args[0], args[1], len(args) == 3, &out); e != nil {
+			t.Fatal(e)
+		}
+		return out.String()
+	}
+	if out := run("add", "alice"); !strings.Contains(out, "Player: Alice (1 quiet bench runs with a peak memory reading at 64K)") || !strings.Contains(out, "Dry run: Alice would be added to the list.") {
+		t.Fatalf("dry run: %s", out)
+	}
+	if peaks := shown(); len(peaks) != 0 {
+		t.Fatal("a dry run must not add the player")
+	}
+	if out := run("add", "Alice", "--yes"); !strings.Contains(out, "Alice added to the list.") {
+		t.Fatalf("add: %s", out)
+	}
+	if out := run("add", "Alice", "--yes"); !strings.Contains(out, "Nothing to do: Alice is on the list.") {
+		t.Fatalf("add twice: %s", out)
+	}
+	peaks := shown()
+	if p := peaks["ornith:35b"]; p.Bytes != 22000000000 {
+		t.Fatalf("Bob's 90 GB reading must not count: %+v", p)
+	}
+	if _, ok := peaks["bobonly:7b"]; ok {
+		t.Fatal("bobonly:7b has only Bob's reading")
+	}
+	cell := ` title="22.0 GB at 64K context, Q4_K_M">22.0 GB</span><small>at 64K context</small>`
+	for _, path := range []string{"/", "/bench", "/model/ornith:35b"} {
+		if page := env.get(path); !strings.Contains(page, cell) || strings.Contains(page, "90.0 GB") {
+			t.Errorf("%s: shows an unlisted player's reading", path)
+		}
+	}
+	if page := env.get("/about"); !strings.Contains(page, "quiet runs uploaded by the bench Mac's account and readings we measured and imported") {
+		t.Error("/about does not say where peak memory comes from")
+	}
+	path := filepath.Join(t.TempDir(), "peak.tsv")
+	if e := os.WriteFile(path, []byte("2026-11-28 09:00:00\tbobonly:7b\t6000000000\t6000000000\t65536\tQ4_K_M\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := importPeakMemory(env.db, path, true, io.Discard); e != nil {
+		t.Fatal(e)
+	}
+	if p := shown()["bobonly:7b"]; p.Bytes != 6000000000 {
+		t.Fatalf("an imported row always counts: %+v", p)
+	}
+	run("add", "Bob", "--yes")
+	if p := shown()["ornith:35b"]; p.Bytes != 90000000000 {
+		t.Fatalf("once Bob is listed his reading counts: %+v", p)
+	}
+	var list bytes.Buffer
+	if e := adminCommand(t.Context(), env.c, env.db, []string{"admin", "peak-memory-uploader", "list"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := peakMemoryUploader(env.db, "list", "", false, &list); e != nil || list.String() != "Alice\nBob\n2 peak memory uploaders.\n" {
+		t.Fatalf("list: %q %v", list.String(), e)
+	}
+	if out := run("remove", "Bob"); !strings.Contains(out, "Dry run: Bob would be removed from the list.") {
+		t.Fatalf("remove dry run: %s", out)
+	}
+	if out := run("remove", "Bob", "--yes"); !strings.Contains(out, "Bob removed from the list.") {
+		t.Fatalf("remove: %s", out)
+	}
+	if out := run("remove", "Bob", "--yes"); !strings.Contains(out, "Nothing to do: Bob is not on the list.") {
+		t.Fatalf("remove twice: %s", out)
+	}
+	if p := shown()["ornith:35b"]; p.Bytes != 22000000000 {
+		t.Fatalf("after removing Bob: %+v", p)
+	}
+	if e := peakMemoryUploader(env.db, "add", "nobody", true, io.Discard); e == nil || !strings.Contains(e.Error(), "user not found: nobody") {
+		t.Fatalf("unknown player: %v", e)
+	}
+	for _, args := range [][]string{{"admin", "peak-memory-uploader"}, {"admin", "peak-memory-uploader", "add"}, {"admin", "peak-memory-uploader", "add", "Bob", "--no"}, {"admin", "peak-memory-uploader", "drop", "Bob"}, {"admin", "peak-memory-uploader", "list", "Bob"}} {
+		if e := adminCommand(t.Context(), env.c, env.db, args); e == nil || !strings.Contains(e.Error(), "usage: admin peak-memory-uploader list | admin peak-memory-uploader add|remove <name> [--yes]") {
+			t.Errorf("%v: %v", args, e)
 		}
 	}
 }
