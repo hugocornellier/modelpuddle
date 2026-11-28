@@ -12,9 +12,8 @@ import (
 // compute wording, board scores, passed runs that a cap ended, the thinking estimate,
 // provisional rows, and small wording and date points.
 
-// The live board reads as places: each place says how many models are clearly above it, the
-// rank in redraws is only in its tooltip, a one-point interval is said in words, and the
-// provisional model sits under its own divider with its runs instead of an interval.
+// The live board reads as places on the shown score, each Score cell one number, and the
+// provisional model sits under its own divider.
 func TestLiveBoardPlacesRead(t *testing.T) {
 	var got []string
 	for _, r := range overallScores(liveBoardInput()) {
@@ -24,61 +23,73 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 			if r.Tied {
 				place = "=" + place
 			}
-			place += " (" + r.AboveShort() + ")"
 		}
 		if r.FirstProvisional {
 			got = append(got, "-- Provisional (not placed)")
 		}
-		got = append(got, place+" "+r.Model+" "+r.ScoreText+" "+r.ScoreLine)
+		got = append(got, place+" "+r.Model+" "+r.ScoreText)
 	}
 	want := []string{
-		"=1 (none clearly above) muse-glimmer:30b 100 all 21 runs passed",
-		"=1 (none clearly above) gemma4:12b 90 71 to 100",
-		"=1 (none clearly above) glm-4.7-flash 90 67 to 100",
-		"=1 (none clearly above) qwen3.5:9b 90 67 to 100",
-		"=2 (1 clearly above) ornith:9b 76 52 to 95",
-		"=2 (1 clearly above) qwen3.5:4b 67 38 to 90",
-		"=2 (1 clearly above) qwen3:4b-instruct 48 19 to 76",
-		"=2 (1 clearly above) qwen3:8b 38 10 to 71",
-		"5 (4 clearly above) nemotron-3-nano:4b 29 5 to 62",
-		"6 (5 clearly above) gemma4:e2b 24 5 to 48",
-		"11 (10 clearly above) llama3.2:3b 0 no run passed",
+		"1 muse-glimmer:30b 100.0",
+		"=2 gemma4:12b 90.5",
+		"=2 glm-4.7-flash 90.5",
+		"=2 qwen3.5:9b 90.5",
+		"5 ornith:9b 76.2",
+		"6 qwen3.5:4b 66.7",
+		"7 qwen3:4b-instruct 47.6",
+		"8 qwen3:8b 38.1",
+		"9 nemotron-3-nano:4b 28.6",
+		"10 gemma4:e2b 23.8",
+		"11 llama3.2:3b 0.0",
 		"-- Provisional (not placed)",
-		"prov. nemotron-cascade-2:30b 95 (20 runs on 7 of 7 challenges)",
+		"prov. nemotron-cascade-2:30b 95.2",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("board:\n%s", strings.Join(got, "\n"))
 	}
 	for _, r := range overallScores(liveBoardInput()) {
-		if r.Model == "qwen3:8b" && r.PlaceTitle() != "shared with another model · place = 1 + the number of models clearly above (their whole interval is higher) · rank in redraws #6 to #10" {
+		if r.Model == "qwen3:8b" && r.PlaceTitle() != "place = 1 + the number of models with a higher score" {
 			t.Errorf("qwen3:8b place tooltip: %q", r.PlaceTitle())
 		}
-		if r.Model == "nemotron-cascade-2:30b" && r.ProvisionalDetail != "only 2 runs on webdev-001" {
-			t.Errorf("cascade provisional detail: %q", r.ProvisionalDetail)
+		if r.Model == "glm-4.7-flash" && r.PlaceTitle() != "shared: another model has the same score · place = 1 + the number of models with a higher score" {
+			t.Errorf("glm place tooltip: %q", r.PlaceTitle())
+		}
+		if r.Model == "nemotron-cascade-2:30b" && (r.ProvisionalDetail != "only 2 runs on webdev-001" || r.ScoreSummary() != "Score 95.2. 95% range 81.0 to 100.0 over 20 runs on 7 of 7 challenges.") {
+			t.Errorf("cascade provisional detail %q, summary %q", r.ProvisionalDetail, r.ScoreSummary())
 		}
 	}
 }
 
-// One order on every board: score, then the low end of its interval, then the name. Same
-// score, the narrower interval (higher low end) goes first, ahead of the name; same score and
-// interval, by name. /bench used to fall back to solve rate and tokens instead.
-func TestOneTieBreakEverywhere(t *testing.T) {
+// One order on every board: shown score, then the share of hidden tests passed, then the name.
+// The hidden share counts a solved run as every test, a failed run's hidden_passed over the
+// challenge's full suite, and a blank or build-collapsed total as none. It orders rows within a
+// place and never changes the place.
+func TestTieOrderHiddenShareThenName(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
-	runs := func(model string, passes map[string]int) {
+	for _, model := range []string{"a-mid", "b-twin", "c-blank", "m-twin", "solid"} {
 		for _, c := range []string{"abc-001", "abc-002"} {
 			for i := range 6 {
 				patch := almost
-				if i < passes[c] {
+				if i < 3 || model == "solid" {
 					patch = fix
 				}
 				env.bench(env.alice, benchOpts{challenge: c, model: model, patch: patch, tokens: 1000 + 100*i})
 			}
 		}
 	}
-	runs("a-wide", map[string]int{"abc-001": 6, "abc-002": 0})   // 50, 0 to 100
-	runs("z-narrow", map[string]int{"abc-001": 3, "abc-002": 3}) // 50, a higher low end
-	runs("m-twin", map[string]int{"abc-001": 3, "abc-002": 3})   // z-narrow's runs: by name
+	// Score 50 each. Failed runs pass 5 of 6 hidden tests (b-twin, m-twin: share 33/36), 4 of 6
+	// (a-mid: 30/36), or have a collapsed total on one challenge and a blank one on the other
+	// (c-blank: 18/36).
+	for _, q := range []string{
+		"UPDATE runs SET hidden_passed=4 WHERE model_name='a-mid' AND status='failed'",
+		"UPDATE runs SET hidden_passed=0,hidden_total=1 WHERE model_name='c-blank' AND status='failed' AND challenge_id='abc-001'",
+		"UPDATE runs SET hidden_passed=NULL,hidden_total=NULL WHERE model_name='c-blank' AND status='failed' AND challenge_id='abc-002'",
+	} {
+		if _, e := env.db.Exec(q); e != nil {
+			t.Fatal(e)
+		}
+	}
 	order := func(page string) []string {
 		var names []string
 		for _, m := range regexp.MustCompile(`<a class="model-link" href="/model/([^"]+)"`).FindAllStringSubmatch(page, -1) {
@@ -86,33 +97,41 @@ func TestOneTieBreakEverywhere(t *testing.T) {
 		}
 		return names
 	}
-	want := "m-twin z-narrow a-wide"
+	want := "solid b-twin m-twin a-mid c-blank"
+	tied := `<span class="place tie-place" title="shared: another model has the same score · place = 1 &#43; the number of models with a higher score">=2</span>`
 	for _, path := range []string{"/", "/bench"} {
-		if got := strings.Join(order(env.get(path)), " "); !strings.HasPrefix(got, want) {
+		page := env.get(path)
+		if got := strings.Join(order(page), " "); !strings.HasPrefix(got, want) {
 			t.Errorf("%s order %q, want %q", path, got, want)
 		}
+		if strings.Count(page, tied) != 4 {
+			t.Errorf("%s: the four models at 50.0 share =2 whatever their hidden share", path)
+		}
 	}
-	if got := strings.Join(order(env.get("/model/a-wide")[strings.Index(env.get("/model/a-wide"), `id="overall"`):]), " "); !strings.HasPrefix(got, want) {
+	profile := env.get("/model/a-mid")
+	if got := strings.Join(order(profile[strings.Index(profile, `id="overall"`):]), " "); !strings.HasPrefix(got, want) {
 		t.Errorf("profile board order %q, want %q", got, want)
 	}
-	// The order itself: ranked first, score, low end, name.
+	// The order itself: ranked first, shown score, hidden share, name.
 	for _, c := range []struct {
-		aRanked, bRanked           bool
-		aScore, bScore, aLow, bLow float64
-		a, b                       string
-		before                     bool
+		aRanked, bRanked bool
+		aTenths, bTenths int
+		aHidden, bHidden float64
+		a, b             string
+		before           bool
 	}{
-		{true, false, 10, 90, 0, 80, "a", "b", true},
-		{true, true, 50, 60, 40, 10, "a", "b", false},
-		{true, true, 50, 50, 10, 40, "a", "b", false},
-		{true, true, 50, 50, 40, 40, "b", "a", false},
-		{true, true, 50, 50, 40, 40, "a", "b", true},
+		{true, false, 100, 900, 0, 1, "a", "b", true},
+		{true, true, 500, 600, 1, 0, "a", "b", false},
+		{true, true, 500, 500, 0.4, 0.9, "a", "b", false},
+		{true, true, 500, 500, 0.9, 0.4, "b", "a", true},
+		{true, true, 500, 500, 0.5, 0.5, "b", "a", false},
+		{true, true, 500, 500, 0.5, 0.5, "a", "b", true},
 	} {
-		if got, decided := boardBefore(c.aRanked, c.bRanked, c.aScore, c.bScore, c.aLow, c.bLow, c.a, c.b); got != c.before || !decided {
+		if got, decided := boardBefore(c.aRanked, c.bRanked, c.aTenths, c.bTenths, c.aHidden, c.bHidden, c.a, c.b); got != c.before || !decided {
 			t.Errorf("boardBefore %+v = %v %v", c, got, decided)
 		}
 	}
-	if _, decided := boardBefore(true, true, 50, 50, 40, 40, "a", "a"); decided {
+	if _, decided := boardBefore(true, true, 500, 500, 0.5, 0.5, "a", "a"); decided {
 		t.Error("the same model is left to the caller")
 	}
 }
@@ -127,9 +146,12 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 			env.bench(env.alice, benchOpts{challenge: c, model: "solid", patch: []byte(fixPatch)})
 		}
 	}
-	line := "A place counts only the models whose whole 95% range is above this one, so places can skip numbers."
 	for _, path := range []string{"/", "/bench", "/model/solid"} {
 		page := env.get(path)
+		line := `<a href="/about#tied">share a place</a> (=2), and the next place skips a number.`
+		if path == "/bench" {
+			line = `<a href="/about#tied" target="_top">share a place</a> (=2)`
+		}
 		if !strings.Contains(page, "<th>Place</th>") || strings.Contains(page, "<th>Rank</th>") || !strings.Contains(page, line) {
 			t.Errorf("%s: Place column and footnote line", path)
 		}
@@ -145,8 +167,8 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 		t.Error("the home caption must say what the board counts")
 	}
 	profile := env.get("/model/solid")
-	if !strings.Contains(profile, `<dt>Overall place</dt><dd class="big" title="no model clearly above · rank in redraws #1">1 of 1</dd>`) || strings.Contains(profile, "Overall rank") {
-		t.Error("the profile card must say Overall place, then the models above and the rank in redraws")
+	if !strings.Contains(profile, `<dt>Overall place</dt><dd class="big" title="place = 1 &#43; the number of models with a higher score">1 of 1</dd>`) || strings.Contains(profile, "Overall rank") {
+		t.Error("the profile card must say Overall place, with the place rule in its tooltip")
 	}
 }
 
@@ -246,18 +268,20 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	}
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
-	runs := `<small class="mono score-interval" title="provisional, so not placed; 95% interval over the challenges it has run: 100 to 100">(2 runs on 1 of 2 challenges)</small>`
+	runs := `<td><span class="token-value mono">100.0</span></td>`
 	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="9">Provisional (not placed)</td></tr>`} {
 		page := env.get(path)
 		i, j, k := strings.Index(page, `href="/model/ranked"`), strings.Index(page, divider), strings.Index(page, `href="/model/newcomer"`)
-		if strings.Count(page, divider) != 1 || !(i < j && j < k) || !strings.Contains(page, runs) {
-			t.Errorf("%s: divider between ranked and provisional rows, and the provisional runs line", path)
+		if strings.Count(page, divider) != 1 || !(i < j && j < k) || !strings.Contains(page[k:], runs) {
+			t.Errorf("%s: divider between ranked and provisional rows, and the provisional Score is one number", path)
 		}
-		if !strings.Contains(page, "all 6 runs passed") {
-			t.Errorf("%s: a one-point ranked interval reads in words", path)
+		board := page[i:]
+		board = board[:strings.Index(board, "</table>")]
+		if strings.Contains(board, "runs passed") || strings.Contains(board, "score-interval") || strings.Contains(board, "challenges)</small>") {
+			t.Errorf("%s: no interval or run line under a Score", path)
 		}
 	}
-	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd>score 100 (95% interval 100 to 100), solved 2 of 2 runs</dd>`) {
+	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 100.0. 95% range 100.0 to 100.0 over 2 runs on 1 of 2 challenges.</dd>`) {
 		t.Error("the provisional profile must say why, and how few runs its score rests on")
 	}
 	// Too many gaps to list one by one: both reasons are counted.

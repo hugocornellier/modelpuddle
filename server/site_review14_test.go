@@ -138,13 +138,11 @@ func TestBenchHardwareOnceWhenShared(t *testing.T) {
 	if !strings.Contains(page, "<th>Hardware</th>") || strings.Count(page, `<td class="hardware-cell"`) != 3 || strings.Contains(page, "All runs on") {
 		t.Error("two machines keep the Hardware column")
 	}
-	if !strings.Contains(string(mustAsset(t, "static/style.css")), "@media(min-width:561px){.above-note{white-space:nowrap}}") {
-		t.Error("the place caption must not wrap")
-	}
 }
 
 // The profile's Overall place card is three short lines: the place or why there is none, the
-// score with its interval and solves, and one link to how the score works.
+// score with its 95% range and run count, and the links to what the range means and how the
+// score works.
 func TestOverallPlaceCardThreeLines(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "new", patch: []byte(fixPatch)})
@@ -158,7 +156,7 @@ func TestOverallPlaceCardThreeLines(t *testing.T) {
 	if strings.Count(card, "<dd") != 3 || strings.Count(card, ">provisional<") != 1 || strings.Contains(card, "(provisional)") || strings.Contains(card, "overall board") {
 		t.Errorf("three lines and one provisional: %s", card)
 	}
-	if !strings.Contains(card, `<dd>score 100 (95% interval 100 to 100), solved 1 of 1 runs</dd><dd><a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd>`) {
+	if !strings.Contains(card, `<dd class="score-summary">Score 100.0. 95% range 100.0 to 100.0 over 1 run on 1 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd>`) {
 		t.Errorf("score line and the one link: %s", card)
 	}
 }

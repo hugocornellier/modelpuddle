@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strings"
@@ -17,10 +18,11 @@ import (
 // Each challenge weighs the same, whatever its seed count. Only graded runs count: passed or
 // failed, which a benchmark run is only when it ended done, cap_hit or timeout (benchEndReasons);
 // a run that ended in an error is never uploaded, and one the grader could not grade is not
-// passed or failed. Beside the score, a two-level bootstrap (bootstrapScores) gives its 95%
-// interval and the model's rank range. A model's place is 1 + the number of ranked models
-// whose whole interval is above its own (intervalPlaces), so models the runs cannot tell apart
-// share a place.
+// passed or failed. The boards show the score with one decimal, and a model's place is 1 + the
+// number of ranked models whose shown score is strictly higher (scorePlaces), so models with
+// the same shown score share a place: 1, =2, =2, 4. A two-level bootstrap (bootstrapScores)
+// gives the score's 95% interval and the model's rank range, which only the model's profile
+// shows; they never decide a place.
 //
 // Speed and compute are the efficiency signals, shown beside the score but not part of it:
 // time depends on the machine, and compute on a parameter count the model card gives. Both
@@ -33,10 +35,10 @@ import (
 // (shown as n/a, size unknown) rather than a last place it may not deserve. Tokens are not
 // scored on their own: they are not comparable across tokenizers, and compute already counts
 // them, weighted by model size.
-// Models are ordered by score, then the low end of its interval, then name (boardBefore), the
-// same on every page. Only models with at least overallMinRuns graded runs on every challenge
-// are ranked; the rest are listed after them as provisional, with their score over the
-// challenges they cover.
+// Models are ordered by shown score, then the share of hidden tests passed (hiddenShare), then
+// name (boardBefore), the same on every page; that order never changes a place. Only models
+// with at least overallMinRuns graded runs on every challenge are ranked; the rest are listed
+// after them as provisional, with their score over the challenges they cover.
 // The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
 const overallMinRuns = 3 // graded runs (seeds) a model needs on each challenge to be ranked
 
@@ -55,6 +57,7 @@ type overallInput struct {
 	HasParams     map[string]bool                    // model -> a board run has a parameter count
 	SolvedCompute map[string][]int64                 // model -> nominal FLOPs of each solved run with a parameter count
 	QuietMS       map[string][]int64                 // model -> inference ms of each quiet solved run
+	Hidden        map[string]map[string]float64      // model -> challenge -> hidden tests passed over its graded runs, 0 to 1 (hiddenCredit)
 }
 
 type overallRow struct {
@@ -78,86 +81,140 @@ type overallRow struct {
 	Color                   int     // the model's dot, as on /bench
 	Low, High               float64 // the score's 95% interval
 	RankLow, RankHigh       int     // the 95% rank range; 0 when provisional
-	IntervalText            string  // "82 to 94"
-	RankRangeText           string  // "rank in redraws #2 to #4", "" when provisional
+	IntervalText            string  // "81.0 to 100.0", shown on the profile only
+	RankRangeText           string  // "rank in redraws #2 to #4", "" when provisional; profile only
 	Tied                    bool    // another ranked model has the same place
-	ScoreLine, ScoreTitle   string  // the line under the score (scoreLine) and its tooltip
+	Tenths                  int     // the score as shown (ScoreText, one decimal), in tenths (shownTenths)
+	HiddenShare             float64 // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
 }
-
-// AboveText says how many ranked models are clearly above the row (its place less 1), which
-// is why a place can be higher than the rank range.
-func (x overallRow) AboveText() string {
-	switch x.Rank - 1 {
-	case 0:
-		return "no model clearly above"
-	case 1:
-		return "1 model clearly above"
-	}
-	return fmt.Sprintf("%d models clearly above", x.Rank-1)
-}
-
-// AboveShort is AboveText for the board's place cell.
-func (x overallRow) AboveShort() string { return aboveShort(x.Rank) }
 
 // PlaceTitle is the place cell's tooltip.
-func (x overallRow) PlaceTitle() string { return placeTitle(x.Tied, x.RankRangeText) }
+func (x overallRow) PlaceTitle() string { return placeTitle(x.Tied) }
 
-// aboveShort says under a place how many models are clearly above it: "2 clearly above".
-func aboveShort(place int) string {
-	if place <= 1 {
-		return "none clearly above"
+// ScoreSummary is the profile's plain account of the score, with what the boards leave out:
+// "Score 95.2. 95% range 81.0 to 100.0 over 21 runs." A provisional model's range covers only
+// the challenges it has run, so it says how many.
+func (x overallRow) ScoreSummary() string {
+	runs := fmt.Sprintf("%d %s", x.Graded, plural(x.Graded, "run", "runs"))
+	if x.Provisional != "" {
+		runs += fmt.Sprintf(" on %d of %d challenges", x.Covered, x.Total)
 	}
-	return fmt.Sprintf("%d clearly above", place-1)
+	return fmt.Sprintf("Score %s. 95%% range %s over %s.", x.ScoreText, x.IntervalText, runs)
+}
+
+// RankSummary says where the model ranked in the redraws behind its range, for the profile:
+// "In redraws of the runs it ranked #2 to #4." It is "" for a provisional model, which has
+// no rank.
+func (x overallRow) RankSummary() string {
+	switch {
+	case x.RankLow == 0:
+		return ""
+	case x.RankLow == x.RankHigh:
+		return fmt.Sprintf("In redraws of the runs it ranked #%d.", x.RankLow)
+	}
+	return fmt.Sprintf("In redraws of the runs it ranked #%d to #%d.", x.RankLow, x.RankHigh)
+}
+
+// shownTenths is a score as the boards show it, in tenths: 95.238 is 952 ("95.2"). A half
+// rounds up; the small nudge keeps a score that is exactly a half from rounding down on float
+// error. Places and the board order compare these, so what is shown is what is ranked.
+func shownTenths(score float64) int { return int(math.Floor(score*10 + 0.5 + 1e-9)) }
+
+// scoreText shows a score with exactly one decimal: "95.2", "100.0", "0.0".
+func scoreText(score float64) string {
+	t := shownTenths(score)
+	return fmt.Sprintf("%d.%d", t/10, t%10)
 }
 
 // scoreMeaning says what a score is, in the score's tooltip and on the profile: a solved
 // share counts each challenge once, however many runs it had.
 const scoreMeaning = "average of per-challenge solve rates, each challenge weighs the same"
 
-// placeTitle explains a place in its tooltip, with the rank range from the redraws.
-func placeTitle(tied bool, rankRange string) string {
-	title := "place = 1 + the number of models clearly above (their whole interval is higher)"
+// placeTitle explains a place in its tooltip.
+func placeTitle(tied bool) string {
+	title := "place = 1 + the number of models with a higher score"
 	if tied {
-		title = "shared with another model · " + title
-	}
-	if rankRange != "" {
-		title += " · " + rankRange
+		title = "shared: another model has the same score · " + title
 	}
 	return title
 }
 
-// scoreLine is the line under a score and its tooltip: the 95% interval; for a ranked model
-// whose interval is one point (every run passed, or none), that in words, since "100 to 100"
-// reads like a missing value; and for a provisional model how few runs it stands on, since
-// its interval only covers the challenges it has run.
-func scoreLine(provisional bool, low, high float64, graded, covered, total int, interval string) (line, title string) {
-	switch {
-	case provisional:
-		return fmt.Sprintf("(%d %s on %d of %d challenges)", graded, plural(graded, "run", "runs"), covered, total), "provisional, so not placed; 95% interval over the challenges it has run: " + interval
-	case low == high && high == 100:
-		return fmt.Sprintf("all %d runs passed", graded), "95% interval of the score: " + interval
-	case low == high && high == 0:
-		return "no run passed", "95% interval of the score: " + interval
-	}
-	return interval, "95% interval of the score"
-}
-
-// boardBefore is the one board order every page uses: ranked models first, then by score,
-// then by the low end of the score's interval, then by name. decided is false when the two
-// rows are the same model, which a caller may order further.
-func boardBefore(aRanked, bRanked bool, aScore, bScore, aLow, bLow float64, aModel, bModel string) (before, decided bool) {
+// boardBefore is the one board order every page uses: ranked models first, then by shown
+// score (tenths), then by the share of hidden tests passed, then by name. Only the order
+// within a place depends on the hidden share. decided is false when the two rows are the same
+// model, which a caller may order further.
+func boardBefore(aRanked, bRanked bool, aTenths, bTenths int, aHidden, bHidden float64, aModel, bModel string) (before, decided bool) {
 	switch {
 	case aRanked != bRanked:
 		return aRanked, true
-	case aScore != bScore:
-		return aScore > bScore, true
-	case aLow != bLow:
-		return aLow > bLow, true
+	case aTenths != bTenths:
+		return aTenths > bTenths, true
+	case aHidden != bHidden:
+		return aHidden > bHidden, true
 	case aModel != bModel:
 		return aModel < bModel, true
 	}
 	return false, false
 }
+
+// placeRow is one board row as scorePlaces sees it.
+type placeRow struct {
+	Model  string
+	Tenths int
+	Ranked bool
+}
+
+// scorePlaces gives each ranked row its place, standard competition ranking on the shown
+// score: 1 + the number of ranked models whose shown score is strictly higher, so equal
+// scores share a place and the next place skips (1, =2, =2, 4). A model with several rows
+// (/bench) counts once. shared is true when a row of another model has the same place;
+// provisional rows get place 0.
+func scorePlaces(rows []placeRow) (place []int, shared []bool) {
+	place, shared = make([]int, len(rows)), make([]bool, len(rows))
+	for i, s := range rows {
+		if !s.Ranked {
+			continue
+		}
+		above := map[string]bool{}
+		for _, o := range rows {
+			if o.Ranked && o.Tenths > s.Tenths {
+				above[o.Model] = true
+			}
+		}
+		place[i] = 1 + len(above)
+	}
+	for i := range rows {
+		for j := range rows {
+			if place[i] > 0 && place[i] == place[j] && rows[i].Model != rows[j].Model {
+				shared[i] = true
+			}
+		}
+	}
+	return place, shared
+}
+
+// hiddenShare is the tie order's measure: the share of hidden tests a model's runs passed,
+// averaged over the challenges it has graded runs on, each weighing the same, as the score
+// does (hidden holds each challenge's share, hiddenCredit).
+func hiddenShare(counts map[string]overallCount, hidden map[string]float64, challenges []string) float64 {
+	sum, n := 0.0, 0
+	for _, c := range challenges {
+		if counts[c].Graded > 0 {
+			sum += hidden[c]
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return sum / float64(n)
+}
+
+// hiddenCredit is the SQL sum of the hidden tests a challenge's graded runs passed, out of the
+// challenge's full suite (s.size: the most hidden tests any run reported, as suiteSizes): a
+// solved run passes them all; a blank or collapsed total (a patch that broke the build reports
+// "0 of 1") counts as none passed.
+const hiddenCredit = `COALESCE(sum(CASE WHEN r.status='passed' THEN s.size WHEN r.hidden_total=s.size THEN min(COALESCE(r.hidden_passed,0),s.size) ELSE 0 END),0)`
 
 // boardPlace scales a 0-based place on a board of n rows from 1 (first) to 0 (last).
 func boardPlace(index, n int) float64 {
@@ -177,8 +234,8 @@ func placeOn(board []string, model string) int {
 	return -1
 }
 
-// overallScores computes and orders the overall board: ranked models by score (then the
-// interval's low end, then name: boardBefore), then the provisional ones the same way.
+// overallScores computes and orders the overall board: ranked models by shown score (then the
+// hidden share, then name: boardBefore), then the provisional ones the same way.
 func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
@@ -229,7 +286,8 @@ func overallScores(in overallInput) []overallRow {
 			x.MedianTime, _ = formatInference(sql.NullInt64{Int64: median(ms), Valid: true}, sql.NullString{String: "measured", Valid: true})
 		}
 		x.Score, _ = passRateScore(counts, in.Challenges)
-		x.ScoreText = fmt.Sprintf("%.0f", x.Score)
+		x.Tenths, x.ScoreText = shownTenths(x.Score), scoreText(x.Score)
+		x.HiddenShare = hiddenShare(counts, in.Hidden[model], in.Challenges)
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
 		x.SpeedText = fmt.Sprintf("%.0f", 100*x.Speed)
@@ -256,19 +314,18 @@ func overallScores(in overallInput) []overallRow {
 		x, s := &rows[i], stats[rows[i].Model]
 		x.Low, x.High, x.RankLow, x.RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
 		x.IntervalText, x.RankRangeText = intervalText(s.Low, s.High), rankRangeText(s.RankLow, s.RankHigh)
-		x.ScoreLine, x.ScoreTitle = scoreLine(!ranked(*x), s.Low, s.High, x.Graded, x.Covered, x.Total, x.IntervalText)
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
-		before, _ := boardBefore(ranked(a), ranked(b), a.Score, b.Score, a.Low, b.Low, a.Model, b.Model)
+		before, _ := boardBefore(ranked(a), ranked(b), a.Tenths, b.Tenths, a.HiddenShare, b.HiddenShare, a.Model, b.Model)
 		return before
 	})
-	spans := make([]placeSpan, len(rows))
+	keys := make([]placeRow, len(rows))
 	for i := range rows {
-		spans[i] = placeSpan{Low: rows[i].Low, High: rows[i].High, Ranked: ranked(rows[i])}
+		keys[i] = placeRow{Model: rows[i].Model, Tenths: rows[i].Tenths, Ranked: ranked(rows[i])}
 		rows[i].FirstProvisional = !ranked(rows[i]) && (i == 0 || ranked(rows[i-1]))
 	}
-	place, shared := intervalPlaces(spans)
+	place, shared := scorePlaces(keys)
 	for i := range rows {
 		rows[i].Rank, rows[i].Tied = place[i], shared[i]
 	}
@@ -316,7 +373,7 @@ func (a *app) loadOverall() (overallInput, error) {
 // args) keeps: every challenge, or with played only the challenges those runs cover.
 // Challenges are in ID order, as on the home page.
 func (a *app) loadOverallWhere(where string, args []any, played bool) (overallInput, error) {
-	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedCompute: map[string][]int64{}, QuietMS: map[string][]int64{}}
+	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedCompute: map[string][]int64{}, QuietMS: map[string][]int64{}, Hidden: map[string]map[string]float64{}}
 	query, queryArgs := "SELECT id FROM challenges ORDER BY id", []any(nil)
 	if played {
 		query, queryArgs = "SELECT DISTINCT r.challenge_id FROM runs r WHERE r.status IN ('passed','failed') AND "+where+" ORDER BY r.challenge_id", args
@@ -337,8 +394,9 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 	if e = rows.Err(); e != nil {
 		return in, e
 	}
-	// The thinking tag follows what the runs showed (thinking_seen), as on the boards.
-	rows, e = a.db.Query(`SELECT r.challenge_id,r.model_name,count(*),COALESCE(sum(r.status='passed'),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL) FROM runs r WHERE r.status IN ('passed','failed') AND `+where+` GROUP BY r.challenge_id,r.model_name`, args...)
+	// The thinking tag follows what the runs showed (thinking_seen), as on the boards. The hidden
+	// tests passed (hiddenCredit) order equal scores.
+	rows, e = a.db.Query(`SELECT r.challenge_id,r.model_name,count(*),COALESCE(sum(r.status='passed'),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL),`+hiddenCredit+`,COALESCE(max(s.size),0) FROM runs r LEFT JOIN (SELECT challenge_id,max(hidden_total) AS size FROM runs WHERE hidden_total>0 GROUP BY challenge_id) s ON s.challenge_id=r.challenge_id WHERE r.status IN ('passed','failed') AND `+where+` GROUP BY r.challenge_id,r.model_name`, args...)
 	if e != nil {
 		return in, e
 	}
@@ -346,14 +404,18 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 		var challenge, model string
 		var n overallCount
 		var think, params bool
-		if e = rows.Scan(&challenge, &model, &n.Graded, &n.Solved, &think, &params); e != nil {
+		var credit, suite int64
+		if e = rows.Scan(&challenge, &model, &n.Graded, &n.Solved, &think, &params, &credit, &suite); e != nil {
 			rows.Close()
 			return in, e
 		}
 		if in.Counts[model] == nil {
-			in.Counts[model] = map[string]overallCount{}
+			in.Counts[model], in.Hidden[model] = map[string]overallCount{}, map[string]float64{}
 		}
 		in.Counts[model][challenge] = n
+		if suite > 0 && n.Graded > 0 {
+			in.Hidden[model][challenge] = float64(credit) / float64(int64(n.Graded)*suite)
+		}
 		in.Thinking[model] = in.Thinking[model] || think
 		in.HasParams[model] = in.HasParams[model] || params
 	}

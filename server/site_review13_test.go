@@ -111,15 +111,15 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	if !strings.Contains(home, th) || !strings.Contains(env.get("/bench"), th) {
 		t.Error("the Score column says what a score is, on home and /bench")
 	}
-	// mystery: 3/3 and 1/3, so 4 of 6 runs but a score of (100 + 33)/2 = 67.
+	// mystery: 3/3 and 1/3, so 4 of 6 runs but a score of (100 + 33.3)/2 = 66.7.
 	profile := env.get("/model/mystery")
-	if !strings.Contains(profile, `<dd>score 67 (95% interval `) || !strings.Contains(profile, `), solved 4 of 6 runs</dd><dd><a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd>`) {
+	if !strings.Contains(profile, `<dd class="score-summary">Score 66.7. 95% range `) || !strings.Contains(profile, ` over 6 runs.`) || !strings.Contains(profile, `<a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd>`) {
 		t.Error("the profile explains the score next to the runs solved")
 	}
 }
 
 // The board's provisional reason is the profile's, challenge by challenge, and the place
-// tooltip counts the models clearly above.
+// tooltip says how a place is counted.
 func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 	env := newBenchEnv(t)
 	fix := []byte(fixPatch)
@@ -143,7 +143,7 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 		if strings.Contains(page, "under 3 runs on 1 challenge") {
 			t.Errorf("%s: the counted form is only for long lists", path)
 		}
-		if !strings.Contains(page, `title="place = 1 &#43; the number of models clearly above (their whole interval is higher) · rank in redraws #1">1</span>`) {
+		if !strings.Contains(page, `title="place = 1 &#43; the number of models with a higher score">1</span>`) {
 			t.Errorf("%s: the place tooltip", path)
 		}
 	}

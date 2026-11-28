@@ -61,6 +61,18 @@ func TestShotsSeed(t *testing.T) {
 			bench("", env.alice, benchOpts{challenge: c, model: "nemotron-cascade-2:30b", quant: "nvfp4", think: true, patch: patch, tokens: 12000 + 1000*i, ms: 107000, late: []map[string]any{thought}, endFields: quiet(80)})
 		}
 	}
+	// Two more placed models: qwen3.5:9b passes every run too, so it shares =1 with the cascade
+	// (the boards' "=" shows), and glm-4.7-flash passes 2 of 3 seeds of each, so it is 3rd.
+	for _, c := range []string{"abc-001", "abc-002"} {
+		for i := range 3 {
+			bench("", env.bob, benchOpts{challenge: c, model: "qwen3.5:9b", patch: patch, tokens: 5000 + 500*i, ms: 30000, endFields: quiet(90)})
+			glm := patch
+			if i == 2 {
+				glm = []byte(almostPatch)
+			}
+			bench("", env.bob, benchOpts{challenge: c, model: "glm-4.7-flash", patch: glm, tokens: 7000 + 500*i, ms: 45000, endFields: quiet(90)})
+		}
+	}
 	call := map[string]any{"event": "tool.call", "name": "edit_file", "arguments": map[string]any{"path": "src/a.js", "old_text": "x", "new_text": "y"}}
 	failed := map[string]any{"event": "tool.result", "name": "edit_file", "output": "error: old_text not found in src/a.js", "bytes": 38, "truncated": false}
 	read := map[string]any{"event": "tool.call", "name": "read_file", "arguments": map[string]any{"path": "src/a.js"}}

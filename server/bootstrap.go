@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-// The Score's error bars. A model's score is the mean over challenges of its pass rate on
+// The Score's error bars, shown on the model profile only (they never decide a place). A model's score is the mean over challenges of its pass rate on
 // each, so the score varies with which challenges are on the board and with which seeds the
 // model happened to pass. A two-level bootstrap estimates both: each resample draws the
 // challenges with replacement (the same draw for every ranked model, so their ranks are
@@ -197,44 +197,9 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	return stats
 }
 
-// placeSpan is one board row's 95% interval.
-type placeSpan struct {
-	Low, High float64
-	Ranked    bool
-}
-
-// intervalPlaces gives each ranked row its place, as Chatbot Arena does: 1 + the number of
-// ranked rows whose whole interval is above its own (their low end strictly above its high
-// end). A model is placed below another only when the runs show it is worse, so models the
-// runs cannot tell apart share a place. Each row's place is its own, never chained through a
-// neighbour, and need not follow the board order. shared is true when another ranked row has
-// the same place; provisional rows get place 0.
-func intervalPlaces(spans []placeSpan) (place []int, shared []bool) {
-	place, shared = make([]int, len(spans)), make([]bool, len(spans))
-	for i, s := range spans {
-		if !s.Ranked {
-			continue
-		}
-		place[i] = 1
-		for _, o := range spans {
-			if o.Ranked && o.Low > s.High {
-				place[i]++
-			}
-		}
-	}
-	for i := range spans {
-		for j := range spans {
-			if i != j && place[i] > 0 && place[i] == place[j] {
-				shared[i] = true
-			}
-		}
-	}
-	return place, shared
-}
-
-// intervalText shows a 95% interval in whole points: "82 to 94".
+// intervalText shows a 95% interval with one decimal, as the score: "81.0 to 100.0".
 func intervalText(low, high float64) string {
-	return fmt.Sprintf("%.0f to %.0f", low, high)
+	return scoreText(low) + " to " + scoreText(high)
 }
 
 // rankRangeText shows a rank range: "rank in redraws #2 to #4", or "rank in redraws #1"
