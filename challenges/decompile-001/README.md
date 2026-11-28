@@ -13,3 +13,12 @@ and exits before the emulator runs, so no expected result exists while the playe
 On top of that, check_imports rejects a translation that imports any C symbol outside the
 runtime allowlist (dlsym, exit, printf and so on); the grade set fails closed without nm,
 which the base image gets through g++ and binutils.
+
+A translation that does not build (compile error, import gate) is an ordinary failed grade:
+every function is reported failed with the build's message, never a suite with no assertions,
+which the grading server rejects as invalid_test_report. The server gives one container 120 s
+for both sets, so each set has a 50 s SET_BUDGET (build and every function), a hung host
+process is killed after 15 s (difftest.HOST_TIMEOUT) and the functions after it still run.
+verify.sh checks four broken fixes in secret/broken-fixes (build error, crash, forbidden
+import, hang): each must fail exactly its listed functions, in a report the server accepts,
+within the budget.

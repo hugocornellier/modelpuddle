@@ -17,7 +17,7 @@ import tempfile
 
 import ppcrun
 
-HOST_TIMEOUT = 60
+HOST_TIMEOUT = 15  # under puddle_report.FUNCTION_TIMEOUT; a real host run takes milliseconds
 
 
 def s32(v):

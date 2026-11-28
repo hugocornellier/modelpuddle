@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 CHALLENGE = HERE.parent
@@ -30,7 +31,12 @@ TESTS_DIR = CHALLENGE / "tests" / "public"
 GRADE_DIR = CHALLENGE / "secret" / "tests" / "grade"
 CONFIG = json.loads((HERE / "config.json").read_text())
 TEST_MODULE, STUB_SOURCE = CONFIG["test_module"], CONFIG["stub_source"]
-BUILD_TIMEOUT, FUNCTION_TIMEOUT = 90, 120
+# The grading server gives one container 120 s for both sets (public, then grade), so each set
+# has a SET_BUDGET for its build and every function together; a function that hangs costs at most
+# FUNCTION_TIMEOUT (difftest.HOST_TIMEOUT is shorter, so its own message usually wins) and the
+# functions after it still run. A normal set takes about 3 s.
+BUILD_TIMEOUT, FUNCTION_TIMEOUT, SET_BUDGET = 20, 20, 50
+DEADLINE = time.monotonic() + SET_BUDGET
 CXXFLAGS = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fwrapv",
             "-fno-strict-aliasing", "-fPIC"]
 LINUX = sys.platform.startswith("linux")
@@ -102,12 +108,30 @@ def run_one(index, set_name, lib, host, out):
     pathlib.Path(out).write_text(json.dumps(result))
 
 
+def time_left(limit):
+    return max(0.0, min(limit, DEADLINE - time.monotonic()))
+
+
+def run_group(cmd, timeout, cwd=None):
+    """subprocess.run in its own process group, all of which is killed on timeout (a hung host
+    process would otherwise keep a CPU busy for the functions after it)."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd,
+                         start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def compile_step(cmd, workspace, cwd=None):
     """Runs one compiler command; returns None or a build-failure message."""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=BUILD_TIMEOUT, cwd=cwd)
+        p = run_group(cmd, time_left(BUILD_TIMEOUT), cwd=cwd)
     except subprocess.TimeoutExpired:
-        return f"build timed out after {BUILD_TIMEOUT} s"
+        return "build failed: the build did not finish in the test time"
     return None if p.returncode == 0 else failure_message(p, workspace)
 
 
@@ -115,7 +139,7 @@ def find_nm(cxx):
     nm = shutil.which("nm")
     if nm:
         return nm
-    p = subprocess.run([cxx, "-dumpmachine"], capture_output=True, text=True, timeout=BUILD_TIMEOUT)
+    p = run_group([cxx, "-dumpmachine"], time_left(BUILD_TIMEOUT))
     return shutil.which(p.stdout.strip() + "-nm") if p.returncode == 0 and p.stdout.strip() else None
 
 
@@ -127,7 +151,7 @@ def check_imports(objects, set_name, cxx):
         return "build failed: the grader has no nm to check the build with" if set_name == "grade" else None
     defined, used = set(), set()
     for obj in objects:
-        p = subprocess.run([nm, "-g", obj], capture_output=True, text=True, timeout=BUILD_TIMEOUT)
+        p = run_group([nm, "-g", obj], time_left(BUILD_TIMEOUT))
         if p.returncode != 0:
             return "build failed: could not list the symbols of the build"
         for ln in p.stdout.splitlines():
@@ -153,7 +177,10 @@ def build(workspace, tmp, set_name):
     shims = sorted(str(p) for p in TESTS_DIR.glob("shim_*.cpp"))
     err = compile_step([cxx] + CXXFLAGS + ["-I", str(workspace / "include"), "-c"] + sources, workspace, cwd=objdir)
     objects = sorted(str(p) for p in pathlib.Path(objdir).glob("*.o"))
-    err = err or check_imports(objects, set_name, cxx)
+    try:
+        err = err or check_imports(objects, set_name, cxx)
+    except subprocess.TimeoutExpired:
+        err = "build failed: the build did not finish in the test time"
     err = err or compile_step([cxx] + CXXFLAGS + ["-shared", "-I", str(workspace / "include")] + objects + shims +
                               (["-Wl,-z,defs"] if LINUX else []) + ["-o", lib], workspace)
     err = err or compile_step([cxx, "-std=c++17", "-O2", str(HERE / "host.cpp"), "-o", host] +
@@ -197,10 +224,14 @@ def main(argv):
             for i, name in enumerate(names):
                 res_path = os.path.join(tmp, f"result-{i}.json")
                 cmd = [sys.executable, "-I", str(pathlib.Path(__file__).resolve()), "--one", str(i), set_name, lib, host, res_path]
+                timeout = time_left(FUNCTION_TIMEOUT)
+                if timeout < 1:
+                    results.append((name, False, f"not run: the set's {SET_BUDGET} s test time ran out (an endless loop in an earlier function?)", 0))
+                    continue
                 try:
-                    p = subprocess.run(cmd, capture_output=True, text=True, timeout=FUNCTION_TIMEOUT)
+                    p = run_group(cmd, timeout)
                 except subprocess.TimeoutExpired:
-                    results.append((name, False, f"timed out after {FUNCTION_TIMEOUT} s (an endless loop?)", 0))
+                    results.append((name, False, f"timed out after {timeout:.0f} s (an endless loop?)", 0))
                     continue
                 if p.returncode < 0:
                     results.append((name, False, f"your code crashed the test process ({signal.Signals(-p.returncode).name})", 0))
@@ -215,20 +246,21 @@ def main(argv):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if suite_message:
-        report = {"numPassedTests": 0, "numFailedTests": len(names), "numTotalTests": len(names),
-                  "testResults": [{"name": "build", "message": deslash(suite_message), "assertionResults": []}]}
-    else:
-        n_pass = sum(1 for r in results if r[1])
-        report = {"numPassedTests": n_pass, "numFailedTests": len(results) - n_pass, "numTotalTests": len(results),
-                  "testResults": [{"name": TEST_MODULE, "message": "", "assertionResults": [
-                      {"fullName": n, "title": n, "status": "passed" if ok else "failed",
-                       "failureMessages": [] if ok else [deslash(m)]} for n, ok, m, _ in results]}]}
+        # A build that fails is the translation's failure, not the runner's: every function is
+        # reported failed with the build's message. A suite with no assertions is an invalid report
+        # to the grading server (countTests), which would grade the run "hidden ?/?" instead of 0/N.
+        results = [(n, False, suite_message, 0) for n in names]
+    n_pass = sum(1 for r in results if r[1])
+    report = {"numPassedTests": n_pass, "numFailedTests": len(results) - n_pass, "numTotalTests": len(results),
+              "testResults": [{"name": TEST_MODULE, "message": "", "assertionResults": [
+                  {"fullName": n, "title": n, "status": "passed" if ok else "failed",
+                   "failureMessages": [] if ok else [deslash(m)]} for n, ok, m, _ in results]}]}
     if out == "-":
         print(f"{report['numPassedTests']} of {report['numTotalTests']} functions match ({set_name})")
         if suite_message:
             print(suite_message)
         for n, ok, m, cases in results:
-            print(f"  {'PASS' if ok else 'FAIL'}  {n} ({cases} cases)" + ("" if ok else f": {m}"))
+            print(f"  {'PASS' if ok else 'FAIL'}  {n} ({cases} cases)" + ("" if ok else ": not run" if suite_message else f": {m}"))
     else:
         pathlib.Path(out).write_text(json.dumps(report))
     return 0 if report["numPassedTests"] == report["numTotalTests"] else 1
