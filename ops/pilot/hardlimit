@@ -1,0 +1,39 @@
+#!/usr/bin/perl
+# hardlimit SECONDS COMMAND...: run COMMAND in its own process group and end the whole group after
+# SECONDS (SIGTERM, then SIGKILL 10 s later), or when hardlimit itself gets SIGTERM/SIGINT/SIGHUP.
+# Exit status: COMMAND's, or 124 on timeout.
+#
+# Why not `perl -e 'alarm shift; exec @ARGV'`: the alarm survives exec, but a Go program (puddle,
+# modelpuddle-server, go) catches SIGALRM and ignores it, so that wrapper never stops one.
+use strict;
+use warnings;
+use POSIX ();
+
+my $limit = shift @ARGV;
+die "usage: hardlimit SECONDS COMMAND...\n" unless defined $limit && $limit =~ /^\d+$/ && @ARGV;
+my $pid = fork;
+die "hardlimit: fork: $!\n" unless defined $pid;
+if ($pid == 0) {
+	setpgrp(0, 0);
+	exec { $ARGV[0] } @ARGV or do { print STDERR "hardlimit: exec $ARGV[0]: $!\n"; POSIX::_exit(127) };
+}
+my $timedout = 0;
+sub end_group {
+	kill 'TERM', -$pid;
+	for (1 .. 10) { sleep 1; return if waitpid($pid, POSIX::WNOHANG()) == $pid && !kill(0, -$pid); }
+	kill 'KILL', -$pid;
+}
+$SIG{ALRM} = sub { $timedout = 1; print STDERR "hardlimit: $ARGV[0] still running after ${limit}s; ending it\n"; end_group(); };
+$SIG{$_} = sub { end_group(); POSIX::_exit(143) } for qw(TERM INT HUP);
+alarm $limit;
+my $st;
+while (1) {
+	my $r = waitpid($pid, 0);
+	if ($r == $pid) { $st = $?; last; }
+	if ($r == -1 && !$!{EINTR}) { $st = 255 << 8; last; }
+}
+alarm 0;
+# The command's own children may outlive it; they belong to the run, so they go too.
+kill 'KILL', -$pid if kill 0, -$pid;
+exit 124 if $timedout;
+exit($st & 127 ? 128 + ($st & 127) : $st >> 8);

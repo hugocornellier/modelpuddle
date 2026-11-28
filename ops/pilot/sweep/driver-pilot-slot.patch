@@ -1,0 +1,37 @@
+--- a/driver.sh	2026-11-27 19:37:08
++++ b/driver.sh	2026-11-27 19:37:08
+@@ -140,6 +140,17 @@
+ 	return 0
+ }
+ 
++# Pilot slot (Bench v2 PLAN gate 6): bench-v2/pilots/PENDING.txt lines whose model is installed,
++# through scripts/pilots.sh (local pilot server, own PUDDLE_HOME, never production). Called after
++# a model's bench and uploads, before its removal, so a pilot can ride the model on disk.
++pilots() {
++	stopped && return 0
++	grep -qv '^ *#' /Users/hugocornellier/modelpuddle-local/bench-v2/pilots/PENDING.txt 2>/dev/null || return 0
++	note "pilot slot: start"
++	/Users/hugocornellier/modelpuddle-local/scratch-bench/pilot/bin/hardlimit 43200 nice -n 10 /bin/zsh $M/scripts/pilots.sh >> $M/logs/pilots.log 2>&1
++	note "pilot slot: end (exit $?)"
++}
++
+ submit_missing() {  # this model's unsubmitted runs only
+ 	local id
+ 	for id in $(/usr/bin/python3 -I $M/scripts/missing_ids.py "$1"); do
+@@ -187,6 +198,8 @@
+ 	runs=$(echo "$row" | cut -f2); up=$(echo "$row" | cut -f3); solved=$(echo "$row" | cut -f4)
+ 	note "$tag: runs $runs, uploaded $up, solved $solved/21 ($(echo "$row" | cut -f5))"
+ 	stopped && { results; return 1; }
++	pilots
++	stopped && { results; return 1; }
+ 	if (( runs == 21 && up == 21 )); then
+ 		remove_model $tag
+ 		echo "BENCHED runs $runs uploaded $up solved $solved" > $res.final
+@@ -234,6 +247,7 @@
+ 	one $tag || { note "$tag: step ended early (STOP or engine)"; break; }
+ done
+ stopped || reruns
++stopped || { start_engine && pilots; }
+ wait_prefetch
+ eng stop >> $M/logs/engine-ctl.log 2>&1
+ results
