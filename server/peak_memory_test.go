@@ -75,7 +75,7 @@ func TestPeakMemoryFromBenchRuns(t *testing.T) {
 			t.Errorf("%s: peak memory styled like the other overall values: %v", path, big)
 		}
 	}
-	if page := env.get("/"); !strings.Contains(page, "<small>Peak memory n/a: not measured yet for this model. It is never estimated.</small>") {
+	if page := env.get("/"); !strings.Contains(page, "<p>Peak memory n/a: not measured yet for this model. It is never estimated.</p>") {
 		t.Error("home: no n/a footnote")
 	}
 	if page := env.get("/model/ornith:35b"); !strings.Contains(page, `<dt><a href="/about#peak-memory">Peak memory</a></dt><dd class="big" title="22.2 GB at 64K context, Q4_K_M, 20.1 GB of it in GPU memory">22.2 GB</dd><dd>loaded at 64K context · Q4_K_M · leave some headroom above it</dd>`) {

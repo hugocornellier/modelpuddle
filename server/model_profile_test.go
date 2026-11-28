@@ -175,21 +175,21 @@ func TestModelProfilePage(t *testing.T) {
 		`<a class="mono cid" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
-		"Provisional models are not yet run on every challenge, or have under 3 runs on one",
-		"Score is the percentage of runs solved, averaged over the challenges so each counts the same (100.0 = every run of every challenge solved).",
-		`<a href="/about#scoring">How scoring works</a>`,
+		"<p>Provisional models are not yet run on every challenge, or have fewer than 3 runs on one. They come after the ranked models.</p>",
+		"<p>Score: the share of runs solved, averaged over the challenges. Each challenge counts the same. 100.0 means every run of every challenge was solved.</p>",
+		`<p class="info-more"><a href="/about#scoring">Full details</a></p>`,
 		`<dt>Strongest</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd><dd>1/1 solved, its highest solve rate</dd>`,
 		`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd><dd>1/2 solved, its lowest solve rate</dd>`,
 		`<td class="mono">not checked</td><td class="mono">0</td><td class="mono">cap hit</td>`,
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
-		"<th>Least compute</th>", `Least compute is the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.`,
+		"<th>Least compute</th>", `<p>Least compute: the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.</p>`,
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
 		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th><th>Solved</th><th title="median inference of a quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score)">Speed</th><th title="median nominal compute of a solved run (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
 		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, median 19.7 TFLOP shown as 20;
 		// first on both Least compute boards it solved. hf.co/org/m:q4 has no parameter count.
 		`<td class="mono"><span class="token-value">2.0 s</span><small>median</small><small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating 100</small></td><td class="mono"><span class="token-value">~20 TFLOP</span><small>per solve</small><small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating 100</small></td>`,
 		`<td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating 0</small></td><td class="mono"><span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute rating</small></td>`,
-		"n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute rating. Its place and score do not change.",
+		"<p>n/a, size unknown: no official active parameter count is known for the model. So it has no compute figure and no compute rating. Its place and Score do not change.</p>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
@@ -245,7 +245,7 @@ func TestModelProfilePage(t *testing.T) {
 	// says why once.
 	perChallenge := slash[strings.Index(slash, `<h2 class="section-label">Per challenge</h2>`):]
 	perChallenge = perChallenge[:strings.Index(perChallenge, "</section>")]
-	if !strings.Contains(perChallenge, `<td class="mono">n/a, size unknown</td>`) || strings.Count(perChallenge, "active parameter count unknown") != 1 || !strings.Contains(slash, "it needs the model's active parameter count, so for this model it is n/a, size unknown: active parameter count unknown") {
+	if !strings.Contains(perChallenge, `<td class="mono">n/a, size unknown</td>`) || strings.Count(perChallenge, "count is unknown") != 1 || !strings.Contains(slash, "It needs the model's active parameter count. This model's count is unknown, so it is n/a, size unknown.") {
 		t.Error("a model with no parameter count must say so in its Least compute column")
 	}
 	// A challenge the model never ran says so in every cell.

@@ -130,7 +130,7 @@ func TestBenchHardwareOnceWhenShared(t *testing.T) {
 	env.bench(env.alice, benchOpts{model: "b", patch: []byte(fixPatch)})
 	for _, path := range []string{"/bench", "/c/abc-001?preset=minimal"} {
 		page := env.get(path)
-		if strings.Contains(page, "<th>Hardware</th>") || strings.Contains(page, `class="hardware-cell"`) || !strings.Contains(page, `<p class="board-explanation">All runs on Apple M4 Max. Score:`) {
+		if strings.Contains(page, "<th>Hardware</th>") || strings.Contains(page, `class="hardware-cell"`) || !strings.Contains(page, `</table></div><p class="board-explanation board-common">All runs on Apple M4 Max.</p>`) {
 			t.Errorf("%s: one machine is said once, with no column", path)
 		}
 	}

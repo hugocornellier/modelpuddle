@@ -704,7 +704,7 @@ func TestBenchDuplicateSeedRejected(t *testing.T) {
 	if n != 8 {
 		t.Fatalf("%d runs stored, want 8", n)
 	}
-	if !strings.Contains(env.get("/bench"), "Self-reported runs, graded by the server") {
+	if !strings.Contains(infoTip(env.get("/bench"), "How this board works"), "Runs are self-reported. The server grades every one.") {
 		t.Fatal("/bench does not say the runs are self-reported")
 	}
 	// Freestyle uploads are not deduplicated.
@@ -1114,7 +1114,7 @@ func TestBenchMachineRecord(t *testing.T) {
 	if rows[1].model != "unknown-model" || rows[1].time != "no quiet solve" || rows[1].quiet != "" {
 		t.Fatalf("a run without a machine record must not count as quiet: %+v", rows)
 	}
-	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "speed counts only <a href=\"/about#quiet\" target=\"_top\">quiet-machine</a> runs") {
+	if !strings.Contains(infoTip(env.get("/c/abc-001?preset=minimal"), "How this board works"), "Speed counts only runs on a <a href=\"/about#quiet\" target=\"_top\">quiet machine</a>.") {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	// "~" is a no-break space.

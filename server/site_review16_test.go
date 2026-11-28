@@ -148,8 +148,8 @@ func TestModelFilteredRecordHistory(t *testing.T) {
 func TestSiteReview16SmallFixes(t *testing.T) {
 	env := newBenchEnv(t)
 	solved := env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), seed: 4242, start: map[string]any{"sampler": map[string]any{"top_p": 0.95, "seed": 4242}}})
-	explainer := `<p class="board-explanation">Fewest tokens: <a href="/about#tokens" target="_top">input + output tokens</a> per solved run. The same on any hardware.</p>`
-	if !strings.Contains(env.get("/c/abc-001?sort=tokens"), explainer) || strings.Contains(env.get("/c/abc-001?sort=time"), "Fewest tokens: <a") || strings.Contains(env.get("/c/abc-001?sort=compute"), "Fewest tokens: <a") {
+	explainer := `<p>Fewest tokens ranks by <a href="/about#tokens" target="_top">input + output tokens</a> per solved run. The same on any hardware.</p>`
+	if !strings.Contains(infoTip(env.get("/c/abc-001?sort=tokens"), "How this board works"), explainer) || strings.Contains(env.get("/c/abc-001?sort=time"), "Fewest tokens ranks") || strings.Contains(env.get("/c/abc-001?sort=compute"), "Fewest tokens ranks") {
 		t.Error("only the Fewest tokens board has its explainer")
 	}
 	if board := env.get("/c/abc-001"); !strings.Contains(board, `<nav class="tabs size-tabs" aria-label="Model size">`) {

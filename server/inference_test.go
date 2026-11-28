@@ -190,7 +190,7 @@ func TestFastestBoardAndRunDisplay(t *testing.T) {
 	if err != nil || strings.Contains(string(css), "depth-bar-") || strings.Contains(string(css), ".depth-track") {
 		t.Fatal("depth bar CSS remains", err)
 	}
-	if strings.Count(page, `<td><a href="/u/BOB">BOB</a>`) != 1 || !strings.Contains(page, "Hardware</th>") || !strings.Contains(page, "Inference time depends on the hardware") || strings.Contains(page, `class="tag demo"`) || strings.Contains(page, "<th>Date</th>") {
+	if strings.Count(page, `<td><a href="/u/BOB">BOB</a>`) != 1 || !strings.Contains(page, "Hardware</th>") || !strings.Contains(infoTip(page, "How this board works"), "Fastest ranks by inference time, which depends on the hardware.") || strings.Contains(page, `class="tag demo"`) || strings.Contains(page, "<th>Date</th>") {
 		t.Fatal("fastest board ranking or columns wrong")
 	}
 	cellStart := strings.Index(tokenPage, `<span class="token-value mono">`)

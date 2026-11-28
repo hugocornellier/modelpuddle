@@ -61,7 +61,7 @@ func TestComputeBoardListsUnknownParams(t *testing.T) {
 	if !strings.Contains(unranked, `<span class="token-value mono">n/a</span><span class="token-split mono score-secondary">500 tokens</span></td>`) || strings.Contains(unranked, "active params</span>") {
 		t.Errorf("an unranked row shows n/a and its tokens, and no active params: %s", unranked)
 	}
-	if !strings.Contains(board, "Models whose active parameter count is unknown are listed apart, under Not ranked") || strings.Contains(board, "Unranked: no quiet run") {
+	if !strings.Contains(infoTip(board, "How this board works"), "A model whose active parameter count is unknown is listed under Not ranked, with its tokens.") || strings.Contains(board, "Unranked: no quiet run") {
 		t.Error("the compute board explains its unranked section, in its own words")
 	}
 	// The model chips list them too, and the other boards are unchanged.
@@ -104,7 +104,7 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	if !strings.Contains(row, unknown) || strings.Contains(row, "Least compute board, 0 is last") {
 		t.Errorf("the marker belongs to mystery's row, which has no compute rating: %s", row)
 	}
-	if !strings.Contains(overall, "<small>n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute rating. Its place and score do not change.</small>") {
+	if !strings.Contains(overall, "<p>n/a, size unknown: no official active parameter count is known for the model. So it has no compute figure and no compute rating. Its place and Score do not change.</p>") {
 		t.Error("the footnote must explain n/a, size unknown")
 	}
 	th := `<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th>`
@@ -155,7 +155,7 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 	if got := provisionalDetail(counts, []string{"c1", "c2", "c3", "c4"}, "under 3 runs on 4 challenges"); got != "under 3 runs on 4 challenges" {
 		t.Errorf("counted form: %q", got)
 	}
-	if !strings.Contains(env.get("/bench"), "at least 3 seeded runs per challenge (placed models), every graded run counted") {
+	if !strings.Contains(env.get("/bench"), "Placed models have at least 3 seeded runs per challenge. Every graded run counts.") {
 		t.Error("the /bench intro must limit its 3 runs to placed models")
 	}
 	about := env.get("/about")

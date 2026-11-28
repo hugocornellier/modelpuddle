@@ -183,23 +183,19 @@ func hexLab(h string) [3]float64 {
 	return [3]float64{116*y - 16, 500 * (x - y), 200 * (y - z)}
 }
 
-// The small print under the /bench table stays short: the score, the place rule, what is not
-// scored, and the scoring link.
+// The /bench info toggle stays short (the prompt, the rules, the score, the place rule, what is
+// not scored, uploads and the scoring link), and the table keeps only the shared machine line.
 func TestBenchSmallPrintShort(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch)})
 	page := env.get("/bench")
-	m := regexp.MustCompile(`</table></div><p class="board-explanation">(.*?)</p>`).FindStringSubmatch(page)
-	if m == nil {
-		t.Fatal("no small print under the bench table")
+	if !strings.Contains(page, `</table></div><p class="board-explanation board-common">All runs on Apple M4 Max.</p>`) {
+		t.Error("the table must name the shared hardware once, under it")
 	}
-	// The one machine every run used is stated first, in place of a Hardware column; it is not counted.
-	if !strings.HasPrefix(m[1], "All runs on Apple M4 Max. ") {
-		t.Errorf("small print must name the shared hardware: %s", m[1])
-	}
-	words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(strings.TrimPrefix(m[1], "All runs on Apple M4 Max. "), "")))
-	if words > 50 || !strings.Contains(m[1], `<a href="/about#scoring" target="_top">How scoring works</a>`) || !strings.Contains(m[1], `href="/about#quiet"`) {
-		t.Errorf("small print is %d words (want at most 50) or lacks its links: %s", words, m[1])
+	info := infoTip(page, "How this board works")
+	words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(info, "")))
+	if words > 120 || !strings.Contains(info, `<a href="/about#scoring" target="_top">How scoring works</a>`) || !strings.Contains(info, `href="/about#quiet"`) {
+		t.Errorf("the info toggle is %d words (want at most 120) or lacks its links: %s", words, info)
 	}
 }
 

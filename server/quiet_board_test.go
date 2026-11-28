@@ -48,7 +48,7 @@ func TestFastestShowsBusyOnlyModelsUnranked(t *testing.T) {
 	if !strings.Contains(table, "<tr><td>1</td>") || !strings.Contains(table, "<tr><td>2</td>") || strings.Contains(table, "<tr><td>3</td>") {
 		t.Fatalf("unranked rows must not take a rank: %s", table)
 	}
-	if !strings.Contains(board, "are ranked.<small>Models whose passing runs were all on a busy machine are listed apart, under Not ranked") {
+	if !strings.Contains(infoTip(board, "How this board works"), "are ranked.</p><p>A model whose passing runs were all on a busy machine is listed under Not ranked, with its time.") {
 		t.Fatal("fastest note does not explain the unranked rows")
 	}
 	if !strings.Contains(board, `href="/c/abc-001?sort=time&amp;model=model-b"`) {

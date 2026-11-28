@@ -216,9 +216,9 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 	}
 	for _, path := range []string{"/", "/bench", "/model/solid"} {
 		page := env.get(path)
-		line := `<a href="/about#tied">share a place</a> (=2), and the next place skips a number.`
+		line := `Same Score, <a href="/about#tied">same place</a> (=2). The next place skips a number.`
 		if path == "/bench" {
-			line = `<a href="/about#tied" target="_top">share a place</a> (=2)`
+			line = `Same Score, <a href="/about#tied" target="_top">same place</a> (=2).`
 		}
 		if !strings.Contains(page, "<th>Place</th>") || strings.Contains(page, "<th>Rank</th>") || !strings.Contains(page, line) {
 			t.Errorf("%s: Place column and footnote line", path)
@@ -337,7 +337,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	runs := `<td><span class="token-value mono">100.0</span></td>`
-	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="9">Provisional (not placed)</td></tr>`} {
+	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="8">Provisional (not placed)</td></tr>`} {
 		page := env.get(path)
 		i, j, k := strings.Index(page, `href="/model/ranked"`), strings.Index(page, divider), strings.Index(page, `href="/model/newcomer"`)
 		if strings.Count(page, divider) != 1 || !(i < j && j < k) || !strings.Contains(page[k:], runs) {

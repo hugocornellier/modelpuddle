@@ -6,43 +6,41 @@ import (
 	"testing"
 )
 
-// Each preset tab opens with its own intro, the intro is short and says what --submit
-// uploads only through /about, a row's View opens the model's profile, and the guided empty
-// state shows its command in the copyable box rather than as inline code.
+// Each preset tab opens with its own intro, folded in its info toggle, which says what --submit
+// uploads only through /about; the model name, not a Profile column, opens the model's profile,
+// and the guided empty state shows its command in the copyable box rather than as inline code.
 func TestBenchIntrosPerTabAndProfileLinks(t *testing.T) {
 	env := newBenchEnv(t)
 	run := env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch)})
 	intros := map[string]string{
-		"/bench":                    "The minimal prompt gives the model only the task",
-		"/bench?preset=guided":      "The guided prompt adds a work plan",
-		"/bench/custom":             "A person wrote each custom prompt",
-		"/c/abc-001?preset=minimal": "The minimal prompt gives the model only the task",
-		"/c/abc-001?preset=guided":  "The guided prompt adds a work plan",
-		"/c/abc-001?preset=custom":  "A person wrote each custom prompt",
+		"/bench":                    "<p>Minimal prompt: the model gets the task and nothing on how to work.</p>",
+		"/bench?preset=guided":      "<p>Guided prompt: the task plus a work plan.",
+		"/bench/custom":             "<p>Custom prompts: a person wrote each one.",
+		"/c/abc-001?preset=minimal": "<p>Minimal prompt: the model gets the task and nothing on how to work.</p>",
+		"/c/abc-001?preset=guided":  "<p>Guided prompt: the task plus a work plan.",
+		"/c/abc-001?preset=custom":  "<p>Custom prompts: a person wrote each one.",
 	}
-	others := []string{"The minimal prompt gives", "The guided prompt adds", "A person wrote each custom prompt"}
+	others := []string{"<p>Minimal prompt:", "<p>Guided prompt:", "<p>Custom prompts:"}
 	for path, want := range intros {
-		page := env.get(path)
-		intro := page[strings.Index(page, `<p class="board-explanation">`):]
-		intro = intro[:strings.Index(intro, "</p>")]
-		if !strings.Contains(intro, want) {
+		intro := infoTip(env.get(path), "How this board works")
+		if !strings.HasPrefix(intro, want) {
 			t.Errorf("%s: intro must open with %q: %s", path, want, intro)
 		}
 		for _, other := range others {
-			if other != want[:len(other)] && strings.Contains(intro, other) {
+			if !strings.HasPrefix(want, other) && strings.Contains(intro, other) {
 				t.Errorf("%s: intro repeats another tab's %q", path, other)
 			}
 		}
 		if !strings.Contains(intro, `href="/about#uploads"`) || strings.Contains(intro, "picks which runs") {
 			t.Errorf("%s: intro must link to /about#uploads and not suggest cherry-picking: %s", path, intro)
 		}
-		if words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(intro, ""))); words > 75 {
+		if words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(intro, ""))); words > 120 {
 			t.Errorf("%s: intro has %d words, want it short", path, words)
 		}
 	}
 	board := env.get("/bench")
-	if !strings.Contains(board, `<th>Profile</th>`) || !strings.Contains(board, `<td><a href="/model/qwen3.5:9b" title="model profile">View</a></td>`) || strings.Contains(board, `href="/r/`+run+`">View`) {
-		t.Error("a /bench row's View must open the model profile, not one run")
+	if strings.Contains(board, `<th>Profile</th>`) || strings.Contains(board, `title="model profile">View</a>`) || !strings.Contains(board, `<a class="model-link" href="/model/qwen3.5:9b"`) || strings.Contains(board, `href="/r/`+run+`">View`) {
+		t.Error("a /bench row's model name opens the model profile, with no Profile column and no run link")
 	}
 	guided := env.get("/bench?preset=guided")
 	if strings.Contains(guided, "<code>puddle bench") || !strings.Contains(guided, `<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands">`) {

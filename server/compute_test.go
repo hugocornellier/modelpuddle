@@ -82,7 +82,7 @@ func TestLeastComputeBoardAndRunPage(t *testing.T) {
 		t.Fatal("fastest board should rank moe-model's 4.0 s run (bob's) first and leave carol (no measured time) off")
 	}
 	board := get("/c/abc-001?sort=compute")
-	if !strings.Contains(board, "<th>Rank</th><th>Model</th><th>Compute</th><th>Quant</th>") || !strings.Contains(board, "Nominal compute</a>: 2 × active parameters × tokens") {
+	if !strings.Contains(board, "<th>Rank</th><th>Model</th><th>Compute</th><th>Quant</th>") || !strings.Contains(infoTip(board, "How this board works"), "nominal compute</a>: 2 × active parameters × tokens") {
 		t.Fatalf("compute board header or explanation missing: %s", board)
 	}
 	// first: 2 × 27e9 × 100 = 5.4 TFLOP; bob: 2 × 3e9 × 1000 = 6.0 TFLOP; bob's other run is 12 TFLOP.
