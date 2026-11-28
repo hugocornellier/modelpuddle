@@ -54,6 +54,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err = setBenchFloor(os.Getenv("PUDDLE_BENCH_MIN_HARNESS"), os.Getenv("PUDDLE_BENCH_MIN_HARNESS_MODE")); err != nil {
+		log.Fatal(err)
+	}
 	if err = requireDataDir(c.dataDir); err != nil {
 		log.Fatal(err)
 	}

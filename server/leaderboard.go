@@ -60,9 +60,10 @@ type challengeCard struct {
 
 // boardRuns is the SQL condition for the runs the home table and the challenge boards count:
 // benchmark runs of the minimal preset at its current prompt version (the default Benchmark
-// board of /bench). The hash is hex, so it is safe to inline.
+// board of /bench) that the harness floor counts (harnessCounted). The hash is hex, so it is
+// safe to inline.
 func boardRuns(alias string) string {
-	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.preset_id='minimal' AND %[1]s.preset_sha256='%[2]s'", alias, currentPresetSHA("minimal"))
+	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.preset_id='minimal' AND %[1]s.preset_sha256='%[2]s'", alias, currentPresetSHA("minimal")) + harnessCounted(alias)
 }
 
 // measuredTime keeps the runs with a measured inference time. quietTime is the Fastest

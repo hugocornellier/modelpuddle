@@ -39,8 +39,8 @@ func mkdirSharedTemp(parent, prefix string) (string, error) {
 	return "", errors.New("could not allocate unique shared directory")
 }
 
-// errDuplicateRun is a bench run whose user, challenge, model, thinking, prompt and seed match
-// a run already stored and not rejected (the runs_bench_seed index).
+// errDuplicateRun is a bench run whose user, challenge, model, thinking, prompt, seed and harness
+// match a run already stored and not rejected (the runs_bench_seed index).
 var errDuplicateRun = errors.New("duplicate bench run")
 
 // errBenchQueueFull is a queued bench run whose user already has maxQueuedBench benchmark runs

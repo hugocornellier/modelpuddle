@@ -820,6 +820,7 @@ func median(values []int64) int64 {
 // With every the score counts every challenge (as the home page does); otherwise only
 // the challenges the runs cover.
 func (a *app) benchBoard(scope string, args []any, colors modelBadges, every bool) ([]benchRow, error) {
+	scope += harnessCounted("r")
 	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen,r.compute_flops FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
@@ -1064,14 +1065,14 @@ type presetVersion struct {
 
 // presetVersions lists a built-in preset's prompt versions on a challenge: the current one
 // first (even before it has runs; none when the newest harness drops the preset), then every
-// older version with graded runs, newest first.
+// older version with graded runs the harness floor counts, newest first.
 func (a *app) presetVersions(challengeID, presetID string) ([]presetVersion, error) {
 	current := currentPresetSHA(presetID)
 	var versions []presetVersion
 	if current != "" {
 		versions = append(versions, presetVersion{SHA: current, Short: shortSHA(current), Date: "current"})
 	}
-	rows, e := a.db.Query(`SELECT preset_sha256,MIN(submitted_at) FROM runs WHERE track='benchmark' AND challenge_id=? AND preset_id=? AND status IN ('passed','failed') AND preset_sha256!=? GROUP BY preset_sha256 ORDER BY MAX(submitted_at) DESC,preset_sha256`, challengeID, presetID, current)
+	rows, e := a.db.Query(`SELECT r.preset_sha256,MIN(r.submitted_at) FROM runs r WHERE r.track='benchmark' AND r.challenge_id=? AND r.preset_id=? AND r.status IN ('passed','failed') AND r.preset_sha256!=?`+harnessCounted("r")+` GROUP BY r.preset_sha256 ORDER BY MAX(r.submitted_at) DESC,r.preset_sha256`, challengeID, presetID, current)
 	if e != nil {
 		return nil, e
 	}
@@ -1123,7 +1124,7 @@ func (a *app) customPrompts(challengeID string) ([]customPrompt, error) {
 	if challengeID != "" {
 		filter, args = " AND r.challenge_id=?", append(args, challengeID)
 	}
-	rows, e := a.db.Query(`SELECT r.preset_sha256,COALESCE(p.text,''),count(*),count(DISTINCT r.model_name||char(0)||r.model_digest||char(0)||r.model_quant),group_concat(DISTINCT r.challenge_id) FROM runs r LEFT JOIN bench_presets p ON p.sha256=r.preset_sha256 WHERE r.track='benchmark' AND r.preset_id='custom' AND r.status IN ('passed','failed')`+filter+` GROUP BY r.preset_sha256 ORDER BY MAX(r.submitted_at) DESC,r.preset_sha256`, args...)
+	rows, e := a.db.Query(`SELECT r.preset_sha256,COALESCE(p.text,''),count(*),count(DISTINCT r.model_name||char(0)||r.model_digest||char(0)||r.model_quant),group_concat(DISTINCT r.challenge_id) FROM runs r LEFT JOIN bench_presets p ON p.sha256=r.preset_sha256 WHERE r.track='benchmark' AND r.preset_id='custom' AND r.status IN ('passed','failed')`+filter+harnessCounted("r")+` GROUP BY r.preset_sha256 ORDER BY MAX(r.submitted_at) DESC,r.preset_sha256`, args...)
 	if e != nil {
 		return nil, e
 	}

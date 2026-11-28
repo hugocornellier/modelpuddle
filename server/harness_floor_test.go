@@ -1,0 +1,135 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+// floor sets the harness floor for one test.
+func floor(t *testing.T, version, mode string) {
+	t.Helper()
+	if e := setBenchFloor(version, mode); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { benchFloor, benchFloorMode = "", "" })
+}
+
+// rateOf is a board's Solved column for model, or "" when the model has no row.
+func rateOf(rows []parsedRow, model string) string {
+	for _, r := range rows {
+		if r.model == model {
+			return r.rate
+		}
+	}
+	return ""
+}
+
+// The floor must name a harness the server knows, and the mode is strict or switch.
+func TestHarnessFloorSettingIsChecked(t *testing.T) {
+	t.Cleanup(func() { benchFloor, benchFloorMode = "", "" })
+	if e := setBenchFloor("0.9.9-dev", ""); e == nil || !strings.Contains(e.Error(), "not a benchmark harness") {
+		t.Fatalf("unknown floor: %v", e)
+	}
+	if e := setBenchFloor("0.2.2-dev", "loose"); e == nil || !strings.Contains(e.Error(), "strict or switch") {
+		t.Fatalf("bad mode: %v", e)
+	}
+	if e := setBenchFloor("0.2.2-dev", ""); e != nil || benchFloorMode != "strict" {
+		t.Fatalf("default mode: %v %q", e, benchFloorMode)
+	}
+	if got := floorHarnesses(); got != "('0.2.2-dev')" {
+		t.Fatalf("harnesses at the floor: %s", got)
+	}
+	if e := setBenchFloor("", ""); e != nil || harnessCounted("r") != "" {
+		t.Fatalf("cleared floor: %v %q", e, harnessCounted("r"))
+	}
+}
+
+// Unset, the boards count every harness as before; strict leaves older runs out of the
+// challenge board, /bench, the model page and the run's ranks, and their run pages say so.
+func TestHarnessFloorStrict(t *testing.T) {
+	env := newBenchEnv(t)
+	old1 := env.bench(env.alice, benchOpts{patch: []byte(almostPatch)})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch)})
+	fresh := env.bench(env.alice, benchOpts{patch: []byte(fixPatch), harness: "0.2.2-dev"})
+	if rate := rateOf(benchRows(t, env.get("/c/abc-001?preset=minimal")), "qwen3:8b"); rate != "2/3" {
+		t.Fatalf("floor unset: challenge board %q, want 2/3", rate)
+	}
+	if run := env.get("/r/" + old1); strings.Contains(run, "not counted") {
+		t.Fatal("floor unset: an older run says not counted")
+	}
+	floor(t, "0.2.2-dev", "")
+	if rate := rateOf(benchRows(t, env.get("/c/abc-001?preset=minimal")), "qwen3:8b"); rate != "1/1" {
+		t.Fatalf("strict: challenge board %q, want 1/1", rate)
+	}
+	if rate := rateOf(benchRows(t, env.get("/bench")), "qwen3:8b"); !strings.HasPrefix(rate, "1/1") {
+		t.Fatalf("strict: /bench %q, want 1/1", rate)
+	}
+	if page := env.get("/model/qwen3:8b"); !strings.Contains(page, " of 1 runs") {
+		t.Fatal("strict: the model page counts older runs")
+	}
+	if run := env.get("/r/" + old1); !strings.Contains(run, "not counted: older harness (0.2.0-dev); the boards count harness 0.2.2-dev and newer") {
+		t.Fatal("strict: the older run's page has no not-counted note")
+	}
+	if run := env.get("/r/" + fresh); strings.Contains(run, "not counted") || !strings.Contains(run, "#1</a> fewest tokens") {
+		t.Fatal("strict: the floor run is not ranked first")
+	}
+}
+
+// Switch counts a cell's older runs until the floor harness has as many (up to 3), then only
+// the new ones: never both, never an empty cell. A model new at the floor counts at once.
+func TestHarnessFloorSwitch(t *testing.T) {
+	env := newBenchEnv(t)
+	floor(t, "0.2.2-dev", "switch")
+	var old []string
+	for range 3 {
+		old = append(old, env.bench(env.alice, benchOpts{patch: []byte(almostPatch)}))
+	}
+	env.bench(env.alice, benchOpts{patch: []byte(almostPatch), model: "two-runs"})
+	env.bench(env.alice, benchOpts{patch: []byte(almostPatch), model: "two-runs"})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), model: "new-model", harness: "0.2.2-dev"})
+	board := func() []parsedRow { return benchRows(t, env.get("/c/abc-001?preset=minimal")) }
+	if rows := board(); rateOf(rows, "qwen3:8b") != "0/3" || rateOf(rows, "two-runs") != "0/2" || rateOf(rows, "new-model") != "1/1" {
+		t.Fatalf("before the rerun: %+v", rows)
+	}
+	first := env.bench(env.alice, benchOpts{patch: []byte(fixPatch), harness: "0.2.2-dev"})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), model: "two-runs", harness: "0.2.2-dev"})
+	if rows := board(); rateOf(rows, "qwen3:8b") != "0/3" || rateOf(rows, "two-runs") != "0/2" {
+		t.Fatalf("one rerun: %+v", rows)
+	}
+	if run := env.get("/r/" + first); !strings.Contains(run, "not counted yet: this model&#39;s older-harness runs on this challenge count until it has as many harness 0.2.2-dev runs, up to 3") {
+		t.Fatal("switch: a waiting floor run has no not-counted-yet note")
+	}
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), harness: "0.2.2-dev"})
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), model: "two-runs", harness: "0.2.2-dev"})
+	if rows := board(); rateOf(rows, "qwen3:8b") != "0/3" || rateOf(rows, "two-runs") != "2/2" {
+		t.Fatalf("two reruns: %+v", rows)
+	}
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), harness: "0.2.2-dev"})
+	if rows := board(); rateOf(rows, "qwen3:8b") != "3/3" || rateOf(rows, "two-runs") != "2/2" || rateOf(rows, "new-model") != "1/1" {
+		t.Fatalf("rerun done: %+v", rows)
+	}
+	if run := env.get("/r/" + old[0]); !strings.Contains(run, "not counted: older harness (0.2.0-dev)") {
+		t.Fatal("switch: a replaced run has no not-counted note")
+	}
+	if run := env.get("/r/" + first); strings.Contains(run, "not counted") {
+		t.Fatal("switch: a counted floor run says not counted")
+	}
+	// Once every cell is rerun, strict gives the same board.
+	floor(t, "0.2.2-dev", "strict")
+	if rows := board(); rateOf(rows, "qwen3:8b") != "3/3" || rateOf(rows, "two-runs") != "2/2" || rateOf(rows, "new-model") != "1/1" {
+		t.Fatalf("strict after the rerun: %+v", rows)
+	}
+}
+
+// A rerun on a newer bench harness may upload a seed already uploaded on an older one; the
+// same seed twice on one harness is still a duplicate.
+func TestBenchSeedRepeatsOnNewHarness(t *testing.T) {
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{patch: []byte(fixPatch), seed: 7})
+	o := benchOpts{patch: []byte(fixPatch), seed: 7, harness: "0.2.2-dev"}
+	env.bench(env.alice, o)
+	status, v := env.post(env.alice, "abc-001", benchTrace(o), o.patch, "bench", "1")
+	if errorBody, _ := v["error"].(map[string]any); status != 409 || errorBody["code"] != "duplicate_run" || !strings.Contains(errorBody["message"].(string), "harness") {
+		t.Fatalf("same seed and harness: %d %v, want 409 duplicate_run", status, v)
+	}
+}

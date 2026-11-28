@@ -213,9 +213,18 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	// ranking leaves it out.
 	var rankLines []rankLine
 	boardRun := track == "benchmark" && presetID.String == "minimal" && presetSHA.String == currentPresetSHA("minimal")
+	var harnessLine string
+	if track == "benchmark" && (status == "passed" || status == "failed") {
+		if harnessLine, e = a.harnessNote(id, harness); e != nil {
+			fail(w, 500, "run unavailable")
+			return
+		}
+	}
 	switch {
 	case track != "benchmark":
 		rankLines = []rankLine{{Label: "not ranked: the boards count benchmark runs only"}}
+	case harnessLine != "":
+		rankLines = []rankLine{{Label: harnessLine}}
 	case status != "passed":
 		rankLines = []rankLine{{Label: "not ranked: the run did not pass"}}
 	case !boardRun:

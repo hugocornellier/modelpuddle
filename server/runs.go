@@ -471,7 +471,7 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 		return "", submissionError{code: "bench_queue_full", err: err, message: fmt.Sprintf("you already have %d benchmark runs waiting to be graded; upload the rest later with puddle submit --bench --all-unsubmitted", maxQueuedBench)}
 	}
 	if errors.Is(err, errDuplicateRun) {
-		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting and prompt"}
+		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting, prompt and harness"}
 	}
 	if err != nil {
 		return "", submissionError{code: "server_error", stage: "storage", err: err}
