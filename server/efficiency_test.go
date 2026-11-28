@@ -103,7 +103,7 @@ func TestBoardColumnsEfficiency(t *testing.T) {
 			}
 		}
 	}
-	if label := `TFLOP</span><small title="typical compute: `; !strings.Contains(home, `<span class="token-value" title="typical compute: `) || !strings.Contains(home, label) || !strings.Contains(bench, label) {
-		t.Error("home and /bench show the typical compute, labeled avg per challenge")
+	if label := `TFLOP</span><small title="typical compute per solve, averaged per challenge: `; !strings.Contains(home, `<span class="token-value" title="typical compute per solve, averaged per challenge: `) || !strings.Contains(home, label) || !strings.Contains(bench, label) {
+		t.Error("home and /bench show the typical compute, labeled per solve")
 	}
 }

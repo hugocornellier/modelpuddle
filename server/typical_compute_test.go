@@ -37,7 +37,7 @@ func TestTypicalComputeGeometricMean(t *testing.T) {
 			continue
 		}
 		title := overallRow{ComputeChallenges: n, Total: 3}.ComputeTitle()
-		if want := "typical compute: the geometric mean over challenges of each challenge's median solved run" + c.title; title != want {
+		if want := "typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge's median solved run" + c.title; title != want {
 			t.Errorf("%s: title %q, want %q", c.name, title, want)
 		}
 	}
@@ -112,7 +112,7 @@ func TestTypicalComputeLeanerOnMostChallenges(t *testing.T) {
 }
 
 // The same on the rendered boards: the home page's overall board, a model profile's and /bench
-// show each model's typical compute, labeled avg per challenge, never the pooled median; the
+// show each model's typical compute, labeled per solve with no "~", never the pooled median; the
 // tooltip says how many challenges a model that solved only some is over; a model with no
 // parameter count shows n/a, size unknown. One challenge's per-preset board keeps the median
 // per solve.
@@ -148,10 +148,10 @@ func TestTypicalComputeOnBoards(t *testing.T) {
 			}
 			return m
 		}
-		for model, want := range map[string]string{"lean": ">~45 TFLOP</span>", "heavy": ">~60 TFLOP</span>", "part": ">~8.0 TFLOP</span>"} {
+		for model, want := range map[string]string{"lean": ">45 TFLOP</span>", "heavy": ">60 TFLOP</span>", "part": ">8.0 TFLOP</span>"} {
 			row := cell(model)
-			if !strings.Contains(row, want) || !strings.Contains(row, `">avg per challenge</small><small class="board-place" title="compute rating`) || strings.Contains(row, "per solve") {
-				t.Errorf("%s: %s's compute cell lacks %q labeled avg per challenge: %s", path, model, want, row)
+			if !strings.Contains(row, want+`<small title="`) || !strings.Contains(row, `">per solve</small></td>`) || strings.Contains(row, "~") {
+				t.Errorf("%s: %s's compute cell lacks %q labeled per solve: %s", path, model, want, row)
 			}
 		}
 		if row := cell("lean"); strings.Contains(row, "100 TFLOP") || !strings.Contains(row, `title="`+all+`"`) {
@@ -160,10 +160,10 @@ func TestTypicalComputeOnBoards(t *testing.T) {
 		if row := cell("part"); !strings.Contains(row, `title="`+part+`"`) {
 			t.Errorf("%s: part's tooltip must say over 1 of 2 challenges: %s", path, row)
 		}
-		if row := cell("mystery"); !strings.Contains(row, ">n/a, size unknown</span>") || strings.Contains(row, "avg per challenge</small><small class=\"size-unknown\"") {
+		if row := cell("mystery"); !strings.Contains(row, ">n/a, size unknown</span>") || strings.Contains(row, "per solve") {
 			t.Errorf("%s: mystery must show n/a, size unknown: %s", path, row)
 		}
-		if !strings.Contains(page, `<th title="typical compute: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens), and the compute rating`) {
+		if !strings.Contains(page, `<th title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens; not part of the Score)">Compute</th>`) {
 			t.Errorf("%s: the Compute header must explain the typical compute", path)
 		}
 	}

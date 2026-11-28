@@ -201,11 +201,17 @@ func TestTieOrderFasterFirst(t *testing.T) {
 		if strings.Count(page, tied) != 3 {
 			t.Errorf("%s: the three models at 50.0 share =2 whatever their speed", path)
 		}
-		for _, speed := range []string{"speed rating 100", "speed rating 0"} {
-			if !strings.Contains(page, `">`+speed+`</small>`) {
-				t.Errorf("%s lacks the speed %q the order stands on", path, speed)
+		for _, shown := range []string{">1.0 s</span>", ">5.0 s</span>"} {
+			if !strings.Contains(page, shown) {
+				t.Errorf("%s lacks %q the order stands on", path, shown)
 			}
 		}
+		if strings.Contains(page, "speed rating") {
+			t.Errorf("%s shows a speed rating", path)
+		}
+	}
+	if got := speedShown(t, env); got["z-fast"] != 100 || got["a-slow"] != 0 || got["a-none"] != -1 {
+		t.Errorf("speed values %v, want z-fast 100, a-slow 0, a-none none", got)
 	}
 	profile := env.get("/model/a-slow")
 	board := profile[strings.Index(profile, `id="overall"`):]
@@ -261,12 +267,33 @@ func TestTieOrderShownTimeOverRating(t *testing.T) {
 		if strings.Count(page, tied) != 3 {
 			t.Errorf("%s: the three models at 50.0 share =2 whatever their speed", path)
 		}
-		for _, shown := range []string{">3.2 s</span>", ">8.9 s</span>", ">9.5 s</span>", ">speed rating 83</small>", ">speed rating 67</small>", ">speed rating 50</small>"} {
+		for _, shown := range []string{">3.2 s</span>", ">8.9 s</span>", ">9.5 s</span>"} {
 			if !strings.Contains(page, shown) {
 				t.Errorf("%s lacks %q the order stands on", path, shown)
 			}
 		}
+		if strings.Contains(page, "speed rating") {
+			t.Errorf("%s shows a speed rating", path)
+		}
 	}
+	if got := speedShown(t, env); got["a-rating"] != 83 || got["z-time"] != 67 || got["m-third"] != 50 {
+		t.Errorf("speed values %v, want a-rating 83, z-time 67, m-third 50", got)
+	}
+}
+
+// speedShown is each model's speed rating as boardBefore compares it, from the home page's
+// overall board; the boards do not show it.
+func speedShown(t *testing.T, env *benchEnv) map[string]int {
+	t.Helper()
+	in, e := (&app{db: env.db}).loadOverall()
+	if e != nil {
+		t.Fatal(e)
+	}
+	got := map[string]int{}
+	for _, x := range overallScores(in) {
+		got[x.Model] = x.SpeedShown
+	}
+	return got
 }
 
 // shownTime is the typical time at the precision formatTypical shows: two times are equal to
@@ -290,8 +317,8 @@ func TestShownTimeMatchesText(t *testing.T) {
 }
 
 // The board and the profile say place, never a second "rank": the column is Place, the
-// footnote explains the gaps, the profile card is "Overall place", efficiency and speed are
-// board scores, and the caption says what the board counts.
+// footnote explains the gaps, the profile card is "Overall place", speed shows no rating, and
+// the caption says what the board counts.
 func TestPlaceWordingOnBoards(t *testing.T) {
 	env := newBenchEnv(t)
 	for _, c := range []string{"abc-001", "abc-002"} {
@@ -313,8 +340,8 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 		}
 	}
 	home := env.get("/")
-	if !strings.Contains(home, `<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating `) {
-		t.Error("speed must read speed rating, with 100 is best in its tooltip")
+	if strings.Contains(home, `<small class="board-place"`) || strings.Contains(home, "speed rating") {
+		t.Error("the overall board shows no speed rating")
 	}
 	if !strings.Contains(home, `<span class="muted mono section-meta">every graded run on the 2 challenges · minimal prompt</span>`) || strings.Contains(home, "current best") {
 		t.Error("the home caption must say what the board counts")

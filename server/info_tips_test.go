@@ -64,7 +64,7 @@ func TestExplanationsFoldedInInfoTips(t *testing.T) {
 	}
 	// The tie order: the faster model first, on the toggles and in /about.
 	about := env.get("/about")
-	for _, want := range []string{"Within a shared place, the faster model (shorter avg time per challenge) is listed first. Equal times go by the higher speed rating, then the one whose runs passed more hidden tests, then by name. That order never changes the place.", "Within a shared place, the faster model (shorter avg time per challenge) is listed first.</dd>"} {
+	for _, want := range []string{"Within a shared place, the faster model (shorter avg time per challenge) is listed first. Equal times go by how high the model places on the challenges' Fastest boards, then the one whose runs passed more hidden tests, then by name. That order never changes the place.", "Within a shared place, the faster model (shorter avg time per challenge) is listed first.</dd>"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("/about lacks %q", want)
 		}

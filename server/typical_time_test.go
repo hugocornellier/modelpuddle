@@ -148,7 +148,7 @@ func TestTypicalTimeOnBoards(t *testing.T) {
 		if row := cell("part"); !strings.Contains(row, `title="`+part+`"`) {
 			t.Errorf("%s: part's tooltip must say over 1 of 2 challenges: %s", path, row)
 		}
-		if !strings.Contains(page, `<th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run, and the speed rating`) {
+		if !strings.Contains(page, `<th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run (not part of the Score)">Speed</th>`) {
 			t.Errorf("%s: the Speed header must explain the typical time", path)
 		}
 	}

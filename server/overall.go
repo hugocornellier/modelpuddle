@@ -74,7 +74,7 @@ type overallRow struct {
 	Compute, Speed, Score   float64 // compute and speed are the ratings, 0 to 1
 	HasCompute              bool    // the model's active parameter count is known
 	ScoreText, RateText     string
-	ComputeText, SpeedText  string      // the speed and compute ratings out of 100; ComputeText is "" without one
+	ComputeText, SpeedText  string      // the speed and compute ratings out of 100, shown only on one challenge's bench board; ComputeText is "" without one
 	TypicalCompute          string      // typicalCompute of the solved runs, "" when none
 	ComputeChallenges       int         // challenges with a solved run with compute, which TypicalCompute is over
 	TypicalTime             string      // typicalTime of the quiet solved runs, "" when none
@@ -92,7 +92,7 @@ type overallRow struct {
 	Tied                    bool       // another ranked model has the same place
 	Tenths                  int        // the score as shown (ScoreText, one decimal), in tenths (shownTenths)
 	HiddenShare             float64    // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
-	SpeedShown              int        // the speed board score as shown (SpeedText), 0 to 100; -1: no speed value
+	SpeedShown              int        // the speed rating rounded as SpeedText, 0 to 100, a tie-break in boardBefore; -1: no speed value
 	TimeShown               int64      // the typical time as shown (shownTime), in ms; -1: no time
 }
 
@@ -243,7 +243,7 @@ func hiddenShare(counts map[string]overallCount, hidden map[string]float64, chal
 	return sum / float64(n)
 }
 
-// typicalTime is a model's typical time, shown beside its speed rating: on each challenge the
+// typicalTime is a model's typical time, shown in the Speed column: on each challenge the
 // median inference of its quiet solved runs, then the geometric mean of those medians over the
 // challenges with at least one, so each challenge weighs the same and one long challenge does
 // not swamp the short ones. A pooled median over every run would hide that a model is faster on
@@ -252,7 +252,7 @@ func typicalTime(byChallenge map[string][]int64) (ms int64, n int) {
 	return meanOfMedians(byChallenge)
 }
 
-// typicalCompute is a model's typical compute, shown beside its compute rating, the same way:
+// typicalCompute is a model's typical compute, shown in the Compute column, the same way:
 // on each challenge the median nominal compute of its solved runs, then the geometric mean of
 // those medians over the challenges with at least one. n is the number of challenges it is
 // over; 0 when there are none (no solve, or no active parameter count).
@@ -295,7 +295,7 @@ func shownTime(ms int64) int64 {
 }
 
 // typicalMeaning is the Speed column's header tooltip.
-const typicalMeaning = "typical time: the geometric mean over challenges of each challenge's median quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score)"
+const typicalMeaning = "typical time: the geometric mean over challenges of each challenge's median quiet solved run (not part of the Score)"
 
 // typicalTitle is a typical time's tooltip; it says how many challenges the time is over when
 // that is not all of them.
@@ -311,12 +311,12 @@ func typicalTitle(n, total int) string {
 func (x overallRow) TimeTitle() string { return typicalTitle(x.TimeChallenges, x.Total) }
 
 // computeMeaning is the Compute column's header tooltip on the overall boards.
-const computeMeaning = "typical compute: the geometric mean over challenges of each challenge's median solved run, in nominal compute (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score)"
+const computeMeaning = "typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge's median solved run, in nominal compute (2 × active parameters × tokens; not part of the Score)"
 
 // computeTitle is a typical compute's tooltip; it says how many challenges the value is over
 // when that is not all of them.
 func computeTitle(n, total int) string {
-	title := "typical compute: the geometric mean over challenges of each challenge's median solved run"
+	title := "typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge's median solved run"
 	if n < total {
 		title += fmt.Sprintf(", over %d of %d challenges", n, total)
 	}
