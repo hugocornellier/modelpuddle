@@ -52,7 +52,7 @@ type BenchRules struct {
 }
 
 // BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
-const BenchVersion = "0.2.1-dev"
+const BenchVersion = "0.2.2-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

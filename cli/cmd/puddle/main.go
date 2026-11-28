@@ -119,7 +119,7 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 		if err != nil {
 			return err
 		}
-		fmt.Printf("puddle %s (harness %s)\n", version, cfg.Version)
+		fmt.Printf("puddle %s (harness %s, bench harness %s)\n", version, cfg.Version, harness.BenchVersion)
 		return nil
 	}
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {

@@ -923,8 +923,8 @@ func TestBenchPromptVersionsNotMixed(t *testing.T) {
 	revised := minimalPrompt + " Do not edit the tests."
 	rules := benchHarnesses["0.2.0-dev"]
 	rules.Presets = map[string]string{"minimal": revised, "guided": guidedPrompt}
-	benchHarnesses["0.2.1-test"], harnessBases["0.2.1-test"] = rules, harnessBases["0.2.0-dev"]
-	defer func() { delete(benchHarnesses, "0.2.1-test"); delete(harnessBases, "0.2.1-test") }()
+	benchHarnesses["0.9.0-test"], harnessBases["0.9.0-test"] = rules, harnessBases["0.2.0-dev"]
+	defer func() { delete(benchHarnesses, "0.9.0-test"); delete(harnessBases, "0.9.0-test") }()
 	env := newBenchEnv(t)
 	old, current := sha256.Sum256([]byte(minimalPrompt)), sha256.Sum256([]byte(revised))
 	oldSHA, currentSHA := hex.EncodeToString(old[:]), hex.EncodeToString(current[:])
@@ -937,7 +937,7 @@ func TestBenchPromptVersionsNotMixed(t *testing.T) {
 	}
 	// The current version comes from the newest harness, not from upload times: an upload with
 	// the older text after the newer one does not make the older text current again.
-	env.bench(env.alice, benchOpts{model: "new-text-model", harness: "0.2.1-test", text: revised, patch: []byte(fixPatch)})
+	env.bench(env.alice, benchOpts{model: "new-text-model", harness: "0.9.0-test", text: revised, patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{model: "old-text-model", patch: []byte(fixPatch)})
 	page = env.get("/c/abc-001?preset=minimal")
 	rows := benchRows(t, page)
@@ -989,7 +989,7 @@ func TestPresetDroppedByNewestHarness(t *testing.T) {
 }
 
 func TestNewestBenchHarness(t *testing.T) {
-	for _, tc := range []struct{ a, b string }{{"0.2.0-dev", "0.2.1-test"}, {"0.9.0", "0.10.0"}, {"0.2.0", "1.0.0-dev"}, {"0.2", "0.2.1"}} {
+	for _, tc := range []struct{ a, b string }{{"0.2.0-dev", "0.9.0-test"}, {"0.9.0", "0.10.0"}, {"0.2.0", "1.0.0-dev"}, {"0.2", "0.2.1"}} {
 		if !versionLess(tc.a, tc.b) || versionLess(tc.b, tc.a) {
 			t.Errorf("%s must be older than %s", tc.a, tc.b)
 		}

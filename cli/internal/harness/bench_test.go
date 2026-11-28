@@ -17,7 +17,7 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := c.Bench
-	if c.Version != "0.2.1-dev" || !c.EnforceContextWindow {
+	if c.Version != "0.2.2-dev" || !c.EnforceContextWindow {
 		t.Fatalf("bench harness version %q, enforce_context_window %v", c.Version, c.EnforceContextWindow)
 	}
 	want := map[string]string{
@@ -37,7 +37,7 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := Load(BenchVersion)
+	b, err := Load("0.2.1-dev")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,15 +46,44 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 	}
 	b.Version, b.Bench, b.EnforceContextWindow = play.Version, nil, false
 	if !reflect.DeepEqual(play, b) {
-		t.Fatal("the bench harness must differ from 0.1.3-dev only by its version, bench rules and context window rule")
+		t.Fatal("0.2.1-dev must differ from 0.1.3-dev only by its version, bench rules and context window rule")
 	}
 	old, err := Load("0.2.0-dev")
 	if err != nil || old.EnforceContextWindow {
 		t.Fatalf("0.2.0-dev must keep the engine's own context handling: %v", err)
 	}
-	old.Version, old.EnforceContextWindow = BenchVersion, true
-	if fresh, _ := Load(BenchVersion); !reflect.DeepEqual(old, fresh) {
+	old.Version, old.EnforceContextWindow = "0.2.1-dev", true
+	if prev, _ := Load("0.2.1-dev"); !reflect.DeepEqual(old, prev) {
 		t.Fatal("0.2.1-dev must keep 0.2.0-dev's settings and add only the context window rule")
+	}
+	// 0.2.2-dev changes only the tools' path descriptions: every path is relative to the
+	// workspace root (0.2.1-dev said edit_file paths were "under src/", wrong for lib/ challenges).
+	fresh, _ := Load(BenchVersion)
+	paths := map[string]string{}
+	for i, tool := range fresh.Tools {
+		if p, ok := tool.Function.Parameters.Properties.Get("path"); ok {
+			paths[tool.Function.Name] = p.Description
+			p.Description = ""
+			fresh.Tools[i].Function.Parameters.Properties.Set("path", p)
+		}
+	}
+	for i, tool := range old.Tools {
+		if p, ok := tool.Function.Parameters.Properties.Get("path"); ok {
+			p.Description = ""
+			old.Tools[i].Function.Parameters.Properties.Set("path", p)
+		}
+	}
+	old.Version = BenchVersion
+	if !reflect.DeepEqual(old, fresh) {
+		t.Fatal("0.2.2-dev must keep 0.2.1-dev's settings and change only the path descriptions")
+	}
+	if len(paths) != 4 {
+		t.Fatalf("path parameters: %q", paths)
+	}
+	for name, d := range paths {
+		if !strings.Contains(d, "relative to the workspace root") || strings.Contains(d, "src/") {
+			t.Errorf("%s path description %q", name, d)
+		}
 	}
 	if d, _ := LoadDefault(); d.Bench != nil || d.Version != "0.1.2-dev" {
 		t.Fatalf("play default changed: %s %+v", d.Version, d.Bench)

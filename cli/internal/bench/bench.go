@@ -75,9 +75,10 @@ type Line struct {
 	FinishedAt     string        `json:"finished_at"`
 }
 
-// Key identifies a combination for --resume.
+// Key identifies a combination for --resume. The harness version is part of it, so a sweep on
+// a new bench harness reruns combinations finished on an older one.
 func (l Line) Key() string {
-	return strings.Join([]string{l.Model, l.ChallengeID, l.Preset, l.PromptSHA256, fmt.Sprint(l.Seed)}, "\x00")
+	return strings.Join([]string{l.Model, l.ChallengeID, l.Preset, l.PromptSHA256, fmt.Sprint(l.Seed), l.HarnessVersion}, "\x00")
 }
 
 // Finished reports whether the run is a result of the model (any end reason except an

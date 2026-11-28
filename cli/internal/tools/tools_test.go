@@ -213,7 +213,7 @@ func TestDirectoryAndMissingPathErrors(t *testing.T) {
 		{"read_file", map[string]any{"path": "src/"}, "path is a directory; use list_files"},
 		{"read_file", map[string]any{"path": "."}, "path is the workspace root, not a file"},
 		{"read_file", map[string]any{"path": "src/missing.ts"}, "file not found"},
-		{"edit_file", map[string]any{"path": "src/.", "old_text": "a", "new_text": "b"}, "edit outside allowed paths"},
+		{"edit_file", map[string]any{"path": "src/.", "old_text": "a", "new_text": "b"}, "edit outside allowed paths; editable: src/"},
 		{"list_files", map[string]any{"path": "test"}, `cannot list path "test": not found`},
 		{"search", map[string]any{"path": "test", "text": "x"}, `cannot search path "test": not found`},
 	} {

@@ -276,7 +276,7 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 			}
 		}
 		if !allowed {
-			return Result{}, fmt.Errorf("edit outside allowed paths")
+			return Result{}, fmt.Errorf("edit outside allowed paths; editable: %s", strings.Join(r.Challenge.Meta.AllowedPaths, ", "))
 		}
 		old, e := argString(args, "old_text", true)
 		if e != nil {

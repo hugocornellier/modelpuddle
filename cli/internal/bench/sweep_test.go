@@ -2,8 +2,10 @@ package bench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -67,7 +69,7 @@ func fakeSweep(home string, log *sweepLog, jobs []Job, reason func(Job) string) 
 			if r == "fail" {
 				return Line{}, errors.New("model failed to load")
 			}
-			return Line{RunID: fmt.Sprintf("%s-%d", j.Model, j.Seed), RunDir: "/runs/" + j.Model, Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed, Reason: r, Solved: r == "done"}, nil
+			return Line{RunID: fmt.Sprintf("%s-%d", j.Model, j.Seed), RunDir: "/runs/" + j.Model, Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed, HarnessVersion: harness.BenchVersion, Reason: r, Solved: r == "done"}, nil
 		},
 		Installed: func(ctx context.Context, m string) (bool, error) { return true, nil },
 		Check:     func(context.Context, challenge.Challenge) error { return nil },
@@ -119,6 +121,21 @@ func TestSweepResumeSkipsFinishedCombinations(t *testing.T) {
 	opts.Preset.SHA256 = "other"
 	if _, err := Sweep(context.Background(), opts); err != nil || strings.Count(third.String(), "run:") != 4 {
 		t.Fatalf("a different preset text must rerun everything: %q", third.String())
+	}
+	// Runs finished on an older bench harness are rerun on the current one.
+	older, fourth := t.TempDir(), &sweepLog{}
+	opts = fakeSweep(older, fourth, Plan([]string{"a"}, []challenge.Challenge{chal("x")}, 2, 1, RunsFirst), func(Job) string { return "done" })
+	opts.Resume = true
+	old, _ := json.Marshal(Line{Model: "a", ChallengeID: "x", Preset: opts.Preset.ID, PromptSHA256: opts.Preset.SHA256, Seed: 1, HarnessVersion: "0.2.1-dev", Reason: "done"})
+	current, _ := json.Marshal(Line{Model: "a", ChallengeID: "x", Preset: opts.Preset.ID, PromptSHA256: opts.Preset.SHA256, Seed: 2, HarnessVersion: harness.BenchVersion, Reason: "done"})
+	if err := os.MkdirAll(Dir(older), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(SummaryPath(older), append(append(old, '\n'), append(current, '\n')...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Sweep(context.Background(), opts); err != nil || fourth.String() != "run:a/1 unload:a" {
+		t.Fatalf("resume on a new harness ran %q (%v), want only the seed finished on 0.2.1-dev", fourth.String(), err)
 	}
 }
 

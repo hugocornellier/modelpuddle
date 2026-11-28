@@ -127,7 +127,7 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 			sweepErr = ctx.Err()
 			break
 		}
-		key := Line{Model: job.Model, ChallengeID: job.Challenge.Meta.ID, Preset: o.Preset.ID, PromptSHA256: o.Preset.SHA256, Seed: job.Seed}.Key()
+		key := Line{Model: job.Model, ChallengeID: job.Challenge.Meta.ID, Preset: o.Preset.ID, PromptSHA256: o.Preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}.Key()
 		if l, ok := finished[key]; ok {
 			out.printf("[%d/%d] %s %s seed %d: already done (%s), skipped\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, l.Reason)
 			lines = append(lines, l)
@@ -242,7 +242,7 @@ func nextModel(jobs []Job, i int, finished map[string]Line, preset harness.Prese
 		if j.Model == jobs[i].Model {
 			continue
 		}
-		key := Line{Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed}.Key()
+		key := Line{Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed, HarnessVersion: harness.BenchVersion}.Key()
 		if _, done := finished[key]; !done {
 			return j.Model
 		}
