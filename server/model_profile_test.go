@@ -50,12 +50,13 @@ func TestOverallScores(t *testing.T) {
 			"time":    {"c1": {"a", "c"}},
 		},
 		Thinking:      map[string]bool{"b": true},
-		SolvedCompute: map[string][]int64{"a": {6e14, 2e13, 9e14}, "b": {1.5e12}},
+		SolvedCompute: map[string]map[string][]int64{"a": {"c1": {6e14, 2e13, 9e14}, "c2": {1.5e14}}, "b": {"c1": {1.5e12}}},
 		QuietMS:       map[string]map[string][]int64{"a": {"c1": {130000, 8000}}},
 	}
 	rows := overallScores(in)
 	// a: solve 5/6, score (3/3 + 2/3)/2 = 83.3; compute (1 + 1)/2 = 1; speed c1 1, c2 solved
-	// without a quiet run so left out: 1. Median compute 600 TFLOP, typical time over c1 alone,
+	// without a quiet run so left out: 1. Typical compute sqrt(600 × 150) = 300 TFLOP (c1's
+	// median 600, c2's 150), typical time over c1 alone,
 	// its median (8,000 + 130,000)/2 = 69 s. The Fewest tokens boards (b first on c1) count for nothing.
 	// b: solve 1/7, score (1/4 + 0/3)/2 = 12.5; compute (c1 last 0 + c2 unsolved 0)/2 = 0;
 	// speed c1 solved without a quiet run (left out), c2 unsolved 0: 0. No quiet solved run.
@@ -71,7 +72,7 @@ func TestOverallScores(t *testing.T) {
 		rank                                  int
 		think                                 bool
 	}{
-		{"a", "83.3", "5/6", "100", "2/2", "100", "600 TFLOP", "1 m 09 s", true, 1, false},
+		{"a", "83.3", "5/6", "100", "2/2", "100", "300 TFLOP", "1 m 09 s", true, 1, false},
 		{"b", "12.5", "1/7", "0", "2/2", "0", "1.5 TFLOP", "", true, 2, true},
 		{"c", "100.0", "3/3", "0", "1/2", "", "", "", false, 0, false},
 	}
@@ -80,7 +81,7 @@ func TestOverallScores(t *testing.T) {
 	}
 	for i, w := range want {
 		x := rows[i]
-		if x.Model != w.model || x.ScoreText != w.score || x.RateText != w.rate || x.SpeedText != w.speed || fmt.Sprintf("%d/%d", x.Covered, x.Total) != w.challenges || x.Rank != w.rank || x.Think != w.think || x.ComputeText != w.compute || x.HasCompute != w.hasCompute || x.ComputePerSolve != w.perSolve || x.TypicalTime != w.median {
+		if x.Model != w.model || x.ScoreText != w.score || x.RateText != w.rate || x.SpeedText != w.speed || fmt.Sprintf("%d/%d", x.Covered, x.Total) != w.challenges || x.Rank != w.rank || x.Think != w.think || x.ComputeText != w.compute || x.HasCompute != w.hasCompute || x.TypicalCompute != w.perSolve || x.TypicalTime != w.median {
 			t.Errorf("row %d: got %+v, want %+v", i, x, w)
 		}
 	}
@@ -184,10 +185,10 @@ func TestModelProfilePage(t *testing.T) {
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", `<p>Least compute: the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.</p>`,
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
-		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th><th>Solved</th><th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score)">Speed</th><th title="median nominal compute of a solved run (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
-		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, median 19.7 TFLOP shown as 20;
+		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th><th>Solved</th><th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score)">Speed</th><th title="typical compute: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
+		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, typical 19.6 TFLOP shown as 20;
 		// first on both Least compute boards it solved. hf.co/org/m:q4 has no parameter count.
-		`<td class="mono"><span class="token-value" title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">avg per challenge</small><small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating 100</small></td><td class="mono"><span class="token-value">~20 TFLOP</span><small>per solve</small><small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating 100</small></td>`,
+		`<td class="mono"><span class="token-value" title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">avg per challenge</small><small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating 100</small></td><td class="mono"><span class="token-value" title="typical compute: the geometric mean over challenges of each challenge&#39;s median solved run">~20 TFLOP</span><small title="typical compute: the geometric mean over challenges of each challenge&#39;s median solved run">avg per challenge</small><small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating 100</small></td>`,
 		`<td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating 0</small></td><td class="mono"><span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute rating</small></td>`,
 		"<p>n/a, size unknown: no official active parameter count is known for the model. So it has no compute figure and no compute rating. Its place and Score do not change.</p>",
 	} {

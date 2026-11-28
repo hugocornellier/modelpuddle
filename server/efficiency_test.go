@@ -44,10 +44,10 @@ func TestComputeScoreSizeUnknown(t *testing.T) {
 	for _, x := range rows {
 		got[x.Model] = x
 	}
-	if x := got["solver"]; x.HasCompute || x.ComputeText != "" || x.ComputePerSolve != "" {
+	if x := got["solver"]; x.HasCompute || x.ComputeText != "" || x.TypicalCompute != "" {
 		t.Errorf("solved, size unknown: no compute score: %+v", x)
 	}
-	if x := got["none"]; x.ComputeText != "0" || x.ComputePerSolve != "" {
+	if x := got["none"]; x.ComputeText != "0" || x.TypicalCompute != "" {
 		t.Errorf("solved nothing: compute score 0 whatever the size: %+v", x)
 	}
 }
@@ -103,7 +103,7 @@ func TestBoardColumnsEfficiency(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(home, "<span class=\"token-value\">~") || !strings.Contains(home, "TFLOP</span><small>per solve</small>") || !strings.Contains(bench, "TFLOP<small>per solve</small>") {
-		t.Error("home and /bench show the compute per solve")
+	if label := `TFLOP</span><small title="typical compute: `; !strings.Contains(home, `<span class="token-value" title="typical compute: `) || !strings.Contains(home, label) || !strings.Contains(bench, label) {
+		t.Error("home and /bench show the typical compute, labeled avg per challenge")
 	}
 }
