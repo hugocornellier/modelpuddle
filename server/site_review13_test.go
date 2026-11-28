@@ -107,7 +107,7 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	if !strings.Contains(overall, "<small>n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute score. Its place and score do not change.</small>") {
 		t.Error("the footnote must explain n/a, size unknown")
 	}
-	th := `<th title="average of per-challenge solve rates, each challenge weighs the same">Score /100</th>`
+	th := `<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th>`
 	if !strings.Contains(home, th) || !strings.Contains(env.get("/bench"), th) {
 		t.Error("the Score column says what a score is, on home and /bench")
 	}
@@ -249,7 +249,7 @@ func TestNoWrapsInsideNamesAndDurations(t *testing.T) {
 			t.Errorf("style lacks, on every screen, %q", want)
 		}
 	}
-	phone := "@media(max-width:560px){.record-history>div{grid-template-columns:1fr;gap:4px}.record-history>div>:first-child{grid-column:auto}.table-scroll .score-interval{display:block;max-width:90px;white-space:normal}.table-scroll .unranked-note{display:block;max-width:calc(100vw - 80px);white-space:normal}}"
+	phone := "@media(max-width:560px){.record-history>div{grid-template-columns:1fr;gap:4px}.record-history>div>:first-child{grid-column:auto}.table-scroll .unranked-note{display:block;max-width:calc(100vw - 80px);white-space:normal}}"
 	if !strings.Contains(css, phone) || strings.Index(css, phone) < strings.Index(css, ".record-history>div{grid-template-columns:1fr auto}") {
 		t.Error("the phone record history stacks, after the older two-column rule")
 	}

@@ -103,16 +103,16 @@ func (x overallRow) ScoreSummary() string {
 }
 
 // RankSummary says where the model ranked in the redraws behind its range, for the profile:
-// "In redraws of the runs it ranked #2 to #4." It is "" for a provisional model, which has
+// "Rerun with other seeds, it would likely place #2 to #4." It is "" for a provisional model, which has
 // no rank.
 func (x overallRow) RankSummary() string {
 	switch {
 	case x.RankLow == 0:
 		return ""
 	case x.RankLow == x.RankHigh:
-		return fmt.Sprintf("In redraws of the runs it ranked #%d.", x.RankLow)
+		return fmt.Sprintf("Rerun with other seeds, it would likely place #%d.", x.RankLow)
 	}
-	return fmt.Sprintf("In redraws of the runs it ranked #%d to #%d.", x.RankLow, x.RankHigh)
+	return fmt.Sprintf("Rerun with other seeds, it would likely place #%d to #%d.", x.RankLow, x.RankHigh)
 }
 
 // shownTenths is a score as the boards show it, in tenths: 95.238 is 952 ("95.2"). A half

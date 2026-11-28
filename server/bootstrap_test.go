@@ -181,10 +181,10 @@ func TestPlainScoreOnPages(t *testing.T) {
 			}
 		}
 	}
-	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="shared: another model has the same score · `+rule+`">=2 of 3</dd><dd class="score-summary">Score 0.0. 95% range 0.0 to 0.0 over 6 runs. In redraws of the runs it ranked #2.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring"`) {
+	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="shared: another model has the same score · `+rule+`">=2 of 3</dd><dd class="score-summary">Score 0.0. 95% range 0.0 to 0.0 over 6 runs. Rerun with other seeds, it would likely place #2.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring"`) {
 		t.Error("the profile must give the tied place, the score with its range and runs, and the rank in redraws")
 	}
-	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="`+rule+`">1 of 3</dd><dd class="score-summary">Score 100.0. 95% range 100.0 to 100.0 over 6 runs. In redraws of the runs it ranked #1.</dd>`) {
+	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="`+rule+`">1 of 3</dd><dd class="score-summary">Score 100.0. 95% range 100.0 to 100.0 over 6 runs. Rerun with other seeds, it would likely place #1.</dd>`) {
 		t.Error("an untied profile")
 	}
 	about := env.get("/about")
