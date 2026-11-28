@@ -53,6 +53,7 @@ var harnessBases = map[string]harnessBase{
 	"0.1.3-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.0-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.1-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.2.2-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -72,7 +73,7 @@ type benchRules struct {
 	MaxNudges, RunTimeoutSeconds, RequestTimeoutSeconds int64
 }
 
-// benchRules020 are the rules of 0.2.0-dev, which 0.2.1-dev keeps.
+// benchRules020 are the rules of 0.2.0-dev, which 0.2.1-dev and 0.2.2-dev keep.
 var benchRules020 = benchRules{
 	Presets: map[string]string{
 		"minimal": "Fix the issue described in the ticket. Run the tests to confirm your fix.",
@@ -87,6 +88,7 @@ var benchRules020 = benchRules{
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
+	"0.2.2-dev": benchRules020,
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
