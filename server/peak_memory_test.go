@@ -65,7 +65,7 @@ func TestPeakMemoryFromBenchRuns(t *testing.T) {
 		t.Fatal("plain:7b has no reading")
 	}
 	cell := ` title="22.2 GB at 64K context, Q4_K_M, 20.1 GB of it in GPU memory">22.2 GB</span><small>at 64K context</small></td>`
-	unknown := `<td class="mono"><span class="muted" title="peak memory not measured yet for this model; it is never estimated">n/a</span><small><a href="/about#peak-memory" target="_top">not measured yet</a></small></td>`
+	unknown := `<td class="mono"><a href="/about#peak-memory" target="_top" title="peak memory not measured yet for this model; it is never estimated">n/a</a></td>`
 	for _, path := range []string{"/", "/bench", "/c/abc-001?preset=minimal", "/model/ornith:35b"} {
 		page := env.get(path)
 		if !strings.Contains(page, cell) || !strings.Contains(page, unknown) {
@@ -278,7 +278,7 @@ func TestImportPeakMemory(t *testing.T) {
 	if count() != 0 || !strings.Contains(out.String(), "ornith:35b: 22.2 GB at 64K context, Q4_K_M (line 2, new)") || !strings.Contains(out.String(), "not shown: the bench runs at 64K") || !strings.Contains(out.String(), "Dry run: 2 readings would be stored, from 3 lines.") {
 		t.Fatalf("dry run: %d rows, %s", count(), out.String())
 	}
-	if !strings.Contains(env.get("/"), `<span class="muted" title="peak memory not measured yet for this model; it is never estimated">n/a</span>`) {
+	if !strings.Contains(env.get("/"), `<a href="/about#peak-memory" target="_top" title="peak memory not measured yet for this model; it is never estimated">n/a</a>`) {
 		t.Error("before the import the board must show n/a")
 	}
 	out.Reset()

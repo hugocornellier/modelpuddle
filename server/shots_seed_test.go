@@ -53,6 +53,14 @@ func TestShotsSeed(t *testing.T) {
 	bench("", env.alice, benchOpts{model: "qwen3:8b", patch: patch, tokens: 8000, ms: 60000, endFields: busy("other programs use 3.1 cores, needs below 2.0 (busiest pid 9: cpu 130.0%)", 410, 310)})
 	bench("busy", env.alice, benchOpts{model: "qwen3:8b", patch: patch, tokens: 7000, ms: 54600, endFields: busy("quiet for 42s of the 1m0s needed", 250, 150)})
 	bench("", env.bob, benchOpts{challenge: "abc-002", model: "qwen3:8b", patch: patch, tokens: 3000, ms: 40000, endFields: quiet(100)})
+	// A placed thinking model with a long name, every run passed and over a minute each: the
+	// widest cells the overall boards get, so /bench at 1440 shows whether the table fits.
+	thought := map[string]any{"event": "llm.response", "text": "Checking.", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "thinking": "Let me look."}
+	for _, c := range []string{"abc-001", "abc-002"} {
+		for i := range 3 {
+			bench("", env.alice, benchOpts{challenge: c, model: "nemotron-cascade-2:30b", quant: "nvfp4", think: true, patch: patch, tokens: 12000 + 1000*i, ms: 107000, late: []map[string]any{thought}, endFields: quiet(80)})
+		}
+	}
 	call := map[string]any{"event": "tool.call", "name": "edit_file", "arguments": map[string]any{"path": "src/a.js", "old_text": "x", "new_text": "y"}}
 	failed := map[string]any{"event": "tool.result", "name": "edit_file", "output": "error: old_text not found in src/a.js", "bytes": 38, "truncated": false}
 	read := map[string]any{"event": "tool.call", "name": "read_file", "arguments": map[string]any{"path": "src/a.js"}}

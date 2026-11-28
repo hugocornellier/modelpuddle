@@ -268,10 +268,10 @@ func (env *benchEnv) get(path string) string {
 }
 
 type parsedRow struct {
-	rank, model, digest, score, rate, compute, challenges, time, quiet, hardware, sampler, samplerTitle string
+	rank, model, digest, score, rate, compute, coverage, time, quiet, hardware, sampler, samplerTitle string
 }
 
-var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">(?:[^<]|<span class="cid">[^<]*</span>)*</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?<small class="board-place" title="[^"]*">board score \d+</small></td><td class="mono">(?:<span class="muted" title="[^"]*">)?([^<]+)(?:</span>)?(?:<small>per solve</small>)?<small class="(?:board-place|size-unknown)" title="[^"]*">(?:board score \d+|no compute score)</small></td><td class="mono">(?:<span title="[^"]*">[^<]*</span><small>at [^<]*</small>|<span class="muted" title="[^"]*">n/a</span><small><a href="/about#peak-memory" target="_top">not measured yet</a></small>)</td>(?:<td class="mono">([^<]+)</td>)?<td class="quant mono">[^<]*</td>(?:<td class="hardware-cell"[^>]*>([^<]*)</td>)?`)
+var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">(?:[^<]|<span class="cid">[^<]*</span>)*</small>)?(?:<small class="row-coverage">([^<]*)</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?<small class="board-place" title="[^"]*">board score \d+</small></td><td class="mono">(?:<span class="muted" title="[^"]*">)?([^<]+)(?:</span>)?(?:<small>per solve</small>)?<small class="(?:board-place|size-unknown)" title="[^"]*">(?:board score \d+|no compute score)</small></td><td class="mono">(?:<span title="[^"]*">[^<]*</span><small>at [^<]*</small>|<a href="/about#peak-memory" target="_top" title="[^"]*">n/a</a>)</td><td class="quant mono">[^<]*</td>(?:<td class="hardware-cell"[^>]*>([^<]*)</td>)?`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -287,7 +287,7 @@ func benchRows(t *testing.T, page string) []parsedRow {
 	page = page[:strings.Index(page, "</table>")]
 	var rows []parsedRow
 	for _, m := range benchRowPattern.FindAllStringSubmatch(page, -1) {
-		rows = append(rows, parsedRow{rank: m[1], model: m[3], digest: m[2], samplerTitle: m[4], sampler: m[5], score: m[6], rate: m[7], time: m[8], quiet: m[9], compute: m[10], challenges: m[11], hardware: m[12]})
+		rows = append(rows, parsedRow{rank: m[1], model: m[3], digest: m[2], samplerTitle: m[4], sampler: m[5], coverage: m[6], score: m[7], rate: m[8], time: m[9], quiet: m[10], compute: m[11], hardware: m[12]})
 	}
 	return rows
 }
@@ -849,9 +849,13 @@ func TestBenchBoardOneRowPerModel(t *testing.T) {
 	for _, row := range overall {
 		if row.model == "qwen3:8b" && row.digest == "sha256:"+strings.Repeat("8", 64) {
 			found = true
-			if row.rate != "3/5" || row.challenges != "2/2" {
+			if row.rate != "3/5" || row.coverage != "" {
 				t.Fatalf("overall row wrong: %+v", row)
 			}
+		}
+		// The other digest ran only abc-001, which the model's own coverage does not show.
+		if row.model == "qwen3:8b" && row.digest == other && row.coverage != "this setup ran 1 of 2 challenges" {
+			t.Fatalf("setup row coverage wrong: %+v", row)
 		}
 	}
 	if !found || len(overall) != 3 {
