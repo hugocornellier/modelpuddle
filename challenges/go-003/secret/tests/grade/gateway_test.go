@@ -151,9 +151,11 @@ func TestSweepDoesNotDelay(t *testing.T) {
 		r.at(d)
 		r.gw.Sweep()
 	}
+	r.expect(900*ms, false, 1)
 	r.expect(1100*ms, true, 0)
 	r.at(1900 * ms)
 	r.gw.Sweep()
+	r.expect(1950*ms, false, 1)
 	r.expect(2050*ms, true, 0)
 	// An idle client whose bucket the sweep dropped still gets just its burst.
 	r.at(time.Hour)
@@ -162,6 +164,14 @@ func TestSweepDoesNotDelay(t *testing.T) {
 	if after := r.allow(5, r.search, "alice"); after != 1 {
 		t.Fatalf("Retry-After %d after the burst; want 1", after)
 	}
+	// A bucket one token short of full is kept, and earns that token only.
+	r.at(2 * time.Hour)
+	if ok, _ := r.search("bob"); !ok {
+		t.Fatal("first search for bob refused")
+	}
+	r.at(2*time.Hour + 100*ms)
+	r.gw.Sweep()
+	r.allow(4, r.search, "bob")
 }
 
 func TestPartialRefill(t *testing.T) {
