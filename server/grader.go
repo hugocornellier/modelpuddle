@@ -16,7 +16,9 @@ import (
 	"time"
 )
 
-type gradingResult struct{ PublicPassed, PublicTotal, HiddenPassed, HiddenTotal int }
+// NotLoaded counts the test files (in both sets) that loaded no tests, which the totals count
+// as failed: the reference is known to load every file, so a player patch broke loading.
+type gradingResult struct{ PublicPassed, PublicTotal, HiddenPassed, HiddenTotal, NotLoaded int }
 
 func (g gradingResult) passed() bool {
 	return g.PublicTotal > 0 && g.HiddenTotal > 0 && g.PublicPassed == g.PublicTotal && g.HiddenPassed == g.HiddenTotal
@@ -204,44 +206,92 @@ func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, 
 	if json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &reports) != nil {
 		return internalError("invalid_test_report", errors.New("Vitest JSON reports missing or malformed"))
 	}
-	publicPassed, publicTotal, e := countTests(reports.Public)
+	public, e := countReport(reports.Public)
 	if e != nil {
 		return internalError("invalid_test_report", fmt.Errorf("public report: %w", e))
 	}
-	hiddenPassed, hiddenTotal, e := countTests(reports.Hidden)
+	hidden, e := countReport(reports.Hidden)
 	if e != nil {
 		return internalError("invalid_test_report", fmt.Errorf("hidden report: %w", e))
 	}
-	return gradingResult{publicPassed, publicTotal, hiddenPassed, hiddenTotal}, nil
+	result := gradingResult{public.passed, public.total, hidden.passed, hidden.total, len(public.notLoaded) + len(hidden.notLoaded)}
+	if result.NotLoaded > 0 && diagnosticsDir != "" {
+		var notes bytes.Buffer
+		notes.Write(stderr.Bytes())
+		notes.WriteString("=== test files that loaded no tests (each counted as failed) ===\n")
+		for _, note := range append(public.notLoaded, hidden.notLoaded...) {
+			notes.WriteString(note + "\n")
+		}
+		if writeErr := writeGradeDiagnostics(diagnosticsDir, notes.Bytes()); writeErr != nil {
+			log.Printf("grader diagnostic write failed: %v", writeErr)
+		}
+	}
+	return result, nil
 }
 
-func countTests(raw json.RawMessage) (int, int, error) {
+type reportCounts struct {
+	passed, total int
+	notLoaded     []string // "name: message" for each test file that loaded no tests
+}
+
+// countReport counts one set's Vitest-style report. A test file that loaded no tests (Vitest
+// does this when the source does not parse; a challenge runner when the build fails) counts as
+// one failed test, or, when no file loaded at all, as the runner's numTotalTests if that is
+// larger, so a patch that breaks loading is a normal failed grade. A report that is missing or
+// malformed, that has no test files, or that marks an empty file passed is still an error.
+func countReport(raw json.RawMessage) (reportCounts, error) {
 	var report struct {
-		TestResults []struct {
+		NumTotalTests int `json:"numTotalTests"`
+		TestResults   []struct {
+			Name             string `json:"name"`
+			Status           string `json:"status"`
+			Message          string `json:"message"`
 			AssertionResults []struct {
 				Status string `json:"status"`
 			} `json:"assertionResults"`
 		} `json:"testResults"`
 	}
+	var counts reportCounts
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &report) != nil || len(report.TestResults) == 0 {
-		return 0, 0, errors.New("Vitest JSON report missing or malformed")
+		return counts, errors.New("Vitest JSON report missing or malformed")
 	}
-	passed, total := 0, 0
 	for _, suite := range report.TestResults {
 		if len(suite.AssertionResults) == 0 {
-			return 0, 0, errors.New("test suite loaded no assertions")
+			if suite.Status == "passed" {
+				return reportCounts{}, errors.New("test suite loaded no assertions but passed")
+			}
+			message := suite.Message
+			if len(message) > 500 {
+				message = message[:500]
+			}
+			counts.notLoaded = append(counts.notLoaded, filepath.Base(suite.Name)+": "+message)
+			counts.total++
+			continue
 		}
 		for _, test := range suite.AssertionResults {
-			total++
+			counts.total++
 			if test.Status == "passed" {
-				passed++
+				counts.passed++
 			}
 		}
 	}
-	if total == 0 {
-		return 0, 0, errors.New("zero tests discovered")
+	if len(counts.notLoaded) == len(report.TestResults) && report.NumTotalTests > counts.total {
+		counts.total = report.NumTotalTests
 	}
-	return passed, total, nil
+	return counts, nil
+}
+
+// countTests is countReport for a report that must load every test file, as the reference's
+// and the runners' own reports do.
+func countTests(raw json.RawMessage) (int, int, error) {
+	counts, e := countReport(raw)
+	if e != nil {
+		return 0, 0, e
+	}
+	if len(counts.notLoaded) > 0 {
+		return 0, 0, errors.New("test suite loaded no assertions")
+	}
+	return counts.passed, counts.total, nil
 }
 
 type grader struct {
@@ -424,6 +474,8 @@ func (g *grader) processNext(ctx context.Context) (bool, error) {
 		}
 	} else if result.passed() {
 		status = "passed"
+	} else if result.NotLoaded > 0 {
+		log.Printf("grading run %s: %d test file(s) loaded no tests, counted as failed tests", job.id, result.NotLoaded)
 	}
 	var pp, pt, hp, ht any = result.PublicPassed, result.PublicTotal, result.HiddenPassed, result.HiddenTotal
 	if gradeErr != nil {

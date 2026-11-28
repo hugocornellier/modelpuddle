@@ -188,6 +188,9 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 			return fmt.Errorf("solution grading: %w", e)
 		}
 		fmt.Printf("solution: public %d/%d hidden %d/%d\n", passing.PublicPassed, passing.PublicTotal, passing.HiddenPassed, passing.HiddenTotal)
+		if e = requireAllLoaded("solution", passing); e != nil {
+			return e
+		}
 		if !passing.passed() {
 			return fmt.Errorf("solution failed: public %d/%d hidden %d/%d", passing.PublicPassed, passing.PublicTotal, passing.HiddenPassed, passing.HiddenTotal)
 		}
@@ -196,6 +199,9 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 			return fmt.Errorf("invalid fix grading: %w", e)
 		}
 		fmt.Printf("invalid fix (%s): public %d/%d hidden %d/%d\n", strings.TrimSuffix(filepath.Base(badPath), ".patch"), invalid.PublicPassed, invalid.PublicTotal, invalid.HiddenPassed, invalid.HiddenTotal)
+		if e = requireAllLoaded("invalid fix", invalid); e != nil {
+			return e
+		}
 		if e = definition.CheckInvalidFix(invalid); e != nil {
 			return e
 		}
@@ -232,4 +238,13 @@ func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) erro
 	default:
 		return errors.New("unknown admin command")
 	}
+}
+
+// requireAllLoaded keeps the self-test strict: players' grades count a test file that loaded no
+// tests as failed, which is sound only while the reference and the invalid fix load every file.
+func requireAllLoaded(what string, g gradingResult) error {
+	if g.NotLoaded > 0 {
+		return fmt.Errorf("%s grading: invalid_test_report: %d test file(s) loaded no tests", what, g.NotLoaded)
+	}
+	return nil
 }

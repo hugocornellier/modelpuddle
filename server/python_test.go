@@ -143,10 +143,10 @@ func TestPythonGradingBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := kind.CheckInvalidFix(gradingResult{3, 3, 5, 7}); err != nil {
+	if err := kind.CheckInvalidFix(gradingResult{3, 3, 5, 7, 0}); err != nil {
 		t.Fatal(err)
 	}
-	if err := kind.CheckInvalidFix(gradingResult{3, 3, 7, 7}); err == nil {
+	if err := kind.CheckInvalidFix(gradingResult{3, 3, 7, 7, 0}); err == nil {
 		t.Fatal("invalid self-test accepted a fully passing fix")
 	}
 }

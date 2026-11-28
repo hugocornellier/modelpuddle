@@ -135,9 +135,9 @@ func TestDemoPlayersSubmissionMarkingAndPurge(t *testing.T) {
 	g := &grader{c: c, db: db}
 	g.grade = func(_ context.Context, _, _ string, patch []byte) (gradingResult, error) {
 		if string(patch) == fixPatch {
-			return gradingResult{3, 3, 6, 6}, nil
+			return gradingResult{3, 3, 6, 6, 0}, nil
 		}
-		return gradingResult{3, 3, 5, 6}, nil
+		return gradingResult{3, 3, 5, 6, 0}, nil
 	}
 	if done, err := g.processNext(context.Background()); err != nil || !done {
 		t.Fatalf("grade first: %v %v", done, err)

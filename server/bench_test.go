@@ -66,9 +66,9 @@ func newBenchEnv(t *testing.T) *benchEnv {
 	g := &grader{c: c, db: db}
 	g.grade = func(_ context.Context, _, _ string, patch []byte) (gradingResult, error) {
 		if string(patch) == fixPatch {
-			return gradingResult{3, 3, 6, 6}, nil
+			return gradingResult{3, 3, 6, 6, 0}, nil
 		}
-		return gradingResult{3, 3, 5, 6}, nil
+		return gradingResult{3, 3, 5, 6, 0}, nil
 	}
 	env := &benchEnv{t: t, c: c, db: db, g: g}
 	for _, name := range []string{"alice", "bob"} {
@@ -1393,7 +1393,7 @@ func TestGraderRequeuesWhenDockerIsDown(t *testing.T) {
 		if len(attempts) <= 4 {
 			return gradingResult{}, gradeError{"docker_unavailable", io.EOF}
 		}
-		return gradingResult{3, 3, 6, 6}, nil
+		return gradingResult{3, 3, 6, 6, 0}, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})

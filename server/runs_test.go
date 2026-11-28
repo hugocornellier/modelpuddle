@@ -139,9 +139,9 @@ func TestSubmissionEndToEnd(t *testing.T) {
 		}
 		switch string(patch) {
 		case fixPatch:
-			return gradingResult{3, 3, 6, 6}, nil
+			return gradingResult{3, 3, 6, 6, 0}, nil
 		case almostPatch:
-			return gradingResult{3, 3, 5, 6}, nil
+			return gradingResult{3, 3, 5, 6, 0}, nil
 		case rejectPatch:
 			return gradingResult{}, gradeError{"image_tampered", os.ErrNotExist}
 		default:
