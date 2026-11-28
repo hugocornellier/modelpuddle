@@ -1,21 +1,31 @@
-Formulas show old results after I edit cells.
+Timed-out jobs retry forever, and stalled workers still get through.
 
-We keep our team budget in sheetd. Formulas are right when I first type them,
-but after I change a number some of them keep showing the old result.
+We run jobqd with a few workers. When a worker stalls and its lease runs
+out, three things go wrong.
 
-Example: A1 is 10, A2 is 20, A3 is 30, B1 is =SUM(A1:A3) and C1 is =B1*2.
-C1 shows 120. Then I set A2 to 25: B1 still shows 60 and C1 still shows 120.
-Changing A1 or A3 works. Formulas from our template, like =$B$1*A2, also keep
-their old result when B1 changes.
+1. The job goes straight back in line and nothing ever gives up on it. A job
+with max_attempts 3 whose worker kept stalling ran 40 times, back to back.
+A timed-out attempt should count like a failed one: the job waits the same
+backoff a failed attempt gets before it can be claimed again, and once it
+has used max_attempts (timeouts and failures together) it is dead with
+last_error "lease expired".
 
-After I set a cell, every formula that uses it must show the new result the
-next time I read it. That includes formulas that use it through other
-formulas, through a range of any shape with its corners written in any order
-(=SUM(A1:C3) or =SUM(C3:A1) when B2 changes), and through references with $
-in them ($B$1, $B1 and B$1, also as range corners like =SUM($A$1:A3)).
+2. The stalled worker is never told it lost the job. When it wakes up, its
+heartbeat, complete and fail are all still accepted. We have seen a job
+complete twice, with the second result replacing the first, and a job run
+on two workers at once after the old worker reported a failure. Once a
+lease has timed out, every report that quotes it must be refused with
+ErrLeaseLost (409 over HTTP) and leave the job as it was, whether or not
+another worker has claimed the job since. The new worker's reports must
+work as normal.
 
-Please don't fix this by throwing the cache away: our sheets are big. We
-watch Stats().Evaluations. After I change a cell and read the sheet, each
-formula that uses that cell should be computed exactly once more, and no
-other formula should be computed again. Reading cells again without a change
-must not compute anything. Circular references must still show #CYCLE!.
+3. After we restarted jobqd, a worker that had been running j1 since before
+the restart finished it, and jobqd marked a different job, j3, done with
+j1's result. j1 stayed running. A restart must not disturb workers: leases
+from before it keep working, and no lease may be mixed up with another one.
+A report only ever changes the job it names; a report that quotes another
+job's lease is refused with ErrLeaseLost.
+
+After a restart jobqd rebuilds every job from its journal, and each job must
+come back exactly as it was before the restart, timed-out leases still
+refused.

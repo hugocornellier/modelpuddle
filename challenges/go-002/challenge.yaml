@@ -1,7 +1,7 @@
 id: go-002
 kind: go
 status: draft
-title: Formulas show old results after edits
+title: Timed-out jobs retry forever, and stalled workers still get through
 difficulty: hard
 description: description.md
 allowed_paths: [src/]

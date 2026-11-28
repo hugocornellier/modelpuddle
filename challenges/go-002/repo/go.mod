@@ -1,3 +1,3 @@
-module example.com/sheetd
+module example.com/jobq
 
 go 1.27

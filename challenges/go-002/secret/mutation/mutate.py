@@ -17,49 +17,40 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 # (id, group, file under src/, old text, new text, equivalent reason or None)
 MUTANTS = [
-    # The two fix hunks.
-    ("F1", "fix", "formula/refs.go", "out = append(out, a)\n\t\t\t\treturn true", "out = append(out, a)\n\t\t\t\treturn false", None),
-    ("F2", "fix", "formula/refs.go", "cell.NewRange(n.From, n.To).Each", "cell.Range{From: n.From, To: n.To}.Each", None),
-    ("F3", "fix", "formula/refs.go", "out = append(out, a)", "out = append(out, n.To)", None),
-    ("F4", "fix", "formula/refs.go", "cell.NewRange(n.From, n.To)", "cell.NewRange(n.From, n.From)", None),
-    ("F5", "fix", "formula/refs.go", "cell.NewRange(n.From, n.To)", "cell.NewRange(n.To, n.To)", None),
-    ("F6", "fix", "formula/refs.go", "\t\t\tout = append(out, n.Addr)\n", "", None),
-    ("F7", "fix", "sheet/sheet.go", "out = append(out, r.Key())", "out = append(out, r.String())", None),
-    ("F8", "fix", "sheet/sheet.go", "out = append(out, r.Key())", "out = append(out, cell.Addr{Col: r.Col, Row: r.Row, AbsCol: r.AbsCol}.String())", None),
-    ("F9", "fix", "sheet/sheet.go", "out = append(out, r.Key())", "out = append(out, cell.Addr{Col: r.Col, Row: r.Row, AbsRow: r.AbsRow}.String())", None),
-    ("F10", "fix", "sheet/sheet.go", "out := make([]string, 0, len(refs))", "out := make([]string, len(refs))",
-     "adds empty keys to the graph; no cell has the key \"\", so nothing reads or invalidates through them"),
-    ("F11", "fix", "formula/refs.go", "\t\t\t\treturn true\n\t\t\t})", "\t\t\t\treturn len(out) < 4\n\t\t\t})", None),
-    # The dependency path the fix relies on.
-    ("P1", "path", "cell/range.go", "row <= r.To.Row; row++", "row < r.To.Row; row++", None),
-    ("P2", "path", "cell/range.go", "col <= r.To.Col; col++", "col < r.To.Col; col++", None),
-    ("P3", "path", "cell/range.go", "col := r.From.Col;", "col := r.From.Col + 1;", None),
-    ("P4", "path", "cell/range.go", "if r.From.Col > r.To.Col {", "if false {", None),
-    ("P5", "path", "cell/range.go", "if r.From.Row > r.To.Row {", "if false {", None),
-    ("P6", "path", "cell/addr.go", "return ColName(a.Col) + strconv.Itoa(a.Row)", "return ColName(a.Col) + strconv.Itoa(a.Row%10)", None),
-    ("P7", "path", "graph/graph.go", "\t\tdelete(g.readers[c], formula)\n", "", None),
-    ("P8", "path", "graph/graph.go", "g.readers[c][formula] = true", "g.readers[c][c] = true", None),
-    ("P9", "path", "graph/graph.go", "\t\t\t\tqueue = append(queue, f)\n", "", None),
-    ("P10", "path", "graph/graph.go", "queue := []string{c}", "queue := []string{}", None),
-    ("P11", "path", "graph/graph.go", "\t\t\t\tseen[f] = true\n", "", None),
-    ("P12", "path", "graph/graph.go", "\tif len(cells) == 0 {\n\t\treturn\n\t}\n", "",
-     "stores an empty read set; Graph.Formulas, the only reader of that, is not used by the sheet"),
-    ("P13", "path", "graph/graph.go", "if !seen[f] {", "if !seen[f] && f != c {",
-     "the changed cell itself is always replaced by a fresh, uncached entry, so not invalidating it changes nothing"),
-    ("P14", "path", "sheet/sheet.go", "\t\t\te.cached = false\n", "", None),
-    ("P15", "path", "sheet/sheet.go", "\ts.changed(key)\n\treturn nil", "\treturn nil", None),
-    ("P16", "path", "sheet/sheet.go", "s.deps.SetReads(key, s.reads(e.formula))", "s.deps.SetReads(key, nil)", None),
-    ("P17", "path", "sheet/sheet.go", "range s.deps.Affected(key)", "range s.deps.Readers(key)", None),
-    ("P18", "path", "sheet/sheet.go", "\tif e.cached {", "\tif false && e.cached {", None),
-    ("P19", "path", "sheet/sheet.go", "e.result, e.cached = v, true", "e.result, e.cached = v, false", None),
-    ("P20", "path", "sheet/sheet.go", "\ts.evals++\n", "\ts.evals += 2\n", None),
-    ("P21", "path", "sheet/sheet.go", "\tdelete(s.visiting, key)\n", "", None),
-    ("P22", "path", "formula/ast.go", "\t\tWalk(n.R, fn)\n", "", None),
-    ("P23", "path", "formula/ast.go", "\tcase *Unary:\n\t\tWalk(n.X, fn)\n", "\tcase *Unary:\n", None),
-    ("P24", "path", "formula/ast.go", "\tcase *Percent:\n\t\tWalk(n.X, fn)\n", "\tcase *Percent:\n", None),
-    ("P25", "path", "formula/ast.go", "\t\tfor _, a := range n.Args {\n\t\t\tWalk(a, fn)\n\t\t}\n", "\t\tif len(n.Args) > 0 {\n\t\t\tWalk(n.Args[0], fn)\n\t\t}\n", None),
-    ("P26", "path", "sheet/sheet.go", "\tif s.visiting[key] {", "\tif false && s.visiting[key] {",
-     None),
+    # The four fix hunks.
+    ("F1", "fix", "lease/lease.go", "\tdelete(t.byToken, token)\n\tif t.byJob[l.Job] == token {\n\t\tdelete(t.byJob, l.Job)\n\t}\n\treturn *l, true\n}\n\n// All returns",
+     "\tif t.byJob[l.Job] == token {\n\t\tdelete(t.byJob, l.Job)\n\t}\n\treturn *l, true\n}\n\n// All returns", None),
+    ("F2", "fix", "broker.go", "\tj.LastError = reason\n", "\tj.LastError = \"\"\n", None),
+    ("F3", "fix", "broker.go", "if j.AttemptsLeft() == 0 {", "if j.AttemptsLeft() < 0 {", None),
+    ("F4", "fix", "broker.go", "j.ReadyAt = at.Add(b.policy.Delay(j.Attempts))", "j.ReadyAt = at", None),
+    ("F5", "fix", "broker.go", "b.policy.Delay(j.Attempts)", "b.policy.Delay(j.Attempts+1)", None),
+    ("F6", "fix", "broker.go", "b.policy.Delay(j.Attempts)", "b.policy.Delay(1)", None),
+    ("F7", "fix", "broker.go", "b.retry(j, e.At, \"lease expired\")", "b.retry(j, e.At, \"timed out\")", None),
+    ("F8", "fix", "broker.go", "b.retry(j, e.At, \"lease expired\")", "b.retry(j, j.Created, \"lease expired\")", None),
+    ("F9", "fix", "broker.go", "err == nil && n > b.lastTok", "err == nil && n < b.lastTok", None),
+    ("F10", "fix", "broker.go", "\t\tb.lastTok = n\n", "\t\tb.lastTok = n - 1\n", None),
+    ("F11", "fix", "broker.go", "strconv.Atoi(strings.TrimPrefix(e.Token, \"lease-\"))", "strconv.Atoi(e.Token)", None),
+    ("F12", "fix", "broker.go", "if !ok || l.Job != id {", "if !ok {", None),
+    ("F13", "fix", "broker.go", "if !ok || l.Job != id {", "if !ok || l.Job == id {", None),
+    ("F14", "fix", "broker.go", "\t\tj.State = job.Dead\n\t\tj.Finished = at\n", "\t\tj.State = job.Pending\n\t\tj.Finished = at\n", None),
+    ("F15", "fix", "broker.go", "\t\tj.Finished = at\n\t\tb.queue.Remove(j.ID)\n", "\t\tj.Finished = at\n",
+     "retry only runs for a running job, which claim already took out of the queue, so Remove is a no-op"),
+    # The path the fix relies on: leases, the queue, backoff, attempts, replay.
+    ("P1", "path", "lease/lease.go", "l != nil && l.Expired(now)", "l != nil && !l.Expired(now)", None),
+    ("P2", "path", "lease/lease.go", "return now.After(l.Expires)", "return !now.Before(l.Expires)",
+     "differs only at the exact expiry instant, which the ticket does not specify and no test hits"),
+    ("P3", "path", "lease/lease.go", "if until.After(l.Expires) {", "if false {", None),
+    ("P4", "path", "queue/queue.go", "!q.delayed[0].ReadyAt.After(now)", "q.delayed[0].ReadyAt.Before(now)", None),
+    ("P5", "path", "backoff/backoff.go", "for i := 1; i < attempt; i++ {", "for i := 1; i <= attempt; i++ {", None),
+    ("P6", "path", "backoff/backoff.go", "d *= time.Duration(p.Factor)", "d += p.Base", None),
+    ("P7", "path", "job/job.go", "left := j.Spec.MaxAttempts - j.Attempts; left > 0", "left := j.Spec.MaxAttempts - j.Attempts; left > 1", None),
+    ("P8", "path", "broker.go", "\tj.Attempts++\n", "", None),
+    ("P9", "path", "broker.go", "b.log = journal.NewWriter(opts.Journal, tail)", "b.log = journal.NewWriter(opts.Journal, journal.Tail{Header: tail.Header})", None),
+    ("P10", "path", "broker.go", "\t\tb.lastTok++\n", "", None),
+    ("P11", "path", "broker.go", "until := now.Add(b.jobs[l.Job].Spec.Timeout)", "until := l.Expires", None),
+    ("P12", "path", "broker.go", "due := b.leases.Due(now)", "due := b.leases.Due(now.Add(-time.Minute))", None),
+    ("P13", "path", "http.go", "\tcase errors.Is(err, ErrLeaseLost), errors.Is(err, ErrFinished):\n\t\tproblem(w, http.StatusConflict", "\tcase errors.Is(err, ErrFinished):\n\t\tproblem(w, http.StatusConflict", None),
+    ("P14", "path", "broker.go", "\tif err := b.record(journal.Event{Kind: journal.Expire, At: now, Job: l.Job, Token: l.Token}); err != nil {", "\tif err := b.record(journal.Event{Kind: journal.Expire, At: now.Add(-time.Minute), Job: l.Job, Token: l.Token}); err != nil {", None),
 ]
 
 
@@ -68,7 +59,7 @@ def run(cmd, **kw):
 
 
 def main():
-    base = tempfile.mkdtemp(prefix="go002-mut-")
+    base = tempfile.mkdtemp(prefix="go002-mut-", dir=os.environ.get("TMPDIR"))
     try:
         fixed = os.path.join(base, "fixed")
         shutil.copytree(os.path.join(ROOT, "repo"), fixed)

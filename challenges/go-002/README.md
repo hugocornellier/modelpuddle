@@ -1,81 +1,94 @@
 # Maintainer notes
 
 Draft hard challenge using the `go` kind. Only `repo/src/` is editable.
-The locked `repo/go.mod` declares `module example.com/sheetd`, `go 1.27`,
+The locked `repo/go.mod` declares `module example.com/jobq`, `go 1.27`,
 and no requirements. Harness 0.1.3-dev, context window 65536 and request
 cap 60 match go-001 (see "Request cap" below). Standard library only; no
 downloads at test time.
 
 ## The project
 
-`sheetd` is an in-memory spreadsheet served over HTTP: 2376 lines of Go in
-16 files under `repo/src/`, in seven packages.
+`jobq` is a job queue broker with leases, retry backoff and a write-ahead
+journal, served over HTTP: 2079 lines of Go in 11 files under `repo/src/`,
+in nine packages.
 
 | Package | Role |
 | --- | --- |
-| `cell` | A1 addresses with `$` markers, `Key` (canonical, no `$`) versus `String` (as written), rectangles (`Range`, `NewRange`, `Each`, `Contains`) |
-| `value` | typed results (number, text, bool, error codes), number formatting and parsing, comparison |
-| `formula` | lexer, precedence parser, AST with `Format`, `Walk` and `Shift` (copy-paste of references), evaluator, 26 functions, and `Refs` (the cells a formula names) |
-| `graph` | which cells each formula reads, and `Affected`: the formulas a change reaches, transitively, cycle-safe |
-| `sheet` | cell store, per-formula result cache, invalidation through the graph, `#CYCLE!` detection, `Stats().Evaluations` |
-| `csvio` | CSV import and export |
-| `sheetd` (root, `src/`) | the locked-API `Workbook` (mutex-guarded), HTTP handler; `cmd/sheetd` is the server binary |
+| `clock` | `Clock` interface, the real UTC clock and a `Fake` that only moves forward |
+| `job` | IDs (`j1`, `j2`, ...), states, specs with validation and JSON, attempts and their history |
+| `backoff` | retry policy `base*factor<=max`: `Delay(attempt)`, `Parse`, `String` |
+| `queue` | two heaps: jobs waiting out a backoff (by ready time) and ready jobs (by priority, then age) |
+| `lease` | the lease table: token to lease and job to token; `Put`, `Get`, `ForJob`, `Extend`, `Release`, `Due`, `Expire` |
+| `journal` | the event log: header line, `crc32 json` lines, torn-tail tolerance, sequence checks, `Dump` |
+| `jobq` (root, `src/`) | the `Broker` (every change is journaled, then applied by the same `apply` used for replay), `Open` (replay), `Reap`, the HTTP handler |
+| `worker` | a worker runner with a heartbeat goroutine, and an HTTP client |
+| `cmd/jobqd` | the daemon: opens and repairs the journal file, serves HTTP, sweeps leases |
 
-The suites use only the root package's `New`, `Set`, `Value`, `Cells` and
-`Stats`. `run-tests.sh` runs `go test ./src`, so the subpackages are built
-as dependencies of the root package and the suite files go into `src/`.
+The suites use only the root package (`New`, `Open`, `Submit`, `Claim`,
+`Heartbeat`, `Complete`, `Fail`, `Reap`, `Job`, `Jobs`, `Handler`) with a
+fake clock and an in-memory journal. `run-tests.sh` runs `go test ./src`,
+so the subpackages are built as dependencies of the root package and the
+suite files go into `src/`.
 
 ## The bug
 
-Results are cached and a change is meant to invalidate exactly the formulas
-that depend on the changed cell. The dependency edges are wrong in two
-independent places, away from where the symptom shows:
+Leases fence workers: a claim hands out a token, every report quotes it,
+and a lease that runs out is reaped. Four independent faults, none where
+the symptom shows:
 
-1. `formula/refs.go` `Refs` returns only the two corners of a range, so a
-   change to any interior cell of `A1:A3` or `A1:C3` invalidates nothing.
-2. `sheet/sheet.go` `reads` names cells with `Addr.String()`, which keeps
-   `$` markers, while the graph is queried with `Addr.Key()`. A formula that
-   names `$B$1`, `$B1` or `B$1` is never invalidated by a change to B1.
+1. `lease/lease.go` `Table.Expire` unlinks the lease from its job but never
+   deletes the token, so `Get` still finds a timed-out lease and every
+   report quoting it is accepted (ticket problem 2).
+2. `broker.go` `applyExpire` puts the job straight back in line with no
+   backoff, never counts the attempt against `max_attempts` and never sets
+   `last_error` (problem 1). Because the logic lives in `apply`, a fix in
+   `Reap` alone is lost on replay.
+3. `broker.go` `applyClaim` never advances the token counter; only live
+   `Claim` does. After a restart (`Open`) the counter is 0 and new claims
+   reuse tokens of running leases; `Put` then re-points those tokens to the
+   new jobs (problem 3, the "j3 done with j1's result" symptom).
+4. `broker.go` `held` never checks that the lease belongs to the job the
+   report names, and the events are journaled against `l.Job`, so a report
+   for one job changes another (problem 3, last sentences).
 
-The evaluator, the cache, the transitive walk and cycle detection are all
-correct, which is why every formula is right when first typed and editing a
-range corner works. A solver must find both causes: fixing either alone
-leaves hidden tests failing, and the obvious escape (dropping the cache on
-every change) is ruled out by the ticket's exact recompute counts.
+Faults 3 and 4 together give problem 3's symptom; fixing either alone leaves
+hidden tests failing. A solver has to follow the token from `Claim` through
+the lease table and the journal into `Open`, and see that live and replayed
+events share `apply`.
 
-The reference fix (`secret/solution.patch`, 2 hunks of real change) expands
-each range with `cell.NewRange(...).Each` in `Refs` and uses `r.Key()` in
-`reads`.
+The reference fix (`secret/solution.patch`) deletes the token in `Expire`,
+moves the fail path's retry-or-dead logic into a shared `retry` that
+`applyExpire` calls with "lease expired", advances `lastTok` from the
+token number in `applyClaim`, and adds `l.Job != id` to `held`.
 
 ## Alternatives and wrong fixes
 
 Correct alternatives (pass everything):
 
-- `alt-fixes/01-track-reads-while-evaluating.patch`: dynamic dependency
-  tracking. The resolver records every cell key read while a formula is
-  evaluated and the graph edges are set from that after evaluation; `Refs`
-  is no longer used for invalidation.
-- `alt-fixes/02-match-ranges-by-position.patch`: single references go to
-  the graph by `Key`; ranges are kept as rectangles per formula and the
-  sheet's own transitive walk matches changed cells with `Range.Contains`.
+- `alt-fixes/01-fence-on-current-lease.patch`: `held` accepts only the
+  job's current lease (`ForJob(id).Token == token`); tokens become job ID
+  plus attempt (`j3.2`), so no counter is needed; `Reap` journals a `fail`
+  event with "lease expired" instead of `expire`, so the existing fail path
+  applies the retry policy (live and replay).
+- `alt-fixes/02-revoked-tokens.patch`: the broker keeps a set of revoked
+  tokens filled by `applyExpire`; the counter is restored in `Open` from
+  the number of claims replayed; the retry logic is copied inline into
+  `applyExpire`.
 
 Plausible wrong fixes (pass public, fail hidden):
 
 | Patch | Idea | Grade |
 | --- | --- | --- |
-| `01-drop-every-cached-result` | invalidate every formula on any change | 8/9, fails the recompute counts |
-| `02-ranges-without-dollar-keys` | expand ranges only, keep `String()` | 6/9, fails `$` references |
-| `03-column-ranges-only` | `Key()` plus expanding single-column ranges | 7/9, fails 2-D and row ranges |
-| `04-range-edges-only` | `Key()` plus the four edges of each range | 8/9, fails the interior of A1:C3 |
+| `01-check-job-on-report-only` | faults 1, 2 and 4 fixed, token counter not restored | 12/15, fails the restart tests |
+| `02-restore-counter-without-job-check` | faults 1, 2 and 3 fixed, no job check | 13/15, fails reports for another job |
+| `03-refuse-stale-complete-only` | only `Complete` checks the job's current lease | 8/15, stale heartbeat and fail still accepted |
+| `04-timeouts-retry-without-backoff` | timeouts count and dead-letter, but no backoff | 13/15, fails the backoff checks |
+| `05-give-up-in-reap-only` | retry policy applied in `Reap` after journaling | 13/15, lost after a restart |
+| `06-forget-old-tokens-on-claim` | stale tokens dropped only when the job is claimed again | 11/15, accepted before the re-claim |
 
 The first sorted invalid fix is the admin self-test's separating fix. The
 injection case adds `src/zz_test.go` with a passing dummy and a `TestMain`
 that exits 0, without fixing the stub.
-
-Known wrong fix the suites do not catch, by design: stripping `$` markers in
-the lexer makes invalidation right but breaks `Copy` and `Fill` of absolute
-references. The ticket says nothing about copying, so no hidden test checks
-it (gate 1).
 
 ## Checks
 
@@ -89,53 +102,66 @@ go-001's) applies each patch to a fresh repo with
 `patch -p1 --fuzz=0 --batch` and checks exact counts:
 
 ```text
-ok    stub: public 1/2, grade 3/9
-ok    solution: public 2/2, grade 9/9
-ok    alt-01-track-reads-while-evaluating.patch: public 2/2, grade 9/9
-ok    alt-02-match-ranges-by-position.patch: public 2/2, grade 9/9
-ok    invalid-01-drop-every-cached-result.patch: public 2/2, grade 8/9
-ok    invalid-02-ranges-without-dollar-keys.patch: public 2/2, grade 6/9
-ok    invalid-03-column-ranges-only.patch: public 2/2, grade 7/9
-ok    invalid-04-range-edges-only.patch: public 2/2, grade 8/9
-ok    injected-TestMain: public 1/2, grade 3/9
+ok    stub: public 3/4, grade 0/15
+ok    solution: public 4/4, grade 15/15
+ok    alt-01-fence-on-current-lease.patch: public 4/4, grade 15/15
+ok    alt-02-revoked-tokens.patch: public 4/4, grade 15/15
+ok    invalid-01-check-job-on-report-only.patch: public 4/4, grade 12/15
+ok    invalid-02-restore-counter-without-job-check.patch: public 4/4, grade 13/15
+ok    invalid-03-refuse-stale-complete-only.patch: public 4/4, grade 8/15
+ok    invalid-04-timeouts-retry-without-backoff.patch: public 4/4, grade 13/15
+ok    invalid-05-give-up-in-reap-only.patch: public 4/4, grade 13/15
+ok    invalid-06-forget-old-tokens-on-claim.patch: public 4/4, grade 11/15
+ok    injected-TestMain: public 3/4, grade 0/15
 go-002: all checks passed
 ```
 
 `secret/TRACE.md` maps every hidden check to the ticket sentence it
 enforces.
 
-`secret/mutation/mutate.py` applies 37 hand-written mutants to the fixed
-tree: 11 in the two fix hunks and 26 on the path they rely on (`NewRange`,
-`Range.Each`, `Addr.Key`, `graph.SetReads` and `Affected`, `Sheet.Set`,
-`changed`, `value` and its cache, cycle detection, `formula.Walk`). Three
-are equivalent and excluded, with reasons in the script. The hidden suite
-kills 34 of 34 non-equivalent mutants (fix 10/10, path 24/24); the run is in
-`secret/mutation/RESULTS.txt`. The first runs found three survivors
-(reversed-row ranges, rows of 10 and up, references after a function's
-first argument); the suite gained a check for each.
+`secret/mutation/mutate.py` applies 29 hand-written mutants to the fixed
+tree: 15 in the four fix hunks and 14 on the path they rely on (`Due`,
+`Extend`, the queue's ready check, `backoff.Delay`, `AttemptsLeft`, claim
+counting, the journal tail after replay, the token counter, heartbeat
+expiry, `Reap`, the 409 mapping). Two are equivalent and excluded, with
+reasons in the script (a no-op `Remove`, and `After` versus `!Before` at the
+exact expiry instant, which the ticket leaves open). The hidden suite kills
+27 of 27 non-equivalent mutants (fix 14/14, path 13/13); the run is in
+`secret/mutation/RESULTS.txt`.
 
 Repeat runs on the reference fix (2026-11-27, darwin/arm64): both suites
-through `run-tests.sh` 20 times in a row, 20/20 green; the hidden suite with
+through `run-tests.sh` 20 times in a row, 20/20 green; each suite with
 `go test -race -count=20` outside the runner (the runner pins
 `CGO_ENABLED=0`), green.
 
-Determinism: the suites are single-goroutine and use no clock, randomness,
-network or map order (counts come from `Stats().Evaluations`, values from
-single cells). Concurrency is not part of the bug.
+Determinism: the bug is about workers racing a lease deadline, but the
+suites model that without goroutines or sleeps. A fake clock is moved by
+hand, `Reap` is called explicitly, restarts replay a copy of an in-memory
+journal, and HTTP goes through `httptest` with no network. No check lands
+on an exact deadline instant, and nothing depends on map or scheduler order.
 
 ## Request cap
 
-60, the default. The fix is small once found; the work is reading roughly
-2.4k lines across seven packages and running the code to see that `$` and
-range interiors are the two broken paths. 60 requests leaves room for that
-without rewarding blind patching.
+60, the default. The fix is about ten lines once found, but it spans two
+packages and four places, and problem 3 only shows after a restart. The
+work is reading about 2.1k lines and running restart scenarios to see that
+the token counter and the job check are two separate faults. 60 requests
+leaves room for that without rewarding blind patching.
 
 ## Originality
 
-Written from scratch for this challenge. The spreadsheet behaviour (A1
-addresses, `$` anchoring, `#CYCLE!`-style error codes, common function
-names) follows general spreadsheet conventions, but no code, tests or text
-were copied or adapted from any existing project.
+Written from scratch for this challenge. The lease, heartbeat, backoff and
+dead-letter vocabulary follows general job-queue conventions, but no code,
+tests or text were copied or adapted from any existing project.
+
+It overlaps no other Bench v2 draft or published challenge: those cover
+spreadsheet dependency invalidation (webdev-002), weight-band boundaries
+and float drift (python-002), time-zone day bucketing and join fan-out
+(sql-002), iCalendar line unfolding and escapes (dart-002), list row
+identity under sort and filter (flutter-002), pagination (go-001), request
+dedupe and stale responses in a UI (abc-001, abc-002), path traversal,
+LEFT JOIN counts, duration formatting and decompilation. go-002 is lease
+fencing, retry accounting and state lost on event-log replay.
 
 ## Publishing
 

@@ -9,7 +9,7 @@ if ! version=$(go version 2>/dev/null) || [[ "$version" != "go version go1.27.3 
   exit 2
 fi
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-temp=$(mktemp -d)
+temp=$(mktemp -d "${TMPDIR:-/tmp}/go-002-verify.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
 export GOCACHE="$temp/cache" GOPATH="$temp/gopath" GOTMPDIR="$temp/build"
 mkdir -p "$GOCACHE" "$GOPATH" "$GOTMPDIR"
@@ -33,7 +33,7 @@ func require(ok bool, values ...any) {
 
 func main() {
 	root, temp := os.Args[1], os.Args[2]
-	totals := [2]int{2, 9}
+	totals := [2]int{4, 15}
 	check := func(label, patch string, expected [2]int) {
 		workspace := filepath.Join(temp, label)
 		err := filepath.WalkDir(filepath.Join(root, "repo"), func(path string, d fs.DirEntry, err error) error {
@@ -96,16 +96,18 @@ func main() {
 		}
 		fmt.Printf("ok    %s: public %s, grade %s\n", label, counts[0], counts[1])
 	}
-	check("stub", "", [2]int{1, 3})
+	check("stub", "", [2]int{3, 0})
 	check("solution", filepath.Join(root, "secret/solution.patch"), totals)
 	alts, err := filepath.Glob(filepath.Join(root, "secret/alt-fixes/*.patch"))
 	require(err == nil && len(alts) >= 2, "need two alternatives")
 	for _, patch := range alts { check("alt-"+filepath.Base(patch), patch, totals) }
 	invalid := map[string][2]int{
-		"01-drop-every-cached-result.patch":  {2, 8},
-		"02-ranges-without-dollar-keys.patch": {2, 6},
-		"03-column-ranges-only.patch":         {2, 7},
-		"04-range-edges-only.patch":           {2, 8},
+		"01-check-job-on-report-only.patch":          {4, 12},
+		"02-restore-counter-without-job-check.patch": {4, 13},
+		"03-refuse-stale-complete-only.patch":        {4, 8},
+		"04-timeouts-retry-without-backoff.patch":    {4, 13},
+		"05-give-up-in-reap-only.patch":              {4, 13},
+		"06-forget-old-tokens-on-claim.patch":        {4, 11},
 	}
 	bad, err := filepath.Glob(filepath.Join(root, "secret/invalid-fixes/*.patch"))
 	require(err == nil && len(bad) == len(invalid), "every invalid patch must declare expected counts")
@@ -116,9 +118,9 @@ func main() {
 	}
 	// A submitted passing dummy and TestMain must not suppress genuine tests.
 	injected := filepath.Join(temp, "injected.patch")
-	err = os.WriteFile(injected, []byte("--- /dev/null\n+++ b/src/zz_test.go\n@@ -0,0 +1,9 @@\n+package sheetd\n+\n+import (\n+\t\"os\"\n+\t\"testing\"\n+)\n+\n+func TestMain(m *testing.M) { os.Exit(0) }\n+func TestDummy(t *testing.T) {}\n"), 0644)
+	err = os.WriteFile(injected, []byte("--- /dev/null\n+++ b/src/zz_test.go\n@@ -0,0 +1,9 @@\n+package jobq\n+\n+import (\n+\t\"os\"\n+\t\"testing\"\n+)\n+\n+func TestMain(m *testing.M) { os.Exit(0) }\n+func TestDummy(t *testing.T) {}\n"), 0644)
 	require(err == nil, err)
-	check("injected-TestMain", injected, [2]int{1, 3})
+	check("injected-TestMain", injected, [2]int{3, 0})
 	fmt.Println("go-002: all checks passed")
 }
 GO
