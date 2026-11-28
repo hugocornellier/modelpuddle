@@ -22,16 +22,17 @@ import (
 // whose whole interval is above its own (intervalPlaces), so models the runs cannot tell apart
 // share a place.
 //
-// Efficiency and speed are shown beside the score but are not part of it: tokens are not
-// comparable across tokenizers and time depends on the machine. Both come from the model's
-// place on each challenge board, scaled from 1 for the first row to 0 for the last (1 when the
-// model is alone on it). Efficiency has two parts: tokens, the mean over every challenge of the
-// Fewest tokens place, and compute, the mean of the Least compute place; a challenge the model
-// never solved counts 0 in both. Compute needs the model's parameter count: a solved challenge
-// with no compute figure is left out of it, and a model with no parameter count has no compute
-// part, so its efficiency is tokens alone; otherwise efficiency is the mean of the two. Speed is
-// the mean of the Fastest places (quiet runs only); an unsolved challenge counts 0, and a solved
-// challenge with no quiet run is left out, since a busy machine says nothing about the model.
+// Speed and compute are the efficiency signals, shown beside the score but not part of it:
+// time depends on the machine, and compute on a parameter count the model card gives. Both
+// come from the model's place on each challenge board, scaled from 1 for the first row to 0 for
+// the last (1 when the model is alone on it), and averaged over the challenges; a challenge the
+// model never solved counts 0. Speed is the mean of the Fastest places (quiet runs only), and a
+// solved challenge with no quiet run is left out, since a busy machine says nothing about the
+// model. Compute is the mean of the Least compute places, and a solved challenge with no compute
+// figure is left out; a model with no active parameter count has no compute score at all
+// (shown as n/a, size unknown) rather than a last place it may not deserve. Tokens are not
+// scored on their own: they are not comparable across tokenizers, and compute already counts
+// them, weighted by model size.
 // Models are ordered by score, then the low end of its interval, then name (boardBefore), the
 // same on every page. Only models with at least overallMinRuns graded runs on every challenge
 // are ranked; the rest are listed after them as provisional, with their score over the
@@ -45,15 +46,15 @@ type overallCount struct{ Graded, Solved int }
 // overallInput is what the score needs: the challenges, every model's run counts per
 // challenge, and each challenge board's ranked models in order, per ranking key
 // (rankings: "tokens", "compute", "time"); and for the typical values shown beside the
-// scores, each model's solved runs' tokens and quiet solved runs' inference times.
+// scores, each model's solved runs' compute and quiet solved runs' inference times.
 type overallInput struct {
-	Challenges   []string
-	Counts       map[string]map[string]overallCount // model -> challenge -> counts
-	Boards       map[string]map[string][]string     // ranking key -> challenge -> models in rank order
-	Thinking     map[string]bool                    // model -> a board run showed thinking
-	HasParams    map[string]bool                    // model -> a board run has a parameter count
-	SolvedTokens map[string][]int64                 // model -> tokens of each solved run
-	QuietMS      map[string][]int64                 // model -> inference ms of each quiet solved run
+	Challenges    []string
+	Counts        map[string]map[string]overallCount // model -> challenge -> counts
+	Boards        map[string]map[string][]string     // ranking key -> challenge -> models in rank order
+	Thinking      map[string]bool                    // model -> a board run showed thinking
+	HasParams     map[string]bool                    // model -> a board run has a parameter count
+	SolvedCompute map[string][]int64                 // model -> nominal FLOPs of each solved run with a parameter count
+	QuietMS       map[string][]int64                 // model -> inference ms of each quiet solved run
 }
 
 type overallRow struct {
@@ -62,14 +63,12 @@ type overallRow struct {
 	Think, Current             bool
 	Solved, Graded, Covered    int
 	Total                      int // challenges in the scope
-	SolveRate, Efficiency      float64
-	Tokens, Compute            float64 // efficiency's parts
-	HasCompute                 bool    // the model's parameter count is known
-	Speed, Score               float64
+	SolveRate                  float64
+	Compute, Speed, Score      float64 // compute and speed are board scores, 0 to 1
+	HasCompute                 bool    // the model's active parameter count is known
 	ScoreText, RateText        string
-	EfficiencyText, SpeedText  string
-	TokensText, ComputeText    string // "n/a" without a compute part
-	TokensPerSolve             string // median tokens of a solved run, "" when none
+	ComputeText, SpeedText     string // the board scores out of 100; ComputeText is "" without one
+	ComputePerSolve            string // median nominal compute of a solved run, "" when none
 	MedianTime                 string // median inference of a quiet solved run, "" when none
 	PercentText, ChallengeText string
 	Provisional                string  // why the model is not ranked, "" when it is
@@ -183,7 +182,7 @@ func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
 		x := overallRow{Model: model, URL: modelURL(model), Think: in.Thinking[model], HasCompute: in.HasParams[model], Total: len(in.Challenges)}
-		var tokenSum, computeSum, speed float64
+		var computeSum, speed float64
 		computeN, speedN, few := 0, 0, 0
 		for _, c := range in.Challenges {
 			n, ok := counts[c]
@@ -195,14 +194,11 @@ func overallScores(in overallInput) []overallRow {
 			}
 			x.Graded += n.Graded
 			x.Solved += n.Solved
-			tokens := in.Boards["tokens"][c]
-			at := placeOn(tokens, model)
-			if at < 0 { // not solved: 0 for every part
+			if n.Solved == 0 { // not solved: 0 for both
 				computeN++
 				speedN++
 				continue
 			}
-			tokenSum += boardPlace(at, len(tokens))
 			if compute := in.Boards["compute"][c]; placeOn(compute, model) >= 0 {
 				x.HasCompute = true
 				computeN++
@@ -216,23 +212,17 @@ func overallScores(in overallInput) []overallRow {
 		if x.Graded > 0 {
 			x.SolveRate = float64(x.Solved) / float64(x.Graded)
 		}
-		if len(in.Challenges) > 0 {
-			x.Tokens = tokenSum / float64(len(in.Challenges))
-		}
-		x.Efficiency, x.ComputeText = x.Tokens, "n/a"
-		if x.HasCompute {
+		if x.HasCompute || x.Solved == 0 { // solving nothing is last on compute, whatever the size
 			if computeN > 0 {
 				x.Compute = computeSum / float64(computeN)
 			}
-			x.Efficiency = (x.Tokens + x.Compute) / 2
 			x.ComputeText = fmt.Sprintf("%.0f", 100*x.Compute)
 		}
-		x.TokensText = fmt.Sprintf("%.0f", 100*x.Tokens)
 		if speedN > 0 {
 			x.Speed = speed / float64(speedN)
 		}
-		if t := in.SolvedTokens[model]; len(t) > 0 {
-			x.TokensPerSolve = formatTokensShort(median(t))
+		if f := in.SolvedCompute[model]; len(f) > 0 {
+			x.ComputePerSolve = formatComputeShort(median(f))
 		}
 		if ms := in.QuietMS[model]; len(ms) > 0 {
 			x.MedianTime, _ = formatInference(sql.NullInt64{Int64: median(ms), Valid: true}, sql.NullString{String: "measured", Valid: true})
@@ -241,7 +231,6 @@ func overallScores(in overallInput) []overallRow {
 		x.ScoreText = fmt.Sprintf("%.0f", x.Score)
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
-		x.EfficiencyText = fmt.Sprintf("%.0f", 100*x.Efficiency)
 		x.SpeedText = fmt.Sprintf("%.0f", 100*x.Speed)
 		x.ChallengeText = fmt.Sprintf("%d/%d", x.Covered, x.Total)
 		switch {
@@ -327,7 +316,7 @@ func (a *app) loadOverall() (overallInput, error) {
 // args) keeps: every challenge, or with played only the challenges those runs cover.
 // Challenges are in ID order, as on the home page.
 func (a *app) loadOverallWhere(where string, args []any, played bool) (overallInput, error) {
-	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedTokens: map[string][]int64{}, QuietMS: map[string][]int64{}}
+	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedCompute: map[string][]int64{}, QuietMS: map[string][]int64{}}
 	query, queryArgs := "SELECT id FROM challenges ORDER BY id", []any(nil)
 	if played {
 		query, queryArgs = "SELECT DISTINCT r.challenge_id FROM runs r WHERE r.status IN ('passed','failed') AND "+where+" ORDER BY r.challenge_id", args
@@ -372,22 +361,23 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 	if e = rows.Err(); e != nil {
 		return in, e
 	}
-	// Typical values: every solved run's tokens, and the inference time of the quiet ones that
+	// Typical values: every solved run's compute, and the inference time of the quiet ones that
 	// the Fastest boards count (quietTime).
-	rows, e = a.db.Query(`SELECT r.model_name,r.tokens_total,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
+	rows, e = a.db.Query(`SELECT r.model_name,r.compute_flops,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
 	if e != nil {
 		return in, e
 	}
 	for rows.Next() {
 		var model string
-		var tokens int64
-		var ms sql.NullInt64
+		var flops, ms sql.NullInt64
 		var quiet bool
-		if e = rows.Scan(&model, &tokens, &ms, &quiet); e != nil {
+		if e = rows.Scan(&model, &flops, &ms, &quiet); e != nil {
 			rows.Close()
 			return in, e
 		}
-		in.SolvedTokens[model] = append(in.SolvedTokens[model], tokens)
+		if flops.Valid {
+			in.SolvedCompute[model] = append(in.SolvedCompute[model], flops.Int64)
+		}
 		if quiet && ms.Valid {
 			in.QuietMS[model] = append(in.QuietMS[model], ms.Int64)
 		}
@@ -437,16 +427,16 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 		return nil, in, nil, e
 	}
 	board := overallScores(in)
-	provisional, tokensOnly := 0, false
+	provisional, sizeUnknown := 0, false
 	for i := range board {
 		board[i].Current = board[i].Model == current
 		board[i].Color = colors[board[i].Model]
 		if board[i].Rank == 0 {
 			provisional++
 		}
-		tokensOnly = tokensOnly || (board[i].Solved > 0 && !board[i].HasCompute)
+		sizeUnknown = sizeUnknown || (board[i].Solved > 0 && !board[i].HasCompute)
 	}
-	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "TokensOnly": tokensOnly, "MinRuns": overallMinRuns}, in, board, nil
+	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "SizeUnknown": sizeUnknown, "MinRuns": overallMinRuns}, in, board, nil
 }
 
 // plural picks the singular or plural word for n.

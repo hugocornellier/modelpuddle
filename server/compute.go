@@ -12,8 +12,8 @@ import (
 )
 
 // Nominal compute is 2 × active parameters × total tokens: the forward-pass FLOPs a run would
-// take with nothing cached, counting every prompt token on every request exactly as the token
-// score does. It depends only on the model and the transcript, never on the hardware. The
+// take with nothing cached, counting every prompt token on every request exactly as the stored
+// token count does. It depends only on the model and the transcript, never on the hardware. The
 // runs.compute_flops column is generated from active_params and tokens_total.
 
 // noActiveParams says why a model has no compute figure, in the same words on every page:
@@ -23,7 +23,8 @@ import (
 const noActiveParams = "active parameter count unknown"
 
 // knownModel is one row of model_params.json: model bytes and parameter counts reported by
-// puddle models params, used when a trace does not carry them.
+// puddle models params, or for a model with a source, the counts its official model card
+// gives (mixture of experts: the active count), used when a trace does not carry them.
 type knownModel struct {
 	Name         string `json:"name"`
 	Digest       string `json:"digest"`
@@ -31,6 +32,7 @@ type knownModel struct {
 	TotalParams  int64  `json:"total_params"`
 	ActiveParams int64  `json:"active_params"`
 	SizeBytes    int64  `json:"size_bytes"`
+	Source       string `json:"source"` // the model card the counts come from, when not measured here
 }
 
 //go:embed model_params.json
@@ -93,6 +95,16 @@ func formatCompute(flops sql.NullInt64) string {
 		return fmt.Sprintf("%.1f TFLOP", t)
 	}
 	return formatCount(int64(math.Round(t))) + " TFLOP"
+}
+
+// formatComputeShort shows nominal compute compactly for a narrow cell, always in TFLOP so rows
+// compare at a glance: 0.4 TFLOP, 850 TFLOP, 8.1k TFLOP, 31k TFLOP.
+func formatComputeShort(flops int64) string {
+	t := float64(flops) / 1e12
+	if t < 10 {
+		return fmt.Sprintf("%.1f TFLOP", t)
+	}
+	return formatTokensShort(int64(math.Round(t))) + " TFLOP"
 }
 
 // formatParams shows a parameter count as 27.3B or 350M.

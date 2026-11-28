@@ -184,7 +184,7 @@ func TestScoreIntervalOnPages(t *testing.T) {
 		t.Error("the challenge board must carry the interval, rank range and ties")
 	}
 	about := env.get("/about")
-	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Tokens are not comparable across models, since each model counts them with its own tokenizer, and speed depends on the machine.", "the middle 95% of the ranks the model took", "a model is placed below another only when its whole 95% range is below that model's range", "A place counts only the models whose whole 95% range is above this one, so places can skip numbers", "rank in redraws #2 to #4"} {
+	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Speed depends on the machine; compute depends on the model's size.", "the middle 95% of the ranks the model took", "a model is placed below another only when its whole 95% range is below that model's range", "A place counts only the models whose whole 95% range is above this one, so places can skip numbers", "rank in redraws #2 to #4"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("/about lacks %q", want)
 		}

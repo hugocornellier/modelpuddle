@@ -1,0 +1,72 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"testing"
+)
+
+// TestShotsSeed is not a check: ops/shots.sh runs it to build the standard screenshot data set
+// (newBenchEnv's abc-001 and abc-002, players Alice and Bob, a spread of bench runs) and copies
+// the data dir to $PUDDLE_SHOTS_SEED_OUT/data, with "<name> <run id>" lines in runs.txt.
+func TestShotsSeed(t *testing.T) {
+	out := os.Getenv("PUDDLE_SHOTS_SEED_OUT")
+	if out == "" {
+		t.Skip("set PUDDLE_SHOTS_SEED_OUT to build the screenshot data set")
+	}
+	env := newBenchEnv(t)
+	patch := []byte(fixPatch)
+	at := int64(1_763_000_000_000_000_000)
+	ids := map[string]string{}
+	bench := func(name, token string, o benchOpts) {
+		id := env.bench(token, o)
+		at += 3_600_000_000_000
+		if _, e := env.db.Exec("UPDATE runs SET completed_at=?,submitted_at=? WHERE id=?", at, at, id); e != nil {
+			t.Fatal(e)
+		}
+		if name != "" {
+			ids[name] = id
+		}
+	}
+	quiet := func(peak float64) map[string]any {
+		return map[string]any{"machine": map[string]any{"load_max": 3.0, "load_median": 2.0, "other_cpu_max": peak, "other_cpu_median": 40.0, "samples": 30, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": true}, "quiet_gate": map[string]any{"waited_ms": 42000, "timed_out": false}}
+	}
+	busy := func(reason string, peak, median float64) map[string]any {
+		return map[string]any{"machine": map[string]any{"load_max": 4.0, "load_median": 3.0, "other_cpu_max": peak, "other_cpu_median": median, "samples": 40, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": median < 200}, "quiet_gate": map[string]any{"waited_ms": 600000, "timed_out": true, "reason": reason}}
+	}
+	bench("", env.alice, benchOpts{model: "gemma4:12b", patch: patch, tokens: 9000, ms: 50000, endFields: quiet(120)})
+	bench("quiet", env.alice, benchOpts{model: "gemma4:12b", patch: patch, tokens: 6000, ms: 30000, endFields: quiet(150)})
+	bench("", env.bob, benchOpts{model: "gpt-oss:20b", patch: patch, tokens: 4000, ms: 25000, endFields: quiet(90)})
+	bench("", env.bob, benchOpts{model: "llama3.2:3b", patch: patch, tokens: 12000, ms: 20000, endFields: quiet(60)})
+	bench("", env.alice, benchOpts{model: "qwen3:8b", patch: patch, tokens: 8000, ms: 60000, endFields: busy("other programs use 3.1 cores, needs below 2.0 (busiest pid 9: cpu 130.0%)", 410, 310)})
+	bench("busy", env.alice, benchOpts{model: "qwen3:8b", patch: patch, tokens: 7000, ms: 54600, endFields: busy("quiet for 42s of the 1m0s needed", 250, 150)})
+	bench("", env.bob, benchOpts{challenge: "abc-002", model: "qwen3:8b", patch: patch, tokens: 3000, ms: 40000, endFields: quiet(100)})
+	call := map[string]any{"event": "tool.call", "name": "edit_file", "arguments": map[string]any{"path": "src/a.js", "old_text": "x", "new_text": "y"}}
+	failed := map[string]any{"event": "tool.result", "name": "edit_file", "output": "error: old_text not found in src/a.js", "bytes": 38, "truncated": false}
+	read := map[string]any{"event": "tool.call", "name": "read_file", "arguments": map[string]any{"path": "src/a.js"}}
+	readResult := map[string]any{"event": "tool.result", "name": "read_file", "output": "bug", "bytes": 3, "truncated": false}
+	bench("failededits", env.alice, benchOpts{model: "devstral:24b", late: []map[string]any{read, readResult, call, failed, call, failed}, endFields: quiet(100)})
+	empty := map[string]any{"event": "llm.response", "text": "", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
+	bench("timedout", env.bob, benchOpts{model: "devstral:24b", reason: "timeout", late: []map[string]any{read, readResult, empty}, endFields: quiet(100)})
+	if _, e := env.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); e != nil {
+		t.Fatal(e)
+	}
+	if b, e := exec.Command("cp", "-R", env.c.dataDir, filepath.Join(out, "data")).CombinedOutput(); e != nil {
+		t.Fatal(string(b), e)
+	}
+	names := make([]string, 0, len(ids))
+	for k := range ids {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var lines string
+	for _, k := range names {
+		lines += fmt.Sprintf("%s %s\n", k, ids[k])
+	}
+	if e := os.WriteFile(filepath.Join(out, "runs.txt"), []byte(lines), 0600); e != nil {
+		t.Fatal(e)
+	}
+}

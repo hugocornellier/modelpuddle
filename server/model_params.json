@@ -1,5 +1,14 @@
 [
  {
+  "active_params": 8950000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "bonsai-2:latest",
+  "quantization_level": "",
+  "total_params": 8950000000,
+  "source": "dense; card: ~8.95B language model + ~0.46B vision tower (vision not counted) https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf; Ollama bonsai-2:latest is the 9b tag"
+ },
+ {
   "active_params": 23572403200,
   "digest": "24277f07f62db8f9cb68e9dfc679ea1818a7fbac47a50eff0a701d3f645b63c8",
   "size_bytes": 15177374099,
@@ -16,12 +25,39 @@
   "total_params": 23572403200
  },
  {
+  "active_params": 2500000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "flint:40b",
+  "quantization_level": "",
+  "total_params": 39785287456,
+  "source": "MoE; card: 39.8B total, approximately 2.5B active per token https://huggingface.co/RecursiveSI/flint (total: the repo's safetensors count)"
+ },
+ {
   "active_params": 11907350576,
   "digest": "c7597fc90b86aff6965317f37dd5465402284e26382d9b4bf2dfe3ef1491f4b6",
   "size_bytes": 7714091504,
   "name": "gemma4:12b",
   "quantization_level": "nvfp4",
   "total_params": 11907350576
+ },
+ {
+  "active_params": 3800000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "gemma4:26b",
+  "quantization_level": "",
+  "total_params": 25200000000,
+  "source": "MoE; card: 25.2B total, 3.8B active https://huggingface.co/google/gemma-4-26B-A4B-it"
+ },
+ {
+  "active_params": 30700000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "gemma4:31b",
+  "quantization_level": "",
+  "total_params": 30700000000,
+  "source": "dense; card: 30.7B https://huggingface.co/google/gemma-4-31B-it"
  },
  {
   "active_params": 2298639907,
@@ -32,12 +68,93 @@
   "total_params": 4647450147
  },
  {
+  "active_params": 4500000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "gemma4:e4b",
+  "quantization_level": "",
+  "total_params": 8000000000,
+  "source": "per-layer embeddings; card: 4.5B effective (8B with embeddings) https://huggingface.co/google/gemma-4-E4B-it"
+ },
+ {
+  "active_params": 3000000000,
+  "digest": "4475827791a269b02c8ec49b1c3bc1abb5846bacf3fae015b75d33986322d8f6",
+  "size_bytes": 0,
+  "name": "glm-4.7-flash",
+  "quantization_level": "Q4_K_M",
+  "total_params": 31221488576,
+  "source": "MoE; card: a 30B-A3B MoE model https://huggingface.co/zai-org/GLM-4.7-Flash (total: the repo's safetensors count)"
+ },
+ {
   "active_params": 4187440704,
   "digest": "17052f91a42e97930aa6e28a6c6c06a983e6a58dbb00434885a0cf5313e376f7",
   "size_bytes": 13793441244,
   "name": "gpt-oss:20b",
   "quantization_level": "MXFP4",
   "total_params": 20914757184
+ },
+ {
+  "active_params": 28865728512,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "granite4.1:30b",
+  "quantization_level": "",
+  "total_params": 28865728512,
+  "source": "dense; card: 30B dense https://huggingface.co/ibm-granite/granite-4.1-30b (count: the repo's safetensors count)"
+ },
+ {
+  "active_params": 3402836480,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "granite4.1:3b",
+  "quantization_level": "",
+  "total_params": 3402836480,
+  "source": "dense; card: 3B dense https://huggingface.co/ibm-granite/granite-4.1-3b (count: the repo's safetensors count)"
+ },
+ {
+  "active_params": 8791592960,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "granite4.1:8b",
+  "quantization_level": "",
+  "total_params": 8791592960,
+  "source": "dense; card: 8B dense https://huggingface.co/ibm-granite/granite-4.1-8b (count: the repo's safetensors count)"
+ },
+ {
+  "active_params": 5400000000,
+  "digest": "4645c417ab0fc438c3fe68628bc9130a4f5e8c51ea615964c112d8e29356af64",
+  "size_bytes": 20188097680,
+  "name": "inkling-2-mini:latest",
+  "quantization_level": "nvfp4",
+  "total_params": 26388646440,
+  "source": "MoE with looped layers; card: 26.4B, 3.4B active, and with its three passes through the looped layers 5.4B effective active parameters per token (used here) https://huggingface.co/thinkingmachines/Inkling-2-Mini"
+ },
+ {
+  "active_params": 3000000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "laguna-xs-2.1",
+  "quantization_level": "",
+  "total_params": 33442617088,
+  "source": "MoE; card: 33B total with 3B activated per token https://huggingface.co/poolside/Laguna-XS-2.1 (total: the repo's safetensors count)"
+ },
+ {
+  "active_params": 2450000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "lfm2.5:24b",
+  "quantization_level": "",
+  "total_params": 23971585280,
+  "source": "MoE; card: 24.0B total, 2.45B active https://huggingface.co/LiquidAI/LFM2.5-24B-A2B"
+ },
+ {
+  "active_params": 1500000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "lfm2.5:8b",
+  "quantization_level": "",
+  "total_params": 8467856832,
+  "source": "MoE; card: 8.3B total, 1.5B active https://huggingface.co/LiquidAI/LFM2.5-8B-A1B (total: the repo's safetensors count)"
  },
  {
   "active_params": 3212749888,
@@ -48,12 +165,57 @@
   "total_params": 3212749888
  },
  {
+  "active_params": 9409468800,
+  "digest": "0af2fcf0cdba6e967700d7660a35c2ae905be1680d9afb3d377f6e61dbd1dfc0",
+  "size_bytes": 8711267221,
+  "name": "mimo-v2.6:9b",
+  "quantization_level": "nvfp4",
+  "total_params": 9409468800,
+  "source": "dense; card: 9B, fine-tuned from Qwen3.5-9B https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B; count: puddle models params on this digest, which matches the card"
+ },
+ {
+  "active_params": 13500000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "ministral-3:14b",
+  "quantization_level": "",
+  "total_params": 13500000000,
+  "source": "dense; card: 13.5B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512"
+ },
+ {
+  "active_params": 3400000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "ministral-3:3b",
+  "quantization_level": "",
+  "total_params": 3400000000,
+  "source": "dense; card: 3.4B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512"
+ },
+ {
+  "active_params": 8400000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "ministral-3:8b",
+  "quantization_level": "",
+  "total_params": 8400000000,
+  "source": "dense; card: 8.4B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512"
+ },
+ {
   "active_params": 27854794240,
   "digest": "de878ce33ad81d060001db1469a02eebe4d86f0ad58cfe52dc062fdcbe4464c1",
   "size_bytes": 18157010252,
   "name": "muse-glimmer:30b",
   "quantization_level": "Q4_K_M",
   "total_params": 27854794240
+ },
+ {
+  "active_params": 3500000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "nemotron-3-nano:30b",
+  "quantization_level": "",
+  "total_params": 31577937344,
+  "source": "MoE; card: 3.5B active parameters and 30B parameters in total https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16 (total: the repo's safetensors count)"
  },
  {
   "active_params": 3973556832,
@@ -64,12 +226,30 @@
   "total_params": 3973556832
  },
  {
+  "active_params": 4500000000,
+  "digest": "fe4af3f5907b9275322dfea4fc3e4208c64469d0a47e3c05030c10cd27b49b38",
+  "size_bytes": 7199272376,
+  "name": "nemotron-3.5-bolt:e4b",
+  "quantization_level": "nvfp4",
+  "total_params": 8000000000,
+  "source": "per-layer embeddings; card: 8B (4B effective), post-trained from Gemma 4 E4B https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16; the Gemma 4 card gives E4B 4.5B effective https://huggingface.co/google/gemma-4-E4B-it"
+ },
+ {
   "active_params": 3698103872,
   "digest": "e7a64ff15fb174c42b4f463e5c888c4f2c7b9cabf9e8d65a1c0874405426c1b2",
   "size_bytes": 25430749387,
   "name": "nemotron-3.5-lightning:30b",
   "quantization_level": "Q4_K_M",
   "total_params": 32913266240
+ },
+ {
+  "active_params": 3000000000,
+  "digest": "ed50181eb541cb907a72e6e4d8bb302cbe742490283538aa860c8a143efa1af8",
+  "size_bytes": 0,
+  "name": "nemotron-cascade-2:30b",
+  "quantization_level": "nvfp4",
+  "total_params": 31577937344,
+  "source": "MoE; card: an open 30B MoE model with 3B activated parameters https://huggingface.co/nvidia/Nemotron-Cascade-2-30B-A3B (total: the repo's safetensors count)"
  },
  {
   "active_params": 3305213952,
@@ -80,6 +260,15 @@
   "total_params": 30484303872
  },
  {
+  "active_params": 3454988928,
+  "digest": "5a470e0f652cac9b5a375fd58d67831d48be07a1cc4ed3f7250ca4875b3226d8",
+  "size_bytes": 21166759599,
+  "name": "ornith:35b",
+  "quantization_level": "Q4_K_M",
+  "total_params": 34660610688,
+  "source": "MoE; card: 35B-MoE post-trained on Qwen 3.5 (config qwen3_5_moe) https://huggingface.co/ornith-ai/Ornith-1.0-35B, whose base card gives 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.5-35B-A3B; counts: puddle models params on this digest, which match"
+ },
+ {
   "active_params": 8953803264,
   "digest": "a75697c145891910e312c95e4a9fc1ccb8653e5ef543b23b0403a4665b82fd91",
   "size_bytes": 5629110568,
@@ -88,12 +277,39 @@
   "total_params": 8953803264
  },
  {
+  "active_params": 3836021760,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "phi4-mini",
+  "quantization_level": "",
+  "total_params": 3836021760,
+  "source": "dense; card: 3.8B parameters, a dense decoder-only Transformer https://huggingface.co/microsoft/Phi-4-mini-instruct (count: the repo's safetensors count)"
+ },
+ {
   "active_params": 3353032704,
   "digest": "06c1097efce0431c2045fe7b2e5108366e43bee1b4603a7aded8f21689e90bca",
   "size_bytes": 18556700761,
   "name": "qwen3-coder:30b",
   "quantization_level": "Q4_K_M",
   "total_params": 30532122624
+ },
+ {
+  "active_params": 27000000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "qwen3.5:27b",
+  "quantization_level": "",
+  "total_params": 27000000000,
+  "source": "dense; card: Number of Parameters: 27B https://huggingface.co/Qwen/Qwen3.5-27B"
+ },
+ {
+  "active_params": 3000000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "qwen3.5:35b",
+  "quantization_level": "",
+  "total_params": 35000000000,
+  "source": "MoE; card: 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.5-35B-A3B"
  },
  {
   "active_params": 4205751296,

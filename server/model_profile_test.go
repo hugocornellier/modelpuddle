@@ -34,7 +34,7 @@ func TestOverallProvisionalUnderMinRuns(t *testing.T) {
 
 // The overall score on a small hand-worked board: two challenges, two ranked models and one
 // provisional model whose higher score must not lift it above the ranked ones. The score is
-// the mean pass rate over challenges; efficiency and speed are worked out but not scored.
+// the mean pass rate over challenges; speed and compute are worked out but not scored.
 func TestOverallScores(t *testing.T) {
 	in := overallInput{
 		Challenges: []string{"c1", "c2"},
@@ -48,38 +48,38 @@ func TestOverallScores(t *testing.T) {
 			"compute": {"c1": {"a", "b"}, "c2": {"a"}},
 			"time":    {"c1": {"a", "c"}},
 		},
-		Thinking:     map[string]bool{"b": true},
-		SolvedTokens: map[string][]int64{"a": {31553, 9000, 40000}, "b": {850}},
-		QuietMS:      map[string][]int64{"a": {130000, 8000}},
+		Thinking:      map[string]bool{"b": true},
+		SolvedCompute: map[string][]int64{"a": {6e14, 2e13, 9e14}, "b": {1.5e12}},
+		QuietMS:       map[string][]int64{"a": {130000, 8000}},
 	}
 	rows := overallScores(in)
-	// a: solve 5/6, score (3/3 + 2/3)/2 = 83.3; tokens (c1 0.5 + c2 1)/2 = 0.75, compute
-	// (1 + 1)/2 = 1, efficiency 0.875; speed c1 1, c2 solved without a quiet run so left out: 1.
-	// Median tokens 31,553 (32k), median quiet time (8,000 + 130,000)/2 = 69 s.
-	// b: solve 1/7, score (1/4 + 0/3)/2 = 12.5; tokens (c1 1 + c2 unsolved 0)/2 = 0.5, compute
-	// (0 + 0)/2 = 0, efficiency 0.25; speed c1 solved without a quiet run (left out), c2
-	// unsolved 0: 0. No quiet solved run.
+	// a: solve 5/6, score (3/3 + 2/3)/2 = 83.3; compute (1 + 1)/2 = 1; speed c1 1, c2 solved
+	// without a quiet run so left out: 1. Median compute 600 TFLOP, median quiet time
+	// (8,000 + 130,000)/2 = 69 s. The Fewest tokens boards (b first on c1) count for nothing.
+	// b: solve 1/7, score (1/4 + 0/3)/2 = 12.5; compute (c1 last 0 + c2 unsolved 0)/2 = 0;
+	// speed c1 solved without a quiet run (left out), c2 unsolved 0: 0. No quiet solved run.
 	// With two challenges the intervals are wide and meet (a 50 to 100, b 0 to 50): neither is
 	// clearly above the other, so they share place 1.
 	// c: provisional (one of two challenges); score 100 over the challenge it ran, interval
-	// 100 to 100, no place; tokens (0 + 0)/2, no compute figure so efficiency is tokens alone:
-	// 0; speed 0. No solved run in the inputs.
+	// 100 to 100, no place; it solved c1 with no parameter count, so no compute score at all
+	// (size unknown), not 0; speed 0.
 	want := []struct {
-		model, score, rate, eff, speed, challenges string
-		tokens, compute, perSolve, median          string
-		rank                                       int
-		think                                      bool
+		model, score, rate, speed, challenges string
+		compute, perSolve, median             string
+		hasCompute                            bool
+		rank                                  int
+		think                                 bool
 	}{
-		{"a", "83", "5/6", "88", "100", "2/2", "75", "100", "32k", "1 m 09 s", 1, false},
-		{"b", "12", "1/7", "25", "0", "2/2", "50", "0", "850", "", 1, true},
-		{"c", "100", "3/3", "0", "0", "1/2", "0", "n/a", "", "", 0, false},
+		{"a", "83", "5/6", "100", "2/2", "100", "600 TFLOP", "1 m 09 s", true, 1, false},
+		{"b", "12", "1/7", "0", "2/2", "0", "1.5 TFLOP", "", true, 1, true},
+		{"c", "100", "3/3", "0", "1/2", "", "", "", false, 0, false},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows: %+v", rows)
 	}
 	for i, w := range want {
 		x := rows[i]
-		if x.Model != w.model || x.ScoreText != w.score || x.RateText != w.rate || x.EfficiencyText != w.eff || x.SpeedText != w.speed || x.ChallengeText != w.challenges || x.Rank != w.rank || x.Think != w.think || x.TokensText != w.tokens || x.ComputeText != w.compute || x.TokensPerSolve != w.perSolve || x.MedianTime != w.median {
+		if x.Model != w.model || x.ScoreText != w.score || x.RateText != w.rate || x.SpeedText != w.speed || x.ChallengeText != w.challenges || x.Rank != w.rank || x.Think != w.think || x.ComputeText != w.compute || x.HasCompute != w.hasCompute || x.ComputePerSolve != w.perSolve || x.MedianTime != w.median {
 			t.Errorf("row %d: got %+v, want %+v", i, x, w)
 		}
 	}
@@ -92,7 +92,7 @@ func TestOverallScores(t *testing.T) {
 	if a, b, c := rows[0], rows[1], rows[2]; a.IntervalText != "50 to 100" || b.IntervalText != "0 to 50" || !a.Tied || !b.Tied || a.RankRangeText != "rank in redraws #1" || b.RankRangeText != "rank in redraws #2" || c.IntervalText != "100 to 100" || c.RankRangeText != "" || c.Tied {
 		t.Errorf("intervals and ties: %+v", rows)
 	}
-	// Equal scores order by solve rate, then efficiency, then name, and are tied.
+	// Equal scores order by name, and are tied.
 	tie := overallScores(overallInput{
 		Challenges: []string{"c1"},
 		Counts:     map[string]map[string]overallCount{"y": {"c1": {3, 0}}, "x": {"c1": {3, 0}}},
@@ -103,7 +103,7 @@ func TestOverallScores(t *testing.T) {
 	}
 	// Score orders the board, and only solving counts. s solves every run but is last on every
 	// board: 100; t misses one run but leads every board: 75; u has t's solve rate and the
-	// middle place: 75, after t on efficiency. One challenge with 4 seeds cannot tell them
+	// middle place: 75, after t by name. One challenge with 4 seeds cannot tell them
 	// apart (t and u 25 to 100 reach s's 100 to 100), so all three share place 1.
 	first := overallScores(overallInput{
 		Challenges: []string{"c1"},
@@ -118,8 +118,8 @@ func TestOverallScores(t *testing.T) {
 		t.Errorf("score order: %+v", first)
 	}
 	// A solved challenge with no compute figure is left out of compute, not counted 0: m has
-	// tokens (1 + 1 + 0)/3, compute (c1 1 + c3 unsolved 0)/2 = 0.5, efficiency 0.583. z has a
-	// parameter count but never solved: compute 0, not n/a.
+	// compute (c1 1 + c3 unsolved 0)/2 = 0.5. z has a parameter count but never solved: compute
+	// 0, not n/a.
 	mixed := overallScores(overallInput{
 		Challenges: []string{"c1", "c2", "c3"},
 		Counts:     map[string]map[string]overallCount{"m": {"c1": {1, 1}, "c2": {1, 1}, "c3": {1, 0}}, "z": {"c1": {1, 0}, "c2": {1, 0}, "c3": {1, 0}}},
@@ -129,10 +129,10 @@ func TestOverallScores(t *testing.T) {
 			"compute": {"c1": {"m"}},
 		},
 	})
-	if m := mixed[0]; m.TokensText != "67" || m.ComputeText != "50" || m.EfficiencyText != "58" || !m.HasCompute {
+	if m := mixed[0]; m.ComputeText != "50" || !m.HasCompute {
 		t.Errorf("mixed compute: %+v", m)
 	}
-	if z := mixed[1]; z.Model != "z" || z.ComputeText != "0" || !z.HasCompute || z.EfficiencyText != "0" {
+	if z := mixed[1]; z.Model != "z" || z.ComputeText != "0" || !z.HasCompute {
 		t.Errorf("unsolved with params: %+v", z)
 	}
 	for n, want := range map[int64]string{850: "850", 8124: "8.1k", 9960: "10k", 31553: "32k", 999499: "999k", 999500: "1.0M", 1234567: "1.2M"} {
@@ -182,11 +182,14 @@ func TestModelProfilePage(t *testing.T) {
 		`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd><dd>1/2 solved, its lowest solve rate</dd>`,
 		`<td class="mono">not checked</td><td class="mono">0</td><td class="mono">cap hit</td>`,
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
-		"<th>Least compute</th>", "Least compute is the fewest nominal FLOPs of a solved run.",
+		"<th>Least compute</th>", `Least compute is the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.`,
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
-		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score /100</th><th>Solved</th><th title="fewest tokens and least compute, as a board score (100 is best)">Efficiency</th><th title="median time, and the board score on the Fastest boards (100 is best)">Speed</th>`,
-		`<td class="mono"><span class="token-value">~1.1k</span><small>tokens/solve</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fewest tokens and Least compute board, 0 is last; tokens 100, compute 100">board score 100</small></td><td class="mono"><span class="token-value">2.0 s</span><small>median</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 100</small></td>`,
-		`<td class="mono"><span class="token-value">~3.0k</span><small>tokens/solve</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fewest tokens and Least compute board, 0 is last; tokens 0, compute n/a">board score 0</small><small class="tokens-only" title="active parameter count unknown, so this is the Fewest tokens part alone">tokens only</small></td><td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 0</small></td>`,
+		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score /100</th><th>Solved</th><th title="median inference of a quiet solved run, and the board score on the Fastest boards (100 is best)">Speed</th><th title="median nominal compute of a solved run (2 × active parameters × tokens), and the board score on the Least compute boards (100 is best)">Compute</th><th>Challenges</th>`,
+		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, median 19.7 TFLOP shown as 20;
+		// first on both Least compute boards it solved. hf.co/org/m:q4 has no parameter count.
+		`<td class="mono"><span class="token-value">2.0 s</span><small>median</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 100</small></td><td class="mono"><span class="token-value">~20 TFLOP</span><small>per solve</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Least compute board, 0 is last">board score 100</small></td>`,
+		`<td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 0</small></td><td class="mono"><span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute score</small></td>`,
+		"n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute score. Its place and score do not change.",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
@@ -238,10 +241,11 @@ func TestModelProfilePage(t *testing.T) {
 	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a class="cid" href="/c/abc-001">abc-001</a>: passed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
 		t.Error("run page must lead with the model, the challenge and the outcome")
 	}
-	// hf.co/org/m:q4 has no parameter count: the cells say n/a, and the note says why once.
+	// hf.co/org/m:q4 has no parameter count: the cells say n/a, size unknown, and the note
+	// says why once.
 	perChallenge := slash[strings.Index(slash, `<h2 class="section-label">Per challenge</h2>`):]
 	perChallenge = perChallenge[:strings.Index(perChallenge, "</section>")]
-	if !strings.Contains(perChallenge, `<td class="mono">n/a</td>`) || strings.Count(perChallenge, "active parameter count unknown") != 1 || !strings.Contains(slash, "it needs the model's active parameter count, so for this model it is n/a: active parameter count unknown") {
+	if !strings.Contains(perChallenge, `<td class="mono">n/a, size unknown</td>`) || strings.Count(perChallenge, "active parameter count unknown") != 1 || !strings.Contains(slash, "it needs the model's active parameter count, so for this model it is n/a, size unknown: active parameter count unknown") {
 		t.Error("a model with no parameter count must say so in its Least compute column")
 	}
 	// A challenge the model never ran says so in every cell.

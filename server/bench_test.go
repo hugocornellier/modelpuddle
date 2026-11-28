@@ -268,10 +268,10 @@ func (env *benchEnv) get(path string) string {
 }
 
 type parsedRow struct {
-	rank, model, digest, score, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string
+	rank, model, digest, score, rate, compute, challenges, time, quiet, hardware, sampler, samplerTitle string
 }
 
-var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">(?:[^<]|<span class="cid">[^<]*</span>)*</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?(?:<td class="hardware-cell"[^>]*>([^<]*)</td>)?`)
+var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">(?:[^<]|<span class="cid">[^<]*</span>)*</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?<small class="board-place" title="[^"]*">board score \d+</small></td><td class="mono">(?:<span class="muted" title="[^"]*">)?([^<]+)(?:</span>)?(?:<small>per solve</small>)?<small class="(?:board-place|size-unknown)" title="[^"]*">(?:board score \d+|no compute score)</small></td>(?:<td class="mono">([^<]+)</td>)?<td class="quant mono">[^<]*</td>(?:<td class="hardware-cell"[^>]*>([^<]*)</td>)?`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -287,7 +287,7 @@ func benchRows(t *testing.T, page string) []parsedRow {
 	page = page[:strings.Index(page, "</table>")]
 	var rows []parsedRow
 	for _, m := range benchRowPattern.FindAllStringSubmatch(page, -1) {
-		rows = append(rows, parsedRow{rank: m[1], model: m[3], digest: m[2], samplerTitle: m[4], sampler: m[5], score: m[6], rate: m[7], tokens: m[8], time: m[9], quiet: m[10], challenges: m[11], hardware: m[12]})
+		rows = append(rows, parsedRow{rank: m[1], model: m[3], digest: m[2], samplerTitle: m[4], sampler: m[5], score: m[6], rate: m[7], time: m[8], quiet: m[9], compute: m[10], challenges: m[11], hardware: m[12]})
 	}
 	return rows
 }
@@ -575,8 +575,9 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 		}
 	}
 	rows := benchRows(t, env.get("/c/abc-001?preset=minimal"))
-	// Solved counts every graded run; tokens/solve is the median over the two solved runs.
-	if len(rows) != 1 || rows[0].rate != "2/4" || rows[0].tokens != "2,000" {
+	// Solved counts every graded run; compute per solve is the median over the two solved runs:
+	// 2 × 8.19B active (qwen3:8b) × 2,000 tokens = 33 TFLOP.
+	if len(rows) != 1 || rows[0].rate != "2/4" || rows[0].compute != "~33 TFLOP" {
 		t.Fatalf("board must count every graded run: %+v", rows)
 	}
 	page := env.get("/c/abc-001?preset=minimal")
@@ -826,9 +827,10 @@ func TestBenchBoardOneRowPerModel(t *testing.T) {
 	env.g.processNext(context.Background())
 	page := env.get("/c/abc-001?preset=minimal")
 	rows := benchRows(t, page)
-	// Rows rank by Score; tokens/solve breaks the tie between the two digests. llama3.2:3b has
-	// a single run, so it is provisional and comes last.
-	if len(rows) != 3 || rows[0].digest != other || rows[0].rate != "3/4" || rows[0].tokens != "600" || rows[1].digest != "sha256:"+strings.Repeat("8", 64) || rows[1].rate != "3/4" || rows[1].tokens != "3,000" || rows[2].model != "llama3.2:3b" || rows[2].rate != "1/1" || !strings.Contains(rows[2].rank, "prov.") {
+	// Rows rank by Score; compute per solve breaks the tie between the two digests (median 600
+	// and 3,000 tokens, × 2 × 8.19B active). llama3.2:3b has a single run, so it is provisional
+	// and comes last.
+	if len(rows) != 3 || rows[0].digest != other || rows[0].rate != "3/4" || rows[0].compute != "~9.8 TFLOP" || rows[1].digest != "sha256:"+strings.Repeat("8", 64) || rows[1].rate != "3/4" || rows[1].compute != "~49 TFLOP" || rows[2].model != "llama3.2:3b" || rows[2].rate != "1/1" || !strings.Contains(rows[2].rank, "prov.") {
 		t.Fatalf("board rows wrong: %+v", rows)
 	}
 	if rows[1].hardware != "2 machines" || !strings.Contains(page, `title="Apple M4 Max; Apple M2"`) || rows[2].hardware != "Apple M4 Max" {
@@ -1102,13 +1104,13 @@ func TestBenchMachineRecord(t *testing.T) {
 	gateOnly := env.bench(env.bob, benchOpts{model: "unknown-model", patch: patch, ms: 3000, endFields: map[string]any{"quiet_gate": map[string]any{"waited_ms": 0, "timed_out": false}}})
 	rows := benchRows(t, env.get("/c/abc-001?preset=minimal"))
 	// quiet-model has five runs and ranks; unknown-model has two, so it is provisional.
-	if len(rows) != 2 || rows[0].model != "quiet-model" || rows[0].rate != "4/5" || rows[0].tokens != "3,000" || rows[0].time != "3.0 s" || rows[0].quiet != "2" {
-		t.Fatalf("speed must use quiet runs only, solve rate and tokens every run: %+v", rows)
+	if len(rows) != 2 || rows[0].model != "quiet-model" || rows[0].rate != "4/5" || rows[0].compute != "n/a, size unknown" || rows[0].time != "3.0 s" || rows[0].quiet != "2" {
+		t.Fatalf("speed must use quiet runs only, solve rate every run, and a model with no parameter count shows no compute: %+v", rows)
 	}
 	if rows[1].model != "unknown-model" || rows[1].time != "no quiet solve" || rows[1].quiet != "" {
 		t.Fatalf("a run without a machine record must not count as quiet: %+v", rows)
 	}
-	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "time counts only <a href=\"/about#quiet\" target=\"_top\">quiet-machine</a> runs") {
+	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "speed counts only <a href=\"/about#quiet\" target=\"_top\">quiet-machine</a> runs") {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	// "~" is a no-break space.

@@ -9,7 +9,7 @@ import (
 )
 
 // Site review 13 (deploy 92ced98): compute boards list the models they cannot rank, phone
-// record history and score captions, tokens-only efficiency, what a score is, compute n/a
+// record history and score captions, compute n/a, size unknown, what a score is, compute n/a
 // said once, provisional reasons, the place tooltip, one card when every challenge ties, a
 // larger dot palette, no wraps inside durations and names, the wait format, the /bench intro
 // and empty replies.
@@ -79,7 +79,7 @@ func TestComputeBoardListsUnknownParams(t *testing.T) {
 
 // Efficiency built from the token boards alone says so in the cell, with a footnote; the
 // score says what it is in the column tooltip and on the profile, next to the runs solved.
-func TestTokensOnlyAndScoreMeaning(t *testing.T) {
+func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
 	for _, c := range []string{"abc-001", "abc-002"} {
@@ -95,16 +95,17 @@ func TestTokensOnlyAndScoreMeaning(t *testing.T) {
 	home := env.get("/")
 	overall := home[strings.Index(home, `id="overall"`):]
 	overall = overall[:strings.Index(overall, "</section>")]
-	if strings.Count(overall, `<small class="tokens-only" title="active parameter count unknown, so this is the Fewest tokens part alone">tokens only</small>`) != 1 {
-		t.Error("only mystery's efficiency is tokens only")
+	unknown := `<span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute score</small>`
+	if strings.Count(overall, unknown) != 1 {
+		t.Error("only mystery's compute is n/a, size unknown")
 	}
 	row := overall[strings.Index(overall, "/model/mystery"):]
 	row = row[:strings.Index(row, "</tr>")]
-	if !strings.Contains(row, "tokens only") {
-		t.Errorf("the marker belongs to mystery's row: %s", row)
+	if !strings.Contains(row, unknown) || strings.Contains(row, "Least compute board, 0 is last") {
+		t.Errorf("the marker belongs to mystery's row, which has no compute board score: %s", row)
 	}
-	if !strings.Contains(overall, "<small>Tokens only: the model's active parameter count is unknown, so its efficiency is the Fewest tokens part alone and its compute is n/a.</small>") {
-		t.Error("the footnote must explain tokens only")
+	if !strings.Contains(overall, "<small>n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute score. Its place and score do not change.</small>") {
+		t.Error("the footnote must explain n/a, size unknown")
 	}
 	th := `<th title="average of per-challenge solve rates, each challenge weighs the same">Score /100</th>`
 	if !strings.Contains(home, th) || !strings.Contains(env.get("/bench"), th) {
@@ -158,7 +159,7 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 		t.Error("the /bench intro must limit its 3 runs to placed models")
 	}
 	about := env.get("/about")
-	if !strings.Contains(about, "where the model's active parameter count is unknown, it is the tokens part alone") || strings.Contains(about, "parameter count is missing") {
+	if !strings.Contains(about, "has no compute figure and <strong>no compute score</strong>") || strings.Contains(about, "parameter count is missing") {
 		t.Error("/about must use the same compute wording")
 	}
 }
