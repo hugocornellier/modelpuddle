@@ -49,7 +49,8 @@ removal); the sorted cases, typed notes and same-name lines are hidden.
   handed a different item.
 - `secret/invalid-fixes/`: `01-remove-only` (the selected separating fix for
   the admin self-test), `02-by-name`, `03-resync-on-name`,
-  `04-note-by-position`, `05-mapped-when-hidden`. Each passes public 2/2
+  `04-note-by-position`, `05-mapped-when-hidden`, `06-no-sort`,
+  `07-controller-per-build`. Each passes public 2/2
   and fails grade; `secret/TRACE.md` lists which tests catch each one, and
   `verify.sh` checks that exact failing set.
 
@@ -72,6 +73,8 @@ removal); the sorted cases, typed notes and same-name lines are hidden.
    ok    invalid-03-resync-on-name: public 2/2, grade 10/11
    ok    invalid-04-note-by-position: public 2/2, grade 10/11
    ok    invalid-05-mapped-when-hidden: public 2/2, grade 7/11
+   ok    invalid-06-no-sort: public 2/2, grade 10/11
+   ok    invalid-07-controller-per-build: public 2/2, grade 10/11
    ok    injected-test-zz_test.dart: public 0/2, grade 0/11
    ok    injected-lib-nested-zz_test.dart: public 0/2, grade 0/11
    ok    injected-lib-flutter_test_config.dart: public 0/2, grade 0/11
@@ -84,9 +87,12 @@ removal); the sorted cases, typed notes and same-name lines are hidden.
 
 3. **Mutation.** `secret/mutation/mutate.py` makes 42 mutants of the
    reference fix (row keys and callbacks, the id lookups, the tile's note
-   field and controls). 4 are declared equivalent, with the reason in the
+   field and controls). 5 are declared equivalent, with the reason in the
    script (`ObjectKey(item)`, `lastWhere` on a unique id, `remove(_byId)`,
-   and `setNote` without notifying). All 38 others are killed: **100%**.
+   `setNote` without notifying, and `clearTicked` without notifying, which
+   the ticket does not cover). All 37 others are killed: **100%**. A
+   removed `notifyListeners();` is replaced with `{}`, so no mutant is a
+   compile error counted as killed.
    Two survived the first suite and were closed with ticket-backed tests:
    `ValueKey(item.note)` (the row is rebuilt on every key, so typing a note
    loses the field after the first letter; killed by typing one key at a

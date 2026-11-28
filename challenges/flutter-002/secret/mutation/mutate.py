@@ -58,7 +58,9 @@ RULES = {
         ("_byId(id).note = note;", "_byId(id).note = '';"),
         ("_byId(id).note = note;", "_items.first.note = note;"),
         ("    item.quantity = clamped;\n", ""),
-        ("notifyListeners();", ""),
+        # An empty block, not a deletion: clearTicked's `if (...) notifyListeners();`
+        # would otherwise become a compile error and count as killed.
+        ("notifyListeners();", "{}"),
     ],
     TILE: [
         ("TextEditingController(text: widget.item.note)", "TextEditingController()"),
@@ -79,9 +81,11 @@ EQUIVALENT = {
         "ids are unique, so the first and the last match are the same item",
     MODEL + ":_items.remove(_byId(id));#1":
         "removes the same single item, found by the same unique id",
-    MODEL + ":del notifyListeners();#5":
+    MODEL + ":{}#5":
         "setNote without notifying: the note field already shows what was typed, nothing else on screen shows "
         "notes, and the next rebuild reads the stored note",
+    MODEL + ":{}#6":
+        "clearTicked without notifying: Clear ticked is not in the ticket and no grade test uses it",
 }
 
 

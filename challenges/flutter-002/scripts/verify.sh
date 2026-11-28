@@ -23,6 +23,7 @@ NOTE_SORTED = "a note typed while sorted belongs to the item on that row"
 SAME_NOTES = "two items with the same name keep their own notes"
 SAME_CONTROLS = "controls on one of two same-name rows change only that one"
 REMOVE_SORTED = "removing a row while sorted by name removes that item and no note moves"
+EVERY_SORT = "notes follow their items through every sort order"
 # Each wrong fix passes every public test and fails exactly this set of hidden ones.
 invalid = {
     "01-remove-only.patch": (2, 8, {TICK_SORTED, STEP_SORTED, NOTE_SORTED}),
@@ -30,6 +31,8 @@ invalid = {
     "03-resync-on-name.patch": (2, 10, {SAME_NOTES}),
     "04-note-by-position.patch": (2, 10, {NOTE_SORTED}),
     "05-mapped-when-hidden.patch": (2, 7, {TICK_SORTED, STEP_SORTED, NOTE_SORTED, REMOVE_SORTED}),
+    "06-no-sort.patch": (2, 10, {EVERY_SORT}),
+    "07-controller-per-build.patch": (2, 10, {NOTE_SORTED}),
 }
 
 with tempfile.TemporaryDirectory(prefix="puddle-verify-") as temp:

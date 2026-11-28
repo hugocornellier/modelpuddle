@@ -44,14 +44,28 @@ Future<void> writeNote(WidgetTester tester, Finder row, String note) async {
 }
 
 /// Types [note] into the row's note field one key at a time, the way a
-/// person does, without tapping the field again between keys.
+/// person does: each key goes in at the caret, and the field is not
+/// tapped again between keys.
 Future<void> typeNote(WidgetTester tester, Finder row, String note) async {
   await tester.showKeyboard(inRow(row, find.byType(TextField)));
-  for (var length = 1; length <= note.length; length++) {
-    tester.testTextInput.enterText(note.substring(0, length));
+  for (final key in note.split('')) {
+    final value = tester.widget<EditableText>(inRow(row, find.byType(EditableText))).controller.value;
+    expect(value.selection.isValid, isTrue, reason: 'the caret stays in the note being typed');
+    tester.testTextInput.updateEditingValue(TextEditingValue(
+      text: value.selection.textBefore(value.text) + key + value.selection.textAfter(value.text),
+      selection: TextSelection.collapsed(offset: value.selection.start + key.length),
+    ));
     await tester.pump();
   }
   await tester.pumpAndSettle();
+}
+
+/// Rows called [names] are shown in this order, top to bottom.
+void expectOrder(WidgetTester tester, List<String> names) {
+  final tops = [for (final name in names) tester.getTopLeft(row(name)).dy];
+  for (var i = 1; i < names.length; i++) {
+    expect(tops[i], greaterThan(tops[i - 1]), reason: '${names[i - 1]} above ${names[i]}');
+  }
 }
 
 bool isTicked(WidgetTester tester, Finder row) =>
@@ -163,10 +177,18 @@ void main() {
 
   testWidgets('notes follow their items through every sort order', (tester) async {
     await start(tester);
-    const notes = {'Milk': '2 litres', 'Bread': 'sliced', 'Apples': 'green', 'Eggs': 'free range'};
+    const notes = {
+      'Milk': '2 litres', 'Bread': 'sliced', 'Apples': 'green', 'Eggs': 'free range', 'Lettuce': 'iceberg',
+    };
+    const orders = {
+      'Name': ['Apples', 'Bread', 'Eggs', 'Lettuce', 'Milk'],
+      'Aisle': ['Apples', 'Lettuce', 'Bread', 'Eggs', 'Milk'],
+      'Added': ['Milk', 'Bread', 'Apples', 'Eggs', 'Lettuce'],
+    };
     await addWithNotes(tester, notes);
     for (final order in ['Name', 'Aisle', 'Added', 'Aisle', 'Name']) {
       await tapText(tester, order);
+      expectOrder(tester, orders[order]!);
       expectNotes(tester, notes);
     }
   });
