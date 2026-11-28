@@ -1215,7 +1215,7 @@ const customListBody = `<section><div class="record-history">{{range .CustomProm
 
 const promptBody = `{{if .PromptVersions}}<nav class="tabs" aria-label="Prompt version">{{range .PromptVersions}}<a href="{{.URL}}"{{if $.Frame}} data-turbo-frame="leaderboard"{{end}} {{if .Selected}}aria-current="page"{{end}}>{{.Short}} · {{.Date}}</a>{{end}}</nav>{{end}}{{if .PromptText}}<details><summary>{{if eq .Preset "custom"}}Custom prompt{{else}}Prompt{{end}} {{.PromptShort}}</summary><pre>{{.PromptText}}</pre></details>{{end}}`
 
-const benchPageBody = `<div class="run-page"><a class="mono" href="/">← back to home</a><p class="eyebrow">benchmark</p><h1>All challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">` + benchExplanation + `</p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{end}}</div>`
+const benchPageBody = `<div class="run-page"><a class="mono" href="/">← back to home</a><p class="eyebrow">benchmark</p><h1>All challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><p class="board-explanation">` + benchExplanation + `</p>{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{template "unranked" .Unranked}}{{end}}</div>`
 
 func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 	preset, prompt, ok := benchQuery(r)
@@ -1239,6 +1239,10 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	default:
 		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, colors, preset == "minimal")
+		if e == nil && preset == "minimal" {
+			// Models were tested with the minimal prompt, so the list sits under its board only.
+			data["Unranked"], e = a.unrankedModels()
+		}
 	}
 	if e != nil {
 		fail(w, 500, "benchmark unavailable")
