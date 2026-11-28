@@ -238,7 +238,7 @@ func TestBenchBoardDotsPerModel(t *testing.T) {
 		env.bench(env.alice, benchOpts{model: m, patch: []byte(fixPatch)})
 	}
 	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "m-four", patch: []byte(fixPatch)})
-	dot := regexp.MustCompile(`<span class="model-dot (c[0-9]+)" aria-hidden="true"></span><a class="model-link" href="/model/([^"]+)"`)
+	dot := regexp.MustCompile(badgePattern + `<a class="model-link" href="/model/([^"]+)"`)
 	got := map[string]string{}
 	for _, m := range dot.FindAllStringSubmatch(env.get("/bench"), -1) {
 		got[m[2]] = m[1]

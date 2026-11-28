@@ -126,7 +126,7 @@ func TestTestedNotRankedSection(t *testing.T) {
 				t.Errorf("%s: section lacks %q", path, want)
 			}
 		}
-		if strings.Contains(section, "benched:7b") || strings.Contains(section, "model-dot") || strings.Contains(section, "<table") {
+		if strings.Contains(section, "benched:7b") || strings.Contains(section, "model-badge") || strings.Contains(section, "<table") {
 			t.Errorf("%s: a benched model must drop out, and the section is not a board table", path)
 		}
 	}

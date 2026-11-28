@@ -281,7 +281,11 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL})
+	badge := modelBadge{Family: familyOf(model), Colour: -1}
+	if badges, e := a.modelBadges(); e == nil {
+		badge = badges.of(model)
+	}
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Badge": badge, "Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with

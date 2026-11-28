@@ -1,0 +1,20 @@
+[
+  {"id": "qwen", "name": "Qwen", "maker": "Alibaba", "logo": "qwen-color.svg", "prefixes": ["qwen"], "url": "https://qwen.ai"},
+  {"id": "gemma", "name": "Gemma", "maker": "Google", "logo": "gemma-color.svg", "prefixes": ["gemma"], "url": "https://ai.google.dev/gemma"},
+  {"id": "meta", "name": "Meta", "maker": "Meta", "logo": "meta-color.svg", "prefixes": ["llama", "muse-"], "url": "https://ai.meta.com"},
+  {"id": "mistral", "name": "Mistral AI", "maker": "Mistral AI", "logo": "mistral-color.svg", "prefixes": ["mistral", "ministral", "devstral", "magistral", "codestral"], "url": "https://mistral.ai"},
+  {"id": "nvidia", "name": "NVIDIA", "maker": "NVIDIA", "logo": "nvidia-color.svg", "prefixes": ["nemotron"], "url": "https://www.nvidia.com"},
+  {"id": "ibm", "name": "IBM Granite", "maker": "IBM", "logo": "ibm.svg", "prefixes": ["granite"], "url": "https://www.ibm.com/granite"},
+  {"id": "microsoft", "name": "Microsoft", "maker": "Microsoft", "logo": "microsoft-color.svg", "prefixes": ["phi"], "url": "https://azure.microsoft.com/products/phi"},
+  {"id": "openai", "name": "OpenAI", "maker": "OpenAI", "logo": "openai.svg", "prefixes": ["gpt-oss"], "url": "https://openai.com"},
+  {"id": "zai", "name": "Z.ai", "maker": "Z.ai (Zhipu)", "logo": "zai.svg", "prefixes": ["glm"], "url": "https://z.ai"},
+  {"id": "xiaomi", "name": "Xiaomi MiMo", "maker": "Xiaomi", "logo": "xiaomimimo.svg", "prefixes": ["mimo"], "url": "https://huggingface.co/XiaomiMiMo"},
+  {"id": "liquid", "name": "Liquid AI", "maker": "Liquid AI", "logo": "liquid.svg", "prefixes": ["lfm"], "url": "https://www.liquid.ai"},
+  {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "logo": "deepseek-color.svg", "prefixes": ["deepseek"], "url": "https://www.deepseek.com"},
+  {"id": "cohere", "name": "Cohere", "maker": "Cohere", "logo": "cohere-color.svg", "prefixes": ["north-", "command-r", "command-a"], "url": "https://cohere.com"},
+  {"id": "poolside", "name": "Poolside", "maker": "Poolside", "logo": "poolside-color.svg", "prefixes": ["laguna"], "url": "https://poolside.ai"},
+  {"id": "thinkingmachines", "name": "Thinking Machines", "maker": "Thinking Machines Lab", "monogram": "T", "prefixes": ["inkling"], "url": "https://thinkingmachines.ai"},
+  {"id": "ornith", "name": "Ornith AI", "maker": "Ornith AI (DeepReinforce)", "logo": "ornith.png", "fill": true, "prefixes": ["ornith"], "url": "https://deep-reinforce.com/ornith_1_0.html"},
+  {"id": "prismml", "name": "Prism ML", "maker": "Prism ML", "logo": "prism-ml.png", "prefixes": ["bonsai"], "url": "https://huggingface.co/prism-ml"},
+  {"id": "recursive", "name": "Recursive", "maker": "Recursive Superintelligence", "logo": "recursive.png", "dark": true, "prefixes": ["flint"], "url": "https://huggingface.co/RecursiveSI"}
+]

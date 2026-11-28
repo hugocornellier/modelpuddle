@@ -56,7 +56,7 @@ func TestOverallBoardDotsMatchBench(t *testing.T) {
 	}
 	dots := func(page string) map[string]string {
 		got := map[string]string{}
-		for _, m := range regexp.MustCompile(`<span class="model-dot (c\d+)" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+"[^>]*><span>([^<]+)</span>`).FindAllStringSubmatch(page, -1) {
+		for _, m := range regexp.MustCompile(badgePattern + `<a class="model-link" href="/model/[^"]+"[^>]*><span>([^<]+)</span>`).FindAllStringSubmatch(page, -1) {
 			got[m[2]] = m[1]
 		}
 		return got
