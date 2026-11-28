@@ -60,7 +60,9 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 	}
 }
 
-// One order on every board: shown score, then the share of hidden tests passed, then the name.
+// One order on every board: shown score, then the speed rating, then the share of hidden tests
+// passed, then the name. These models have no quiet run, so no speed value: the hidden share
+// decides.
 // The hidden share counts a solved run as every test, a failed run's hidden_passed over the
 // challenge's full suite, and a blank or build-collapsed total as none. It orders rows within a
 // place and never changes the place.
@@ -112,27 +114,93 @@ func TestTieOrderHiddenShareThenName(t *testing.T) {
 	if got := strings.Join(order(profile[strings.Index(profile, `id="overall"`):]), " "); !strings.HasPrefix(got, want) {
 		t.Errorf("profile board order %q, want %q", got, want)
 	}
-	// The order itself: ranked first, shown score, hidden share, name.
+	// The order itself: ranked first, shown score, speed rating (none last), hidden share, name.
 	for _, c := range []struct {
-		aRanked, bRanked bool
-		aTenths, bTenths int
-		aHidden, bHidden float64
-		a, b             string
-		before           bool
+		a, b   boardKey
+		before bool
 	}{
-		{true, false, 100, 900, 0, 1, "a", "b", true},
-		{true, true, 500, 600, 1, 0, "a", "b", false},
-		{true, true, 500, 500, 0.4, 0.9, "a", "b", false},
-		{true, true, 500, 500, 0.9, 0.4, "b", "a", true},
-		{true, true, 500, 500, 0.5, 0.5, "b", "a", false},
-		{true, true, 500, 500, 0.5, 0.5, "a", "b", true},
+		{boardKey{true, 100, -1, 0, "a"}, boardKey{false, 900, 100, 1, "b"}, true},
+		{boardKey{true, 500, 100, 1, "a"}, boardKey{true, 600, 0, 0, "b"}, false},
+		{boardKey{true, 500, 85, 0.1, "z"}, boardKey{true, 500, 46, 0.9, "a"}, true},
+		{boardKey{true, 500, 0, 0.1, "z"}, boardKey{true, 500, -1, 0.9, "a"}, true},
+		{boardKey{false, 500, 85, 0.1, "z"}, boardKey{false, 500, 46, 0.9, "a"}, true},
+		{boardKey{true, 500, 50, 0.4, "a"}, boardKey{true, 500, 50, 0.9, "b"}, false},
+		{boardKey{true, 500, 50, 0.9, "b"}, boardKey{true, 500, 50, 0.4, "a"}, true},
+		{boardKey{true, 500, -1, 0.5, "b"}, boardKey{true, 500, -1, 0.5, "a"}, false},
+		{boardKey{true, 500, -1, 0.5, "a"}, boardKey{true, 500, -1, 0.5, "b"}, true},
 	} {
-		if got, decided := boardBefore(c.aRanked, c.bRanked, c.aTenths, c.bTenths, c.aHidden, c.bHidden, c.a, c.b); got != c.before || !decided {
+		if got, decided := boardBefore(c.a, c.b); got != c.before || !decided {
 			t.Errorf("boardBefore %+v = %v %v", c, got, decided)
 		}
 	}
-	if _, decided := boardBefore(true, true, 500, 500, 0.5, 0.5, "a", "a"); decided {
+	if _, decided := boardBefore(boardKey{true, 500, 50, 0.5, "a"}, boardKey{true, 500, 50, 0.5, "a"}); decided {
 		t.Error("the same model is left to the caller")
+	}
+}
+
+// Within a shared place the faster model comes first, before the hidden share and the name: on
+// the Fastest boards z-fast is first and a-slow last (speed 100 and 0), and a-none, with no quiet
+// run, has no speed value and comes after both, though its hidden share is the highest and its
+// name the first. The places stay =2.
+func TestTieOrderFasterFirst(t *testing.T) {
+	env := newBenchEnv(t)
+	fix, almost := []byte(fixPatch), []byte(almostPatch)
+	ms := map[string]int{"solid": 3000, "z-fast": 1000, "a-slow": 5000, "a-none": 2000}
+	for _, model := range []string{"solid", "z-fast", "a-slow", "a-none"} {
+		for _, c := range []string{"abc-001", "abc-002"} {
+			for i := range 6 {
+				patch := almost
+				if i < 3 || model == "solid" {
+					patch = fix
+				}
+				o := benchOpts{challenge: c, model: model, patch: patch, tokens: 1000 + 100*i, ms: ms[model]}
+				if model != "a-none" {
+					o.endFields = quietMachine(true)
+				}
+				env.bench(env.alice, o)
+			}
+		}
+	}
+	// Score 50 each for the three tied models; failed runs pass 5 of 6 hidden tests (a-none),
+	// 3 of 6 (a-slow) or 1 of 6 (z-fast).
+	for _, q := range []string{
+		"UPDATE runs SET hidden_passed=3 WHERE model_name='a-slow' AND status='failed'",
+		"UPDATE runs SET hidden_passed=1 WHERE model_name='z-fast' AND status='failed'",
+	} {
+		if _, e := env.db.Exec(q); e != nil {
+			t.Fatal(e)
+		}
+	}
+	order := func(page string) []string {
+		var names []string
+		for _, m := range regexp.MustCompile(`<a class="model-link" href="/model/([^"]+)"`).FindAllStringSubmatch(page, -1) {
+			names = append(names, m[1])
+		}
+		return names
+	}
+	want := "solid z-fast a-slow a-none"
+	tied := `<span class="place tie-place" title="shared: another model has the same score · place = 1 &#43; the number of models with a higher score">=2</span>`
+	for _, path := range []string{"/", "/bench"} {
+		page := env.get(path)
+		if got := strings.Join(order(page), " "); !strings.HasPrefix(got, want) {
+			t.Errorf("%s order %q, want %q", path, got, want)
+		}
+		if strings.Count(page, tied) != 3 {
+			t.Errorf("%s: the three models at 50.0 share =2 whatever their speed", path)
+		}
+		for _, speed := range []string{"board score 100", "board score 0"} {
+			if !strings.Contains(page, `">`+speed+`</small>`) {
+				t.Errorf("%s lacks the speed %q the order stands on", path, speed)
+			}
+		}
+	}
+	profile := env.get("/model/a-slow")
+	board := profile[strings.Index(profile, `id="overall"`):]
+	if got := strings.Join(order(board), " "); !strings.HasPrefix(got, want) {
+		t.Errorf("profile board order %q, want %q", got, want)
+	}
+	if strings.Count(board, tied) != 3 {
+		t.Error("profile board: the three models at 50.0 share =2 whatever their speed")
 	}
 }
 
