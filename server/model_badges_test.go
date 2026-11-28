@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/xml"
 	"io"
 	"net/http"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -72,6 +75,87 @@ func TestFamilyOf(t *testing.T) {
 				t.Errorf("prefix %q is in both %s and %s", p, other, f.ID)
 			}
 			prefixes[p] = f.ID
+		}
+	}
+}
+
+// A family's logo can fill the disc and be scaled, and style.css has a rule for each: the fill
+// rule comes after the size rules (a large badge's fixed logo size must not undo it) and every
+// scale in model_families.json has its class.
+func TestBadgeFillAndScale(t *testing.T) {
+	for _, c := range []struct {
+		model, size, want string
+	}{
+		{"granite4.1:8b", "large", `<span class="model-badge large c2 fill" role="img" aria-label="IBM Granite (IBM)" title="IBM Granite (IBM)"><img src="/static/logos/ibm-granite.svg" alt=""></span>`},
+		{"flint:40b", "", `<span class="model-badge c2 dark z125" title="Recursive Superintelligence" aria-hidden="true"><img src="/static/logos/recursive.png" alt=""></span>`},
+		{"gemma4:12b", "", `<span class="model-badge c2" title="Gemma (Google)" aria-hidden="true"><img src="/static/logos/gemma.svg" alt=""></span>`},
+		{"mimo-v2.6:9b", "medium", `<span class="model-badge medium c2 z90" role="img" aria-label="Xiaomi MiMo (Xiaomi)" title="Xiaomi MiMo (Xiaomi)"><img src="/static/logos/xiaomi.svg" alt=""></span>`},
+	} {
+		if got := string(badgeHTML(modelBadge{Family: familyOf(c.model), Colour: 2}, c.size)); got != c.want {
+			t.Errorf("%s: %s, want %s", c.model, got, c.want)
+		}
+	}
+	css := string(mustAsset(t, "static/style.css"))
+	fill := strings.Index(css, ".model-badge.fill img{width:100%;height:100%}")
+	for _, size := range []string{".model-badge img{", ".model-badge.medium img{", ".model-badge.large img{", ".tag .model-badge img{"} {
+		if i := strings.Index(css, size); i < 0 || fill < i {
+			t.Errorf("the fill rule must come after %s (fill at %d, it at %d)", size, fill, i)
+		}
+	}
+	for _, f := range modelFamilies {
+		if f.Scale == 0 {
+			continue
+		}
+		if f.Scale < 50 || f.Scale > 150 || f.Logo == "" || !strings.Contains(css, ".model-badge.z"+strconv.Itoa(f.Scale)+" img{transform:scale(") {
+			t.Errorf("%s: scale %d has no style.css rule or no logo", f.ID, f.Scale)
+		}
+	}
+}
+
+// The vendored logos are plain drawings: an SVG holds only shape, gradient and title elements,
+// with no scripts, links or external references, and a PNG is at least 128 px square.
+func TestLogoFiles(t *testing.T) {
+	allowed := map[string]bool{"svg": true, "title": true, "path": true, "g": true, "rect": true, "circle": true, "defs": true, "linearGradient": true, "radialGradient": true, "stop": true, "clipPath": true, "mask": true}
+	for _, f := range modelFamilies {
+		if f.Logo == "" {
+			continue
+		}
+		b := mustAsset(t, "static/logos/"+f.Logo)
+		switch path.Ext(f.Logo) {
+		case ".svg":
+			d := xml.NewDecoder(bytes.NewReader(b))
+			for {
+				tok, e := d.Token()
+				if e == io.EOF {
+					break
+				}
+				if e != nil {
+					t.Fatalf("%s: %v", f.Logo, e)
+				}
+				el, ok := tok.(xml.StartElement)
+				if !ok {
+					continue
+				}
+				if !allowed[el.Name.Local] {
+					t.Errorf("%s: element %s", f.Logo, el.Name.Local)
+				}
+				for _, a := range el.Attr {
+					v := strings.ToLower(a.Value)
+					if strings.Contains(strings.ToLower(a.Name.Local), "href") || strings.HasPrefix(strings.ToLower(a.Name.Local), "on") || (strings.Contains(v, "url(") && !strings.Contains(v, "url(#")) {
+						t.Errorf("%s: attribute %s=%q", f.Logo, a.Name.Local, a.Value)
+					}
+				}
+			}
+		case ".png":
+			if len(b) < 24 || !bytes.HasPrefix(b, []byte("\x89PNG")) {
+				t.Fatalf("%s is not a PNG", f.Logo)
+			}
+			w, h := int(b[16])<<24|int(b[17])<<16|int(b[18])<<8|int(b[19]), int(b[20])<<24|int(b[21])<<16|int(b[22])<<8|int(b[23])
+			if w < 128 || w != h {
+				t.Errorf("%s is %dx%d, want a square of at least 128 px", f.Logo, w, h)
+			}
+		default:
+			t.Errorf("%s: an SVG or a PNG", f.Logo)
 		}
 	}
 }

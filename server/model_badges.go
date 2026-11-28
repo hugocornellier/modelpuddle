@@ -21,8 +21,9 @@ type modelFamily struct {
 	Maker    string   `json:"maker"`
 	Logo     string   `json:"logo"`
 	Monogram string   `json:"monogram"`
-	Dark     bool     `json:"dark"` // a light logo: it sits on a dark disc
-	Fill     bool     `json:"fill"` // a round logo with its own background: it fills the disc
+	Dark     bool     `json:"dark"`  // a light logo: it sits on a dark disc
+	Fill     bool     `json:"fill"`  // a logo with its own background: it fills the disc
+	Scale    int      `json:"scale"` // the logo's size in percent when 100 looks too big or small (style.css .z90 and so on)
 	Prefixes []string `json:"prefixes"`
 	URL      string   `json:"url"`
 }
@@ -238,6 +239,9 @@ func badgeHTML(b modelBadge, size string) template.HTML {
 		}
 		if f.Fill {
 			class += " fill"
+		}
+		if f.Scale != 0 {
+			class += fmt.Sprintf(" z%d", f.Scale)
 		}
 		inner = `<img src="/static/logos/` + template.HTMLEscapeString(f.Logo) + `" alt="">`
 	default:
