@@ -222,7 +222,7 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 		}
 		outcome := status
 		if status == "failed" && code == "no_patch" {
-			outcome = "failed, no patch"
+			outcome = "failed, no patch: " + editsOf(a.c.dataDir, id).noPatchWhy()
 		}
 		g.seeds = append(g.seeds, modelSeed{RunID: id, Label: label, Outcome: outcome, Passed: status == "passed"})
 		if status == "passed" {
@@ -338,8 +338,8 @@ func ratePick(played []modelChallengeRow, strongest bool) modelPick {
 			pick = c
 		}
 	}
-	// Ties are shown as solved/runs, never a percent: the pick's own fraction, or, when every
-	// challenge ties with different run counts, the summed runs (the same rate as each).
+	// When every challenge ties, the card shows solved/runs: the pick's own fraction, or, with
+	// different run counts, the summed runs (the same rate as each).
 	var tied []modelChallengeRow
 	var solved, graded int
 	sameText := true
@@ -364,7 +364,9 @@ func ratePick(played []modelChallengeRow, strongest bool) modelPick {
 		p.Detail = pick.RateText + " solved, its " + map[bool]string{true: "highest", false: "lowest"}[strongest] + " solve rate"
 	default:
 		p.Links = []pickLink{{pick.ID, pick.BoardURL}}
-		p.Detail = fmt.Sprintf("tied at %s with %d other %s", at, len(tied)-1, plural(len(tied)-1, "challenge", "challenges"))
+		// A tie is a shared rate, not a shared count: 3/3 and 2/2 both tie at 100% solved
+		// (each challenge's own count is in the Per challenge table).
+		p.Detail = fmt.Sprintf("tied at %.0f%% solved with %d other %s", 100*pick.rate, len(tied)-1, plural(len(tied)-1, "challenge", "challenges"))
 		for _, c := range tied[1:] {
 			p.Others = append(p.Others, pickLink{c.ID, c.BoardURL})
 		}
@@ -459,7 +461,7 @@ func (a *app) modelHistory(name string) ([]modelRun, bool, error) {
 			break
 		}
 		x.Passed = status == "passed"
-		o := outcomeOf(status, code, pp, pt, hp, ht, suites[x.Challenge])
+		o := outcomeOf(status, code, pp, pt, hp, ht, suites[x.Challenge], editsOf(a.c.dataDir, x.RunID))
 		x.Result, x.Help = o.Result, o.Help
 		x.Seed = "none"
 		if seed.Valid {

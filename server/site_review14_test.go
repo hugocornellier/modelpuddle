@@ -40,7 +40,7 @@ func TestNoPatchReadsTheSameEverywhere(t *testing.T) {
 	if !strings.Contains(model, `<td class="bad">`+link+`</td>`) || !strings.Contains(model, ": failed, no patch") {
 		t.Error("the model's run history and seed dots say No patch")
 	}
-	if !strings.Contains(pages[player[1]], `<td class="result-cell">`+link+"<small>"+noPatchDetail+"</small></td>") {
+	if !strings.Contains(pages[player[1]], `<td class="result-cell">`+link+"<small>The model never edited a file, so there was nothing to test.</small></td>") {
 		t.Error("the player's recent runs say No patch")
 	}
 	for path, page := range pages {
@@ -49,7 +49,7 @@ func TestNoPatchReadsTheSameEverywhere(t *testing.T) {
 		}
 	}
 	about := env.get("/about")
-	if !strings.Contains(about, `<div id="no-patch"><dt>No patch</dt><dd>The model never edited a file, so there was nothing to test.`) || !strings.Contains(about, `<div id="could-not-run">`) {
+	if !strings.Contains(about, `<div id="no-patch"><dt>No patch</dt><dd>The run ended without changing any file, so there was nothing to test. Either the model never edited a file, or every edit it tried failed`) || !strings.Contains(about, `<div id="could-not-run">`) {
 		t.Error("/about defines No patch beside Tests could not run")
 	}
 }

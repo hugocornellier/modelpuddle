@@ -24,6 +24,8 @@ type traceBlock struct {
 	User, Model, ToolCall, Test, HasLedger           bool
 	Empty                                            bool // a reply with no text, thinking or tool calls, and 0 tokens out
 	Unreported                                       bool // a reply with content whose engine reported 0 tokens in and out
+	Failed                                           bool // a tool call whose result was an error ("error: ...")
+	TimedOut                                         bool // an empty last reply of a run that ended on the time limit
 }
 
 func traceBlocks(b []byte) []traceBlock {
@@ -78,17 +80,36 @@ func traceBlocks(b []byte) []traceBlock {
 			pretty, _ := json.MarshalIndent(args, "", "  ")
 			blocks = append(blocks, traceBlock{Kind: "TOOL CALL", Tool: field(v, "name"), Path: field(args, "path"), Detail: "Arguments:\n" + string(pretty), ToolCall: true})
 		case "tool.result":
-			name := field(v, "name")
+			name, output := field(v, "name"), field(v, "output")
 			if len(blocks) > 0 && blocks[len(blocks)-1].ToolCall && blocks[len(blocks)-1].Tool == name {
-				blocks[len(blocks)-1].Detail += "\nResult:\n" + field(v, "output")
+				blocks[len(blocks)-1].Detail += "\nResult:\n" + output
+				blocks[len(blocks)-1].Failed = toolFailed(output)
 			} else {
-				blocks = append(blocks, traceBlock{Kind: "TOOL RESULT", Tool: name, Detail: field(v, "output"), ToolCall: true})
+				blocks = append(blocks, traceBlock{Kind: "TOOL RESULT", Tool: name, Detail: output, ToolCall: true, Failed: toolFailed(output)})
 			}
 		case "test.run":
 			blocks = append(blocks, traceBlock{Kind: "TEST RESULT", Text: "Included tests ran", Test: true})
+		case "run.end":
+			// A run cut off by the time limit while the model was still working ends on an
+			// empty reply: say so where the reply would be.
+			if field(v, "reason") == "timeout" {
+				for i := len(blocks) - 1; i >= 0; i-- {
+					if blocks[i].Model {
+						blocks[i].TimedOut = blocks[i].Empty
+						break
+					}
+				}
+			}
 		}
 	}
 	return blocks
+}
+
+// toolFailed is whether a tool result is an error: the CLI's tools answer a call they could
+// not carry out (an edit whose old text is not found, a missing file, a refused repeat) with
+// "error: ..." (tools.ErrorResult).
+func toolFailed(output string) bool {
+	return strings.HasPrefix(output, "error:")
 }
 
 // runRank is the run's position on its challenge's board in one ranking category (0 when it is
@@ -161,7 +182,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var bench *benchRunFacts
 	backURL := "/c/" + challengeID
 	if track == "benchmark" {
-		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "not recorded", Sampler: samplerText(sampler), Engine: orWords(engine, "not recorded"), EndReason: orWords(endReason, "not recorded"), ThinkSetting: orWords(thinkSetting, "not recorded"), Quiet: "unknown", Machine: machineText(machine)}
+		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "not recorded", Sampler: samplerText(sampler), Engine: orWords(engine, "not recorded"), EndReason: orWords(endReason, "not recorded"), ThinkSetting: orWords(thinkSetting, "not recorded"), Quiet: "unknown", Machine: machineText(machine), MachineWhy: machineWhy(machine)}
 		if engine.Valid && engine.String != "" {
 			bench.Engine = "Ollama " + engine.String
 		}
@@ -217,7 +238,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 			case category.Key == "time" && !machineQuiet.Bool:
 				line.Label = "fastest: not ranked, the machine was busy"
 			case category.Key == "compute" && !activeParams.Valid:
-				line.Label = "least compute n/a"
+				line.Label = "least compute: not ranked, " + noActiveParams
 			default:
 				line.Label = strings.ToLower(category.Name) + ": not ranked, another run of this model is its best"
 			}
@@ -233,7 +254,8 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	}
 	modeTitle := strings.ToUpper(mode[:1]) + mode[1:]
 	inferenceText, estimate := formatInference(inferenceMS, inferenceSource)
-	outcomeWords := outcomeOf(status, errorCode, pp, pt, hp, ht, suiteSize(a.db, challengeID))
+	edits := editsOf(a.c.dataDir, id)
+	outcomeWords := outcomeOf(status, errorCode, pp, pt, hp, ht, suiteSize(a.db, challengeID), edits)
 	result, resultDetail := outcomeWords.Result, outcomeWords.Detail
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
 	// The headline: which model, on which challenge, and how it went.
@@ -249,13 +271,17 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	if !modelBytes.Valid {
 		sizeText = "not recorded"
 	}
+	noPatch := "" // why the Final patch box is empty, in the banner's words
+	if strings.TrimSpace(string(patch)) == "" {
+		noPatch = edits.noPatchWhy()
+	}
 	verdictClass := "wait"
 	if status == "passed" {
 		verdictClass = "pass"
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": strings.TrimSpace(string(patch)) == "", "Bench": bench, "BackURL": backURL})
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with

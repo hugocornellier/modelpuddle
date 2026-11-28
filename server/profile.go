@@ -220,7 +220,7 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 			// A bench run is always blind; its board is the preset.
 			x.Track, x.Mode = "Benchmark", presetLabel(preset)
 		}
-		o := outcomeOf(status, code, pp, pt, hp, ht, suites[x.Challenge])
+		o := outcomeOf(status, code, pp, pt, hp, ht, suites[x.Challenge], editsOf(a.c.dataDir, x.RunID))
 		x.Result, x.ResultDetail, x.Help = o.Result, o.Detail, o.Help
 		x.Tokens = formatCount(tokens)
 		x.Time, x.Estimate = formatInference(ms, source)

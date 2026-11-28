@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // couldNotRunDetail explains a failed run without test counts: grading stopped before
@@ -13,13 +18,77 @@ const (
 	couldNotRunDetail = "The patch broke the build or the test setup."
 )
 
-// noPatchResult and noPatchDetail name a failed bench run that changed no file (error
-// no_patch): there was nothing to grade, so it is its own outcome, never "Tests could not run"
-// (see the /about#no-patch glossary entry).
-const (
-	noPatchResult = "No patch"
-	noPatchDetail = "The model never edited a file, so there was nothing to test."
-)
+// noPatchResult names a failed bench run that changed no file (error no_patch): there was
+// nothing to grade, so it is its own outcome, never "Tests could not run" (see the
+// /about#no-patch glossary entry). editTally.noPatchWhy says why there was no patch.
+const noPatchResult = "No patch"
+
+// editTally is what a run's trace records of its edit_file calls: each call (tool.call), each
+// that failed (its tool.result is "error: ..."), and each that changed a file (the CLI follows
+// every applied edit with an fs.diff, as it has since its first version). Known is false when
+// the trace could not be read.
+type editTally struct {
+	Attempts, Failed, Applied int
+	Known                     bool
+}
+
+// noPatchWhy is why a no-patch run had no patch, in the words every page uses: the run page's
+// banner and Final patch box and the profiles' tooltips.
+func (t editTally) noPatchWhy() string {
+	switch {
+	case !t.Known:
+		return "no edit took effect"
+	case t.Attempts == 0:
+		return "the model never edited a file"
+	case t.Applied > 0:
+		return "its edits left no change"
+	case t.Failed == t.Attempts:
+		return fmt.Sprintf("no edit succeeded (%d %s failed)", t.Attempts, plural(t.Attempts, "attempt", "attempts"))
+	}
+	return "no edit took effect"
+}
+
+// runEdits caches each run's edit tally: a stored trace never changes.
+var runEdits sync.Map // dataDir + "\x00" + run ID -> editTally
+
+// editsOf is a run's editTally, read from its stored trace.
+func editsOf(dataDir, runID string) editTally {
+	key := dataDir + "\x00" + runID
+	if t, ok := runEdits.Load(key); ok {
+		return t.(editTally)
+	}
+	if !safeRunID.MatchString(runID) {
+		return editTally{}
+	}
+	b, e := os.ReadFile(filepath.Join(dataDir, "runs", runID, "trace.jsonl"))
+	if e != nil {
+		return editTally{}
+	}
+	t := editTally{Known: true}
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		if !bytes.Contains(line, []byte(`"edit_file"`)) && !bytes.Contains(line, []byte(`"fs.diff"`)) {
+			continue
+		}
+		var v map[string]json.RawMessage
+		if json.Unmarshal(line, &v) != nil {
+			continue
+		}
+		switch field(v, "event") {
+		case "tool.call":
+			if field(v, "name") == "edit_file" {
+				t.Attempts++
+			}
+		case "tool.result":
+			if field(v, "name") == "edit_file" && toolFailed(field(v, "output")) {
+				t.Failed++
+			}
+		case "fs.diff":
+			t.Applied++
+		}
+	}
+	runEdits.Store(key, t)
+	return t
+}
 
 // resultHelp is the glossary entry a failed run's result links to: its /about anchor and the
 // link's tooltip. The zero value links nowhere.
@@ -34,14 +103,17 @@ type runOutcome struct {
 }
 
 // outcomeOf is displayResult with the glossary link; the link's tooltip is the detail the run
-// page shows, so a profile's tooltip and the run page say the same thing.
-func outcomeOf(status, errorCode string, includedPassed, includedTotal, fullPassed, fullTotal sql.NullInt64, suite int64) runOutcome {
+// page shows, so a profile's tooltip and the run page say the same thing. edits is the run's
+// editTally, read only for a no-patch run (so other callers may pass the zero value).
+func outcomeOf(status, errorCode string, includedPassed, includedTotal, fullPassed, fullTotal sql.NullInt64, suite int64, edits editTally) runOutcome {
 	result, detail := displayResult(status, errorCode, includedPassed, includedTotal, fullPassed, fullTotal, suite)
 	o := runOutcome{Result: result, Detail: detail}
 	switch {
 	case status != "failed":
 	case result == noPatchResult:
-		o.Help = resultHelp{"no-patch", "the model never edited a file"}
+		why := edits.noPatchWhy()
+		o.Detail = strings.ToUpper(why[:1]) + why[1:] + ", so there was nothing to test."
+		o.Help = resultHelp{"no-patch", why}
 	case result == couldNotRunResult:
 		if detail == "" {
 			detail = couldNotRunDetail
@@ -87,7 +159,7 @@ func suiteSize(db *sql.DB, challenge string) int64 {
 // grading, says so in the same words on every page.
 func displayResult(status, errorCode string, includedPassed, includedTotal, fullPassed, fullTotal sql.NullInt64, suite int64) (string, string) {
 	if status == "failed" && errorCode == "no_patch" {
-		return noPatchResult, noPatchDetail
+		return noPatchResult, "" // outcomeOf adds why, from the run's trace
 	}
 	if status == "failed" && patchGradeErrors[errorCode] {
 		return couldNotRunResult, patchGradeErrorText[errorCode]

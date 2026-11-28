@@ -97,16 +97,17 @@ func TestNotRankedLabelWrapsNeverClips(t *testing.T) {
 // other program by its CPU, never by a process id.
 func TestMachineCardSaysBusyAndTheRule(t *testing.T) {
 	env := newBenchEnv(t)
-	busy := map[string]any{"machine": map[string]any{"load_max": 40.0, "load_median": 22.0, "other_cpu_max": 410.0, "other_cpu_median": 310.0, "samples": 12, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": false}, "quiet_gate": map[string]any{"waited_ms": 1800000, "timed_out": true, "reason": "other programs use 3.1 cores, needs below 2.0 (busiest pid 4242: cpu 85.0%); 1 other busy model runner(s) (pid 77: cpu 90.0%, rss 2 GB)"}}
+	busy := map[string]any{"machine": map[string]any{"load_max": 40.0, "load_median": 22.0, "other_cpu_max": 410.0, "other_cpu_median": 310.0, "samples": 12, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": false}, "quiet_gate": map[string]any{"waited_ms": 1800000, "timed_out": true, "reason": "other programs use 3.1 cores, needs below 2.0 (busiest pid 4242: cpu 130.0%); 1 other busy model runner(s) (pid 77: cpu 90.0%, rss 2 GB)"}}
 	gotBusy := map[string]any{"machine": map[string]any{"load_max": 4.0, "load_median": 2.0, "other_cpu_max": 300.0, "other_cpu_median": 250.0, "samples": 9, "foreign_gpu_procs": 0, "foreign_idle_procs": 0, "quiet": false}, "quiet_gate": map[string]any{"waited_ms": 0, "timed_out": false}}
 	quiet := map[string]any{"machine": map[string]any{"load_max": 147.0, "load_median": 60.5, "other_cpu_max": 150.25, "other_cpu_median": 40, "samples": 30, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": true}, "quiet_gate": map[string]any{"waited_ms": 0, "timed_out": false}}
+	// "~" is a no-break space.
 	for fields, want := range map[*map[string]any]string{
-		&busy:    `<dt>Machine</dt><dd class="big">busy</dd><dd>other programs used 3.1 cores (limit 2.0) · median of 12 samples, peak 4.1 cores · other model apps: 0 busy, 1 idle · waited 30` + " m 00 s" + ` for a quiet machine and ran anyway (other programs were using 3.1 cores; busiest other program: 85.0% CPU; 1 other model app(s) busy)</dd>`,
-		&gotBusy: `<dt>Machine</dt><dd class="big">busy</dd><dd>other programs used 2.5 cores (limit 2.0) · median of 9 samples, peak 3.0 cores · other model apps: 0 busy, 0 idle · waited 0` + " " + `s for a quiet machine, then it got busy during the run</dd>`,
-		&quiet:   `<dt>Machine</dt><dd class="big">quiet</dd><dd>other programs used 0.4 cores (limit 2.0) · median of 30 samples, peak 1.5 cores · other model apps: 0 busy, 1 idle · waited 0` + " " + `s for a quiet machine</dd>`,
+		&busy:    `<dt><a href="/about#quiet">Machine</a></dt><dd class="big">busy</dd><dd class="machine-why">the machine never stayed quiet for a full minute before the run: when the 30~min wait ran out, other programs were using 3.1 cores (limit 2.0); busiest other program: 1.3 cores; 1 other model app was busy</dd><dd>during the run: other programs used 3.1 cores (median of 12 samples, limit 2.0), peak 4.1 cores · other model apps: 0 busy, 1 idle · waited~30~min for a quiet minute, then ran anyway</dd>`,
+		&gotBusy: `<dt><a href="/about#quiet">Machine</a></dt><dd class="big">busy</dd><dd class="machine-why">it got busy during the run: other programs used 2.5 cores (median, limit 2.0)</dd><dd>during the run: other programs used 2.5 cores (median of 9 samples, limit 2.0), peak 3.0 cores · other model apps: 0 busy, 0 idle · no wait: the machine had already been quiet for a minute</dd>`,
+		&quiet:   `<dt><a href="/about#quiet">Machine</a></dt><dd class="big">quiet</dd><dd class="machine-why">the machine was quiet for a full minute before the run, and other programs stayed under 2.0 cores during it (peak 1.5)</dd><dd>during the run: other programs used 0.4 cores (median of 30 samples, limit 2.0), peak 1.5 cores · other model apps: 0 busy, 1 idle · no wait: the machine had already been quiet for a minute</dd>`,
 	} {
 		page := env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), endFields: *fields}))
-		if !strings.Contains(page, want) {
+		if want = strings.ReplaceAll(want, "~", " "); !strings.Contains(page, want) {
 			t.Errorf("run page lacks %q", want)
 		}
 		if text := visibleText(page); strings.Contains(text, "not quiet") || strings.Contains(text, "pid") {
@@ -122,7 +123,7 @@ func TestMachineCardSaysBusyAndTheRule(t *testing.T) {
 // link's tooltip, and a report the tests never wrote has its own glossary entry.
 func TestOutcomeWordsShareOneFunction(t *testing.T) {
 	for code, detail := range patchGradeErrorText {
-		o := outcomeOf("failed", code, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, 0)
+		o := outcomeOf("failed", code, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, 0, editTally{})
 		if o.Result != couldNotRunResult || o.Detail != detail || o.Help.Title != strings.ToLower(detail[:1])+strings.TrimSuffix(detail[1:], ".") {
 			t.Errorf("%s: %+v", code, o)
 		}
@@ -242,7 +243,7 @@ func TestTriviaOneForm(t *testing.T) {
 	row := func(id string, solved, graded int) modelChallengeRow {
 		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: fmt.Sprintf("%d/%d", solved, graded), Solved: solved, Graded: graded, rate: float64(solved) / float64(graded)}
 	}
-	if p := ratePick([]modelChallengeRow{row("a-001", 3, 3), row("b-001", 2, 2), row("c-001", 0, 2)}, true); p.Detail != "tied at 3/3 with 1 other challenge" {
+	if p := ratePick([]modelChallengeRow{row("a-001", 3, 3), row("b-001", 2, 2), row("c-001", 0, 2)}, true); p.Detail != "tied at 100% solved with 1 other challenge" {
 		t.Errorf("a tie with different run counts: %+v", p)
 	}
 	if p := ratePick([]modelChallengeRow{row("a-001", 1, 2), row("b-001", 2, 4)}, true); p.Big != "3/6 solved" || strings.Contains(p.Big+p.Detail, "%") {
@@ -259,8 +260,8 @@ func TestTriviaOneForm(t *testing.T) {
 	}
 	env := newBenchEnv(t)
 	for version, want := range map[string][]string{
-		"0.4.2-dev": {`<dt>CLI</dt><dd><a href="/about#dev-build">0.4.2-dev</a></dd><dd>built from source, not a numbered release</dd>`, `, in CLI <span class="nowrap">0.4.2-dev</span></dd>`},
-		"dev":       {`<dt>CLI</dt><dd><a href="/about#dev-build">unreleased build</a></dd><dd>built from source, not a numbered release</dd>`, `, in an <a href="/about#dev-build">unreleased build</a> of the CLI</dd>`},
+		"0.4.2-dev": {`<dt>CLI</dt><dd><a href="/about#dev-version">0.4.2-dev</a></dd><dd>a development build, not a numbered release</dd>`, `, in CLI <span class="nowrap">0.4.2-dev</span></dd>`},
+		"dev":       {`<dt>CLI</dt><dd><a href="/about#dev-build">unreleased build</a></dd><dd>built from source, no version recorded</dd>`, `, in an <a href="/about#dev-build">unreleased build</a> of the CLI</dd>`},
 		"0.5.0":     {`<dt>CLI</dt><dd>0.5.0</dd></div>`, `, in CLI <span class="nowrap">0.5.0</span></dd>`},
 	} {
 		page := env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), start: map[string]any{"cli_version": version}}))

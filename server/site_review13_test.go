@@ -252,7 +252,7 @@ func TestNoWrapsInsideNamesAndDurations(t *testing.T) {
 	if !strings.Contains(css, phone) || strings.Index(css, phone) < strings.Index(css, ".record-history>div{grid-template-columns:1fr auto}") {
 		t.Error("the phone record history stacks, after the older two-column rule")
 	}
-	for ms, want := range map[int64]string{0: "0 s", 999: "0 s", 45000: "45 s", 61000: "1 m 01 s", 573400: "9 m 33 s", 1800000: "30 m 00 s"} {
+	for ms, want := range map[int64]string{0: "0 s", 999: "0 s", 42000: "42 s", 60000: "1 min", 61000: "1 min 1 s", 573400: "9 min 33 s", 1800000: "30 min", 7200000: "120 min"} {
 		if got := strings.ReplaceAll(formatWait(ms), " ", " "); got != want || strings.Contains(formatWait(ms), " ") {
 			t.Errorf("formatWait(%d) = %q, want %q with no-break spaces", ms, formatWait(ms), want)
 		}

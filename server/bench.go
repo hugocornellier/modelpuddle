@@ -487,34 +487,139 @@ func cliBuild(version sql.NullString) (text string, dev, unnamed bool) {
 	return v, strings.HasSuffix(v, "-dev"), false
 }
 
-// quietCoresLimit is the quiet rule newer CLIs judge a machine by (bench.QuietCPU): other
-// programs use under two cores, median over the run's samples.
-const quietCoresLimit = 2.0
+// The quiet rule, as the CLI applies it (cli/internal/bench/machine.go) and machine_quiet
+// records it (benchRecord.quiet). A run is quiet only when both hold:
+//   - before it, the quiet gate saw a full quiet minute (bench.QuietHold): checked every 15 s,
+//     no other model app busy and other programs under quietCoresLimit at every check for 60 s
+//     in a row. A gate that waits its whole --max-wait without that minute lets the run go
+//     anyway, and the run is busy however quiet it then was;
+//   - during it, no other model app was busy and the median of other programs' CPU over its
+//     samples stayed under quietCoresLimit (a peak above it is allowed).
+//
+// Runs recorded before the core check (no other_cpu fields) were judged the same way by the
+// 1-minute system load, under olderQuietLoad.
+const (
+	quietCoresLimit = 2.0 // bench.QuietCPU, in cores
+	olderQuietLoad  = 6   // the older CLIs' bench.QuietLoad
+)
 
-// gateReasonWords rewrite the CLI's quiet-gate reason for readers: the rule as the run page
-// states it (the card leads with the limit), and the busiest program by its CPU, never by
-// its process id.
+// gateQuietFor is the gate reason of a machine that was quiet when its wait ran out, but not
+// yet for the full minute: "quiet for 42s of the 1m0s needed".
+var gateQuietFor = regexp.MustCompile(`^quiet for (\S+) of the (\S+) needed$`)
+
+// gateReasonWords rewrite the CLI's other quiet-gate reasons for readers: the rule as the
+// card states it, and the busiest program by its cores, never by its process id.
 var gateReasonWords = []struct {
 	pattern *regexp.Regexp
-	words   string
+	words   func([]string) string
 }{
-	{regexp.MustCompile(`other programs use ([0-9.]+) cores, needs below ([0-9.]+) \(busiest pid \d+: cpu ([0-9.]+)%\)`), "other programs were using $1 cores; busiest other program: $3% CPU"},
-	{regexp.MustCompile(`(\d+) other busy model runner\(s\) \(pid [^)]*\)`), "$1 other model app(s) busy"},
-	{regexp.MustCompile(` ?\((?:busiest )?pid [^)]*\)`), ""},
+	{regexp.MustCompile(`other programs use ([0-9.]+) cores, needs below ([0-9.]+) \(busiest pid \d+: cpu ([0-9.]+)%\)`), func(m []string) string {
+		cpu, _ := strconv.ParseFloat(m[3], 64)
+		return fmt.Sprintf("other programs were using %s cores (limit %s); busiest other program: %.1f cores", m[1], m[2], cpu/100)
+	}},
+	{regexp.MustCompile(`(\d+) other busy model runner\(s\) \(pid [^)]*\)`), func(m []string) string {
+		n, _ := strconv.Atoi(m[1])
+		return fmt.Sprintf("%d other model %s busy", n, plural(n, "app was", "apps were"))
+	}},
+	{regexp.MustCompile(`load average ([0-9.]+), needs below ([0-9.]+)`), func(m []string) string {
+		return "system load (1-min avg) " + m[1] + ", needed below " + m[2]
+	}},
+	{regexp.MustCompile(` ?\((?:busiest )?pid [^)]*\)`), func([]string) string { return "" }},
 }
 
-// machineText is the run page's line for a stored machine record. It reads the record with
-// parseMachine, so the page matches field names exactly as the upload check did (Go's json
-// would also take "Timed_Out" for timed_out) and shows what machine_quiet was computed from.
-// It leads with the quiet rule: other programs' cores against the limit, or, for a run
-// recorded before the CLI measured them, that the core check did not exist yet.
-func machineText(raw sql.NullString) string {
+// gateReasonText is a timed-out gate's reason in the card's words, cut at 200 characters.
+func gateReasonText(reason string) string {
+	if q := gateQuietFor.FindStringSubmatch(reason); q != nil {
+		quietFor, e1 := time.ParseDuration(q[1])
+		needed, e2 := time.ParseDuration(q[2])
+		if e1 == nil && e2 == nil {
+			return "quiet for only " + formatWait(quietFor.Milliseconds()) + " of the " + formatWait(needed.Milliseconds()) + " needed"
+		}
+	}
+	for _, w := range gateReasonWords {
+		reason = w.pattern.ReplaceAllStringFunc(reason, func(s string) string { return w.words(w.pattern.FindStringSubmatch(s)) })
+	}
+	if r := []rune(reason); len(r) > 200 {
+		return string(r[:200]) + "..."
+	}
+	return reason
+}
+
+// storedMachine reads a stored machine record with parseMachine, so the page matches field
+// names exactly as the upload check did (Go's json would also take "Timed_Out" for timed_out)
+// and shows what machine_quiet was computed from. nil when there is none.
+func storedMachine(raw sql.NullString) *benchRecord {
 	var fields map[string]json.RawMessage
 	if !raw.Valid || json.Unmarshal([]byte(raw.String), &fields) != nil {
-		return "not recorded"
+		return nil
 	}
 	record, e := parseMachine(fields)
-	if e != nil || record == nil {
+	if e != nil {
+		return nil
+	}
+	return record
+}
+
+// machineWhy is the reason under the Machine card's quiet or busy word, by the quiet rule
+// above: what kept a busy run from being quiet, or that a quiet run met both parts. "" when
+// the run has no machine sample (the card says unknown).
+func machineWhy(raw sql.NullString) string {
+	record := storedMachine(raw)
+	if record == nil || record.Machine == nil {
+		return ""
+	}
+	m, gate := record.Machine, record.Gate
+	cores := m.OtherCPUMedian != nil && m.OtherCPUMax != nil
+	if gate != nil && gate.TimedOut {
+		wait := formatWait(gate.WaitedMS)
+		why := "the machine never stayed quiet for a full minute before the run"
+		if gateQuietFor.MatchString(gate.Reason) {
+			return fmt.Sprintf("%s (%s when the %s wait ran out)", why, gateReasonText(gate.Reason), wait)
+		}
+		if reason := gateReasonText(gate.Reason); reason != "" {
+			why += fmt.Sprintf(": when the %s wait ran out, %s", wait, reason)
+		}
+		return why
+	}
+	if !m.Quiet {
+		var why []string
+		if m.ForeignGPUProcs > 0 {
+			why = append(why, fmt.Sprintf("%d other model %s busy", m.ForeignGPUProcs, plural(int(m.ForeignGPUProcs), "app was", "apps were")))
+		}
+		if cores && *m.OtherCPUMedian >= quietCoresLimit*100 {
+			why = append(why, fmt.Sprintf("other programs used %.1f cores (median, limit %.1f)", *m.OtherCPUMedian/100, quietCoresLimit))
+		}
+		if !cores && m.LoadMedian >= olderQuietLoad {
+			why = append(why, fmt.Sprintf("the system load (1-min avg) had a median of %.1f, needed below %d", m.LoadMedian, olderQuietLoad))
+		}
+		if len(why) == 0 {
+			return "it got busy during the run"
+		}
+		return "it got busy during the run: " + strings.Join(why, " and ")
+	}
+	var parts []string
+	during := "during the run"
+	if gate != nil {
+		parts = append(parts, "the machine was quiet for a full minute before the run")
+		during = "during it"
+	}
+	switch {
+	case !cores:
+		parts = append(parts, fmt.Sprintf("the system load (1-min avg) stayed under %d %s, by the older rule", olderQuietLoad, during))
+	case *m.OtherCPUMax < quietCoresLimit*100:
+		parts = append(parts, fmt.Sprintf("other programs stayed under %.1f cores %s (peak %.1f)", quietCoresLimit, during, *m.OtherCPUMax/100))
+	default:
+		parts = append(parts, fmt.Sprintf("other programs' median stayed under %.1f cores %s (peak %.1f: short peaks over the limit are allowed)", quietCoresLimit, during, *m.OtherCPUMax/100))
+	}
+	return strings.Join(parts, ", and ")
+}
+
+// machineText is the Machine card's line of what was measured, under machineWhy: other
+// programs' cores during the run against the limit, or, for a run recorded before the CLI
+// measured them, that the core check did not exist yet; then other model apps and the wait.
+func machineText(raw sql.NullString) string {
+	record := storedMachine(raw)
+	if record == nil {
 		return "not recorded"
 	}
 	var parts []string
@@ -524,7 +629,7 @@ func machineText(raw sql.NullString) string {
 		m := record.Machine
 		samples := fmt.Sprintf("%d %s", m.Samples, plural(int(m.Samples), "sample", "samples"))
 		if m.OtherCPUMedian != nil && m.OtherCPUMax != nil {
-			parts = append(parts, fmt.Sprintf("other programs used %.1f cores (limit %.1f)", *m.OtherCPUMedian/100, quietCoresLimit), fmt.Sprintf("median of %s, peak %.1f cores", samples, *m.OtherCPUMax/100))
+			parts = append(parts, fmt.Sprintf("during the run: other programs used %.1f cores (median of %s, limit %.1f), peak %.1f cores", *m.OtherCPUMedian/100, samples, quietCoresLimit, *m.OtherCPUMax/100))
 		} else {
 			parts = append(parts, "recorded before the core check", fmt.Sprintf("system load (1-min avg) median %.1f, peak %.1f over %s", m.LoadMedian, m.LoadMax, samples))
 		}
@@ -535,34 +640,35 @@ func machineText(raw sql.NullString) string {
 		parts = append(parts, runners)
 	}
 	if gate := record.Gate; gate != nil {
-		text := fmt.Sprintf("waited %s for a quiet machine", formatWait(gate.WaitedMS))
+		text := "waited " + formatWait(gate.WaitedMS) + " for a quiet minute"
+		if gate.WaitedMS < 1000 && !gate.TimedOut {
+			text = "no wait: the machine had already been quiet for a minute"
+		}
 		if gate.TimedOut {
-			text += " and ran anyway"
-			reason := gate.Reason
-			for _, w := range gateReasonWords {
-				reason = w.pattern.ReplaceAllString(reason, w.words)
+			text += ", then ran anyway"
+			if record.Machine == nil {
+				// No machineWhy line to carry the reason.
+				if reason := gateReasonText(gate.Reason); reason != "" {
+					text += " (" + reason + ")"
+				}
 			}
-			if r := []rune(reason); len(r) > 200 {
-				text += " (" + string(r[:200]) + "...)"
-			} else if len(r) > 0 {
-				text += " (" + reason + ")"
-			}
-		} else if record.Machine != nil && !record.Machine.Quiet {
-			text += ", then it got busy during the run"
 		}
 		parts = append(parts, text)
 	}
 	return strings.Join(parts, " · ")
 }
 
-// formatWait gives the quiet-gate wait in whole seconds, as the site writes durations
-// ("45 s", "9 m 33 s"), with no-break spaces so it never wraps inside the sentence.
+// formatWait gives a quiet-gate duration in whole seconds, as the Machine card writes them
+// ("42 s", "1 min", "9 min 33 s"), with no-break spaces so it never wraps inside the sentence.
 func formatWait(ms int64) string {
 	seconds := ms / 1000
-	if seconds < 60 {
+	switch {
+	case seconds < 60:
 		return fmt.Sprintf("%d\u00a0s", seconds)
+	case seconds%60 == 0:
+		return fmt.Sprintf("%d\u00a0min", seconds/60)
 	}
-	return fmt.Sprintf("%d\u00a0m\u00a0%02d\u00a0s", seconds/60, seconds%60)
+	return fmt.Sprintf("%d\u00a0min\u00a0%d\u00a0s", seconds/60, seconds%60)
 }
 
 // benchStored is what storeRun writes for a run's track columns (all null for freestyle).
@@ -1150,7 +1256,7 @@ func presetLabel(presetID string) string {
 // benchRunFacts are the run page's benchmark facts (nil for freestyle runs).
 type benchRunFacts struct {
 	Preset, PresetShort, PresetURL, Seed, Sampler, Engine, CLI, EndReason, ThinkSetting string
-	EndDetail, Quiet, Machine                                                           string
+	EndDetail, Quiet, Machine, MachineWhy                                               string
 	EndNote                                                                             string // a passed run that a cap or the clock ended: its last patch passed (passedAtStop)
 	DevBuild, CLIUnnamed, CLIRecorded                                                   bool   // from cliBuild: a source build, one with no version string, and any CLI version sent
 }
@@ -1178,7 +1284,7 @@ func samplerText(raw sql.NullString) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, k+" "+string(m[k]))
+		parts = append(parts, k+" "+string(m[k])) // "top_p 0.95" never wraps inside itself
 	}
 	return strings.Join(parts, " · ")
 }

@@ -177,7 +177,7 @@ func TestRunPageNudgesCLIAndTrimmedText(t *testing.T) {
 	if !strings.Contains(nudged, `<dt>Nudges</dt><dd class="big">1</dd><dd><a href="/about#nudges">the frozen nudge</a>, sent while the tests failed</dd>`) {
 		t.Error("a nudged run keeps the explanation")
 	}
-	if !strings.Contains(quiet, `<dt>CLI</dt><dd><a href="/about#dev-build">unreleased build</a></dd><dd>built from source, not a numbered release</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd></div>`) {
+	if !strings.Contains(quiet, `<dt>CLI</dt><dd><a href="/about#dev-build">unreleased build</a></dd><dd>built from source, no version recorded</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd></div>`) {
 		t.Error("the CLI line needs the version, or the glossary's unreleased build for a dev build")
 	}
 	if !strings.Contains(quiet, `<div class="model-text"><p>Looking at the code.</p></div>`) {

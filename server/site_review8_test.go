@@ -149,7 +149,7 @@ func TestWeakestPickListsTies(t *testing.T) {
 	}
 	played := []modelChallengeRow{row("a-001", 1, "3/3", 3, "#1"), row("b-001", 0, "0/3", 0, "·"), row("c-001", 0, "0/3", 0, "·")}
 	weak := ratePick(played, false)
-	if weak.Label != "Weakest" || len(weak.Links) != 1 || weak.Links[0].ID != "b-001" || len(weak.Others) != 1 || weak.Others[0].ID != "c-001" || weak.Detail != "tied at 0/3 with 1 other challenge" {
+	if weak.Label != "Weakest" || len(weak.Links) != 1 || weak.Links[0].ID != "b-001" || len(weak.Others) != 1 || weak.Others[0].ID != "c-001" || weak.Detail != "tied at 0% solved with 1 other challenge" {
 		t.Errorf("tied unsolved weakest: %+v", weak)
 	}
 	strong := ratePick(played, true)
@@ -158,7 +158,7 @@ func TestWeakestPickListsTies(t *testing.T) {
 	}
 	// Tied on rate with different board places: still tied, the places are not a tie-break.
 	split := []modelChallengeRow{row("a-001", .5, "1/2", 1, "#1"), row("b-001", .5, "2/4", 2, "#3"), row("c-001", 1, "2/2", 2, "#2")}
-	if p := ratePick(split, false); len(p.Links) != 1 || p.Links[0].ID != "a-001" || len(p.Others) != 1 || p.Detail != "tied at 1/2 with 1 other challenge" {
+	if p := ratePick(split, false); len(p.Links) != 1 || p.Links[0].ID != "a-001" || len(p.Others) != 1 || p.Detail != "tied at 50% solved with 1 other challenge" {
 		t.Errorf("rate tie must stay a tie: %+v", p)
 	}
 	env := newBenchEnv(t)

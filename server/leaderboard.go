@@ -213,58 +213,74 @@ func (a *app) recordHistory(id, model string) ([]recordEntry, error) {
 func (a *app) recordHistorySorted(id, model, order string) ([]recordEntry, error) {
 	return a.recordHistorySized(id, model, order, 0)
 }
+
+// recordHistorySized is the board's record history: each passing run that beat every earlier
+// one. Across all models it takes the runs the board ranks (category.Filter). For one model
+// (the board's model filter) it takes every run the board shows for it (category.board), so
+// a model whose passes the board only lists, such as all on a busy machine on Fastest or with
+// an unknown active parameter count on Least compute, still has its own progression: a ranked
+// run beats any unranked one, and within each kind the lower value wins (compute n/a is
+// compared by tokens).
 func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordEntry, error) {
-	filter := ""
-	args := []any{id}
-	if model != "" {
-		filter = " AND r.model_name=?"
-		args = append(args, model)
-	}
 	category, ok := rankingByKey(order)
 	if !ok {
 		return nil, fmt.Errorf("unknown ranking %q", order)
 	}
-	filter += category.Filter + modelSizeFilter(size)
-	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
+	filter, ranked := category.Filter, "1"
+	args := []any{id}
+	if model != "" {
+		filter, ranked = category.board()
+		filter = " AND r.model_name=?" + filter
+		args = append(args, model)
+	}
+	filter += modelSizeFilter(size)
+	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0),COALESCE(`+ranked+`,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var records []recordEntry
 	var best int64
+	bestRanked := false
 	for rows.Next() {
 		var runID, model, name string
-		var demo, busy bool
+		var demo, busy, isRanked bool
 		var tokens, submitted int64
 		var ms, flops sql.NullInt64
 		var source sql.NullString
-		if err := rows.Scan(&runID, &model, &name, &demo, &tokens, &ms, &source, &flops, &submitted, &busy); err != nil {
+		if err := rows.Scan(&runID, &model, &name, &demo, &tokens, &ms, &source, &flops, &submitted, &busy, &isRanked); err != nil {
 			return nil, err
 		}
-		value := tokens
-		switch order {
-		case "time":
-			value = ms.Int64
-		case "compute":
-			value = flops.Int64
+		value, byTokens := tokens, true
+		switch {
+		case order == "time":
+			value, byTokens = ms.Int64, false
+		case order == "compute" && flops.Valid:
+			value, byTokens = flops.Int64, false
 		}
-		if len(records) > 0 && value >= best {
+		if len(records) > 0 && (bestRanked && !isRanked || bestRanked == isRanked && value >= best) {
 			continue
 		}
 		timeText, estimate := formatInference(ms, source)
 		record := recordEntry{RunID: runID, Model: model, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, Demo: demo, ComputeText: formatCompute(flops), Busy: busy}
-		if len(records) > 0 {
-			switch order {
-			case "time":
+		if !flops.Valid {
+			record.ComputeText = "compute n/a"
+		}
+		// A first ranked run after unranked ones is a record of its own kind, not a margin.
+		if len(records) > 0 && bestRanked == isRanked {
+			switch {
+			case order == "time":
 				record.Improvement, _ = formatInference(sql.NullInt64{Int64: best - value, Valid: true}, sql.NullString{String: "measured", Valid: true})
-			case "compute":
+			case !byTokens:
 				record.Improvement = formatCompute(sql.NullInt64{Int64: best - value, Valid: true})
+			case order == "compute":
+				record.Improvement = formatCount(best-value) + " tokens"
 			default:
 				record.Improvement = formatCount(best - value)
 			}
 		}
 		records = append(records, record)
-		best = value
+		best, bestRanked = value, isRanked
 	}
 	return records, rows.Err()
 }
@@ -483,7 +499,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "UnrankedHead": category.UnrankedHead, "UnrankedTitle": category.UnrankedTitle, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
+	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "FewestTokens": order == "tokens", "RecordModel": model, "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "UnrankedHead": category.UnrankedHead, "UnrankedTitle": category.UnrankedTitle, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
 		data[key] = value
 	}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {

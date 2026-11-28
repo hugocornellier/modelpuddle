@@ -584,7 +584,7 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 		t.Fatal("solve rate or acceptance missing")
 	}
 	run := env.get("/r/" + timeout)
-	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timed out</dd><dd>it ran out of time</dd>", "temperature 0.6 · top_k 20", "<dd>Ollama 0.40.0</dd>", "<dd>0.5.0</dd>", "FAILED · No patch<small>" + noPatchDetail + "</small>"} {
+	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timed out</dd><dd>it ran out of time</dd>", "temperature 0.6 · top_k 20", "<dd>Ollama 0.40.0</dd>", "<dd>0.5.0</dd>", "FAILED · No patch<small>The model never edited a file, so there was nothing to test.</small>"} {
 		if !strings.Contains(run, want) {
 			t.Fatalf("run page lacks %q", want)
 		}
@@ -1111,14 +1111,15 @@ func TestBenchMachineRecord(t *testing.T) {
 	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "time counts only <a href=\"/about#quiet\" target=\"_top\">quiet-machine</a> runs") {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
+	// "~" is a no-break space.
 	for id, want := range map[string]string{
-		quietA:       `<dd class="big">quiet</dd><dd>recorded before the core check · system load (1-min avg) median 1.2, peak 2.0 over 30 samples · other model apps: 0 busy, 1 idle · waited 1 m 01 s for a quiet machine</dd>`,
-		busyRun:      `<dd class="big">busy</dd><dd>recorded before the core check · system load (1-min avg) median 9.5, peak 14.0 over 30 samples · other model apps: 1 busy, 0 idle · waited 30 m 00 s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
+		quietA:       `<dd class="big">quiet</dd><dd class="machine-why">the machine was quiet for a full minute before the run, and the system load (1-min avg) stayed under 6 during it, by the older rule</dd><dd>recorded before the core check · system load (1-min avg) median 1.2, peak 2.0 over 30 samples · other model apps: 0 busy, 1 idle · waited~1~min~1~s for a quiet minute</dd>`,
+		busyRun:      `<dd class="big">busy</dd><dd class="machine-why">the machine never stayed quiet for a full minute before the run: when the 30~min wait ran out, system load (1-min avg) 9.5, needed below 6</dd><dd>recorded before the core check · system load (1-min avg) median 9.5, peak 14.0 over 30 samples · other model apps: 1 busy, 0 idle · waited~30~min for a quiet minute, then ran anyway</dd>`,
 		unknown:      `<dd class="big">unknown</dd><dd>not recorded</dd>`,
-		gateTimedOut: `<dd class="big">busy</dd><dd>recorded before the core check · system load (1-min avg) median 1.0, peak 3.0 over 5 samples · other model apps: 0 busy · waited 30 m 00 s for a quiet machine and ran anyway (gpu busy)</dd>`,
-		gateOnly:     `<dd class="big">unknown</dd><dd>machine not sampled · waited 0 s for a quiet machine</dd>`,
+		gateTimedOut: `<dd class="big">busy</dd><dd class="machine-why">the machine never stayed quiet for a full minute before the run: when the 30~min wait ran out, gpu busy</dd><dd>recorded before the core check · system load (1-min avg) median 1.0, peak 3.0 over 5 samples · other model apps: 0 busy · waited~30~min for a quiet minute, then ran anyway</dd>`,
+		gateOnly:     `<dd class="big">unknown</dd><dd>machine not sampled · no wait: the machine had already been quiet for a minute</dd>`,
 	} {
-		if page := env.get("/r/" + id); !strings.Contains(page, want) {
+		if page := env.get("/r/" + id); !strings.Contains(page, strings.ReplaceAll(want, "~", " ")) {
 			t.Errorf("run %s page lacks %s", id, want)
 		}
 	}
@@ -1190,7 +1191,7 @@ func TestBenchMachineRecord(t *testing.T) {
 	if e := env.db.QueryRow("SELECT machine_quiet FROM runs WHERE id=?", variantRun).Scan(&quiet); e != nil || !quiet.Valid || !quiet.Bool {
 		t.Fatalf("case-variant keys changed machine_quiet: %v %v", quiet, e)
 	}
-	if page := env.get("/r/" + variantRun); !strings.Contains(page, `<dd class="big">quiet</dd>`) || !strings.Contains(page, "waited 5 s for a quiet machine</dd>") || strings.Contains(page, "ran anyway") {
+	if page := env.get("/r/" + variantRun); !strings.Contains(page, `<dd class="big">quiet</dd>`) || !strings.Contains(page, "waited 5 s for a quiet minute</dd>") || strings.Contains(page, "ran anyway") {
 		t.Errorf("run page reads case-variant keys: %s", page)
 	}
 }
@@ -1458,10 +1459,10 @@ func TestBenchSamplerSplitsRows(t *testing.T) {
 		sum := sha256.Sum256([]byte(settings))
 		return "sampler " + hex.EncodeToString(sum[:])[:6]
 	}
-	if defaults.sampler != want(`{"temperature":0.6,"top_k":20}`) || defaults.samplerTitle != "temperature 0.60 · top_k 20" {
+	if defaults.sampler != want(`{"temperature":0.6,"top_k":20}`) || defaults.samplerTitle != "temperature 0.60 · top_k 20" {
 		t.Fatalf("default sampler row %+v", defaults)
 	}
-	if warm.sampler != want(`{"temperature":1,"top_k":20}`) || warm.samplerTitle != "temperature 1 · top_k 20" {
+	if warm.sampler != want(`{"temperature":1,"top_k":20}`) || warm.samplerTitle != "temperature 1 · top_k 20" {
 		t.Fatalf("second sampler row %+v", warm)
 	}
 	var stored []string
@@ -1488,7 +1489,8 @@ func TestBenchSamplerSplitsRows(t *testing.T) {
 }
 
 // A long quiet-gate reason is cut on a character boundary: 200 characters and "...", never
-// half of a multi-byte character.
+// half of a multi-byte character, both in the Machine card's line (a run with no machine
+// sample) and in the reason under quiet or busy.
 func TestMachineTextCutsReasonByCharacter(t *testing.T) {
 	record := `{"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 300) + `"}}`
 	text := machineText(sql.NullString{String: record, Valid: true})
@@ -1498,5 +1500,9 @@ func TestMachineTextCutsReasonByCharacter(t *testing.T) {
 	short := `{"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 200) + `"}}`
 	if text = machineText(sql.NullString{String: short, Valid: true}); !strings.HasSuffix(text, "("+strings.Repeat("€", 200)+")") {
 		t.Fatalf("a 200-character reason must be shown whole: %q", text)
+	}
+	sampled := `{"machine":{"load_max":1,"load_median":1,"other_cpu_max":10,"other_cpu_median":5,"samples":3,"foreign_gpu_procs":0,"quiet":true},"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 300) + `"}}`
+	if why := machineWhy(sql.NullString{String: sampled, Valid: true}); !utf8.ValidString(why) || !strings.HasSuffix(why, strings.Repeat("€", 200)+"...") || strings.Count(why, "€") != 200 {
+		t.Fatalf("reason under busy cut badly: %q", why)
 	}
 }

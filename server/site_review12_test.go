@@ -175,7 +175,7 @@ func TestProfilePicksAlwaysBySolveRate(t *testing.T) {
 		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: text, rate: rate, Graded: 3}
 	}
 	five := []modelChallengeRow{row("a", 1, "3/3"), row("b", 1, "3/3"), row("c", 2.0/3, "2/3"), row("d", 1, "3/3"), row("e", 1, "3/3"), row("f", 1, "3/3")}
-	if p := ratePick(five, true); p.Links[0].ID != "a" || len(p.Others) != 4 || p.Detail != "tied at 3/3 with 4 other challenges" {
+	if p := ratePick(five, true); p.Links[0].ID != "a" || len(p.Others) != 4 || p.Detail != "tied at 100% solved with 4 other challenges" {
 		t.Errorf("five-way strongest: %+v", p)
 	}
 	if p := ratePick(five, false); p.Links[0].ID != "c" || len(p.Others) != 0 || p.Detail != "2/3 solved, its lowest solve rate" {

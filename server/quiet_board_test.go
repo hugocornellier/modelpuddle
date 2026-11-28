@@ -121,7 +121,7 @@ func TestMachineRecordOtherCPU(t *testing.T) {
 	if e != nil || record.Machine.OtherCPUMedian == nil || *record.Machine.OtherCPUMedian != 40 || *record.Machine.OtherCPUMax != 150.25 || record.quiet() != true {
 		t.Fatalf("a quiet run with a high load average and little other CPU: %+v %v", record, e)
 	}
-	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); text != "other programs used 0.4 cores (limit 2.0) · median of 30 samples, peak 1.5 cores · other model apps: 0 busy, 1 idle" {
+	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); text != "during the run: other programs used 0.4 cores (median of 30 samples, limit 2.0), peak 1.5 cores · other model apps: 0 busy, 1 idle" {
 		t.Fatalf("machine text: %q", text)
 	}
 	for _, bad := range []any{-1, "40", nil, true} {
