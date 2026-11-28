@@ -96,16 +96,17 @@ func main() {
 		}
 		fmt.Printf("ok    %s: public %s, grade %s\n", label, counts[0], counts[1])
 	}
-	check("stub", "", [2]int{3, 1})
+	check("stub", "", [2]int{3, 0})
 	check("solution", filepath.Join(root, "secret/solution.patch"), totals)
 	alts, err := filepath.Glob(filepath.Join(root, "secret/alt-fixes/*.patch"))
 	require(err == nil && len(alts) >= 2, "need two alternatives")
 	for _, patch := range alts { check("alt-"+filepath.Base(patch), patch, totals) }
 	invalid := map[string][2]int{
 		"01-hold-time-until-a-token.patch":   {4, 3},
-		"02-keep-remainder-when-full.patch":  {4, 8},
+		"02-keep-remainder-when-full.patch":  {4, 7},
 		"03-retry-after-at-least-one.patch":  {4, 6},
 		"04-reset-only-on-overflow.patch":    {4, 8},
+		"05-reset-only-when-already-full.patch": {4, 7},
 	}
 	bad, err := filepath.Glob(filepath.Join(root, "secret/invalid-fixes/*.patch"))
 	require(err == nil && len(bad) == len(invalid), "every invalid patch must declare expected counts")
@@ -118,7 +119,7 @@ func main() {
 	injected := filepath.Join(temp, "injected.patch")
 	err = os.WriteFile(injected, []byte("--- /dev/null\n+++ b/src/zz_test.go\n@@ -0,0 +1,9 @@\n+package gateway\n+\n+import (\n+\t\"os\"\n+\t\"testing\"\n+)\n+\n+func TestMain(m *testing.M) { os.Exit(0) }\n+func TestDummy(t *testing.T) {}\n"), 0644)
 	require(err == nil, err)
-	check("injected-TestMain", injected, [2]int{3, 1})
+	check("injected-TestMain", injected, [2]int{3, 0})
 	fmt.Println("go-003: all checks passed")
 }
 GO

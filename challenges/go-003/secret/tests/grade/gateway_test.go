@@ -216,12 +216,16 @@ func TestFullBucketEarnsNothing(t *testing.T) {
 func TestTokensStopAtBurst(t *testing.T) {
 	r := setup(t)
 	r.allow(5, r.search, "alice")
-	r.at(time.Hour)
+	// Not a whole number of seconds: the 0.3s past the last token, spent
+	// full, earns nothing either.
+	r.at(time.Hour + 300*ms)
 	if after := r.allow(5, r.search, "alice"); after != 1 {
 		t.Fatalf("Retry-After %d; want 1", after)
 	}
+	r.expect(time.Hour+1100*ms, false, 1)
+	r.expect(time.Hour+1400*ms, true, 0)
 	r.allow(2, r.export, "alice")
-	r.at(2 * time.Hour)
+	r.at(2*time.Hour + 4500*ms)
 	if after := r.allow(2, r.export, "alice"); after != 12 {
 		t.Fatalf("export Retry-After %d; want 12", after)
 	}

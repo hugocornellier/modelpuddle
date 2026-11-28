@@ -55,12 +55,15 @@ full for the 6s export rule), and Retry-After against non-whole waits.
   comes, so the remainder is lost at every token. Passes the 500ms public
   test because 1s is a multiple of 500ms. This is the admin self-test's
   separating fix (first sorted).
-- `invalid-fixes/02-keep-remainder-when-full.patch` (8/9): keeps the
+- `invalid-fixes/02-keep-remainder-when-full.patch` (7/9): keeps the
   remainder but never resets a full bucket.
 - `invalid-fixes/03-retry-after-at-least-one.patch` (6/9): fixes the refill
   but only clamps Retry-After to at least 1.
 - `invalid-fixes/04-reset-only-on-overflow.patch` (8/9): resets only when
   tokens overflow burst, so a bucket that lands exactly on burst banks time.
+- `invalid-fixes/05-reset-only-when-already-full.patch` (7/9): keeps the
+  remainder and resets a bucket that was already full, but not one that
+  becomes full in the same refill, so the time past its last token is banked.
 
 ## Gates
 
@@ -68,15 +71,16 @@ full for the 6s export rule), and Retry-After against non-whole waits.
 `patch -p1 --fuzz=0 --batch`), 2026-11-27, darwin/arm64, Go 1.27.3:
 
 ```text
-ok    stub: public 3/4, grade 1/9
+ok    stub: public 3/4, grade 0/9
 ok    solution: public 4/4, grade 9/9
 ok    alt-01-time-credit.patch: public 4/4, grade 9/9
 ok    alt-02-full-at.patch: public 4/4, grade 9/9
 ok    invalid-01-hold-time-until-a-token.patch: public 4/4, grade 3/9
-ok    invalid-02-keep-remainder-when-full.patch: public 4/4, grade 8/9
+ok    invalid-02-keep-remainder-when-full.patch: public 4/4, grade 7/9
 ok    invalid-03-retry-after-at-least-one.patch: public 4/4, grade 6/9
 ok    invalid-04-reset-only-on-overflow.patch: public 4/4, grade 8/9
-ok    injected-TestMain: public 3/4, grade 1/9
+ok    invalid-05-reset-only-when-already-full.patch: public 4/4, grade 7/9
+ok    injected-TestMain: public 3/4, grade 0/9
 go-003: all checks passed
 ```
 
