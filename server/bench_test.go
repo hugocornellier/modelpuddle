@@ -1112,11 +1112,11 @@ func TestBenchMachineRecord(t *testing.T) {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	for id, want := range map[string]string{
-		quietA:       `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · other model apps: 0 busy, 1 idle · waited 1m1s for a quiet machine</dd>`,
-		busyRun:      `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · other model apps: 1 busy, 0 idle · waited 30m0s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
+		quietA:       `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · other model apps: 0 busy, 1 idle · waited 1 m 01 s for a quiet machine</dd>`,
+		busyRun:      `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · other model apps: 1 busy, 0 idle · waited 30 m 00 s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
 		unknown:      `<dd class="big">unknown</dd><dd>not recorded</dd>`,
-		gateTimedOut: `<dd class="big">not quiet</dd><dd>load median 1.0 · max 3.0 · 5 samples · other model apps: 0 busy · waited 30m0s for a quiet machine and ran anyway (gpu busy)</dd>`,
-		gateOnly:     `<dd class="big">unknown</dd><dd>machine not sampled · waited 0 s for a quiet machine</dd>`,
+		gateTimedOut: `<dd class="big">not quiet</dd><dd>load median 1.0 · max 3.0 · 5 samples · other model apps: 0 busy · waited 30 m 00 s for a quiet machine and ran anyway (gpu busy)</dd>`,
+		gateOnly:     `<dd class="big">unknown</dd><dd>machine not sampled · waited 0 s for a quiet machine</dd>`,
 	} {
 		if page := env.get("/r/" + id); !strings.Contains(page, want) {
 			t.Errorf("run %s page lacks %s", id, want)
@@ -1190,7 +1190,7 @@ func TestBenchMachineRecord(t *testing.T) {
 	if e := env.db.QueryRow("SELECT machine_quiet FROM runs WHERE id=?", variantRun).Scan(&quiet); e != nil || !quiet.Valid || !quiet.Bool {
 		t.Fatalf("case-variant keys changed machine_quiet: %v %v", quiet, e)
 	}
-	if page := env.get("/r/" + variantRun); !strings.Contains(page, `<dd class="big">quiet</dd>`) || !strings.Contains(page, "waited 5s for a quiet machine</dd>") || strings.Contains(page, "ran anyway") {
+	if page := env.get("/r/" + variantRun); !strings.Contains(page, `<dd class="big">quiet</dd>`) || !strings.Contains(page, "waited 5 s for a quiet machine</dd>") || strings.Contains(page, "ran anyway") {
 		t.Errorf("run page reads case-variant keys: %s", page)
 	}
 }

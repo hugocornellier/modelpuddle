@@ -1,0 +1,278 @@
+package main
+
+import (
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Site review 13 (deploy 92ced98): compute boards list the models they cannot rank, phone
+// record history and score captions, tokens-only efficiency, what a score is, compute n/a
+// said once, provisional reasons, the place tooltip, one card when every challenge ties, a
+// larger dot palette, no wraps inside durations and names, the wait format, the /bench intro
+// and empty replies.
+
+// globalCSS is the stylesheet without its @media blocks: the rules every screen gets.
+func globalCSS(css string) string {
+	var out strings.Builder
+	for {
+		i := strings.Index(css, "@media")
+		if i < 0 {
+			out.WriteString(css)
+			return out.String()
+		}
+		out.WriteString(css[:i])
+		depth, j := 0, strings.Index(css[i:], "{")+i
+		for ; j < len(css); j++ {
+			if css[j] == '{' {
+				depth++
+			} else if css[j] == '}' {
+				if depth--; depth == 0 {
+					break
+				}
+			}
+		}
+		css = css[j+1:]
+	}
+}
+
+// A Least compute board lists, under its ranked rows, the models whose active parameter count
+// is unknown, with their tokens and n/a for compute, as Fastest lists its busy-machine models.
+func TestComputeBoardListsUnknownParams(t *testing.T) {
+	env := newBenchEnv(t)
+	fix := []byte(fixPatch)
+	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: fix, tokens: 3000})
+	env.bench(env.alice, benchOpts{model: "mystery", patch: fix, tokens: 700})
+	env.bench(env.alice, benchOpts{model: "riddle", patch: fix, tokens: 500})
+	board := env.get("/c/abc-001?sort=compute")
+	table := board[strings.Index(board, "<tbody>"):]
+	table = table[:strings.Index(table, "</tbody>")]
+	head := `<tr class="unranked-head"><td colspan="6"><span class="unranked-note">Not ranked: active parameter count unknown. These models passed, but their compute cannot be worked out; their tokens are shown.</span></td></tr>`
+	ranked, divider, riddle, mystery := strings.Index(table, "/model/qwen3.5:9b"), strings.Index(table, head), strings.Index(table, "/model/riddle"), strings.Index(table, "/model/mystery")
+	if ranked < 0 || divider < ranked || riddle < divider || mystery < riddle {
+		t.Fatalf("the ranked model, then the divider, then the unknown models by tokens: %s", table)
+	}
+	if strings.Count(table, `<tr class="unranked"><td><span class="muted" title="not ranked: active parameter count unknown">n/r</span></td>`) != 2 || strings.Count(table, "<tr><td>1</td>") != 1 {
+		t.Error("the unknown models are marked n/r, the known one ranked #1")
+	}
+	unranked := table[divider:]
+	if !strings.Contains(unranked, `<span class="token-value mono">n/a</span><span class="token-split mono score-secondary">500 tokens</span></td>`) || strings.Contains(unranked, "active params</span>") {
+		t.Errorf("an unranked row shows n/a and its tokens, and no active params: %s", unranked)
+	}
+	if !strings.Contains(board, "Models whose active parameter count is unknown are listed apart, under Not ranked") || strings.Contains(board, "Unranked: no quiet run") {
+		t.Error("the compute board explains its unranked section, in its own words")
+	}
+	// The model chips list them too, and the other boards are unchanged.
+	if !strings.Contains(board, "model=riddle") || !strings.Contains(board, "model=mystery") {
+		t.Error("the model chips must list the unranked models")
+	}
+	if tokens := env.get("/c/abc-001?sort=tokens"); strings.Contains(tokens, "Not ranked:") || strings.Contains(tokens, `class="unranked"`) {
+		t.Error("Fewest tokens ranks every passing run and has no unranked section")
+	}
+	// The home table's Least compute column still shows the best ranked run.
+	if home := env.get("/"); !strings.Contains(home, "<th>Least compute</th>") || strings.Contains(home, "n/r") {
+		t.Error("home picks only ranked runs")
+	}
+}
+
+// Efficiency built from the token boards alone says so in the cell, with a footnote; the
+// score says what it is in the column tooltip and on the profile, next to the runs solved.
+func TestTokensOnlyAndScoreMeaning(t *testing.T) {
+	env := newBenchEnv(t)
+	fix, almost := []byte(fixPatch), []byte(almostPatch)
+	for _, c := range []string{"abc-001", "abc-002"} {
+		for i := 0; i < 3; i++ {
+			env.bench(env.alice, benchOpts{challenge: c, model: "qwen3.5:9b", patch: fix, tokens: 3000})
+			patch := fix
+			if c == "abc-002" && i > 0 {
+				patch = almost
+			}
+			env.bench(env.alice, benchOpts{challenge: c, model: "mystery", patch: patch, tokens: 700})
+		}
+	}
+	home := env.get("/")
+	overall := home[strings.Index(home, `id="overall"`):]
+	overall = overall[:strings.Index(overall, "</section>")]
+	if strings.Count(overall, `<small class="tokens-only" title="active parameter count unknown, so this is the Fewest tokens part alone">tokens only</small>`) != 1 {
+		t.Error("only mystery's efficiency is tokens only")
+	}
+	row := overall[strings.Index(overall, "/model/mystery"):]
+	row = row[:strings.Index(row, "</tr>")]
+	if !strings.Contains(row, "tokens only") {
+		t.Errorf("the marker belongs to mystery's row: %s", row)
+	}
+	if !strings.Contains(overall, "<small>Tokens only: the model's active parameter count is unknown, so its efficiency is the Fewest tokens part alone and its compute is n/a.</small>") {
+		t.Error("the footnote must explain tokens only")
+	}
+	th := `<th title="average of per-challenge solve rates, each challenge weighs the same">Score /100</th>`
+	if !strings.Contains(home, th) || !strings.Contains(env.get("/bench"), th) {
+		t.Error("the Score column says what a score is, on home and /bench")
+	}
+	// mystery: 3/3 and 1/3, so 4 of 6 runs but a score of (100 + 33)/2 = 67.
+	profile := env.get("/model/mystery")
+	if !strings.Contains(profile, `· <a href="/#overall">overall board</a></dd><dd>average of per-challenge solve rates, each challenge weighs the same · solved 4 of 6 runs</dd>`) || !strings.Contains(profile, "<dd>score 67, ") {
+		t.Error("the profile explains the score next to the runs solved")
+	}
+}
+
+// The board's provisional reason is the profile's, challenge by challenge, and the place
+// tooltip counts the models clearly above.
+func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
+	env := newBenchEnv(t)
+	fix := []byte(fixPatch)
+	for _, c := range []string{"abc-001", "abc-002"} {
+		for i := 0; i < 3; i++ {
+			env.bench(env.alice, benchOpts{challenge: c, model: "steady", patch: fix})
+		}
+	}
+	for i := 0; i < 2; i++ {
+		env.bench(env.alice, benchOpts{challenge: "abc-002", model: "late", patch: fix})
+	}
+	for _, c := range []string{"abc-001", "abc-002"} {
+		env.bench(env.alice, benchOpts{challenge: c, model: "late", patch: fix})
+	}
+	const reason = "only 1 run on abc-001"
+	for _, path := range []string{"/", "/bench"} {
+		page := env.get(path)
+		if !strings.Contains(page, `<small class="provisional">provisional: `+reason+`</small>`) || !strings.Contains(page, `title="provisional: `+reason+`">prov.</span>`) {
+			t.Errorf("%s: the provisional reason must be the profile's", path)
+		}
+		if strings.Contains(page, "under 3 runs on 1 challenge") {
+			t.Errorf("%s: the counted form is only for long lists", path)
+		}
+		if !strings.Contains(page, `title="place = 1 &#43; the number of models clearly above (their whole interval is higher) · rank in redraws #1">1</span>`) {
+			t.Errorf("%s: the place tooltip", path)
+		}
+	}
+	if !strings.Contains(env.get("/model/late"), "<dd>not placed yet: "+reason+"; a place needs 3 runs") {
+		t.Error("the profile gives the same reason")
+	}
+	// Too many reasons to list keep the counted form.
+	counts := map[string]overallCount{"c1": {Graded: 1}, "c2": {Graded: 1}, "c3": {Graded: 2}, "c4": {Graded: 1}}
+	if got := provisionalDetail(counts, []string{"c1", "c2", "c3", "c4"}, "under 3 runs on 4 challenges"); got != "under 3 runs on 4 challenges" {
+		t.Errorf("counted form: %q", got)
+	}
+	if !strings.Contains(env.get("/bench"), "at least 3 seeded runs per challenge (placed models), every graded run counted") {
+		t.Error("the /bench intro must limit its 3 runs to placed models")
+	}
+	about := env.get("/about")
+	if !strings.Contains(about, "where the model's active parameter count is unknown, it is the tokens part alone") || strings.Contains(about, "parameter count is missing") {
+		t.Error("/about must use the same compute wording")
+	}
+}
+
+// Every challenge at one solve rate is one card, not identical Strongest and Weakest; a single
+// challenge run is one card too.
+func TestOneCardWhenEveryChallengeTies(t *testing.T) {
+	row := func(id string, rate float64, text string) modelChallengeRow {
+		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: text, rate: rate, Graded: 3}
+	}
+	if p := ratePick([]modelChallengeRow{row("a", 1, "3/3"), row("b", 1, "3/3"), row("c", 1, "3/3")}, true); p.Label != "Every challenge" || p.Big != "3/3 solved" || p.Detail != "the same solve rate on all 3 challenges run" || len(p.Links) != 0 {
+		t.Errorf("all tied: %+v", p)
+	}
+	if p := ratePick([]modelChallengeRow{row("a", 1, "3/3")}, true); p.Label != "Only challenge run" || p.Detail != "3/3 solved" || len(p.Links) != 1 {
+		t.Errorf("one challenge: %+v", p)
+	}
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{model: "solo", patch: []byte(fixPatch)})
+	page := env.get("/model/solo")
+	if !strings.Contains(page, `<dt>Only challenge run</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd><dd>1/1 solved</dd>`) || strings.Contains(page, "<dt>Strongest</dt>") || strings.Contains(page, "<dt>Weakest</dt>") {
+		t.Error("one challenge run is one card")
+	}
+}
+
+// The dot palette has 20 colours that read on both themes, and a board of 16 models gives
+// every one its own.
+func TestPaletteReadsOnBothThemes(t *testing.T) {
+	css := string(mustAsset(t, "static/style.css"))
+	luminance := func(hex string) float64 {
+		var l float64
+		for i, w := range []float64{0.2126, 0.7152, 0.0722} {
+			v, _ := strconv.ParseUint(hex[2*i:2*i+2], 16, 8)
+			x := float64(v) / 255
+			if x <= 0.04045 {
+				x /= 12.92
+			} else {
+				x = math.Pow((x+0.055)/1.055, 2.4)
+			}
+			l += w * x
+		}
+		return l
+	}
+	contrast := func(a, b float64) float64 { return (math.Max(a, b) + 0.05) / (math.Min(a, b) + 0.05) }
+	dark, light := luminance("12141d"), luminance("ffffff")
+	seen := map[string]bool{}
+	for i := 0; i < modelColorCount; i++ {
+		m := regexp.MustCompile(`\.model-dot\.c` + strconv.Itoa(i) + `\{background:#([0-9a-f]{6})\}`).FindStringSubmatch(css)
+		if m == nil {
+			t.Fatalf("no colour for c%d", i)
+		}
+		if seen[m[1]] {
+			t.Errorf("c%d repeats #%s", i, m[1])
+		}
+		seen[m[1]] = true
+		if l := luminance(m[1]); contrast(l, dark) < 2.5 || contrast(l, light) < 1.9 {
+			t.Errorf("c%d #%s is faint on one theme: %.1f on dark, %.1f on light", i, m[1], contrast(l, dark), contrast(l, light))
+		}
+	}
+	if modelColorCount != 20 || strings.Contains(css, ".model-dot.c20{") {
+		t.Error("the palette and modelColorCount must agree on 20 colours")
+	}
+	env := newBenchEnv(t)
+	for i := 0; i < 16; i++ {
+		env.bench(env.alice, benchOpts{model: "m" + strconv.Itoa(i), patch: []byte(fixPatch)})
+	}
+	colors, e := (&app{c: env.c, db: env.db}).modelColors("abc-001")
+	if e != nil || len(colors) != 16 {
+		t.Fatalf("colours: %v %v", colors, e)
+	}
+	used := map[int]bool{}
+	for _, c := range colors {
+		used[c] = true
+	}
+	if len(used) != 16 {
+		t.Errorf("16 models must get 16 colours: %v", colors)
+	}
+}
+
+// Durations and model names never wrap inside themselves, and the highlighted row rings its dot
+// so a dark one still shows. On a phone the record history stacks its parts, and the score
+// caption and the Not ranked note wrap inside the screen instead of being cut.
+func TestNoWrapsInsideNamesAndDurations(t *testing.T) {
+	css := string(mustAsset(t, "static/style.css"))
+	global := globalCSS(css)
+	for _, want := range []string{".model-line,.model-line a{white-space:nowrap;overflow-wrap:normal}", "td.mono{white-space:nowrap}", "tr.current-model .model-dot{box-shadow:0 0 0 1.5px var(--text)}", "td.mono .end-note{white-space:normal}", ".record-history{overflow-wrap:break-word}"} {
+		if !strings.Contains(global, want) {
+			t.Errorf("style lacks, on every screen, %q", want)
+		}
+	}
+	phone := "@media(max-width:560px){.record-history>div{grid-template-columns:1fr;gap:4px}.record-history>div>:first-child{grid-column:auto}.table-scroll .score-interval{display:block;max-width:90px;white-space:normal}.table-scroll .unranked-note{display:block;max-width:calc(100vw - 80px);white-space:normal}}"
+	if !strings.Contains(css, phone) || strings.Index(css, phone) < strings.Index(css, ".record-history>div{grid-template-columns:1fr auto}") {
+		t.Error("the phone record history stacks, after the older two-column rule")
+	}
+	for ms, want := range map[int64]string{0: "0 s", 999: "0 s", 45000: "45 s", 61000: "1 m 01 s", 573400: "9 m 33 s", 1800000: "30 m 00 s"} {
+		if got := strings.ReplaceAll(formatWait(ms), " ", " "); got != want || strings.Contains(formatWait(ms), " ") {
+			t.Errorf("formatWait(%d) = %q, want %q with no-break spaces", ms, formatWait(ms), want)
+		}
+	}
+}
+
+// A reply with no text, no thinking, no tool call and no tokens out says "empty response".
+func TestEmptyResponseLabel(t *testing.T) {
+	trace := []byte(`{"event":"llm.response","text":"","prompt_eval_count":0,"eval_count":0}
+{"event":"llm.response","text":"","prompt_eval_count":10,"eval_count":0,"tool_calls":[{"function":{"name":"read","arguments":{}}}]}
+{"event":"llm.response","text":"done","prompt_eval_count":10,"eval_count":2}
+`)
+	blocks := traceBlocks(trace)
+	if len(blocks) != 3 || !blocks[0].Empty || blocks[1].Empty || blocks[2].Empty {
+		t.Fatalf("only the first reply is empty: %+v", blocks)
+	}
+	env := newBenchEnv(t)
+	empty := map[string]any{"event": "llm.response", "text": "", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
+	id := env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), late: []map[string]any{empty}})
+	if page := env.get("/r/" + id); strings.Count(page, `<p class="muted empty-response" title="the model sent no text, no thinking and no tool call">empty response</p>`) != 1 {
+		t.Error("the run page labels its one empty reply")
+	}
+}

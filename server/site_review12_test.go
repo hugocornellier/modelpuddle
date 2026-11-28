@@ -50,7 +50,7 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 		t.Errorf("board:\n%s", strings.Join(got, "\n"))
 	}
 	for _, r := range overallScores(liveBoardInput()) {
-		if r.Model == "qwen3:8b" && r.PlaceTitle() != "shared with another model · one place below each model clearly above (one whose whole 95% range is above this one's) · rank in redraws #6 to #10" {
+		if r.Model == "qwen3:8b" && r.PlaceTitle() != "shared with another model · place = 1 + the number of models clearly above (their whole interval is higher) · rank in redraws #6 to #10" {
 			t.Errorf("qwen3:8b place tooltip: %q", r.PlaceTitle())
 		}
 		if r.Model == "nemotron-cascade-2:30b" && r.ProvisionalDetail != "only 2 runs on webdev-001" {
@@ -150,8 +150,8 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 	}
 }
 
-// Strongest and Weakest are always both shown and go by solve rate; a shared rate is named as
-// a tie, and the board-place cards are gone.
+// Strongest and Weakest go by solve rate; a shared rate is named as a tie, every challenge at
+// one rate is one card, and the board-place cards are gone.
 func TestProfilePicksAlwaysBySolveRate(t *testing.T) {
 	env := newBenchEnv(t)
 	for _, c := range []string{"abc-001", "abc-002"} {
@@ -159,12 +159,14 @@ func TestProfilePicksAlwaysBySolveRate(t *testing.T) {
 	}
 	page := env.get("/model/even")
 	for _, want := range []string{
-		`<dt>Strongest</dt><dd class="big">all 2 tied</dd><dd>1/1 solved on every challenge</dd>`,
-		`<dt>Weakest</dt><dd class="big">all 2 tied</dd><dd>1/1 solved on every challenge</dd>`,
+		`<dt>Every challenge</dt><dd class="big">1/1 solved</dd><dd>the same solve rate on all 2 challenges run</dd>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "<dt>Strongest</dt>") || strings.Contains(page, "<dt>Weakest</dt>") {
+		t.Error("when every challenge ties, one card replaces Strongest and Weakest")
 	}
 	if strings.Contains(page, "board place</dt>") || strings.Contains(page, "Best board place") || strings.Contains(page, "Worst board place") {
 		t.Error("the board-place cards must be gone")

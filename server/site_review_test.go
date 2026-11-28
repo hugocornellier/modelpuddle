@@ -122,7 +122,7 @@ func TestHomeOrderAndOneRankingSiteWide(t *testing.T) {
 	if strings.Join(homeOrder, " ") != strings.Join(want, " ") || strings.Join(benchOrder, " ") != strings.Join(want, " ") {
 		t.Fatalf("home ranks %v and /bench ranks %v, want both %v", homeOrder, benchOrder, want)
 	}
-	if !strings.Contains(bench, `<small class="provisional">provisional: not run on 1 of 2 challenges</small>`) {
+	if !strings.Contains(bench, `<small class="provisional">provisional: only 1 run on abc-001, not run on abc-002</small>`) {
 		t.Error("/bench must mark the provisional model as home does")
 	}
 }

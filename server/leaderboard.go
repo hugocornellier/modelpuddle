@@ -162,24 +162,26 @@ type recordEntry struct {
 }
 
 // Ranking categories, in the order the board offers them. Each ranks a model's best passing
-// run; the filter keeps only runs the category can measure. A board also shows, unranked,
-// the models whose runs pass Shown but not Filter.
+// run; the filter keeps only runs the category can measure. A board with a Ranked test also
+// shows, unranked, the models whose runs pass Shown but not Filter, under UnrankedHead.
 type ranking struct {
 	Key, Name, Filter, Order string
-	Shown, Ranked            string // a wider filter, and the SQL test for a ranked run
+	Shown, Ranked            string // a wider filter ("" for every passing run), and the SQL test for a ranked run
+	UnrankedHead             string // the divider over the unranked rows
+	UnrankedTitle            string // the tooltip of an unranked row's n/r
 }
 
 // board is the filter of the rows the board shows, and the SQL test that ranks a row.
 func (c ranking) board() (filter, ranked string) {
-	if c.Shown == "" {
+	if c.Ranked == "" {
 		return c.Filter, "1"
 	}
 	return c.Shown, c.Ranked
 }
 
 var rankings = []ranking{
-	{Key: "time", Name: "Fastest", Filter: quietTime, Order: "inference_ms,tokens_total,submitted_at,id", Shown: measuredTime, Ranked: "r.machine_quiet IS 1"},
-	{Key: "compute", Name: "Least compute", Filter: " AND r.active_params IS NOT NULL", Order: "compute_flops,tokens_total,human_turns,submitted_at,id"},
+	{Key: "time", Name: "Fastest", Filter: quietTime, Order: "inference_ms,tokens_total,submitted_at,id", Shown: measuredTime, Ranked: "r.machine_quiet IS 1", UnrankedHead: "Unranked: no quiet run. These models passed only on a busy machine, so their times are not compared.", UnrankedTitle: "not ranked: no passing run on a quiet machine"},
+	{Key: "compute", Name: "Least compute", Filter: " AND r.active_params IS NOT NULL", Order: "compute_flops,tokens_total,human_turns,submitted_at,id", Ranked: "r.active_params IS NOT NULL", UnrankedHead: "Not ranked: " + noActiveParams + ". These models passed, but their compute cannot be worked out; their tokens are shown.", UnrankedTitle: "not ranked: " + noActiveParams},
 	{Key: "tokens", Name: "Fewest tokens", Filter: "", Order: "tokens_total,human_turns,submitted_at,id"},
 }
 
@@ -403,6 +405,8 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		x.ComputeText, x.ActiveText = formatCompute(flops), "·"
 		if active.Valid {
 			x.ActiveText = formatParams(active.Int64)
+		} else if !flops.Valid {
+			x.ComputeText = "n/a"
 		}
 		if hardware.Valid {
 			x.Hardware = hardware.String
@@ -477,7 +481,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
+	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "UnrankedHead": category.UnrankedHead, "UnrankedTitle": category.UnrankedTitle, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
 		data[key] = value
 	}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {
@@ -499,8 +503,10 @@ func contextWindowLabel(n int) string {
 	return fmt.Sprintf("%d tokens", n)
 }
 
-// modelColorCount is the size of the dot palette in style.css (.model-dot.c0 to .c11).
-const modelColorCount = 12
+// modelColorCount is the size of the dot palette in style.css (.model-dot.c0 to .c19): 20 hues
+// that read on both themes, the most distinct first, so a board of up to 20 models never
+// shows two models in one colour.
+const modelColorCount = 20
 
 // modelColors gives every model with a run on the challenge a palette index, in order of first
 // submission, so a model keeps its dot across boards, sorts and filters and a new model takes the

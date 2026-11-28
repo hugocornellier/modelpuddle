@@ -110,9 +110,13 @@ func aboveShort(place int) string {
 	return fmt.Sprintf("%d clearly above", place-1)
 }
 
+// scoreMeaning says what a score is, in the score's tooltip and on the profile: a solved
+// share counts each challenge once, however many runs it had.
+const scoreMeaning = "average of per-challenge solve rates, each challenge weighs the same"
+
 // placeTitle explains a place in its tooltip, with the rank range from the redraws.
 func placeTitle(tied bool, rankRange string) string {
-	title := "one place below each model clearly above (one whose whole 95% range is above this one's)"
+	title := "place = 1 + the number of models clearly above (their whole interval is higher)"
 	if tied {
 		title = "shared with another model · " + title
 	}
@@ -433,15 +437,16 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 		return nil, in, nil, e
 	}
 	board := overallScores(in)
-	provisional := 0
+	provisional, tokensOnly := 0, false
 	for i := range board {
 		board[i].Current = board[i].Model == current
 		board[i].Color = colors[board[i].Model]
 		if board[i].Rank == 0 {
 			provisional++
 		}
+		tokensOnly = tokensOnly || (board[i].Solved > 0 && !board[i].HasCompute)
 	}
-	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "MinRuns": overallMinRuns}, in, board, nil
+	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "TokensOnly": tokensOnly, "MinRuns": overallMinRuns}, in, board, nil
 }
 
 // plural picks the singular or plural word for n.

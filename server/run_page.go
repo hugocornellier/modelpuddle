@@ -22,6 +22,7 @@ type traceBlock struct {
 	Thinking                                         string
 	Estimate                                         bool
 	User, Model, ToolCall, Test, HasLedger           bool
+	Empty                                            bool // a reply with no text, thinking or tool calls, and 0 tokens out
 }
 
 func traceBlocks(b []byte) []traceBlock {
@@ -58,6 +59,9 @@ func traceBlocks(b []byte) []traceBlock {
 				running += in + out
 				block.In, block.Out, block.Running = formatCount(in), formatCount(out), formatCount(running)
 				block.HasLedger = true
+				var calls []json.RawMessage
+				json.Unmarshal(v["tool_calls"], &calls)
+				block.Empty = out == 0 && block.Text == "" && block.Detail == "" && len(calls) == 0
 			}
 			if thinking := replyThinking(v); thinking > 0 {
 				block.Thinking = "~" + formatCount(thinking)
@@ -214,7 +218,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 			case category.Key == "time" && !machineQuiet.Bool:
 				line.Label = "fastest: not ranked, the machine was busy"
 			case category.Key == "compute" && !activeParams.Valid:
-				line.Label = "least compute n/a: " + noActiveParams
+				line.Label = "least compute n/a"
 			default:
 				line.Label = strings.ToLower(category.Name) + ": not ranked, another run of this model is its best"
 			}

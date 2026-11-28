@@ -52,7 +52,7 @@ const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
-var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }}
+var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }}
 
 func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
 	u, signed := a.session(r)

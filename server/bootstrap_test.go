@@ -155,7 +155,8 @@ func TestScoreIntervalOnPages(t *testing.T) {
 		}
 		return `<td><span class="` + class + `" title="` + title + `">` + place + `</span><small class="above-note">` + above + `</small></td>`
 	}
-	const rule = "one place below each model clearly above (one whose whole 95% range is above this one&#39;s)"
+	// html/template writes the + as &#43;; a browser shows it as +.
+	const rule = "place = 1 &#43; the number of models clearly above (their whole interval is higher)"
 	solid := placeCell("1", rule+" · rank in redraws #1", "none clearly above") + `<td class="model-name">`
 	tied := `<tr>` + placeCell("=2", "shared with another model · "+rule+" · rank in redraws #2", "1 clearly above")
 	cell := func(score, line, title string) string {

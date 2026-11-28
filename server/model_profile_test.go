@@ -168,8 +168,8 @@ func TestModelProfilePage(t *testing.T) {
 		// Under 3 runs on each challenge, so not ranked yet.
 		// abc-001 1/1 and abc-002 1/2: (1 + 0.5)/2 = 75.
 		`<dt>Overall place</dt><dd class="big">provisional</dd><dd>not placed yet: only 1 run on abc-001, only 2 runs on abc-002; a place needs 3 runs on every challenge (<a href="/about#provisional">provisional</a>)</dd><dd>score 75 (3 runs on 2 of 2 challenges), <a href="/about#interval">95% interval</a> 25 to 100 · <a href="/#overall">overall board</a></dd>`,
-		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: under 3 runs on 2 challenges">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: under 3 runs on 2 challenges</small>`,
-		`<td class="model-name"><span class="model-line"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: not run on 1 of 2 challenges</small>`,
+		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on abc-001, only 2 runs on abc-002</small>`,
+		`<td class="model-name"><span class="model-line"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on abc-001, not run on abc-002</small>`,
 		`<dd class="big">2/3</dd>`,
 		`<dt><a href="/about#nudges">Nudges</a></dt><dd class="big">2</dd><dd>in 1 of 3 runs · 1 <a href="/about#cap-hit">cap hit</a> · 0 timeouts</dd>`,
 		`<a class="mono cid" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
@@ -184,9 +184,9 @@ func TestModelProfilePage(t *testing.T) {
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", "Least compute is the fewest nominal FLOPs of a solved run.",
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
-		`<th>Score /100</th><th>Solved</th><th title="fewest tokens and least compute, as a board score (100 is best)">Efficiency</th><th title="median time, and the board score on the Fastest boards (100 is best)">Speed</th>`,
+		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score /100</th><th>Solved</th><th title="fewest tokens and least compute, as a board score (100 is best)">Efficiency</th><th title="median time, and the board score on the Fastest boards (100 is best)">Speed</th>`,
 		`<td class="mono"><span class="token-value">~1.1k</span><small>tokens/solve</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fewest tokens and Least compute board, 0 is last; tokens 100, compute 100">board score 100</small></td><td class="mono"><span class="token-value">2.0 s</span><small>median</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 100</small></td>`,
-		`<td class="mono"><span class="token-value">~3.0k</span><small>tokens/solve</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fewest tokens and Least compute board, 0 is last; tokens 0, compute n/a">board score 0</small></td><td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 0</small></td>`,
+		`<td class="mono"><span class="token-value">~3.0k</span><small>tokens/solve</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fewest tokens and Least compute board, 0 is last; tokens 0, compute n/a">board score 0</small><small class="tokens-only" title="active parameter count unknown, so this is the Fewest tokens part alone">tokens only</small></td><td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 0</small></td>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
@@ -238,15 +238,17 @@ func TestModelProfilePage(t *testing.T) {
 	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a class="cid" href="/c/abc-001">abc-001</a>: passed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
 		t.Error("run page must lead with the model, the challenge and the outcome")
 	}
-	// hf.co/org/m:q4 has no parameter count: the column says so in words, and so do the ranks.
-	if !strings.Contains(slash, `<td class="mono">n/a: active parameter count unknown</td>`) || !strings.Contains(slash, "it needs the model's active parameter count, so for this model it is n/a: active parameter count unknown") {
+	// hf.co/org/m:q4 has no parameter count: the cells say n/a, and the note says why once.
+	perChallenge := slash[strings.Index(slash, `<h2 class="section-label">Per challenge</h2>`):]
+	perChallenge = perChallenge[:strings.Index(perChallenge, "</section>")]
+	if !strings.Contains(perChallenge, `<td class="mono">n/a</td>`) || strings.Count(perChallenge, "active parameter count unknown") != 1 || !strings.Contains(slash, "it needs the model's active parameter count, so for this model it is n/a: active parameter count unknown") {
 		t.Error("a model with no parameter count must say so in its Least compute column")
 	}
 	// A challenge the model never ran says so in every cell.
 	if !strings.Contains(slash, `<td><span class="token-value mono">not run</span></td><td class="mono">not run</td><td class="mono">not run</td><td class="mono">not run</td><td class="mono board-ranks"><span class="muted">not run</span></td><td class="seed-runs"><span class="muted">no runs</span></td>`) {
 		t.Error("an unrun challenge must say not run")
 	}
-	if !strings.Contains(slash, `<td class="mono board-ranks"><span class="muted">least compute n/a: active parameter count unknown</span><br><a href="/c/abc-001?sort=tokens">#2 of 2</a> <span class="muted">fewest tokens</span></td>`) {
+	if !strings.Contains(slash, `<td class="mono board-ranks"><span class="muted">least compute n/a</span><br><a href="/c/abc-001?sort=tokens">#2 of 2</a> <span class="muted">fewest tokens</span></td>`) {
 		t.Error("board ranks must say compute is n/a in the same words")
 	}
 	// With a parameter count the column is back: 2 × 1B active × 3,000 tokens = 6.0 TFLOP,

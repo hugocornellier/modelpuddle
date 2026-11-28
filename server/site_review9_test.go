@@ -131,9 +131,13 @@ func TestCouldNotRunExplained(t *testing.T) {
 	}
 }
 
-// The 12 model colours are clearly apart: every pair is at least 30 apart in CIELAB, where the
-// old palette had pairs (two yellows, two purples, two greens) under 16.
+// The 20 model colours are clearly apart: every pair is at least 30 apart in CIELAB, where the
+// old palette had pairs (two yellows, two purples, two greens) under 16. A board of 16 models
+// never repeats a colour.
 func TestModelPaletteDistinct(t *testing.T) {
+	if modelColorCount < 16 {
+		t.Fatalf("the palette has %d colours, under 16", modelColorCount)
+	}
 	css := string(mustAsset(t, "static/style.css"))
 	var labs [][3]float64
 	for i := 0; i < modelColorCount; i++ {
