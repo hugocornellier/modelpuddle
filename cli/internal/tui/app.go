@@ -547,14 +547,17 @@ func (m *Model) sendTurn(raw string) tea.Cmd {
 func (m *Model) tick() tea.Cmd {
 	return tea.Tick(650*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
-func (m *Model) finish(reason string) tea.Cmd {
+func (m *Model) finish(reason string) tea.Cmd { return m.finishWith(reason, nil) }
+
+// finishWith is finish with extra run.end fields (a cap_hit run's cap).
+func (m *Model) finishWith(reason string, extra map[string]any) tea.Cmd {
 	if m.agent == nil {
 		return nil
 	}
 	m.busy = true
 	m.notice = "Running tests…"
 	a := m.agent
-	return func() tea.Msg { p, err := a.End(reason); return endMsg{p, err, reason} }
+	return func() tea.Msg { p, err := a.EndWith(reason, extra); return endMsg{p, err, reason} }
 }
 func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
@@ -798,6 +801,12 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			if m.agent.LastTest != nil {
 				m.lastTest = fmt.Sprintf("tests %d/%d", m.agent.LastTest.Passed, m.agent.LastTest.Total)
 			}
+		}
+		if m.agent != nil && errors.Is(msg.err, agent.ErrContextFull) {
+			// No request can fit any more: the run ends here, whatever was queued.
+			m.items = append(m.items, transcriptItem{Kind: "marker", Text: agent.ContextFullNotice(m.agent.Config.NumCtx)})
+			m.pendingDone, m.pendingQuit, m.queued = false, false, nil
+			return m, m.finishWith("cap_hit", map[string]any{"cap": msg.err.Error()})
 		}
 		if errors.Is(msg.err, context.Canceled) {
 			m.items = append(m.items, transcriptItem{Kind: "marker", Text: "[interrupted]"})

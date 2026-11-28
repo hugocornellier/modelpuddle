@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -284,6 +285,83 @@ func TestMalformedFeedbackAndLengthCap(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"event":"llm.malformed"`) || !strings.Contains(string(b), `"done_reason":"length"`) {
 		t.Fatalf("trace missing length/malformed: %s", b)
+	}
+}
+
+// Harness 0.2.1-dev turns off the engine's truncate and shift and ends the turn with
+// ErrContextFull when a reply fills num_ctx, without running its tool calls; 0.2.0-dev keeps
+// today's requests and runs on.
+func TestContextWindowRuleOnlyFromHarness021(t *testing.T) {
+	c, e := challenge.Load("../../../challenges/abc-001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for version, enforced := range map[string]bool{"0.2.0-dev": false, "0.2.1-dev": true} {
+		cfg, e := harness.Load(version)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var bodies []map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/tags":
+				fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest"}]}`)
+			case "/api/show":
+				fmt.Fprint(w, `{"template":"fake template","capabilities":["tools"]}`)
+			case "/api/generate":
+				fmt.Fprint(w, `{"done":true}`)
+			case "/api/chat":
+				req, e := testutil.ValidateChatRequest(r.Body)
+				if e != nil {
+					t.Error(e)
+					http.Error(w, e.Error(), http.StatusBadRequest)
+					return
+				}
+				bodies = append(bodies, req)
+				if len(bodies) == 1 {
+					fmt.Fprint(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/useProfile.ts"}}}]},"done":true,"done_reason":"length","prompt_eval_count":16000,"eval_count":384}`+"\n")
+					return
+				}
+				fmt.Fprint(w, `{"message":{"role":"assistant","content":"done"},"done":true,"done_reason":"stop","prompt_eval_count":6,"eval_count":1}`+"\n")
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		client, e := ollama.New(server.URL, "fake:latest", cfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		a, e := New(c, cfg, client, t.TempDir())
+		if e != nil {
+			t.Fatal(e)
+		}
+		full := 0
+		a.OnContextFull = func(n int) { full = n }
+		e = a.Turn(context.Background(), "fix")
+		server.Close()
+		a.End("abandoned")
+		b, _ := os.ReadFile(filepath.Join(a.RunDir, "trace.jsonl"))
+		ran := strings.Contains(string(b), `"event":"tool.result"`)
+		marked := strings.Contains(string(b), `"context_full":true`)
+		if enforced {
+			if !errors.Is(e, ErrContextFull) || len(bodies) != 1 || ran || !marked || full != 16384 {
+				t.Fatalf("%s: err %v, %d requests, tool ran %v, marked %v, full %d", version, e, len(bodies), ran, marked, full)
+			}
+			if bodies[0]["truncate"] != false || bodies[0]["shift"] != false {
+				t.Fatalf("%s request: truncate %v, shift %v", version, bodies[0]["truncate"], bodies[0]["shift"])
+			}
+			continue
+		}
+		if e != nil || len(bodies) != 2 || !ran || marked || full != 16384 {
+			t.Fatalf("%s: err %v, %d requests, tool ran %v, marked %v, full %d", version, e, len(bodies), ran, marked, full)
+		}
+		for i, req := range bodies {
+			_, truncate := req["truncate"]
+			_, shift := req["shift"]
+			if truncate || shift {
+				t.Fatalf("%s request %d sends truncate or shift: %v", version, i+1, req)
+			}
+		}
 	}
 }
 

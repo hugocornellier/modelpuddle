@@ -33,6 +33,9 @@ type Config struct {
 	ToolOutputByteCaps   map[string]int `json:"tool_output_byte_caps"`
 	// LoopGuard refuses an edit_file call that repeats an earlier applied edit exactly.
 	LoopGuard bool `json:"loop_guard"`
+	// EnforceContextWindow sends truncate:false and shift:false, so the engine never drops or
+	// shifts old messages, and ends the run when a reply fills num_ctx (harness 0.2.1-dev on).
+	EnforceContextWindow bool `json:"enforce_context_window,omitempty"`
 	// Bench holds the frozen rules of autonomous benchmark runs; only bench harnesses set it.
 	Bench *BenchRules `json:"bench,omitempty"`
 }
@@ -49,7 +52,7 @@ type BenchRules struct {
 }
 
 // BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
-const BenchVersion = "0.2.0-dev"
+const BenchVersion = "0.2.1-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

@@ -57,8 +57,21 @@ type score struct {
 	// checks against run.start.
 	MaxPromptEval, MaxEval int64
 	ThinkingSeen           bool
+	// Replies are the llm.response events that carry both counts, LastReply and
+	// LastToolResult the trace lines of the last llm.response and tool.result (0 when there is
+	// none), and EndCap run.end's cap, for the context window check of harness 0.2.1-dev on
+	// (bench.go).
+	Replies                   []replyWindow
+	LastReply, LastToolResult int
+	EndCap                    string
 	// Machine is a bench run's run.end machine and quiet_gate (nil when the CLI sent neither).
 	Machine *benchRecord
+}
+
+// replyWindow is one counted reply at trace line Line: its prompt and reply token counts.
+type replyWindow struct {
+	Line         int
+	Prompt, Eval int64
 }
 
 // harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's,
@@ -193,6 +206,7 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			}
 		} else if event == "run.end" {
 			result.EndReason = field(v, "reason")
+			result.EndCap = field(v, "cap")
 			if !seenStart || field(v, "final_patch_sha256") != patchHash {
 				return score{}, errors.New("invalid run.end or patch hash")
 			}
@@ -244,6 +258,7 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			if result.FirstReply == 0 {
 				result.FirstReply = i
 			}
+			result.LastReply = i
 			// A reply cut off by a time limit has null counts, which leave these unchanged.
 			var in, out int64
 			if json.Unmarshal(v["prompt_eval_count"], &in) == nil && in > result.MaxPromptEval {
@@ -252,9 +267,14 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			if json.Unmarshal(v["eval_count"], &out) == nil && out > result.MaxEval {
 				result.MaxEval = out
 			}
+			if json.Unmarshal(v["prompt_eval_count"], &in) == nil && !jsonNull(v["prompt_eval_count"]) && json.Unmarshal(v["eval_count"], &out) == nil && !jsonNull(v["eval_count"]) {
+				result.Replies = append(result.Replies, replyWindow{Line: i, Prompt: in, Eval: out})
+			}
 			if nonEmptyJSON(v["thinking"]) || nonEmptyJSON(v["reasoning"]) {
 				result.ThinkingSeen = true
 			}
+		} else if event == "tool.result" {
+			result.LastToolResult = i
 		} else if event == "user.interrupt" {
 			result.Interrupts++
 		} else if event == "schema" || event == "" {

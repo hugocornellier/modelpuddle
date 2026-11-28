@@ -74,6 +74,17 @@ type TimeoutError struct{ Limit string }
 
 func (e *TimeoutError) Error() string { return e.Limit + " timeout reached" }
 
+// ErrContextFull ends a run whose harness enforces the context window (harness 0.2.1-dev on)
+// once the conversation fills num_ctx: a reply's prompt plus reply reaches num_ctx, or the
+// engine refuses a prompt that no longer fits. That reply is recorded, but its tool calls are
+// not run, so the run's patch is whatever was applied before it.
+var ErrContextFull = errors.New("context window full")
+
+// ContextFullNotice is how the REPL and TUI tell the player that a full window ended the run.
+func ContextFullNotice(numCtx int) string {
+	return fmt.Sprintf("[context window full: the conversation filled the %s window, so the run ends as cap hit and the reply's tool calls are not run]", harness.Tokens(numCtx))
+}
+
 func New(c challenge.Challenge, cfg harness.Config, client *ollama.Client, home string) (*Agent, error) {
 	return NewContext(context.Background(), c, cfg, client, home)
 }
@@ -308,6 +319,11 @@ func (a *Agent) work(ctx context.Context) error {
 				}
 				return ctx.Err()
 			}
+			if a.Config.EnforceContextWindow && ollama.PromptTooLong(e) {
+				// The prompt alone no longer fits the window: the engine sent no reply.
+				a.Trace.Event("llm.response", map[string]any{"text": nil, "thinking": nil, "tool_calls": nil, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "context_full": true, "engine_error": e.Error()})
+				return ErrContextFull
+			}
 			if !ollama.ToolCallParseError(e) {
 				return e
 			}
@@ -328,6 +344,12 @@ func (a *Agent) work(ctx context.Context) error {
 		if parseErr != nil {
 			reply["tool_call_error"] = parseErr.Error()
 		}
+		// In a harness that enforces the window, a reply that fills it ends the run before
+		// its tool calls run.
+		full := parseErr == nil && a.Config.EnforceContextWindow && a.Config.NumCtx > 0 && resp.PromptEvalCount+resp.EvalCount >= a.Config.NumCtx
+		if full {
+			reply["context_full"] = true
+		}
 		a.Trace.Event("llm.response", reply)
 		a.Messages = append(a.Messages, resp.Message)
 		if parseErr == nil {
@@ -335,6 +357,9 @@ func (a *Agent) work(ctx context.Context) error {
 		}
 		if a.OnReply != nil {
 			a.OnReply()
+		}
+		if full {
+			return ErrContextFull
 		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return &TimeoutError{Limit: "run"}

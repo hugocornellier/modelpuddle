@@ -493,6 +493,74 @@ func TestBenchUploadValidation(t *testing.T) {
 	}
 }
 
+// From harness 0.2.1-dev, prompt plus reply fits num_ctx on every reply but the last reply of
+// a run that the full window ended (cap_hit "context window full"), after which no tool may
+// run. 0.2.0-dev keeps the old check: only the prompt must fit.
+func TestBenchContextWindowRule(t *testing.T) {
+	env := newBenchEnv(t)
+	patch := []byte(fixPatch)
+	reply := func(prompt, eval int) map[string]any {
+		return map[string]any{"event": "llm.response", "text": "More.", "prompt_eval_count": prompt, "eval_count": eval, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
+	}
+	fullReply := func(prompt, eval int) map[string]any {
+		r := reply(prompt, eval)
+		r["context_full"] = true
+		r["done_reason"] = "length"
+		return r
+	}
+	refused := map[string]any{"event": "llm.response", "text": nil, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "context_full": true, "engine_error": "400 Bad Request: the prompt is longer than the context length currently available to the model"}
+	readCall := map[string]any{"event": "tool.call", "name": "read_file", "arguments": map[string]any{"path": "src/a.js"}}
+	readResult := map[string]any{"event": "tool.result", "name": "read_file", "output": "x", "bytes": 1, "truncated": false}
+	full := map[string]any{"cap": "context window full"}
+	accepted := []struct {
+		name string
+		o    benchOpts
+	}{
+		{"0.2.0-dev: the prompt fits, the reply runs past num_ctx", benchOpts{late: []map[string]any{reply(65536, 100)}}},
+		{"0.2.1-dev: a reply fills num_ctx exactly", benchOpts{harness: "0.2.1-dev", late: []map[string]any{reply(65000, 536)}}},
+		{"0.2.1-dev: the last reply fills the window and ends the run", benchOpts{harness: "0.2.1-dev", reason: "cap_hit", endFields: full, late: []map[string]any{readCall, readResult, fullReply(65000, 1000)}}},
+		{"0.2.1-dev: the last prompt alone is over (a soft engine limit)", benchOpts{harness: "0.2.1-dev", reason: "cap_hit", endFields: full, late: []map[string]any{readCall, readResult, fullReply(70000, 50)}}},
+		{"0.2.1-dev: the engine refused the last prompt", benchOpts{harness: "0.2.1-dev", reason: "cap_hit", endFields: full, late: []map[string]any{readCall, readResult, refused}}},
+	}
+	var ids []string
+	for _, tc := range accepted {
+		tc.o.patch = patch
+		ids = append(ids, env.bench(env.alice, tc.o))
+	}
+	run := env.get("/r/" + ids[2])
+	for _, want := range []string{"<dd class=\"big\">cap hit</dd><dd>the conversation filled the context window</dd>", "The context window is full: the run ended here, and this reply&#39;s tool calls were not run", "0.2.1-dev"} {
+		if !strings.Contains(run, want) {
+			t.Fatalf("context-full run page lacks %q", want)
+		}
+	}
+	if other := env.get("/r/" + ids[1]); strings.Contains(other, "filled the context window") || strings.Contains(other, "The context window is full") {
+		t.Fatal("a run that did not fill the window says it did")
+	}
+	if about := env.get("/about"); !strings.Contains(about, "the conversation filled the model&#39;s context window") && !strings.Contains(about, "the conversation filled the model's context window") {
+		t.Fatal("the cap hit glossary entry does not name the context window")
+	}
+	rejected := []struct {
+		name string
+		o    benchOpts
+		want string
+	}{
+		{"0.2.1-dev: a reply before the last is over", benchOpts{harness: "0.2.1-dev", reason: "cap_hit", endFields: full, late: []map[string]any{fullReply(66000, 100), reply(1000, 10)}}, "prompt_eval_count 66000 plus eval_count 100 is over num_ctx 65536"},
+		{"0.2.1-dev: the last reply is over but the run finished", benchOpts{harness: "0.2.1-dev", late: []map[string]any{reply(65000, 1000)}}, "prompt_eval_count 65000 plus eval_count 1000 is over num_ctx 65536"},
+		{"0.2.1-dev: the last reply is over but another cap ended the run", benchOpts{harness: "0.2.1-dev", reason: "cap_hit", endFields: map[string]any{"cap": "turn cap reached"}, late: []map[string]any{reply(65000, 1000)}}, "plus eval_count 1000 is over num_ctx 65536"},
+		{"0.2.1-dev: a tool ran after the full reply", benchOpts{harness: "0.2.1-dev", reason: "cap_hit", endFields: full, late: []map[string]any{fullReply(66000, 10), readCall, readResult}}, "prompt_eval_count 66000 plus eval_count 10 is over num_ctx 65536"},
+		{"0.2.0-dev: a prompt over num_ctx, whatever the end", benchOpts{reason: "cap_hit", endFields: full, late: []map[string]any{fullReply(65537, 0)}}, "prompt_eval_count 65537 is over num_ctx 65536"},
+	}
+	for _, tc := range rejected {
+		tc.o.patch = patch
+		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), patch, "bench", "1")
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		if status != 400 || !strings.Contains(message, tc.want) {
+			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
+		}
+	}
+}
+
 func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 	env := newBenchEnv(t)
 	solved := env.bench(env.alice, benchOpts{patch: []byte(fixPatch), tokens: 1000})

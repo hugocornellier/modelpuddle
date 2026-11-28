@@ -60,6 +60,7 @@ type Line struct {
 	HarnessVersion string   `json:"harness_version"`
 	Reason         string   `json:"reason"`
 	Timeout        string   `json:"timeout,omitempty"`
+	Cap            string   `json:"cap,omitempty"`
 	Solved         bool     `json:"solved"`
 	Passed         int      `json:"passed"`
 	Total          int      `json:"total"`
@@ -214,6 +215,9 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 	if t, ok := extra["timeout"].(string); ok {
 		line.Timeout = t
 	}
+	if c, ok := extra["cap"].(string); ok {
+		line.Cap = c
+	}
 	if e, ok := extra["error"].(string); ok {
 		line.Error = e
 	}
@@ -260,6 +264,8 @@ func EndReason(sweep context.Context, err error) (string, map[string]any) {
 		return "timeout", map[string]any{"timeout": timeout.Limit}
 	case strings.Contains(err.Error(), "cap reached"):
 		return "cap_hit", map[string]any{"cap": err.Error()}
+	case errors.Is(err, agent.ErrContextFull):
+		return "cap_hit", map[string]any{"cap": agent.ErrContextFull.Error()}
 	case sweep.Err() != nil || errors.Is(err, context.Canceled):
 		return "abandoned", map[string]any{}
 	}

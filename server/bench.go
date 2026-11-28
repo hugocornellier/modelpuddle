@@ -52,7 +52,16 @@ var harnessBases = map[string]harnessBase{
 	"0.1.2-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.1.3-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.0-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.2.1-dev": {16384, 2048, 30, 25, 400000, 120},
 }
+
+// contextWindowHarness is the first harness that enforces the context window: the CLI sends
+// truncate:false and shift:false and ends the run cap_hit "context window full" when a reply
+// fills num_ctx, so prompt plus reply fits num_ctx on every reply but that last one.
+const contextWindowHarness = "0.2.1-dev"
+
+// contextFullCap is run.end's cap when the window filled.
+const contextFullCap = "context window full"
 
 // benchRules are a bench harness's frozen conversation rules, mirroring the "bench" block of
 // cli/internal/harness/configs/<version>.json (checked by TestHarnessBasesMatchCLIConfigs).
@@ -63,17 +72,21 @@ type benchRules struct {
 	MaxNudges, RunTimeoutSeconds, RequestTimeoutSeconds int64
 }
 
-var benchHarnesses = map[string]benchRules{
-	"0.2.0-dev": {
-		Presets: map[string]string{
-			"minimal": "Fix the issue described in the ticket. Run the tests to confirm your fix.",
-			"guided":  "Read the ticket, find the relevant code, explain the root cause, apply the smallest fix, run the tests, and keep going until they pass.",
-		},
-		Nudge:                 "The tests are not passing yet. Keep working until they all pass.",
-		MaxNudges:             3,
-		RunTimeoutSeconds:     900,
-		RequestTimeoutSeconds: 600,
+// benchRules020 are the rules of 0.2.0-dev, which 0.2.1-dev keeps.
+var benchRules020 = benchRules{
+	Presets: map[string]string{
+		"minimal": "Fix the issue described in the ticket. Run the tests to confirm your fix.",
+		"guided":  "Read the ticket, find the relevant code, explain the root cause, apply the smallest fix, run the tests, and keep going until they pass.",
 	},
+	Nudge:                 "The tests are not passing yet. Keep working until they all pass.",
+	MaxNudges:             3,
+	RunTimeoutSeconds:     900,
+	RequestTimeoutSeconds: 600,
+}
+
+var benchHarnesses = map[string]benchRules{
+	"0.2.0-dev": benchRules020,
+	"0.2.1-dev": benchRules020,
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -288,8 +301,12 @@ func validateBench(s score, pins benchPins) error {
 			return fmt.Errorf("bench run: reply_cap %s does not match %d", rawOrMissing(s.Start["reply_cap"]), replyCap)
 		}
 	}
-	if s.MaxPromptEval > pins.NumCtx {
-		return fmt.Errorf("bench run: a reply's prompt_eval_count %d is over num_ctx %d", s.MaxPromptEval, pins.NumCtx)
+	if versionLess(s.Harness, contextWindowHarness) {
+		if s.MaxPromptEval > pins.NumCtx {
+			return fmt.Errorf("bench run: a reply's prompt_eval_count %d is over num_ctx %d", s.MaxPromptEval, pins.NumCtx)
+		}
+	} else if e := checkContextWindow(s, pins.NumCtx); e != nil {
+		return e
 	}
 	if s.MaxEval > replyCap {
 		return fmt.Errorf("bench run: a reply's eval_count %d is over the reply cap %d", s.MaxEval, replyCap)
@@ -356,6 +373,23 @@ func (r benchRecord) quiet() any {
 }
 
 const maxMachineRecord = 4096
+
+// checkContextWindow is the window rule of harness 0.2.1-dev on: prompt plus reply is at most
+// num_ctx on every reply. The one exception is the last reply of a run that ended cap_hit
+// "context window full" (the CLI ends the run on it), and no tool result may follow it, since
+// the CLI does not run that reply's tool calls.
+func checkContextWindow(s score, numCtx int64) error {
+	for _, r := range s.Replies {
+		if r.Prompt+r.Eval <= numCtx {
+			continue
+		}
+		if r.Line == s.LastReply && s.EndReason == "cap_hit" && s.EndCap == contextFullCap && s.LastToolResult < r.Line {
+			continue
+		}
+		return fmt.Errorf("bench run: a reply's prompt_eval_count %d plus eval_count %d is over num_ctx %d", r.Prompt, r.Eval, numCtx)
+	}
+	return nil
+}
 
 // jsonNull is a field sent as null, which Go's json would read as a zero number or an empty
 // string without an error.

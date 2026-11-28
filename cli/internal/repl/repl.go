@@ -103,6 +103,10 @@ func RunWithInterrupts(a *agent.Agent, script string, input io.Reader, interrupt
 			fmt.Printf("\n[interrupted]\n%s\n", a.Status())
 			continue
 		}
+		if errors.Is(e, agent.ErrContextFull) {
+			fmt.Printf("\n%s\n", agent.ContextFullNotice(a.Config.NumCtx))
+			return finishWith(a, "cap_hit", map[string]any{"cap": e.Error()})
+		}
 		if e != nil && !errors.Is(e, context.Canceled) {
 			fmt.Fprintln(os.Stderr, e)
 			if strings.Contains(e.Error(), "cap reached") {
@@ -112,11 +116,14 @@ func RunWithInterrupts(a *agent.Agent, script string, input io.Reader, interrupt
 	}
 	return finish(a, "abandoned")
 }
-func finish(a *agent.Agent, reason string) error {
+func finish(a *agent.Agent, reason string) error { return finishWith(a, reason, nil) }
+
+// finishWith is finish with extra run.end fields (a cap_hit run's cap).
+func finishWith(a *agent.Agent, reason string, extra map[string]any) error {
 	if reason == "done" {
 		fmt.Println("Running tests…")
 	}
-	path, e := a.End(reason)
+	path, e := a.EndWith(reason, extra)
 	if e != nil {
 		return e
 	}
