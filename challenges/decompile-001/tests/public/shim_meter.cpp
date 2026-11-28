@@ -1,4 +1,4 @@
-// extern "C" wrappers for tests/public/test_meter.py (ctypes).
+// extern "C" wrappers for tests/public/test_meter.py (called by runner/host).
 #include <cstdint>
 
 #include "meter.h"
