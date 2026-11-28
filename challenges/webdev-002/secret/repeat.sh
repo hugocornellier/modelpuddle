@@ -30,7 +30,7 @@ for ((run = 1; run <= RUNS; run++)); do
     report="$WORK_DIR/reports/$test_set-$run.json"
     if VITEST_JSON_OUTPUT="$report" bash "$ROOT_DIR/scripts/run-tests.sh" "$test_set" "$WORK_DIR/repo" > "$WORK_DIR/reports/$test_set-$run.log" 2>&1; then
       count=$(executed "$report")
-      if [[ "$test_set" == public ]]; then expected=3/3; else expected=12/12; fi
+      if [[ "$test_set" == public ]]; then expected=3/3; else expected=13/13; fi
       if [[ "$count" != "$expected" ]]; then
         ok=0
       fi
