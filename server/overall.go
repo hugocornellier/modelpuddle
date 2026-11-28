@@ -80,6 +80,18 @@ type overallRow struct {
 	Tied                       bool    // another ranked model has the same place
 }
 
+// AboveText says how many ranked models are clearly above the row (its place less 1), which
+// is why a place can be higher than the rank range.
+func (x overallRow) AboveText() string {
+	switch x.Rank - 1 {
+	case 0:
+		return "no model clearly above"
+	case 1:
+		return "1 model clearly above"
+	}
+	return fmt.Sprintf("%d models clearly above", x.Rank-1)
+}
+
 // boardPlace scales a 0-based place on a board of n rows from 1 (first) to 0 (last).
 func boardPlace(index, n int) float64 {
 	if n <= 1 {

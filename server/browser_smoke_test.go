@@ -34,7 +34,7 @@ func TestBrowserSmoke(t *testing.T) {
 // Run explicitly with PUDDLE_BROWSER_SMOKE=1 when Chrome and Selenium are available (and
 // PUDDLE_CHROMEDRIVER to pick the chromedriver; otherwise Selenium Manager finds one, and
 // SE_SKIP_DRIVER_IN_PATH=true skips an older one on PATH; PUDDLE_SHOTS=<dir> saves screenshots): on a phone, the home page, /bench and a profile keep the score's
-// interval and rank range inside the Score cell, mark shared places, and do not scroll sideways.
+// interval and rank range inside the Score cell, keep long model names in their column, mark shared places, and do not scroll sideways.
 func TestBrowserPhoneScores(t *testing.T) {
 	if os.Getenv("PUDDLE_BROWSER_SMOKE") != "1" {
 		t.Skip("browser smoke test is opt-in")
@@ -45,6 +45,7 @@ func TestBrowserPhoneScores(t *testing.T) {
 			env.bench(env.alice, benchOpts{challenge: c, model: "solid", patch: []byte(fixPatch)})
 			env.bench(env.alice, benchOpts{challenge: c, model: "weak", patch: []byte(almostPatch)})
 			env.bench(env.alice, benchOpts{challenge: c, model: "weak2", patch: []byte(almostPatch)})
+			env.bench(env.alice, benchOpts{challenge: c, model: "nemotron-cascade-2:30b", patch: []byte(fixPatch)})
 		}
 	}
 	args := []string{"../ops/review/browser_scores.py", env.srv.URL}

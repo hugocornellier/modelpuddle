@@ -188,10 +188,10 @@ func TestScoreIntervalOnPages(t *testing.T) {
 			t.Errorf("%s: weak and weak2 are the only tied rows", path)
 		}
 	}
-	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall rank</dt><dd class="big">tied #2 of 3</dd><dd>score 0, <a href="/about#interval">95% interval</a> 0 to 0 · rank #2 · <a href="/#overall">overall board</a></dd>`) {
+	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall rank</dt><dd class="big">tied #2 of 3</dd><dd>score 0, <a href="/about#interval">95% interval</a> 0 to 0 · <a href="/about#tied">1 model clearly above</a> · rank #2 · <a href="/#overall">overall board</a></dd>`) {
 		t.Error("the profile must give the tied place, the interval and the rank range")
 	}
-	if page := env.get("/model/solid"); !strings.Contains(page, `<dd class="big">#1 of 3</dd><dd>score 100, <a href="/about#interval">95% interval</a> 100 to 100 · rank #1 · `) {
+	if page := env.get("/model/solid"); !strings.Contains(page, `<dd class="big">#1 of 3</dd><dd>score 100, <a href="/about#interval">95% interval</a> 100 to 100 · <a href="/about#tied">no model clearly above</a> · rank #1 · `) {
 		t.Error("an untied profile")
 	}
 	// A challenge board scores that challenge alone, so its interval comes from the seeds.
@@ -199,7 +199,7 @@ func TestScoreIntervalOnPages(t *testing.T) {
 		t.Error("the challenge board must carry the interval, rank range and ties")
 	}
 	about := env.get("/about")
-	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Tokens are not comparable across models, since each model counts them with its own tokenizer, and speed depends on the machine.", "the middle 95% of the ranks the model took", "a model is placed below another only when its whole 95% range is below that model's range"} {
+	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Tokens are not comparable across models, since each model counts them with its own tokenizer, and speed depends on the machine.", "the middle 95% of the ranks the model took", "a model is placed below another only when its whole 95% range is below that model's range", "A place is cautious, so it can be higher than the rank range"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("/about lacks %q", want)
 		}
@@ -208,6 +208,10 @@ func TestScoreIntervalOnPages(t *testing.T) {
 	css := string(styleBytes)
 	if !strings.Contains(css, ".score-interval,.rank-range{font-size:.7rem;white-space:nowrap;margin-top:3px}") || strings.Contains(css, "tr.tied") {
 		t.Error("style: the score lines, and no group bars")
+	}
+	// A long model name stays in its sticky column, cut short rather than drawn over the score.
+	if !strings.Contains(css, "max-width:11rem;box-shadow:1px 0 0 var(--border)}") || !strings.Contains(css, ".table-scroll td.model-name .model-line{display:block;overflow:hidden;text-overflow:ellipsis}") {
+		t.Error("style: long model names keep to their column")
 	}
 	tail := css[strings.Index(css, ".tie-place{"):]
 	if strings.Contains(tail, "width") {

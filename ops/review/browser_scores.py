@@ -26,6 +26,11 @@ def main(base, driver_path=""):
                     return r.left < cell.left - 1 || r.right > cell.right + 1 || r.height > 2 * parseFloat(getComputedStyle(el).fontSize);
                 }).map(el => el.textContent)""")
             assert not bad, path + ": score lines leave their cell: " + ", ".join(bad)
+            # A long model name stays inside its column instead of running over the score.
+            long = driver.execute_script("""
+                return [...document.querySelectorAll('.table-scroll td.model-name .model-line')].filter(l =>
+                    l.getBoundingClientRect().right > l.closest('td').getBoundingClientRect().right + 1).map(l => l.textContent)""")
+            assert not long, path + ": model names leave their column: " + ", ".join(long)
             # Shared places show "=N" in the first column, which stays in view.
             tied = driver.execute_script("""
                 const marks = [...document.querySelectorAll('.table-scroll td:first-child .tie-place')];
