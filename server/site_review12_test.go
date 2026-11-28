@@ -188,7 +188,7 @@ func TestTieOrderFasterFirst(t *testing.T) {
 		if strings.Count(page, tied) != 3 {
 			t.Errorf("%s: the three models at 50.0 share =2 whatever their speed", path)
 		}
-		for _, speed := range []string{"board score 100", "board score 0"} {
+		for _, speed := range []string{"speed rating 100", "speed rating 0"} {
 			if !strings.Contains(page, `">`+speed+`</small>`) {
 				t.Errorf("%s lacks the speed %q the order stands on", path, speed)
 			}
