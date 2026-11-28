@@ -197,39 +197,39 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	return stats
 }
 
-// tieSpan is one board row's interval, in board order (by point score).
-type tieSpan struct {
+// placeSpan is one board row's 95% interval.
+type placeSpan struct {
 	Low, High float64
 	Ranked    bool
 }
 
-// tieGroups groups a board's ranked rows: a row whose 95% interval overlaps the row above it
-// joins that row's tie group. Each ranked row gets its group's place (the 1-based position of
-// the group's first row), the group's index and its size; provisional rows get place 0.
-func tieGroups(spans []tieSpan) (place, group, size []int) {
-	place, group, size = make([]int, len(spans)), make([]int, len(spans)), make([]int, len(spans))
-	g, start := -1, 0
+// intervalPlaces gives each ranked row its place, as Chatbot Arena does: 1 + the number of
+// ranked rows whose whole interval is above its own (their low end strictly above its high
+// end). A model is placed below another only when the runs show it is worse, so models the
+// runs cannot tell apart share a place. Each row's place is its own, never chained through a
+// neighbour, and need not follow the board order. shared is true when another ranked row has
+// the same place; provisional rows get place 0.
+func intervalPlaces(spans []placeSpan) (place []int, shared []bool) {
+	place, shared = make([]int, len(spans)), make([]bool, len(spans))
 	for i, s := range spans {
 		if !s.Ranked {
 			continue
 		}
-		if g < 0 || !(spans[i-1].Ranked && s.High >= spans[i-1].Low && s.Low <= spans[i-1].High) {
-			g, start = g+1, i
-		}
-		place[i], group[i] = start+1, g
-	}
-	counts := map[int]int{}
-	for i, s := range spans {
-		if s.Ranked {
-			counts[group[i]]++
+		place[i] = 1
+		for _, o := range spans {
+			if o.Ranked && o.Low > s.High {
+				place[i]++
+			}
 		}
 	}
-	for i, s := range spans {
-		if s.Ranked {
-			size[i] = counts[group[i]]
+	for i := range spans {
+		for j := range spans {
+			if i != j && place[i] > 0 && place[i] == place[j] {
+				shared[i] = true
+			}
 		}
 	}
-	return place, group, size
+	return place, shared
 }
 
 // intervalText shows a 95% interval in whole points: "82 to 94".

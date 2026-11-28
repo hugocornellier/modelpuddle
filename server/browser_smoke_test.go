@@ -34,7 +34,7 @@ func TestBrowserSmoke(t *testing.T) {
 // Run explicitly with PUDDLE_BROWSER_SMOKE=1 when Chrome and Selenium are available (and
 // PUDDLE_CHROMEDRIVER to pick the chromedriver; otherwise Selenium Manager finds one, and
 // SE_SKIP_DRIVER_IN_PATH=true skips an older one on PATH; PUDDLE_SHOTS=<dir> saves screenshots): on a phone, the home page, /bench and a profile keep the score's
-// interval and rank range inside the Score cell, mark tied rows, and do not scroll sideways.
+// interval and rank range inside the Score cell, mark shared places, and do not scroll sideways.
 func TestBrowserPhoneScores(t *testing.T) {
 	if os.Getenv("PUDDLE_BROWSER_SMOKE") != "1" {
 		t.Skip("browser smoke test is opt-in")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -77,34 +78,90 @@ func TestBootstrapKnownCases(t *testing.T) {
 	}
 }
 
-// Rows tie when their interval overlaps the row above's; a chain of overlaps is one group, and
-// the group takes the place of its first row. Provisional rows take no place.
-func TestTieGroups(t *testing.T) {
-	spans := []tieSpan{
-		{90, 100, true}, {85, 95, true}, {80, 88, true}, // a chain: 1, =1, =1
-		{40, 60, true}, {30, 45, true}, // =4, =4
-		{10, 20, true},  // 6, alone
+// Places follow the Chatbot Arena rule: 1 + the number of ranked rows whose low end is above
+// the row's high end. Overlaps do not chain: a row is placed below every row that is clearly
+// above it, whatever lies between them. Provisional rows take no place.
+func TestIntervalPlaces(t *testing.T) {
+	spans := []placeSpan{
+		{100, 100, true}, {60, 100, true}, {55, 100, true}, // nobody clearly above: =1
+		{10, 71, true}, {20, 80, true}, // only the 100 to 100 row is above: =2
+		{5, 30, true},   // the rows above 30 at their low end, 100, 60 and 55: 4
+		{0, 4, true},    // every ranked row but itself: 7
 		{50, 99, false}, // provisional
-		{0, 100, false}, // provisional
+		{0, 100, false}, // provisional, and not counted above anyone
 	}
-	place, group, size := tieGroups(spans)
-	if !reflect.DeepEqual(place, []int{1, 1, 1, 4, 4, 6, 0, 0}) || !reflect.DeepEqual(group[:6], []int{0, 0, 0, 1, 1, 2}) || !reflect.DeepEqual(size, []int{3, 3, 3, 2, 2, 1, 0, 0}) {
-		t.Fatalf("place %v group %v size %v", place, group, size)
+	place, shared := intervalPlaces(spans)
+	if !reflect.DeepEqual(place, []int{1, 1, 1, 2, 2, 4, 7, 0, 0}) || !reflect.DeepEqual(shared, []bool{true, true, true, true, true, false, false, false, false}) {
+		t.Fatalf("place %v shared %v", place, shared)
 	}
-	// Intervals that only meet at a point overlap; apart by any margin they do not.
-	if place, _, _ := tieGroups([]tieSpan{{50, 100, true}, {0, 50, true}, {0, 49.9, true}}); !reflect.DeepEqual(place, []int{1, 1, 1}) {
+	// Intervals that only meet at a point do not separate the rows; apart by any margin they do.
+	if place, _ := intervalPlaces([]placeSpan{{50, 100, true}, {0, 50, true}}); !reflect.DeepEqual(place, []int{1, 1}) {
 		t.Errorf("meeting intervals: %v", place)
 	}
-	if place, _, _ := tieGroups([]tieSpan{{60, 100, true}, {0, 59, true}}); !reflect.DeepEqual(place, []int{1, 2}) {
-		t.Errorf("separate intervals: %v", place)
+	if place, shared := intervalPlaces([]placeSpan{{60, 100, true}, {0, 59, true}}); !reflect.DeepEqual(place, []int{1, 2}) || shared[0] || shared[1] {
+		t.Errorf("separate intervals: %v %v", place, shared)
 	}
-	if rowClass(true, true, 1) != "current-model tied tie-b" || rowClass(false, true, 2) != "tied tie-a" || rowClass(false, false, 0) != "" {
-		t.Error("row classes")
+	// A place belongs to the row alone, so it need not follow the board's score order: a narrow
+	// interval just under a sure row is placed 2 while a wide one with a lower score stays =1.
+	if place, _ := intervalPlaces([]placeSpan{{90, 90, true}, {80, 85, true}, {20, 95, true}}); !reflect.DeepEqual(place, []int{1, 2, 1}) {
+		t.Errorf("places out of score order: %v", place)
+	}
+}
+
+// The live board of 2026-11-27 (12 models, 7 challenges, 3 seeds each): chained ties put 10 of
+// 11 ranked models at =1; the Arena rule spreads them over five places. The cascade has 2 runs
+// on webdev-001, so it is provisional.
+func TestLivePlaces(t *testing.T) {
+	challenges := []string{"dart-001", "decompile-001", "flutter-001", "go-001", "python-001", "sql-001", "webdev-001"}
+	solved := map[string][]int{
+		"gemma4:12b":             {3, 3, 3, 3, 2, 2, 3},
+		"gemma4:e2b":             {0, 0, 2, 1, 1, 1, 0},
+		"glm-4.7-flash":          {3, 3, 3, 3, 3, 1, 3},
+		"llama3.2:3b":            {0, 0, 0, 0, 0, 0, 0},
+		"muse-glimmer:30b":       {3, 3, 3, 3, 3, 3, 3},
+		"nemotron-3-nano:4b":     {1, 0, 1, 3, 1, 0, 0},
+		"nemotron-cascade-2:30b": {3, 3, 3, 3, 2, 3, 2},
+		"ornith:9b":              {3, 2, 1, 3, 2, 2, 3},
+		"qwen3.5:4b":             {1, 1, 3, 3, 3, 1, 2},
+		"qwen3.5:9b":             {3, 3, 3, 3, 3, 1, 3},
+		"qwen3:4b-instruct":      {0, 0, 2, 2, 2, 3, 1},
+		"qwen3:8b":               {2, 1, 0, 3, 0, 2, 0},
+	}
+	in := overallInput{Challenges: challenges, Counts: map[string]map[string]overallCount{}}
+	for m, s := range solved {
+		in.Counts[m] = map[string]overallCount{}
+		for i, c := range challenges {
+			graded := 3
+			if m == "nemotron-cascade-2:30b" && c == "webdev-001" {
+				graded = 2
+			}
+			in.Counts[m][c] = overallCount{graded, s[i]}
+		}
+	}
+	var got []string
+	for _, r := range overallScores(in) {
+		place := "prov."
+		if r.Rank > 0 {
+			place = fmt.Sprint(r.Rank)
+			if r.Tied {
+				place = "=" + place
+			}
+		}
+		got = append(got, place+" "+r.Model+" "+r.ScoreText+" "+r.IntervalText)
+	}
+	want := []string{
+		"=1 muse-glimmer:30b 100 100 to 100", "=1 gemma4:12b 90 71 to 100", "=1 glm-4.7-flash 90 67 to 100", "=1 qwen3.5:9b 90 67 to 100",
+		"=2 ornith:9b 76 52 to 95", "=2 qwen3.5:4b 67 38 to 90", "=2 qwen3:4b-instruct 48 19 to 76", "=2 qwen3:8b 38 10 to 71",
+		"5 nemotron-3-nano:4b 29 5 to 62", "6 gemma4:e2b 24 5 to 48", "11 llama3.2:3b 0 0 to 0",
+		"prov. nemotron-cascade-2:30b 95 81 to 100",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("board:\n%s", strings.Join(got, "\n"))
 	}
 }
 
 // The home page, /bench, the challenge boards and the profiles show the score with its 95%
-// interval and the rank range, and mark tied rows; /about explains both.
+// interval and the rank range, and mark shared places; /about explains both.
 func TestScoreIntervalOnPages(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
@@ -116,7 +173,7 @@ func TestScoreIntervalOnPages(t *testing.T) {
 		}
 	}
 	solid := `<td>1</td><td class="model-name">`
-	tied := `<tr class="tied tie-b"><td><span class="tie-place" title="tied: 95% intervals overlap">=2</span><small class="tie-note">tied</small></td>`
+	tied := `<tr><td><span class="tie-place" title="shares this place with another model">=2</span><small class="tie-note">tied</small></td>`
 	cell := func(score, interval, rank string) string {
 		return `<td><span class="token-value mono">` + score + `</span><small class="mono score-interval" title="95% interval of the score">` + interval + `</small><small class="mono rank-range" title="95% range of the rank">` + rank + `</small></td>`
 	}
@@ -142,17 +199,15 @@ func TestScoreIntervalOnPages(t *testing.T) {
 		t.Error("the challenge board must carry the interval, rank range and ties")
 	}
 	about := env.get("/about")
-	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Tokens are not comparable across models, since each model counts them with its own tokenizer, and speed depends on the machine.", "the middle 95% of the ranks the model took"} {
+	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Tokens are not comparable across models, since each model counts them with its own tokenizer, and speed depends on the machine.", "the middle 95% of the ranks the model took", "a model is placed below another only when its whole 95% range is below that model's range"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("/about lacks %q", want)
 		}
 	}
 	// Phone: the new cells keep to their columns and set no width floor.
 	css := string(styleBytes)
-	for _, want := range []string{".score-interval,.rank-range{font-size:.7rem;white-space:nowrap;margin-top:3px}", ".table-scroll tr.tied>td:first-child{box-shadow:inset 3px 0 0 var(--teal)}", ".table-scroll tr.tied.tie-b>td:first-child{box-shadow:inset 3px 0 0 var(--amber)}"} {
-		if !strings.Contains(css, want) {
-			t.Errorf("style lacks %q", want)
-		}
+	if !strings.Contains(css, ".score-interval,.rank-range{font-size:.7rem;white-space:nowrap;margin-top:3px}") || strings.Contains(css, "tr.tied") {
+		t.Error("style: the score lines, and no group bars")
 	}
 	tail := css[strings.Index(css, ".tie-place{"):]
 	if strings.Contains(tail, "width") {

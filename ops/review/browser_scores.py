@@ -26,13 +26,18 @@ def main(base, driver_path=""):
                     return r.left < cell.left - 1 || r.right > cell.right + 1 || r.height > 2 * parseFloat(getComputedStyle(el).fontSize);
                 }).map(el => el.textContent)""")
             assert not bad, path + ": score lines leave their cell: " + ", ".join(bad)
-            # Tied rows carry the bar and "=" place in the first column, which stays in view.
+            # Shared places show "=N" in the first column, which stays in view.
             tied = driver.execute_script("""
-                const rows = [...document.querySelectorAll('.table-scroll tr.tied')];
-                return rows.length && rows.every(tr => getComputedStyle(tr.cells[0]).boxShadow !== 'none' && tr.cells[0].textContent.startsWith('='))""")
-            assert tied, path + ": tied rows lack their marks"
-            if os.environ.get("PUDDLE_SHOTS"):
-                driver.save_screenshot(os.path.join(os.environ["PUDDLE_SHOTS"], "phone" + path.replace("/", "-") + ".png"))
+                const marks = [...document.querySelectorAll('.table-scroll td:first-child .tie-place')];
+                return marks.length && marks.every(el => el.textContent.startsWith('=') && el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= window.innerWidth)""")
+            assert tied, path + ": shared places lack their marks"
+        if os.environ.get("PUDDLE_SHOTS"):
+            # Screenshots of each page at phone and desktop width, tall enough to show its board.
+            for width, height in ((390, 2400), (1280, 2000)):
+                driver.set_window_size(width, height)
+                for path in ("/", "/bench", "/model/weak"):
+                    driver.get(base + path)
+                    driver.save_screenshot(os.path.join(os.environ["PUDDLE_SHOTS"], f"{width}{path.replace('/', '-')}.png"))
         print("phone scores: PASS")
     finally:
         driver.quit()

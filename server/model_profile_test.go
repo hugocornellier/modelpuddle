@@ -59,8 +59,8 @@ func TestOverallScores(t *testing.T) {
 	// b: solve 1/7, score (1/4 + 0/3)/2 = 12.5; tokens (c1 1 + c2 unsolved 0)/2 = 0.5, compute
 	// (0 + 0)/2 = 0, efficiency 0.25; speed c1 solved without a quiet run (left out), c2
 	// unsolved 0: 0. No quiet solved run.
-	// With two challenges the intervals are wide and meet (a 50 to 100, b 0 to 50): a and b are
-	// tied and share place 1.
+	// With two challenges the intervals are wide and meet (a 50 to 100, b 0 to 50): neither is
+	// clearly above the other, so they share place 1.
 	// c: provisional (one of two challenges); score 100 over the challenge it ran, interval
 	// 100 to 100, no place; tokens (0 + 0)/2, no compute figure so efficiency is tokens alone:
 	// 0; speed 0. No solved run in the inputs.
@@ -89,7 +89,7 @@ func TestOverallScores(t *testing.T) {
 	if d := rows[1].Score - 12.5; d > 1e-9 || d < -1e-9 {
 		t.Errorf("b score %v", rows[1].Score)
 	}
-	if a, b, c := rows[0], rows[1], rows[2]; a.IntervalText != "50 to 100" || b.IntervalText != "0 to 50" || !a.Tied || !b.Tied || a.TieGroup != b.TieGroup || a.RankRangeText != "rank #1" || b.RankRangeText != "rank #2" || c.IntervalText != "100 to 100" || c.RankRangeText != "" || c.Tied {
+	if a, b, c := rows[0], rows[1], rows[2]; a.IntervalText != "50 to 100" || b.IntervalText != "0 to 50" || !a.Tied || !b.Tied || a.RankRangeText != "rank #1" || b.RankRangeText != "rank #2" || c.IntervalText != "100 to 100" || c.RankRangeText != "" || c.Tied {
 		t.Errorf("intervals and ties: %+v", rows)
 	}
 	// Equal scores order by solve rate, then efficiency, then name, and are tied.

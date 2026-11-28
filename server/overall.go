@@ -18,8 +18,9 @@ import (
 // failed, which a benchmark run is only when it ended done, cap_hit or timeout (benchEndReasons);
 // a run that ended in an error is never uploaded, and one the grader could not grade is not
 // passed or failed. Beside the score, a two-level bootstrap (bootstrapScores) gives its 95%
-// interval and the model's rank range, and rows whose intervals overlap are tied (tieGroups):
-// they share a place, the place of the group's first row.
+// interval and the model's rank range. A model's place is 1 + the number of ranked models
+// whose whole interval is above its own (intervalPlaces), so models the runs cannot tell apart
+// share a place.
 //
 // Efficiency and speed are shown beside the score but are not part of it: tokens are not
 // comparable across tokenizers and time depends on the machine. Both come from the model's
@@ -76,25 +77,7 @@ type overallRow struct {
 	RankLow, RankHigh          int     // the 95% rank range; 0 when provisional
 	IntervalText               string  // "82 to 94"
 	RankRangeText              string  // "rank #2 to #4", "" when provisional
-	Tied                       bool    // the row shares its place with another
-	TieGroup                   int     // the tie group's index on the board
-}
-
-// RowClass is the row's classes: the current model, and a tied row's group, which alternates
-// between two marks so that two tie groups next to each other stay apart.
-func (x overallRow) RowClass() string {
-	return rowClass(x.Current, x.Tied, x.TieGroup)
-}
-
-func rowClass(current, tied bool, group int) string {
-	var c []string
-	if current {
-		c = append(c, "current-model")
-	}
-	if tied {
-		c = append(c, "tied", []string{"tie-a", "tie-b"}[group%2])
-	}
-	return strings.Join(c, " ")
+	Tied                       bool    // another ranked model has the same place
 }
 
 // boardPlace scales a 0-based place on a board of n rows from 1 (first) to 0 (last).
@@ -214,16 +197,16 @@ func overallScores(in overallInput) []overallRow {
 		isRanked[x.Model] = ranked(x)
 	}
 	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked)
-	spans := make([]tieSpan, len(rows))
+	spans := make([]placeSpan, len(rows))
 	for i := range rows {
 		s := stats[rows[i].Model]
 		rows[i].Low, rows[i].High, rows[i].RankLow, rows[i].RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
 		rows[i].IntervalText, rows[i].RankRangeText = intervalText(s.Low, s.High), rankRangeText(s.RankLow, s.RankHigh)
-		spans[i] = tieSpan{Low: s.Low, High: s.High, Ranked: ranked(rows[i])}
+		spans[i] = placeSpan{Low: s.Low, High: s.High, Ranked: ranked(rows[i])}
 	}
-	place, group, size := tieGroups(spans)
+	place, shared := intervalPlaces(spans)
 	for i := range rows {
-		rows[i].Rank, rows[i].TieGroup, rows[i].Tied = place[i], group[i], size[i] > 1
+		rows[i].Rank, rows[i].Tied = place[i], shared[i]
 	}
 	return rows
 }
