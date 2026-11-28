@@ -23,6 +23,8 @@ invalid = {
     "04-raw-text-values.patch": (4, 12),
     "05-split-before-decode-naive.patch": (4, 14),
     "06-keep-literal-newlines.patch": (4, 13),
+    "07-collapse-wrap-spaces.patch": (4, 15),
+    "08-list-unescape-commas-only.patch": (4, 15),
 }
 # A hung test run fails the check instead of stalling the script.
 TIMEOUT = 600

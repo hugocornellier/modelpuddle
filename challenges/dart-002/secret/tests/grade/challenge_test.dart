@@ -87,8 +87,10 @@ void main() {
         r' the hiring plan\, and fin',
         ' ish with',
         '  questions.',
+        '   Coffee is on us.',
       ]));
-      expect(event.description, 'We will go over the numbers for Q3, then the hiring plan, and finish with questions.');
+      expect(event.description,
+          'We will go over the numbers for Q3, then the hiring plan, and finish with questions.  Coffee is on us.');
     });
 
     test('a tab-wrapped description is complete, with no warning', () {
@@ -198,7 +200,7 @@ void main() {
       description: r'Your files are on \\fs01\new-hires\notes.txt; the forms, the handbook and the badge '
           'request are in the same folder.\n'
           r'Type \n in the chat to start a new line, and bring your laptop, charger and a photo ID.',
-      categories: ['Lee, Sam', 'Planning', 'Onboarding'],
+      categories: ['Lee, Sam', 'Planning; Q3', r'Ops\Infra', 'Onboarding'],
     );
     final text = writeCalendar(Calendar(events: [event]));
     final back = parseCalendar(text);

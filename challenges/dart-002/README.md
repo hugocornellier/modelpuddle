@@ -88,6 +88,8 @@ Each invalid fix passes public 4/4 and fails a named set of hidden tests:
 | 04-raw-text-values | 12/16 | stops decoding TEXT in `decodeValue` and keeps `cleanMultiline`'s, so titles and locations keep their escapes |
 | 05-split-before-decode-naive | 14/16 | splits lists before decoding, but on every comma, escaped or not |
 | 06-keep-literal-newlines | 13/16 | replaces the second decode with `replaceAll(r'\n', '\n')`, keeping the doc comment's "literal \n" feature, which still breaks `\\new-hires` |
+| 07-collapse-wrap-spaces | 15/16 | keeps one space for a run of leading spaces after the wrap marker, so a wrap followed by two spaces loses one |
+| 08-list-unescape-commas-only | 15/16 | splits lists with a lookbehind, then turns only `\,` into a comma, so `\;` and `\\` stay encoded in categories |
 
 The admin self-test picks the first sorted invalid fix, 01-space-only-fold.
 
@@ -96,7 +98,8 @@ on (line splitting, `unfoldLines`, `unescapeText`, `splitTextList`, the TEXT
 and TEXT list cases of `decodeValue`, `cleanMultiline`, `escapeText` and the
 writer's `foldLine`): 42 mutants, 4 declared equivalent with
 reasons, each checked to really survive. It fails below a 90% kill rate. At
-authoring (2026-11-27) it killed 37 of 38 non-equivalent mutants (97.4%). The
+authoring (2026-11-27) it killed 37 of 38 non-equivalent mutants (97.4%),
+and the same again after the review added two test lines. The
 one survivor writes a raw line break for a lone carriage return in
 `escapeText`; no test text holds a lone carriage return, since the ticket says
 nothing about one.
@@ -106,7 +109,7 @@ On 2026-11-27 the reference fix ran 20
 times in a row through `run-tests.sh` (public 4/4 and grade 16/16 every
 time), and once more under each of TZ=America/Los_Angeles, Asia/Kolkata and
 Pacific/Chatham (a copy of the wrapper with its `TZ=UTC` replaced): all
-green. Every run was under `nice -n 15` with a hard timeout.
+green. After the review's test changes it ran 20 more times, all green. Every run was under `nice -n 15` with a hard timeout.
 
 Originality: every line of `lib/`, the tests and the fixes was written for
 this challenge, from scratch, without consulting or fetching any outside

@@ -36,7 +36,7 @@ Windows line endings, or Unix ones with `eol: '\n'`; `onlyEvent` also checks tha
 | `a wrap just before a space keeps the space` (also public) | the ticket's "Bring your laptop" description | T2 |
 | `a wrap before a space keeps it in titles and locations` | title and location wrapped before a space; agenda line | T2 ("titles, locations"), T9 (`\,`) |
 | `a wrap inside a word joins the word` | title and description wrapped mid-word | T3 (passes on the stub) |
-| `a line wrapped several times keeps every space` | four wraps, before spaces, after a trailing space and mid-word | T2, T3, T5 |
+| `a line wrapped several times keeps every space` | five wraps, before spaces, after a trailing space, mid-word, and a wrap followed by two spaces of text | T2, T3, T5 |
 | `a tab-wrapped description is complete, with no warning` | a tab wrap mid-word; no warning | T4 |
 | `after a tab wrap, a space is part of the text` | tab then space in a title and a description | T4, T5 |
 | `wrapped lines work with Unix line endings` | space and tab wraps in an LF-only file; no warning | T6 with T2, T4, T5 |
@@ -47,7 +47,7 @@ Windows line endings, or Unix ones with `eol: '\n'`; `onlyEvent` also checks tha
 | `a share path in a title or location keeps its backslashes` | doubled backslashes in a title and a location | T8 ("titles, locations", passes on the stub) |
 | `a category with an escaped comma stays whole` | the ticket's `Lee\, Sam,Planning` | T10 |
 | `commas without a backslash separate categories` | `Ops,Planning,Q3` | T10 (passes on the stub) |
-| `exporting and importing gives back the same text` | writeCalendar then parseCalendar of an event whose title, location and description are longer than one line, with a share path, a literal backslash-n, commas, semicolons, a line break and a category with a comma; no warning | T11 with T2, T8, T10 |
+| `exporting and importing gives back the same text` | writeCalendar then parseCalendar of an event whose title, location and description are longer than one line, with a share path, a literal backslash-n, commas, semicolons, a line break, a category with a comma, and categories with a semicolon and a backslash; no warning | T11 with T2, T8, T10 |
 
 No hidden test checks anything the ticket does not state: line lengths, where the writer wraps, unknown escapes,
 trailing backslashes, blank lines and trailing spaces in descriptions, line numbers in warnings, alarms,
