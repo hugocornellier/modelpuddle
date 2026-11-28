@@ -17,7 +17,7 @@ import tempfile
 
 import ppcrun
 
-HOST_TIMEOUT = 60
+HOST_TIMEOUT = 5  # under puddle_report.FUNCTION_TIMEOUT; a real host run takes milliseconds, and five grade tests call track_get
 
 
 def s32(v):

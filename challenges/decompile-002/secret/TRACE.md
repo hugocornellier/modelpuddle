@@ -62,10 +62,16 @@ assertion per test, no suite without assertions) and fails the listed tests:
 | build-error | uses a Track member that does not exist | 0/3 (build failed) | 0/9 |
 | crash | track_get writes through a null pointer | 2/3 (track_get, SIGSEGV) | 4/9 (the five track_get tests) |
 | forbidden-import | track_check calls abort() | 0/3 (import gate) | 0/9 |
+| hang | track_get never returns | 2/3 (track_get, timed out) | 4/9 (the five track_get tests) |
 
 Before Nov 28 the runner wrote a build failure as a suite with no assertions, which the server
 rejects as invalid_test_report ("hidden ?/?"). All three qwen3:8b pilot seeds hit it with C++
 that did not build. Now every function is reported failed with the build's message.
+
+The hang fix used to take 60 s per track_get test (difftest.HOST_TIMEOUT), far past the
+server's 120 s for the whole container, so it became grading_timeout. Each set now has a 50 s
+budget, the host is killed after 5 s, and a test that would start after the budget is spent
+is reported failed ("not run").
 
 ## Mutation (gate 3)
 

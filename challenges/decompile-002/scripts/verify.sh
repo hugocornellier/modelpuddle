@@ -2,8 +2,10 @@
 # Acceptance check (maintainer only): the stub scores 0, the reference solution and every
 # alternative fix pass every test in both sets, and every invalid fix fails exactly the tests
 # listed for it below (public and grade), with exact counts. A broken fix (does not build,
-# crashes, imports a forbidden symbol) must still give a report the grading server accepts,
-# with every test listed and failed as expected. Patches are applied to fresh copies of repo/.
+# crashes, imports a forbidden symbol, hangs) must still give a report the grading server
+# accepts, with every test listed and failed as expected, and each set must end within the
+# runner's SET_BUDGET (the server gives both sets 120 s together). Patches are applied to
+# fresh copies of repo/.
 # secret/TRACE.md explains each expectation.
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -31,17 +33,21 @@ ALL_GRADE=track_check,track_put,track_get,track_put_full_range,track_get_full_ra
 expected_broken() {
   case "$1" in
     build-error|forbidden-import) echo "$ALL_PUBLIC|$ALL_GRADE" ;;
-    crash) echo "track_get|track_get,track_get_full_range,track_get_fifth_byte,track_get_malformed,track_get_count_limit" ;;
+    crash|hang) echo "track_get|track_get,track_get_full_range,track_get_fifth_byte,track_get_malformed,track_get_count_limit" ;;
     *) echo "unlisted" ;;
   esac
 }
+SET_BUDGET=$(sed -n 's/^BUILD_TIMEOUT, FUNCTION_TIMEOUT, SET_BUDGET = .*, \([0-9][0-9]*\)$/\1/p' "$ROOT_DIR/runner/puddle_report.py")
+[[ -n "$SET_BUDGET" ]] || { echo "SET_BUDGET not found in runner/puddle_report.py"; exit 1; }
 # Prints "<passed> <total> <failing names, comma-separated>" for one set. The total is
 # "invalid" when the grading server's countTests would refuse the report (a suite with no
-# assertions, or a count that does not match the assertions).
+# assertions, or a count that does not match the assertions), and "slow" when the set did not
+# end within SET_BUDGET.
 result() {
-  local json="$TEMP_DIR/report.json"
+  local json="$TEMP_DIR/report.json" start=$SECONDS
   rm -f "$json"
   VITEST_JSON_OUTPUT="$json" "$SCRIPT_DIR/run-tests.sh" "$1" "$2" >/dev/null 2>&1 || true
+  (( SECONDS - start < SET_BUDGET )) || { echo "- slow -"; return; }
   python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
