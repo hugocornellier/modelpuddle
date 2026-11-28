@@ -58,30 +58,30 @@ type overallInput struct {
 }
 
 type overallRow struct {
-	Rank                       int // the place, shared by a tie group; 0: provisional, not ranked
-	Model, URL                 string
-	Think, Current             bool
-	Solved, Graded, Covered    int
-	Total                      int // challenges in the scope
-	SolveRate                  float64
-	Compute, Speed, Score      float64 // compute and speed are board scores, 0 to 1
-	HasCompute                 bool    // the model's active parameter count is known
-	ScoreText, RateText        string
-	ComputeText, SpeedText     string      // the board scores out of 100; ComputeText is "" without one
-	ComputePerSolve            string      // median nominal compute of a solved run, "" when none
-	MedianTime                 string      // median inference of a quiet solved run, "" when none
-	Peak                       *peakMemory // nil: not measured at the bench's context
-	PercentText, ChallengeText string
-	Provisional                string  // why the model is not ranked, "" when it is
-	ProvisionalDetail          string  // the same, challenge by challenge: "only 2 runs on webdev-001"
-	FirstProvisional           bool    // the first provisional row, under the board's divider
-	Color                      int     // the model's dot, as on /bench
-	Low, High                  float64 // the score's 95% interval
-	RankLow, RankHigh          int     // the 95% rank range; 0 when provisional
-	IntervalText               string  // "82 to 94"
-	RankRangeText              string  // "rank in redraws #2 to #4", "" when provisional
-	Tied                       bool    // another ranked model has the same place
-	ScoreLine, ScoreTitle      string  // the line under the score (scoreLine) and its tooltip
+	Rank                    int // the place, shared by a tie group; 0: provisional, not ranked
+	Model, URL              string
+	Think, Current          bool
+	Solved, Graded, Covered int
+	Total                   int // challenges in the scope
+	SolveRate               float64
+	Compute, Speed, Score   float64 // compute and speed are board scores, 0 to 1
+	HasCompute              bool    // the model's active parameter count is known
+	ScoreText, RateText     string
+	ComputeText, SpeedText  string      // the board scores out of 100; ComputeText is "" without one
+	ComputePerSolve         string      // median nominal compute of a solved run, "" when none
+	MedianTime              string      // median inference of a quiet solved run, "" when none
+	Peak                    *peakMemory // nil: not measured at the bench's context
+	PercentText             string
+	Provisional             string  // why the model is not ranked, "" when it is
+	ProvisionalDetail       string  // the same, challenge by challenge: "only 2 runs on webdev-001"
+	FirstProvisional        bool    // the first provisional row, under the board's divider
+	Color                   int     // the model's dot, as on /bench
+	Low, High               float64 // the score's 95% interval
+	RankLow, RankHigh       int     // the 95% rank range; 0 when provisional
+	IntervalText            string  // "82 to 94"
+	RankRangeText           string  // "rank in redraws #2 to #4", "" when provisional
+	Tied                    bool    // another ranked model has the same place
+	ScoreLine, ScoreTitle   string  // the line under the score (scoreLine) and its tooltip
 }
 
 // AboveText says how many ranked models are clearly above the row (its place less 1), which
@@ -233,7 +233,6 @@ func overallScores(in overallInput) []overallRow {
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
 		x.SpeedText = fmt.Sprintf("%.0f", 100*x.Speed)
-		x.ChallengeText = fmt.Sprintf("%d/%d", x.Covered, x.Total)
 		switch {
 		case x.Total == 0:
 			x.Provisional = "no challenges"

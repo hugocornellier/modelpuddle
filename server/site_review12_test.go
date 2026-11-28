@@ -247,7 +247,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	runs := `<small class="mono score-interval" title="provisional, so not placed; 95% interval over the challenges it has run: 100 to 100">(2 runs on 1 of 2 challenges)</small>`
-	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="8">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="10">Provisional (not placed)</td></tr>`} {
+	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="9">Provisional (not placed)</td></tr>`} {
 		page := env.get(path)
 		i, j, k := strings.Index(page, `href="/model/ranked"`), strings.Index(page, divider), strings.Index(page, `href="/model/newcomer"`)
 		if strings.Count(page, divider) != 1 || !(i < j && j < k) || !strings.Contains(page, runs) {
