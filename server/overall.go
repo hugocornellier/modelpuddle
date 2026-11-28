@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -35,10 +36,10 @@ import (
 // (shown as n/a, size unknown) rather than a last place it may not deserve. Tokens are not
 // scored on their own: they are not comparable across tokenizers, and compute already counts
 // them, weighted by model size.
-// Models are ordered by shown score, then within a shared place by shown speed rating (faster
-// first, a model with no speed value after those with one), then the share of hidden tests
-// passed (hiddenShare), then name (boardBefore), the same on every page; that order never
-// changes a place. Only models with at least overallMinRuns graded runs on every challenge are
+// Models are ordered by shown score, then within a shared place by shown typical time (shorter
+// first, a model with no time after those with one), then shown speed rating (higher first,
+// none last), then the share of hidden tests passed (hiddenShare), then name (boardBefore), the
+// same on every page; that order never changes a place. Only models with at least overallMinRuns graded runs on every challenge are
 // ranked; the rest are listed after them as provisional, with their score over the challenges
 // they cover.
 // The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
@@ -91,11 +92,12 @@ type overallRow struct {
 	Tenths                  int        // the score as shown (ScoreText, one decimal), in tenths (shownTenths)
 	HiddenShare             float64    // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
 	SpeedShown              int        // the speed board score as shown (SpeedText), 0 to 100; -1: no speed value
+	TimeShown               int64      // the typical time as shown (shownTime), in ms; -1: no time
 }
 
 // key is the row as boardBefore orders it.
 func (x overallRow) key(ranked bool) boardKey {
-	return boardKey{Ranked: ranked, Tenths: x.Tenths, Speed: x.SpeedShown, Hidden: x.HiddenShare, Model: x.Model}
+	return boardKey{Ranked: ranked, Tenths: x.Tenths, Time: x.TimeShown, Speed: x.SpeedShown, Hidden: x.HiddenShare, Model: x.Model}
 }
 
 // PlaceTitle is the place cell's tooltip.
@@ -153,15 +155,18 @@ func placeTitle(tied bool) string {
 type boardKey struct {
 	Ranked bool
 	Tenths int     // the shown score in tenths (shownTenths)
+	Time   int64   // the shown typical time in ms (shownTime), shorter is faster; -1: no time
 	Speed  int     // the shown speed rating, 0 to 100 (higher is faster); -1: no speed value
 	Hidden float64 // the hidden share (hiddenShare)
 	Model  string
 }
 
 // boardBefore is the one board order every page uses: ranked models first, then by shown
-// score (tenths), then by shown speed rating (faster first; no speed value goes after any),
-// then by the share of hidden tests passed, then by name. Only the order within a place
-// depends on speed and the hidden share. decided is false when the two rows are the same
+// score (tenths), then by shown typical time (shorter first; no time goes after any), then by
+// shown speed rating (higher first; none goes after any), then by the share of hidden tests
+// passed, then by name. Times and ratings compare as shown, so the visitor sees the faster
+// model first, and two rows showing "19.4 s" fall through to the rating. Only the order within
+// a place depends on speed and the hidden share. decided is false when the two rows are the same
 // model, which a caller may order further.
 func boardBefore(a, b boardKey) (before, decided bool) {
 	switch {
@@ -169,6 +174,11 @@ func boardBefore(a, b boardKey) (before, decided bool) {
 		return a.Ranked, true
 	case a.Tenths != b.Tenths:
 		return a.Tenths > b.Tenths, true
+	case a.Time != b.Time: // -1 (none) is after every time
+		if a.Time < 0 || b.Time < 0 {
+			return b.Time < 0, true
+		}
+		return a.Time < b.Time, true
 	case a.Speed != b.Speed: // -1 (none) is below every rating
 		return a.Speed > b.Speed, true
 	case a.Hidden != b.Hidden:
@@ -258,6 +268,17 @@ func formatTypical(ms int64) string {
 	return text
 }
 
+// shownTime is a typical time as formatTypical shows it, in ms: 19437 ms shows "19.4 s" and is
+// 19400; 61500 ms shows "1 m 02 s" and is 62000. The tie order compares these, so what is shown
+// is what orders.
+func shownTime(ms int64) int64 {
+	if ms < 60000 { // the same %.1f as formatInference, so a half rounds as the text does
+		seconds, _ := strconv.ParseFloat(fmt.Sprintf("%.1f", float64(ms)/1000), 64)
+		return int64(math.Round(seconds*10)) * 100
+	}
+	return (ms + 500) / 1000 * 1000
+}
+
 // typicalMeaning is the Speed column's header tooltip.
 const typicalMeaning = "typical time: the geometric mean over challenges of each challenge's median quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score)"
 
@@ -299,7 +320,7 @@ func placeOn(board []string, model string) int {
 }
 
 // overallScores computes and orders the overall board: ranked models by shown score (then the
-// speed rating, the hidden share and name: boardBefore), then the provisional ones the same way.
+// typical time, the speed rating, the hidden share and name: boardBefore), then the provisional ones the same way.
 func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
@@ -346,8 +367,9 @@ func overallScores(in overallInput) []overallRow {
 		if f := in.SolvedCompute[model]; len(f) > 0 {
 			x.ComputePerSolve = formatComputeShort(median(f))
 		}
+		x.TimeShown = -1
 		if ms, n := typicalTime(in.QuietMS[model]); n > 0 {
-			x.TypicalTime, x.TimeChallenges = formatTypical(ms), n
+			x.TypicalTime, x.TimeChallenges, x.TimeShown = formatTypical(ms), n, shownTime(ms)
 		}
 		x.Score, _ = passRateScore(counts, in.Challenges)
 		x.Tenths, x.ScoreText = shownTenths(x.Score), scoreText(x.Score)

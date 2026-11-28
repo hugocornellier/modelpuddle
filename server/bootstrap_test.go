@@ -191,7 +191,7 @@ func TestPlainScoreOnPages(t *testing.T) {
 	for _, want := range []string{
 		"Score is the percentage of runs solved, averaged over the challenges so each counts the same (100.0 = every run of every challenge solved). Models with the same Score share a place.",
 		"each model's profile page shows the 95% range of its Score and how many runs it stands on",
-		"(1, =2, =2, 4)", "then by name; that order never changes the place",
+		"(1, =2, =2, 4)", "then by name. That order never changes the place.",
 		"A model that passes every seed of every challenge has the range 100.0 to 100.0",
 		"The range does not decide places.",
 		"Speed depends on the machine; compute depends on the model's size.",

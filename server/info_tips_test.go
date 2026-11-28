@@ -34,7 +34,7 @@ func TestExplanationsFoldedInInfoTips(t *testing.T) {
 		{"/c/abc-001", "How this board works", "<p>Fastest ranks by inference time, which depends on the hardware."},
 		{"/c/abc-001?sort=compute", "How this board works", "<p>Least compute ranks by "},
 		{"/c/abc-001?preset=minimal", "How this board works", "<p>One row per model, ranked by Score"},
-		{"/model/solid", "How scoring works", "The faster model is listed first."},
+		{"/model/solid", "How scoring works", "The faster model (shorter avg time per challenge) is listed first."},
 		{"/model/solid", "What the columns mean", "<p>Best time: the fastest solved run on a "},
 	} {
 		page := env.get(tc.path)
@@ -64,7 +64,7 @@ func TestExplanationsFoldedInInfoTips(t *testing.T) {
 	}
 	// The tie order: the faster model first, on the toggles and in /about.
 	about := env.get("/about")
-	for _, want := range []string{"Within a shared place, the faster model (the higher speed rating) is listed first, then the one whose runs passed more hidden tests, then by name; that order never changes the place.", "Within a shared place, the faster model is listed first.</dd>"} {
+	for _, want := range []string{"Within a shared place, the faster model (shorter avg time per challenge) is listed first. Equal times go by the higher speed rating, then the one whose runs passed more hidden tests, then by name. That order never changes the place.", "Within a shared place, the faster model (shorter avg time per challenge) is listed first.</dd>"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("/about lacks %q", want)
 		}

@@ -60,9 +60,9 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 	}
 }
 
-// One order on every board: shown score, then the speed rating, then the share of hidden tests
-// passed, then the name. These models have no quiet run, so no speed value: the hidden share
-// decides.
+// One order on every board: shown score, then the shown typical time, then the speed rating,
+// then the share of hidden tests passed, then the name. These models have no quiet run, so no
+// time and no speed value: the hidden share decides.
 // The hidden share counts a solved run as every test, a failed run's hidden_passed over the
 // challenge's full suite, and a blank or build-collapsed total as none. It orders rows within a
 // place and never changes the place.
@@ -114,34 +114,47 @@ func TestTieOrderHiddenShareThenName(t *testing.T) {
 	if got := strings.Join(order(profile[strings.Index(profile, `id="overall"`):]), " "); !strings.HasPrefix(got, want) {
 		t.Errorf("profile board order %q, want %q", got, want)
 	}
-	// The order itself: ranked first, shown score, speed rating (none last), hidden share, name.
+	// The order itself: ranked first, shown score, shown typical time (shorter first, none last),
+	// speed rating (none last), hidden share, name.
 	for _, c := range []struct {
 		a, b   boardKey
 		before bool
 	}{
-		{boardKey{true, 100, -1, 0, "a"}, boardKey{false, 900, 100, 1, "b"}, true},
-		{boardKey{true, 500, 100, 1, "a"}, boardKey{true, 600, 0, 0, "b"}, false},
-		{boardKey{true, 500, 85, 0.1, "z"}, boardKey{true, 500, 46, 0.9, "a"}, true},
-		{boardKey{true, 500, 0, 0.1, "z"}, boardKey{true, 500, -1, 0.9, "a"}, true},
-		{boardKey{false, 500, 85, 0.1, "z"}, boardKey{false, 500, 46, 0.9, "a"}, true},
-		{boardKey{true, 500, 50, 0.4, "a"}, boardKey{true, 500, 50, 0.9, "b"}, false},
-		{boardKey{true, 500, 50, 0.9, "b"}, boardKey{true, 500, 50, 0.4, "a"}, true},
-		{boardKey{true, 500, -1, 0.5, "b"}, boardKey{true, 500, -1, 0.5, "a"}, false},
-		{boardKey{true, 500, -1, 0.5, "a"}, boardKey{true, 500, -1, 0.5, "b"}, true},
+		{boardKey{true, 100, -1, -1, 0, "a"}, boardKey{false, 900, 1000, 100, 1, "b"}, true},
+		{boardKey{true, 500, 1000, 100, 1, "a"}, boardKey{true, 600, 90000, 0, 0, "b"}, false},
+		{boardKey{true, 500, -1, 85, 0.1, "z"}, boardKey{true, 500, -1, 46, 0.9, "a"}, true},
+		{boardKey{true, 500, -1, 0, 0.1, "z"}, boardKey{true, 500, -1, -1, 0.9, "a"}, true},
+		{boardKey{false, 500, -1, 85, 0.1, "z"}, boardKey{false, 500, -1, 46, 0.9, "a"}, true},
+		{boardKey{true, 500, -1, 50, 0.4, "a"}, boardKey{true, 500, -1, 50, 0.9, "b"}, false},
+		{boardKey{true, 500, -1, 50, 0.9, "b"}, boardKey{true, 500, -1, 50, 0.4, "a"}, true},
+		{boardKey{true, 500, -1, -1, 0.5, "b"}, boardKey{true, 500, -1, -1, 0.5, "a"}, false},
+		{boardKey{true, 500, -1, -1, 0.5, "a"}, boardKey{true, 500, -1, -1, 0.5, "b"}, true},
+		// The shown time wins over a speed rating that says otherwise (19.4 s at 63 before
+		// 20.4 s at 64), whatever the hidden share and name.
+		{boardKey{true, 500, 19400, 63, 0.1, "z"}, boardKey{true, 500, 20400, 64, 0.9, "a"}, true},
+		{boardKey{true, 500, 20400, 64, 0.9, "a"}, boardKey{true, 500, 19400, 63, 0.1, "z"}, false},
+		// A time, however long, goes before no time, whatever the rating.
+		{boardKey{true, 500, 3600000, 0, 0, "z"}, boardKey{true, 500, -1, 100, 1, "a"}, true},
+		{boardKey{true, 500, -1, 100, 1, "a"}, boardKey{true, 500, 3600000, 0, 0, "z"}, false},
+		// 19.42 s and 19.38 s both show "19.4 s", so the speed rating decides.
+		{boardKey{true, 500, shownTime(19420), 64, 0.1, "z"}, boardKey{true, 500, shownTime(19380), 63, 0.9, "a"}, true},
+		{boardKey{true, 500, shownTime(19380), 63, 0.9, "a"}, boardKey{true, 500, shownTime(19420), 64, 0.1, "z"}, false},
+		// 1 m 02 s both ways, then the hidden share.
+		{boardKey{true, 500, shownTime(61600), 50, 0.9, "z"}, boardKey{true, 500, shownTime(62400), 50, 0.1, "a"}, true},
 	} {
 		if got, decided := boardBefore(c.a, c.b); got != c.before || !decided {
 			t.Errorf("boardBefore %+v = %v %v", c, got, decided)
 		}
 	}
-	if _, decided := boardBefore(boardKey{true, 500, 50, 0.5, "a"}, boardKey{true, 500, 50, 0.5, "a"}); decided {
+	if _, decided := boardBefore(boardKey{true, 500, 19400, 50, 0.5, "a"}, boardKey{true, 500, 19400, 50, 0.5, "a"}); decided {
 		t.Error("the same model is left to the caller")
 	}
 }
 
-// Within a shared place the faster model comes first, before the hidden share and the name: on
-// the Fastest boards z-fast is first and a-slow last (speed 100 and 0), and a-none, with no quiet
-// run, has no speed value and comes after both, though its hidden share is the highest and its
-// name the first. The places stay =2.
+// Within a shared place the faster model comes first, before the hidden share and the name:
+// z-fast shows the shorter time (1.0 s against 5.0 s; speed 100 and 0), and a-none, with no quiet
+// run, has no time and no speed value and comes after both, though its hidden share is the
+// highest and its name the first. The places stay =2.
 func TestTieOrderFasterFirst(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
@@ -201,6 +214,78 @@ func TestTieOrderFasterFirst(t *testing.T) {
 	}
 	if strings.Count(board, tied) != 3 {
 		t.Error("profile board: the three models at 50.0 share =2 whatever their speed")
+	}
+}
+
+// The tie order goes by the time the visitor reads, not the speed rating, when they disagree.
+// a-rating places better on the Fastest boards (first on abc-001 by 50 ms, second on abc-002:
+// rating 83), but z-time shows the shorter time (3.2 s against 8.9 s; rating 67), so z-time is
+// listed first. By name or rating alone the order would differ. The places stay =2.
+func TestTieOrderShownTimeOverRating(t *testing.T) {
+	env := newBenchEnv(t)
+	fix, almost := []byte(fixPatch), []byte(almostPatch)
+	ms := map[string]map[string]int{
+		"solid":    {"abc-001": 20000, "abc-002": 20000},
+		"a-rating": {"abc-001": 10000, "abc-002": 8000},
+		"m-third":  {"abc-001": 10050, "abc-002": 9000},
+		"z-time":   {"abc-001": 10100, "abc-002": 1000},
+	}
+	for _, model := range []string{"solid", "a-rating", "m-third", "z-time"} {
+		for _, c := range []string{"abc-001", "abc-002"} {
+			for i := range 6 {
+				patch := almost
+				if i < 3 || model == "solid" {
+					patch = fix
+				}
+				env.bench(env.alice, benchOpts{challenge: c, model: model, patch: patch, tokens: 1000 + 100*i, ms: ms[model][c], endFields: quietMachine(true)})
+			}
+		}
+	}
+	order := func(page string) []string {
+		var names []string
+		for _, m := range regexp.MustCompile(`<a class="model-link" href="/model/([^"]+)"`).FindAllStringSubmatch(page, -1) {
+			names = append(names, m[1])
+		}
+		return names
+	}
+	want := "solid z-time a-rating m-third"
+	tied := `<span class="place tie-place" title="shared: another model has the same score · place = 1 &#43; the number of models with a higher score">=2</span>`
+	for _, path := range []string{"/", "/bench", "/model/m-third"} {
+		page := env.get(path)
+		if i := strings.Index(page, `id="overall"`); path == "/model/m-third" && i >= 0 {
+			page = page[i:]
+		}
+		if got := strings.Join(order(page), " "); !strings.HasPrefix(got, want) {
+			t.Errorf("%s order %q, want %q", path, got, want)
+		}
+		if strings.Count(page, tied) != 3 {
+			t.Errorf("%s: the three models at 50.0 share =2 whatever their speed", path)
+		}
+		for _, shown := range []string{">3.2 s</span>", ">8.9 s</span>", ">9.5 s</span>", ">speed rating 83</small>", ">speed rating 67</small>", ">speed rating 50</small>"} {
+			if !strings.Contains(page, shown) {
+				t.Errorf("%s lacks %q the order stands on", path, shown)
+			}
+		}
+	}
+}
+
+// shownTime is the typical time at the precision formatTypical shows: two times are equal to
+// it exactly when their text is, and it never goes down as the time goes up. The one pair of
+// texts for the same time, "60.0 s" (59.95 s to 59.999 s) and "1 m 00 s", are equal too.
+func TestShownTimeMatchesText(t *testing.T) {
+	prev, prevText := shownTime(0), formatTypical(0)
+	for ms := int64(1); ms <= 4000000; ms++ {
+		got, text := shownTime(ms), formatTypical(ms)
+		sameText := text == prevText || prevText == "60.0 s" && text == "1 m 00 s"
+		if got < prev || (got == prev) != sameText {
+			t.Fatalf("shownTime(%d) = %d (%q) after %d (%q)", ms, got, text, prev, prevText)
+		}
+		prev, prevText = got, text
+	}
+	for ms, want := range map[int64]int64{19437: 19400, 19450: 19400, 19451: 19500, 59960: 60000, 61499: 61000, 61500: 62000} {
+		if got := shownTime(ms); got != want {
+			t.Errorf("shownTime(%d) = %d, want %d", ms, got, want)
+		}
 	}
 }
 

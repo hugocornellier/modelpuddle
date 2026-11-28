@@ -769,6 +769,7 @@ type benchRow struct {
 	tenths                            int     // the model's shown score in tenths (shownTenths)
 	hidden                            float64 // the model's hidden share (hiddenShare), for the order of equal scores
 	speed                             int     // the model's shown speed rating (SpeedShown), for the order of equal scores
+	time                              int64   // the model's shown typical time (TimeShown), for the order of equal scores
 	ranked                            bool
 	computePerSolve, tokensPerSolve   int64 // -1: no solves (compute: none with a parameter count)
 	bestTokens                        int64
@@ -806,7 +807,8 @@ func median(values []int64) int64 {
 // the same overallScores. Rows rank by their model's overall score (overallScores) over
 // the same runs, so /bench and the home page agree; places follow the shown score
 // (scorePlaces). Models the score leaves provisional come after the ranked ones. Rows are in
-// the home page's order (boardBefore: shown score, speed rating, hidden share, name); rows of
+// the home page's order (boardBefore: shown score, the model's typical time, speed rating,
+// hidden share, name); rows of
 // one model go by solve rate, then compute per solve, then tokens per solve (for a row with no
 // parameter count), then more runs.
 // With every the score counts every challenge (as the home page does); otherwise only
@@ -912,7 +914,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 		if x.Challenges < score.Covered { // another row of the model covers the rest
 			x.RowCoverage = fmt.Sprintf("this setup ran %d of %d challenges", x.Challenges, len(in.Challenges))
 		}
-		x.tenths, x.hidden, x.speed = score.Tenths, score.HiddenShare, score.SpeedShown
+		x.tenths, x.hidden, x.speed, x.time = score.Tenths, score.HiddenShare, score.SpeedShown, score.TimeShown
 		x.SpeedText, x.ComputeText = score.SpeedText, score.ComputeText
 		x.computePerSolve, x.tokensPerSolve, x.ComputePerSolve, x.TypicalTime = -1, -1, "no solves", "no solves"
 		if len(g.tokens) > 0 {
@@ -944,8 +946,8 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 	}
 	sort.SliceStable(board, func(i, j int) bool {
 		a, b := board[i], board[j]
-		ka := boardKey{Ranked: a.ranked, Tenths: a.tenths, Speed: a.speed, Hidden: a.hidden, Model: a.Model}
-		kb := boardKey{Ranked: b.ranked, Tenths: b.tenths, Speed: b.speed, Hidden: b.hidden, Model: b.Model}
+		ka := boardKey{Ranked: a.ranked, Tenths: a.tenths, Time: a.time, Speed: a.speed, Hidden: a.hidden, Model: a.Model}
+		kb := boardKey{Ranked: b.ranked, Tenths: b.tenths, Time: b.time, Speed: b.speed, Hidden: b.hidden, Model: b.Model}
 		if before, decided := boardBefore(ka, kb); decided {
 			return before
 		}
@@ -1167,7 +1169,7 @@ func benchQuery(r *http.Request) (string, string, bool) {
 
 // benchExplanation is a template fragment: the boards' shared note on how benchmark runs are
 // made and ranked, folded in an info toggle.
-const benchExplanation = `<details class="info-tip"><summary>How this board works</summary><div class="info-body"><p>{{if eq .Preset "custom"}}Custom prompts: a person wrote each one. Each gets its own board, never mixed with Minimal or Guided.{{else if eq .Preset "guided"}}Guided prompt: the task plus a work plan. Find the code, explain the cause, make the smallest fix, test.{{else}}Minimal prompt: the model gets the task and nothing on how to work.{{end}}</p><p>No human help. Every model gets the same fixed <a href="/about#nudges" target="_top">nudge</a>.</p><p>Placed models have at least 3 seeded runs per challenge. Every graded run counts.</p><p>One row per model, ranked by Score: the share of runs solved, averaged over the challenges.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). The faster model is listed first. Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>Speed and compute ratings are not part of the Score. Speed counts only runs on a <a href="/about#quiet" target="_top">quiet machine</a>.{{if .Overall}} Its time is the average per challenge.{{end}}</p><p>Runs are self-reported. The server grades every one. <a href="/about#uploads" target="_top">Who runs them and what gets uploaded</a>.</p><p class="info-more"><a href="/about#scoring" target="_top">How scoring works</a></p></div></details>`
+const benchExplanation = `<details class="info-tip"><summary>How this board works</summary><div class="info-body"><p>{{if eq .Preset "custom"}}Custom prompts: a person wrote each one. Each gets its own board, never mixed with Minimal or Guided.{{else if eq .Preset "guided"}}Guided prompt: the task plus a work plan. Find the code, explain the cause, make the smallest fix, test.{{else}}Minimal prompt: the model gets the task and nothing on how to work.{{end}}</p><p>No human help. Every model gets the same fixed <a href="/about#nudges" target="_top">nudge</a>.</p><p>Placed models have at least 3 seeded runs per challenge. Every graded run counts.</p><p>One row per model, ranked by Score: the share of runs solved, averaged over the challenges.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). The faster model (shorter avg time per challenge) is listed first. Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>Speed and compute ratings are not part of the Score. Speed counts only runs on a <a href="/about#quiet" target="_top">quiet machine</a>.{{if .Overall}} Its time is the average per challenge.{{end}}</p><p>Runs are self-reported. The server grades every one. <a href="/about#uploads" target="_top">Who runs them and what gets uploaded</a>.</p><p class="info-more"><a href="/about#scoring" target="_top">How scoring works</a></p></div></details>`
 
 // challengeBenchBoard fills the challenge page's Benchmark board for one preset and prompt
 // version (/c/<id>?preset=...&prompt=..., linked from /bench and run pages).
