@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Acceptance check (maintainer only): the stub scores 0, the reference solution and every
+# alternative fix pass every test in both sets, and every invalid fix fails exactly the tests
+# listed for it below (public and grade), with exact counts. Patches are applied to fresh
+# copies of repo/. secret/TRACE.md explains each expectation.
+set -euo pipefail
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+TEMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TEMP_DIR"' EXIT
+FAILURES=0
+PUBLIC_TOTAL=3
+GRADE_TOTAL=9
+# invalid fix -> "failing public tests|failing grade tests" (comma-separated, in test order)
+expected_failures() {
+  case "$1" in
+    01-zigzag-xor-low-bit) echo "track_get|track_get,track_get_full_range,track_get_fifth_byte,track_get_malformed,track_get_count_limit" ;;
+    02-put-signed-zigzag) echo "|track_put_full_range" ;;
+    03-get-signed-shift) echo "|track_get_full_range,track_get_fifth_byte,track_get_malformed" ;;
+    04-get-wide-accumulator) echo "|track_get_fifth_byte,track_get_malformed" ;;
+    05-malformed-skips-check) echo "|track_get_malformed" ;;
+    06-count-limit-int) echo "|track_put_count_limit,track_get_count_limit" ;;
+    *) echo "unlisted" ;;
+  esac
+}
+# Prints "<passed> <total> <failing names, comma-separated>" for one set.
+result() {
+  local json="$TEMP_DIR/report.json"
+  rm -f "$json"
+  VITEST_JSON_OUTPUT="$json" "$SCRIPT_DIR/run-tests.sh" "$1" "$2" >/dev/null 2>&1 || true
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+tests = [a for r in d["testResults"] for a in r["assertionResults"]]
+failed = ",".join(a["title"] for a in tests if a["status"] != "passed")
+print(d["numPassedTests"], d["numTotalTests"], failed or "-")' "$json"
+}
+check() {
+  local label=$1 patch=$2 want_pub=$3 want_grade=$4 dir="$TEMP_DIR/ws-$1"
+  mkdir -p "$dir"; cp -R "$ROOT_DIR/repo/." "$dir/"
+  [[ "$patch" == "-" ]] || (cd "$dir" && patch -p1 -s --fuzz=0 < "$patch")
+  local pub grade ok=1
+  pub=$(result public "$dir"); grade=$(result grade "$dir")
+  read -r pp pt pf <<<"$pub"; read -r gp gt gf <<<"$grade"
+  [[ $pt == "$PUBLIC_TOTAL" && $gt == "$GRADE_TOTAL" ]] || ok=0
+  if [[ "$want_pub" == "stub" ]]; then
+    [[ $pp == 0 && $gp == 0 ]] || ok=0
+  else
+    [[ "$pf" == "${want_pub:--}" && "$gf" == "${want_grade:--}" ]] || ok=0
+  fi
+  if [[ $ok == 1 ]]; then echo "ok    $label: public $pp/$pt, grade $gp/$gt (failing: ${gf})"
+  else echo "FAIL  $label: public $pp/$pt failing $pf, grade $gp/$gt failing $gf (expected public ${want_pub:--}, grade ${want_grade:--})"; FAILURES=$((FAILURES + 1)); fi
+}
+check stub - stub stub
+check solution "$ROOT_DIR/secret/solution.patch" "" ""
+for p in "$ROOT_DIR"/secret/alt-fixes/*.patch; do check "alt-$(basename "$p" .patch)" "$p" "" ""; done
+for p in "$ROOT_DIR"/secret/invalid-fixes/*.patch; do
+  name=$(basename "$p" .patch); want=$(expected_failures "$name")
+  check "invalid-$name" "$p" "${want%%|*}" "${want##*|}"
+done
+[[ $FAILURES -eq 0 ]] && echo "all checks passed" || { echo "$FAILURES check(s) failed"; exit 1; }

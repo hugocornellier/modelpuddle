@@ -1,0 +1,12 @@
+id: decompile-002
+kind: decompile
+status: draft
+title: Decompile a PowerPC delta codec
+difficulty: medium
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60
