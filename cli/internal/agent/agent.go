@@ -164,13 +164,19 @@ func (a *Agent) Total() int { return a.PromptTokens + a.EvalTokens }
 
 // thinkingEstimate splits a reply's generated tokens between its thinking and its answer in
 // proportion to their text lengths: Ollama reports one token count for both, and the
-// streamed chunks are not one token each, so an exact split is not available.
+// streamed chunks are not one token each, so an exact split is not available. The answer is
+// the text and the tool calls (each one's name and JSON arguments), which are generated
+// tokens too.
 func thinkingEstimate(resp api.ChatResponse) int {
-	think, content := len(resp.Message.Thinking), len(resp.Message.Content)
+	think, answer := len(resp.Message.Thinking), len(resp.Message.Content)
 	if think == 0 || resp.EvalCount == 0 {
 		return 0
 	}
-	return int(math.Round(float64(resp.EvalCount) * float64(think) / float64(think+content)))
+	for _, call := range resp.Message.ToolCalls {
+		args, _ := json.Marshal(call.Function.Arguments)
+		answer += len(call.Function.Name) + len(args)
+	}
+	return int(math.Round(float64(resp.EvalCount) * float64(think) / float64(think+answer)))
 }
 func nullableString(s string) any {
 	if s == "" {

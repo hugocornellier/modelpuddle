@@ -26,7 +26,7 @@ func TestPlayerTablesAgree(t *testing.T) {
 			t.Errorf("%s does not show the ID, title and track the same way: %s", name, html)
 		}
 	}
-	if !strings.Contains(recent, "<thead><tr><th>Challenge</th><th>Result</th><th>Track</th><th>Date</th>") || !strings.Contains(recent, cell+`<td class="result-cell">All tests passed</td><td>Benchmark · minimal</td><td class="mono">`) {
+	if !strings.Contains(recent, "<thead><tr><th>Challenge</th><th>Result</th><th>Track</th><th>Date (UTC)</th>") || !strings.Contains(recent, cell+`<td class="result-cell">All tests passed</td><td>Benchmark · minimal</td><td class="mono">`) {
 		t.Error("Recent runs does not lead with the challenge and its result")
 	}
 	css := string(mustAsset(t, "static/style.css"))

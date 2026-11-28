@@ -32,9 +32,10 @@ import (
 // part, so its efficiency is tokens alone; otherwise efficiency is the mean of the two. Speed is
 // the mean of the Fastest places (quiet runs only); an unsolved challenge counts 0, and a solved
 // challenge with no quiet run is left out, since a busy machine says nothing about the model.
-// Models are ordered by score, then solve rate. Only models with at least overallMinRuns
-// graded runs on every challenge are ranked; the rest are listed after them as provisional,
-// with their score over the challenges they cover.
+// Models are ordered by score, then the low end of its interval, then name (boardBefore), the
+// same on every page. Only models with at least overallMinRuns graded runs on every challenge
+// are ranked; the rest are listed after them as provisional, with their score over the
+// challenges they cover.
 // The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
 const overallMinRuns = 3 // graded runs (seeds) a model needs on each challenge to be ranked
 
@@ -72,12 +73,15 @@ type overallRow struct {
 	MedianTime                 string // median inference of a quiet solved run, "" when none
 	PercentText, ChallengeText string
 	Provisional                string  // why the model is not ranked, "" when it is
+	ProvisionalDetail          string  // the same, challenge by challenge: "only 2 runs on webdev-001"
+	FirstProvisional           bool    // the first provisional row, under the board's divider
 	Color                      int     // the model's dot, as on /bench
 	Low, High                  float64 // the score's 95% interval
 	RankLow, RankHigh          int     // the 95% rank range; 0 when provisional
 	IntervalText               string  // "82 to 94"
-	RankRangeText              string  // "rank #2 to #4", "" when provisional
+	RankRangeText              string  // "rank in redraws #2 to #4", "" when provisional
 	Tied                       bool    // another ranked model has the same place
+	ScoreLine, ScoreTitle      string  // the line under the score (scoreLine) and its tooltip
 }
 
 // AboveText says how many ranked models are clearly above the row (its place less 1), which
@@ -90,6 +94,65 @@ func (x overallRow) AboveText() string {
 		return "1 model clearly above"
 	}
 	return fmt.Sprintf("%d models clearly above", x.Rank-1)
+}
+
+// AboveShort is AboveText for the board's place cell.
+func (x overallRow) AboveShort() string { return aboveShort(x.Rank) }
+
+// PlaceTitle is the place cell's tooltip.
+func (x overallRow) PlaceTitle() string { return placeTitle(x.Tied, x.RankRangeText) }
+
+// aboveShort says under a place how many models are clearly above it: "2 clearly above".
+func aboveShort(place int) string {
+	if place <= 1 {
+		return "none clearly above"
+	}
+	return fmt.Sprintf("%d clearly above", place-1)
+}
+
+// placeTitle explains a place in its tooltip, with the rank range from the redraws.
+func placeTitle(tied bool, rankRange string) string {
+	title := "one place below each model clearly above (one whose whole 95% range is above this one's)"
+	if tied {
+		title = "shared with another model · " + title
+	}
+	if rankRange != "" {
+		title += " · " + rankRange
+	}
+	return title
+}
+
+// scoreLine is the line under a score and its tooltip: the 95% interval; for a ranked model
+// whose interval is one point (every run passed, or none), that in words, since "100 to 100"
+// reads like a missing value; and for a provisional model how few runs it stands on, since
+// its interval only covers the challenges it has run.
+func scoreLine(provisional bool, low, high float64, graded, covered, total int, interval string) (line, title string) {
+	switch {
+	case provisional:
+		return fmt.Sprintf("(%d %s on %d of %d challenges)", graded, plural(graded, "run", "runs"), covered, total), "provisional, so not placed; 95% interval over the challenges it has run: " + interval
+	case low == high && high == 100:
+		return fmt.Sprintf("all %d runs passed", graded), "95% interval of the score: " + interval
+	case low == high && high == 0:
+		return "no run passed", "95% interval of the score: " + interval
+	}
+	return interval, "95% interval of the score"
+}
+
+// boardBefore is the one board order every page uses: ranked models first, then by score,
+// then by the low end of the score's interval, then by name. decided is false when the two
+// rows are the same model, which a caller may order further.
+func boardBefore(aRanked, bRanked bool, aScore, bScore, aLow, bLow float64, aModel, bModel string) (before, decided bool) {
+	switch {
+	case aRanked != bRanked:
+		return aRanked, true
+	case aScore != bScore:
+		return aScore > bScore, true
+	case aLow != bLow:
+		return aLow > bLow, true
+	case aModel != bModel:
+		return aModel < bModel, true
+	}
+	return false, false
 }
 
 // boardPlace scales a 0-based place on a board of n rows from 1 (first) to 0 (last).
@@ -110,8 +173,8 @@ func placeOn(board []string, model string) int {
 	return -1
 }
 
-// overallScores computes and orders the overall board: ranked models by score (then solve
-// rate, efficiency, name), then the provisional ones the same way.
+// overallScores computes and orders the overall board: ranked models by score (then the
+// interval's low end, then name: boardBefore), then the provisional ones the same way.
 func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
@@ -185,42 +248,69 @@ func overallScores(in overallInput) []overallRow {
 		case few > 0:
 			x.Provisional = fmt.Sprintf("under %d runs on %d %s", overallMinRuns, few, plural(few, "challenge", "challenges"))
 		}
+		if x.Provisional != "" {
+			x.ProvisionalDetail = provisionalDetail(counts, in.Challenges, x.Provisional)
+		}
 		rows = append(rows, x)
 	}
 	ranked := func(x overallRow) bool { return x.Provisional == "" }
-	sort.Slice(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		if ranked(a) != ranked(b) {
-			return ranked(a)
-		}
-		if a.Score != b.Score {
-			return a.Score > b.Score
-		}
-		if a.SolveRate != b.SolveRate {
-			return a.SolveRate > b.SolveRate
-		}
-		if a.Efficiency != b.Efficiency {
-			return a.Efficiency > b.Efficiency
-		}
-		return a.Model < b.Model
-	})
 	isRanked := map[string]bool{}
 	for _, x := range rows {
 		isRanked[x.Model] = ranked(x)
 	}
 	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked)
+	for i := range rows {
+		x, s := &rows[i], stats[rows[i].Model]
+		x.Low, x.High, x.RankLow, x.RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
+		x.IntervalText, x.RankRangeText = intervalText(s.Low, s.High), rankRangeText(s.RankLow, s.RankHigh)
+		x.ScoreLine, x.ScoreTitle = scoreLine(!ranked(*x), s.Low, s.High, x.Graded, x.Covered, x.Total, x.IntervalText)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		before, _ := boardBefore(ranked(a), ranked(b), a.Score, b.Score, a.Low, b.Low, a.Model, b.Model)
+		return before
+	})
 	spans := make([]placeSpan, len(rows))
 	for i := range rows {
-		s := stats[rows[i].Model]
-		rows[i].Low, rows[i].High, rows[i].RankLow, rows[i].RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
-		rows[i].IntervalText, rows[i].RankRangeText = intervalText(s.Low, s.High), rankRangeText(s.RankLow, s.RankHigh)
-		spans[i] = placeSpan{Low: s.Low, High: s.High, Ranked: ranked(rows[i])}
+		spans[i] = placeSpan{Low: rows[i].Low, High: rows[i].High, Ranked: ranked(rows[i])}
+		rows[i].FirstProvisional = !ranked(rows[i]) && (i == 0 || ranked(rows[i-1]))
 	}
 	place, shared := intervalPlaces(spans)
 	for i := range rows {
 		rows[i].Rank, rows[i].Tied = place[i], shared[i]
 	}
 	return rows
+}
+
+// provisionalDetail says challenge by challenge why a model is provisional: "only 2 runs on
+// webdev-001", "not run on go-001". Past a few challenges it falls back to the summary.
+func provisionalDetail(counts map[string]overallCount, challenges []string, summary string) string {
+	var parts []string
+	missing, few := 0, 0
+	for _, c := range challenges {
+		switch n := counts[c].Graded; {
+		case n == 0:
+			parts = append(parts, "not run on "+c)
+			missing++
+		case n < overallMinRuns:
+			parts = append(parts, fmt.Sprintf("only %d %s on %s", n, plural(n, "run", "runs"), c))
+			few++
+		}
+	}
+	if len(parts) == 0 {
+		return summary
+	}
+	if len(parts) > 3 {
+		// Too many to list: count both reasons, which the board's short text may not.
+		parts = nil
+		if missing > 0 {
+			parts = append(parts, fmt.Sprintf("not run on %d of %d challenges", missing, len(challenges)))
+		}
+		if few > 0 {
+			parts = append(parts, fmt.Sprintf("under %d runs on %d %s", overallMinRuns, few, plural(few, "challenge", "challenges")))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // loadOverall reads the overall board's input from the database: the board runs

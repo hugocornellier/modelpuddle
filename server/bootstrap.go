@@ -237,13 +237,14 @@ func intervalText(low, high float64) string {
 	return fmt.Sprintf("%.0f to %.0f", low, high)
 }
 
-// rankRangeText shows a rank range: "rank #2 to #4", or "rank #1" when it is one rank.
+// rankRangeText shows a rank range: "rank in redraws #2 to #4", or "rank in redraws #1"
+// when it is one rank. It says "in redraws" so it never reads as a second place.
 func rankRangeText(low, high int) string {
 	if low == 0 {
 		return ""
 	}
 	if low == high {
-		return fmt.Sprintf("rank #%d", low)
+		return fmt.Sprintf("rank in redraws #%d", low)
 	}
-	return fmt.Sprintf("rank #%d to #%d", low, high)
+	return fmt.Sprintf("rank in redraws #%d to #%d", low, high)
 }

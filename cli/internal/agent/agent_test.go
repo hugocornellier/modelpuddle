@@ -431,3 +431,26 @@ func TestLoopGuardRefusesRepeatedEdit(t *testing.T) {
 		t.Fatalf("guard off must apply: %v", err)
 	}
 }
+
+// TestThinkingEstimateCountsToolCalls checks that a reply that thinks and then only calls tools
+// does not come out as all thinking: the tool calls' names and arguments are answer tokens.
+func TestThinkingEstimateCountsToolCalls(t *testing.T) {
+	args := api.NewToolCallFunctionArguments()
+	args.Set("path", "src/main.go")
+	args.Set("content", strings.Repeat("x", 278))
+	resp := api.ChatResponse{Message: api.Message{Thinking: strings.Repeat("t", 300), ToolCalls: []api.ToolCall{{Function: api.ToolCallFunction{Name: "write_file", Arguments: args}}}}, Metrics: api.Metrics{EvalCount: 1000}}
+	encoded, _ := json.Marshal(args)
+	answer := len("write_file") + len(encoded)
+	want := int(float64(1000)*300/float64(300+answer) + 0.5)
+	if got := thinkingEstimate(resp); got != want || got >= 1000 {
+		t.Fatalf("thinking estimate = %d, want %d (not all of eval_count)", got, want)
+	}
+	resp.Message.ToolCalls = nil
+	if got := thinkingEstimate(resp); got != 1000 {
+		t.Fatalf("thinking-only reply = %d, want 1000", got)
+	}
+	resp.Message.Content = strings.Repeat("a", 100)
+	if got := thinkingEstimate(resp); got != 750 {
+		t.Fatalf("thinking 300 + text 100 = %d, want 750", got)
+	}
+}

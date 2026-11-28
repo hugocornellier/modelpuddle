@@ -85,7 +85,7 @@ func TestRecentRunsOneTrackColumn(t *testing.T) {
 	page := env.get("/u/Alice")
 	recent := page[strings.Index(page, `aria-label="Recent runs"`):]
 	recent = recent[:strings.Index(recent, "</table>")]
-	if !strings.Contains(recent, "<th>Challenge</th><th>Result</th><th>Track</th><th>Date</th>") || strings.Contains(recent, "<th>Board</th>") {
+	if !strings.Contains(recent, "<th>Challenge</th><th>Result</th><th>Track</th><th>Date (UTC)</th>") || strings.Contains(recent, "<th>Board</th>") {
 		t.Error("Recent runs still splits Track and Board")
 	}
 	if !strings.Contains(recent, "<td>Benchmark · minimal</td>") || !strings.Contains(recent, "<td>Freestyle · informed</td>") {

@@ -69,7 +69,7 @@ func TestBootstrapKnownCases(t *testing.T) {
 	if !reflect.DeepEqual(stats, want) {
 		t.Fatalf("got %+v, want %+v", stats, want)
 	}
-	if intervalText(100, 100) != "100 to 100" || intervalText(81.6, 94.4) != "82 to 94" || rankRangeText(2, 4) != "rank #2 to #4" || rankRangeText(1, 1) != "rank #1" || rankRangeText(0, 0) != "" {
+	if intervalText(100, 100) != "100 to 100" || intervalText(81.6, 94.4) != "82 to 94" || rankRangeText(2, 4) != "rank in redraws #2 to #4" || rankRangeText(1, 1) != "rank in redraws #1" || rankRangeText(0, 0) != "" {
 		t.Error("interval or rank range text")
 	}
 	// Each challenge weighs the same, whatever its seed count: 10/10 and 0/2 make 50, not 83.
@@ -112,6 +112,100 @@ func TestIntervalPlaces(t *testing.T) {
 // 11 ranked models at =1; the Arena rule spreads them over five places. The cascade has 2 runs
 // on webdev-001, so it is provisional.
 func TestLivePlaces(t *testing.T) {
+	in := liveBoardInput()
+	var got []string
+	for _, r := range overallScores(in) {
+		place := "prov."
+		if r.Rank > 0 {
+			place = fmt.Sprint(r.Rank)
+			if r.Tied {
+				place = "=" + place
+			}
+		}
+		got = append(got, place+" "+r.Model+" "+r.ScoreText+" "+r.IntervalText)
+	}
+	want := []string{
+		"=1 muse-glimmer:30b 100 100 to 100", "=1 gemma4:12b 90 71 to 100", "=1 glm-4.7-flash 90 67 to 100", "=1 qwen3.5:9b 90 67 to 100",
+		"=2 ornith:9b 76 52 to 95", "=2 qwen3.5:4b 67 38 to 90", "=2 qwen3:4b-instruct 48 19 to 76", "=2 qwen3:8b 38 10 to 71",
+		"5 nemotron-3-nano:4b 29 5 to 62", "6 gemma4:e2b 24 5 to 48", "11 llama3.2:3b 0 0 to 0",
+		"prov. nemotron-cascade-2:30b 95 81 to 100",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("board:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// The home page, /bench, the challenge boards and the profiles show the place with how many
+// models are clearly above it (the rank in redraws in its tooltip), the score with its 95%
+// interval, in words when it is one point, and mark shared places; /about explains both.
+func TestScoreIntervalOnPages(t *testing.T) {
+	env := newBenchEnv(t)
+	fix, almost := []byte(fixPatch), []byte(almostPatch)
+	for _, c := range []string{"abc-001", "abc-002"} {
+		for range 3 {
+			env.bench(env.alice, benchOpts{challenge: c, model: "solid", patch: fix})
+			env.bench(env.alice, benchOpts{challenge: c, model: "weak", patch: almost})
+			env.bench(env.alice, benchOpts{challenge: c, model: "weak2", patch: almost})
+		}
+	}
+	placeCell := func(place, title, above string) string {
+		class := "place"
+		if strings.HasPrefix(place, "=") {
+			class = "place tie-place"
+		}
+		return `<td><span class="` + class + `" title="` + title + `">` + place + `</span><small class="above-note">` + above + `</small></td>`
+	}
+	const rule = "one place below each model clearly above (one whose whole 95% range is above this one&#39;s)"
+	solid := placeCell("1", rule+" · rank in redraws #1", "none clearly above") + `<td class="model-name">`
+	tied := `<tr>` + placeCell("=2", "shared with another model · "+rule+" · rank in redraws #2", "1 clearly above")
+	cell := func(score, line, title string) string {
+		return `<td><span class="token-value mono">` + score + `</span><small class="mono score-interval" title="` + title + `">` + line + `</small></td>`
+	}
+	for _, path := range []string{"/", "/bench", "/model/weak"} {
+		page := env.get(path)
+		for _, want := range []string{solid, tied, cell("100", "all 6 runs passed", "95% interval of the score: 100 to 100"), cell("0", "no run passed", "95% interval of the score: 0 to 0"), `href="/about#interval"`, `href="/about#tied"`, `<th>Place</th>`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s lacks %q", path, want)
+			}
+		}
+		if strings.Count(page, `<span class="place tie-place"`) != 2 || strings.Contains(page, "rank-range") || strings.Contains(page, "<th>Rank</th>") {
+			t.Errorf("%s: weak and weak2 are the only tied rows, and the board shows no rank range", path)
+		}
+	}
+	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big">=2 of 3</dd><dd><a href="/about#tied">1 model clearly above</a> · rank in redraws #2</dd><dd>score 0, <a href="/about#interval">95% interval</a> 0 to 0 · <a href="/#overall">overall board</a></dd>`) {
+		t.Error("the profile must give the tied place, the models above, the rank in redraws and the interval")
+	}
+	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big">1 of 3</dd><dd><a href="/about#tied">no model clearly above</a> · rank in redraws #1</dd><dd>score 100, <a href="/about#interval">95% interval</a> 100 to 100 · `) {
+		t.Error("an untied profile")
+	}
+	// A challenge board scores that challenge alone, so its interval comes from the seeds.
+	if board := env.get("/c/abc-001?preset=minimal"); !strings.Contains(board, cell("100", "all 3 runs passed", "95% interval of the score: 100 to 100")) || !strings.Contains(board, `<span class="place tie-place" title="shared with another model · `+rule+` · rank in redraws #2">=2</span>`) {
+		t.Error("the challenge board must carry the interval, rank range and ties")
+	}
+	about := env.get("/about")
+	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Tokens are not comparable across models, since each model counts them with its own tokenizer, and speed depends on the machine.", "the middle 95% of the ranks the model took", "a model is placed below another only when its whole 95% range is below that model's range", "A place counts only the models whose whole 95% range is above this one, so places can skip numbers", "rank in redraws #2 to #4"} {
+		if !strings.Contains(about, want) {
+			t.Errorf("/about lacks %q", want)
+		}
+	}
+	// Phone: the new cells keep to their columns and set no width floor.
+	css := string(styleBytes)
+	if !strings.Contains(css, ".score-interval{font-size:.7rem;white-space:nowrap;margin-top:3px}") || strings.Contains(css, "tr.tied") {
+		t.Error("style: the score lines, and no group bars")
+	}
+	// A long model name stays in its sticky column, cut short rather than drawn over the score.
+	if !strings.Contains(css, "max-width:11rem;box-shadow:1px 0 0 var(--border)}") || !strings.Contains(css, ".table-scroll td.model-name .model-line{display:block;overflow:hidden;text-overflow:ellipsis}") {
+		t.Error("style: long model names keep to their column")
+	}
+	tail := css[strings.Index(css, ".tie-place{"):]
+	if strings.Contains(tail, "width") {
+		t.Error("the tie and interval styles must not set a width")
+	}
+}
+
+// liveBoardInput is the live board of 2026-11-27: 12 models, 7 challenges, 3 seeds each, but
+// 2 on the cascade's webdev-001.
+func liveBoardInput() overallInput {
 	challenges := []string{"dart-001", "decompile-001", "flutter-001", "go-001", "python-001", "sql-001", "webdev-001"}
 	solved := map[string][]int{
 		"gemma4:12b":             {3, 3, 3, 3, 2, 2, 3},
@@ -138,83 +232,5 @@ func TestLivePlaces(t *testing.T) {
 			in.Counts[m][c] = overallCount{graded, s[i]}
 		}
 	}
-	var got []string
-	for _, r := range overallScores(in) {
-		place := "prov."
-		if r.Rank > 0 {
-			place = fmt.Sprint(r.Rank)
-			if r.Tied {
-				place = "=" + place
-			}
-		}
-		got = append(got, place+" "+r.Model+" "+r.ScoreText+" "+r.IntervalText)
-	}
-	want := []string{
-		"=1 muse-glimmer:30b 100 100 to 100", "=1 gemma4:12b 90 71 to 100", "=1 glm-4.7-flash 90 67 to 100", "=1 qwen3.5:9b 90 67 to 100",
-		"=2 ornith:9b 76 52 to 95", "=2 qwen3.5:4b 67 38 to 90", "=2 qwen3:4b-instruct 48 19 to 76", "=2 qwen3:8b 38 10 to 71",
-		"5 nemotron-3-nano:4b 29 5 to 62", "6 gemma4:e2b 24 5 to 48", "11 llama3.2:3b 0 0 to 0",
-		"prov. nemotron-cascade-2:30b 95 81 to 100",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("board:\n%s", strings.Join(got, "\n"))
-	}
-}
-
-// The home page, /bench, the challenge boards and the profiles show the score with its 95%
-// interval and the rank range, and mark shared places; /about explains both.
-func TestScoreIntervalOnPages(t *testing.T) {
-	env := newBenchEnv(t)
-	fix, almost := []byte(fixPatch), []byte(almostPatch)
-	for _, c := range []string{"abc-001", "abc-002"} {
-		for range 3 {
-			env.bench(env.alice, benchOpts{challenge: c, model: "solid", patch: fix})
-			env.bench(env.alice, benchOpts{challenge: c, model: "weak", patch: almost})
-			env.bench(env.alice, benchOpts{challenge: c, model: "weak2", patch: almost})
-		}
-	}
-	solid := `<td>1</td><td class="model-name">`
-	tied := `<tr><td><span class="tie-place" title="shares this place with another model">=2</span><small class="tie-note">tied</small></td>`
-	cell := func(score, interval, rank string) string {
-		return `<td><span class="token-value mono">` + score + `</span><small class="mono score-interval" title="95% interval of the score">` + interval + `</small><small class="mono rank-range" title="95% range of the rank">` + rank + `</small></td>`
-	}
-	for _, path := range []string{"/", "/bench", "/model/weak"} {
-		page := env.get(path)
-		for _, want := range []string{solid, tied, cell("100", "100 to 100", "rank #1"), cell("0", "0 to 0", "rank #2"), `href="/about#interval"`, `href="/about#tied"`} {
-			if !strings.Contains(page, want) {
-				t.Errorf("%s lacks %q", path, want)
-			}
-		}
-		if strings.Count(page, `<small class="tie-note">tied</small>`) != 2 {
-			t.Errorf("%s: weak and weak2 are the only tied rows", path)
-		}
-	}
-	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall rank</dt><dd class="big">tied #2 of 3</dd><dd>score 0, <a href="/about#interval">95% interval</a> 0 to 0 · <a href="/about#tied">1 model clearly above</a> · rank #2 · <a href="/#overall">overall board</a></dd>`) {
-		t.Error("the profile must give the tied place, the interval and the rank range")
-	}
-	if page := env.get("/model/solid"); !strings.Contains(page, `<dd class="big">#1 of 3</dd><dd>score 100, <a href="/about#interval">95% interval</a> 100 to 100 · <a href="/about#tied">no model clearly above</a> · rank #1 · `) {
-		t.Error("an untied profile")
-	}
-	// A challenge board scores that challenge alone, so its interval comes from the seeds.
-	if board := env.get("/c/abc-001?preset=minimal"); !strings.Contains(board, cell("100", "100 to 100", "rank #1")) || !strings.Contains(board, tied) {
-		t.Error("the challenge board must carry the interval, rank range and ties")
-	}
-	about := env.get("/about")
-	for _, want := range []string{"A model that passes every seed of every challenge has the interval 100 to 100", "Tokens are not comparable across models, since each model counts them with its own tokenizer, and speed depends on the machine.", "the middle 95% of the ranks the model took", "a model is placed below another only when its whole 95% range is below that model's range", "A place is cautious, so it can be higher than the rank range"} {
-		if !strings.Contains(about, want) {
-			t.Errorf("/about lacks %q", want)
-		}
-	}
-	// Phone: the new cells keep to their columns and set no width floor.
-	css := string(styleBytes)
-	if !strings.Contains(css, ".score-interval,.rank-range{font-size:.7rem;white-space:nowrap;margin-top:3px}") || strings.Contains(css, "tr.tied") {
-		t.Error("style: the score lines, and no group bars")
-	}
-	// A long model name stays in its sticky column, cut short rather than drawn over the score.
-	if !strings.Contains(css, "max-width:11rem;box-shadow:1px 0 0 var(--border)}") || !strings.Contains(css, ".table-scroll td.model-name .model-line{display:block;overflow:hidden;text-overflow:ellipsis}") {
-		t.Error("style: long model names keep to their column")
-	}
-	tail := css[strings.Index(css, ".tie-place{"):]
-	if strings.Contains(tail, "width") {
-		t.Error("the tie and interval styles must not set a width")
-	}
+	return in
 }

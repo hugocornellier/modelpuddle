@@ -29,7 +29,6 @@ type modelChallengeRow struct {
 	TokensRank, ComputeRank, TimeRank  string
 	Graded, Solved                     int
 	Seeds                              []modelSeed
-	tokensPlace                        int
 	rate                               float64
 }
 
@@ -43,6 +42,7 @@ type modelRun struct {
 	CouldNotRun                                  bool // links the result to its glossary entry
 	TimeText, Tokens, Machine, EndReason         string
 	Nudges                                       int
+	EndNote                                      string // passedAtStop for a passed run a cap or the clock ended
 	Passed, Estimate, Older                      bool
 }
 
@@ -259,7 +259,7 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 		if g := per[id]; g != nil {
 			x.Seeds = g.seeds
 			if len(g.tokens) > 0 {
-				x.TokensPerSolve, x.BestTime, x.LeastCompute = formatCount(median(g.tokens)), "no quiet run", "n/a: no parameter count"
+				x.TokensPerSolve, x.BestTime, x.LeastCompute = formatCount(median(g.tokens)), "no quiet run", "n/a: "+noActiveParams
 				if g.bestMS.Valid {
 					x.BestTime, _ = formatInference(g.bestMS, sql.NullString{String: "measured", Valid: true})
 				}
@@ -269,51 +269,29 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		tokens, compute, fastest := in.Boards["tokens"][id], in.Boards["compute"][id], in.Boards["time"][id]
-		x.tokensPlace = placeOn(tokens, name)
-		x.TokensRank = ordinalRank(x.tokensPlace, len(tokens))
+		x.TokensRank = ordinalRank(placeOn(tokens, name), len(tokens))
 		x.ComputeRank = ordinalRank(placeOn(compute, name), len(compute))
 		x.TimeRank = ordinalRank(placeOn(fastest, name), len(fastest))
 		challenges = append(challenges, x)
 	}
 	data["Challenges"] = challenges
-	// Compute needs the model's parameter count: without it the column says n/a, and the
-	// note and board ranks say why.
+	// Compute needs the model's active parameter count: without it the column, the board
+	// ranks and the note all say n/a in the same words (noActiveParams).
 	hasCompute := in.HasParams[name]
 	for _, c := range challenges {
 		hasCompute = hasCompute || c.ComputeRank != "·"
 	}
 	data["HasCompute"] = hasCompute
-	// Strongest and weakest: the best and worst solve rate, then board place on Fewest tokens.
-	// The text says which one decided: when every challenge has the same solve rate, the
-	// picks are the best and worst board places instead.
+	// Strongest and weakest: the highest and lowest solve rate. Challenges that share it are
+	// named as tied, never split by a hidden tie-break.
 	var played []modelChallengeRow
 	for _, c := range challenges {
 		if c.Graded > 0 {
 			played = append(played, c)
 		}
 	}
-	// Only when they differ: a model that solved all or none of them has no weakest.
-	if len(played) > 1 && anySolved(played) {
-		better := func(a, b modelChallengeRow) bool {
-			if a.rate != b.rate {
-				return a.rate > b.rate
-			}
-			pa, pb := a.tokensPlace, b.tokensPlace
-			if pa < 0 {
-				pa = 1 << 30
-			}
-			if pb < 0 {
-				pb = 1 << 30
-			}
-			if pa != pb {
-				return pa < pb
-			}
-			return a.ID < b.ID
-		}
-		sort.SliceStable(played, func(i, j int) bool { return better(played[i], played[j]) })
-		if best, worst := played[0], played[len(played)-1]; best.rate != worst.rate || best.tokensPlace != worst.tokensPlace {
-			data["Strongest"], data["Weakest"] = pickText(best, played, true), pickText(worst, played, false)
-		}
+	if len(played) > 0 {
+		data["Strongest"], data["Weakest"] = ratePick(played, true), ratePick(played, false)
 	}
 	data["Nudges"], data["Nudged"], data["CapHits"], data["Timeouts"], data["BoardRuns"] = nudges, nudged, capHits, timeouts, boardRunsN
 
@@ -326,61 +304,57 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, r, name, modelBody, data)
 }
 
-// modelPick is the profile's Strongest or Weakest challenge, with the metric that picked it.
-// Links holds more than one challenge when nothing tells them apart (the same solve rate and
-// no Fewest tokens place, as with several unsolved ones).
+// modelPick is the profile's Strongest or Weakest challenge: the one with the highest or
+// lowest solve rate (Links), or, when that rate is shared, the first of them with the others
+// it is tied with; or Big alone when every challenge has the same rate.
 type modelPick struct {
-	Label, Detail string
-	Links         []pickLink
+	Label, Big, Detail string
+	Links, Others      []pickLink
 }
 
 type pickLink struct{ ID, URL string }
 
-// pickText words a pick: by solve rate when that alone picks it, otherwise (a tie on solve
-// rate) by its Fewest tokens board place.
-func pickText(c modelChallengeRow, played []modelChallengeRow, strongest bool) modelPick {
-	tied := 0
+// ratePick picks the strongest or weakest of the played challenges (in table order) by solve
+// rate alone.
+func ratePick(played []modelChallengeRow, strongest bool) modelPick {
 	p := modelPick{Label: "Weakest"}
-	for _, o := range played {
-		if o.rate == c.rate {
-			tied++
-			if c.TokensRank == "·" && o.TokensRank == "·" {
-				p.Links = append(p.Links, pickLink{o.ID, o.BoardURL})
-			}
-		}
-	}
-	if len(p.Links) == 0 {
-		p.Links = []pickLink{{c.ID, c.BoardURL}}
-	}
 	if strongest {
 		p.Label = "Strongest"
 	}
-	if tied == 1 {
-		p.Detail = c.RateText + " solved, its " + map[bool]string{true: "highest", false: "lowest"}[strongest] + " solve rate"
-		return p
-	}
-	if tied == len(played) {
-		p.Label = map[bool]string{true: "Best board place", false: "Worst board place"}[strongest]
-	}
-	p.Detail = c.RateText + " solved"
-	switch {
-	case len(p.Links) > 1:
-		p.Detail += " each · tied"
-	case c.TokensRank != "·":
-		p.Detail += " · " + c.TokensRank + " fewest tokens"
-	case c.Solved > 0:
-		p.Detail += " · no Fewest tokens place"
-	}
-	return p
-}
-
-func anySolved(rows []modelChallengeRow) bool {
-	for _, c := range rows {
-		if c.Solved > 0 {
-			return true
+	pick := played[0]
+	for _, c := range played[1:] {
+		if (strongest && c.rate > pick.rate) || (!strongest && c.rate < pick.rate) {
+			pick = c
 		}
 	}
-	return false
+	var tied []modelChallengeRow
+	sameText := true
+	for _, c := range played {
+		if c.rate == pick.rate {
+			tied = append(tied, c)
+			sameText = sameText && c.RateText == pick.RateText
+		}
+	}
+	at := pick.RateText
+	if !sameText {
+		at = fmt.Sprintf("%.0f%%", 100*pick.rate)
+	}
+	switch {
+	case len(played) == 1:
+		p.Links, p.Detail = []pickLink{{pick.ID, pick.BoardURL}}, pick.RateText+" solved, the only challenge run"
+	case len(tied) == len(played):
+		p.Big, p.Detail = fmt.Sprintf("all %d tied", len(played)), at+" solved on every challenge"
+	case len(tied) == 1:
+		p.Links = []pickLink{{pick.ID, pick.BoardURL}}
+		p.Detail = pick.RateText + " solved, its " + map[bool]string{true: "highest", false: "lowest"}[strongest] + " solve rate"
+	default:
+		p.Links = []pickLink{{pick.ID, pick.BoardURL}}
+		p.Detail = fmt.Sprintf("tied at %s with %d other %s", at, len(tied)-1, plural(len(tied)-1, "challenge", "challenges"))
+		for _, c := range tied[1:] {
+			p.Others = append(p.Others, pickLink{c.ID, c.BoardURL})
+		}
+	}
+	return p
 }
 
 // modelFacts are the profile's header facts, from the model's newest graded benchmark run
@@ -413,9 +387,9 @@ func (a *app) modelFacts(name string) (modelFacts, error) {
 	case active.Valid:
 		f.Params, f.ParamsDetail = formatParams(active.Int64), "dense"
 	case paramSize != "":
-		f.Params, f.ParamsDetail = paramSize, "as Ollama reports it"
+		f.Params, f.ParamsDetail = paramSize, "total, as Ollama reports it; "+noActiveParams
 	default:
-		f.Params, f.ParamsDetail = "not recorded", "parameter count not recorded"
+		f.Params, f.ParamsDetail = "not recorded", "Ollama reported no size; "+noActiveParams
 	}
 	if f.Family == "" {
 		f.Family = "not recorded"
@@ -487,6 +461,9 @@ func (a *app) modelHistory(name string) ([]modelRun, bool, error) {
 		if quiet.Valid {
 			x.Machine = map[bool]string{true: "quiet", false: "busy"}[quiet.Bool]
 		}
+		if x.Passed && x.EndReason != "done" && x.EndReason != "" {
+			x.EndNote = passedAtStop
+		}
 		if words, ok := endReasonShort[x.EndReason]; ok {
 			x.EndReason = words
 		} else if x.EndReason == "" {
@@ -503,13 +480,14 @@ func (a *app) modelHistory(name string) ([]modelRun, bool, error) {
 	return runs, more, nil
 }
 
-// pickBody shows a Strongest or Weakest pick: one challenge large, or every tied one.
-// scoreDefs are the Score cells the overall board and /bench share: the place, "=" and "tied"
-// for a tie group, and the score with its 95% interval and rank range.
-const scoreDefs = `{{define "place"}}{{if .Rank}}{{if .Tied}}<span class="tie-place" title="shares this place with another model">={{.Rank}}</span><small class="tie-note">tied</small>{{else}}{{.Rank}}{{end}}{{else}}<span class="muted" title="provisional: {{.Provisional}}">prov.</span>{{end}}{{end}}{{define "score"}}<span class="token-value mono">{{.ScoreText}}</span>{{with .IntervalText}}<small class="mono score-interval" title="95% interval of the score">{{.}}</small>{{end}}{{with .RankRangeText}}<small class="mono rank-range" title="95% range of the rank">{{.}}</small>{{end}}{{end}}`
+// scoreDefs are the Score cells the overall board and /bench share: the place ("=" for a tie
+// group) with how many models are clearly above it, the rank range in its tooltip; and the
+// score with its 95% interval (scoreLine).
+const scoreDefs = `{{define "place"}}{{if .Rank}}<span class="place{{if .Tied}} tie-place{{end}}" title="{{.PlaceTitle}}">{{if .Tied}}={{end}}{{.Rank}}</span><small class="above-note">{{.AboveShort}}</small>{{else}}<span class="muted" title="provisional: {{.Provisional}}">prov.</span>{{end}}{{end}}{{define "score"}}<span class="token-value mono">{{.ScoreText}}</span>{{with .ScoreLine}}<small class="mono score-interval" title="{{$.ScoreTitle}}">{{.}}</small>{{end}}{{end}}`
 
-const pickBody = `<dt>{{.Label}}</dt><dd{{if eq (len .Links) 1}} class="big"{{end}}>{{range $i, $l := .Links}}{{if $i}}, {{end}}<a class="cid" href="{{$l.URL}}">{{$l.ID}}</a>{{end}}</dd><dd>{{.Detail}}</dd>`
+// pickBody shows a Strongest or Weakest pick: one challenge large, and the ones tied with it.
+const pickBody = `<dt>{{.Label}}</dt><dd class="big">{{range .Links}}<a class="cid" href="{{.URL}}">{{.ID}}</a>{{else}}{{.Big}}{{end}}</dd><dd>{{.Detail}}{{range $i, $l := .Others}}{{if $i}}, {{else}}: {{end}}<a class="cid" href="{{$l.URL}}">{{$l.ID}}</a>{{end}}</dd>`
 
-const overallBody = `<section id="overall" class="overall"><div class="section-head"><h2 class="section-label">Overall leaderboard</h2><span class="muted mono section-meta">current best · {{.Challenges}} challenges</span></div><div class="table-scroll" role="region" aria-label="Overall leaderboard" tabindex="0"><table class="fastest-table overall-table"><thead><tr><th>Rank</th><th>Model</th><th>Score /100</th><th>Solved</th><th title="fewest tokens and least compute, as a place on the boards">Efficiency</th><th title="median time, and the place on the Fastest boards">Speed</th><th>Challenges</th></tr></thead><tbody>{{range .Rows}}<tr{{if .Current}} class="current-model" aria-current="true"{{end}}><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{.URL}}"><span>{{.Model}}</span></a></span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.RateText}}</span><small class="mono">{{.PercentText}} solved</small></td><td class="mono">{{if and .Solved .TokensPerSolve}}<span class="token-value">~{{.TokensPerSolve}}</span><small>tokens/solve</small>{{else if .Solved}}<span class="muted">solved</span>{{else}}<span class="muted">no solves</span>{{end}}<small class="board-place" title="100 is first on every Fewest tokens and Least compute board, 0 is last{{if .Solved}}; tokens {{.TokensText}}, compute {{.ComputeText}}{{end}}">board place {{.EfficiencyText}}/100</small></td><td class="mono">{{if .MedianTime}}<span class="token-value">{{.MedianTime}}</span><small>median</small>{{else if .Solved}}<span class="muted">no quiet run</span>{{else}}<span class="muted">no solves</span>{{end}}<small class="board-place" title="100 is first on every Fastest board, 0 is last">board place {{.SpeedText}}/100</small></td><td class="mono">{{.ChallengeText}}</td></tr>{{else}}<tr><td colspan="7">No benchmark runs yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Score is the pass rate on each challenge, averaged so every challenge weighs the same, out of 100. Under it are its <a href="/about#interval">95% interval</a> and the ranks the model could hold. A model is placed below another only when its whole 95% range is below that model's range, so models the runs cannot tell apart are <a href="/about#tied">tied</a> and share a place (=2). Efficiency and speed are board places (100 for first on a challenge board, 0 for last), shown but not scored. <a href="/about#scoring">How scoring works</a>{{if .Provisional}}<small>Provisional models are not yet run on every challenge, or have under {{.MinRuns}} runs on one; they are listed after the ranked ones.</small>{{end}}</p></section>`
+const overallBody = `<section id="overall" class="overall"><div class="section-head"><h2 class="section-label">Overall leaderboard</h2><span class="muted mono section-meta">every graded run on the {{.Challenges}} challenges · minimal prompt</span></div><div class="table-scroll" role="region" aria-label="Overall leaderboard" tabindex="0"><table class="fastest-table overall-table"><thead><tr><th>Place</th><th>Model</th><th>Score /100</th><th>Solved</th><th title="fewest tokens and least compute, as a board score (100 is best)">Efficiency</th><th title="median time, and the board score on the Fastest boards (100 is best)">Speed</th><th>Challenges</th></tr></thead><tbody>{{range .Rows}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>{{end}}<tr{{if .Current}} class="current-model" aria-current="true"{{end}}><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{.URL}}"><span>{{.Model}}</span></a></span>{{if .Think}} <span class="tag thinking">thinking</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.RateText}}</span><small class="mono">{{.PercentText}} solved</small></td><td class="mono">{{if and .Solved .TokensPerSolve}}<span class="token-value">~{{.TokensPerSolve}}</span><small>tokens/solve</small>{{else if .Solved}}<span class="muted">solved</span>{{else}}<span class="muted">no solves</span>{{end}}<small class="board-place" title="board score out of 100, where 100 is best: first on every Fewest tokens and Least compute board, 0 is last{{if .Solved}}; tokens {{.TokensText}}, compute {{.ComputeText}}{{end}}">board score {{.EfficiencyText}}</small></td><td class="mono">{{if .MedianTime}}<span class="token-value">{{.MedianTime}}</span><small>median</small>{{else if .Solved}}<span class="muted">no quiet run</span>{{else}}<span class="muted">no solves</span>{{end}}<small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score {{.SpeedText}}</small></td><td class="mono">{{.ChallengeText}}</td></tr>{{else}}<tr><td colspan="7">No benchmark runs yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Score is the pass rate on each challenge, averaged so every challenge weighs the same, out of 100. Under it is its <a href="/about#interval">95% interval</a>. A model is placed below another only when its whole 95% range is below that model's range, so models the runs cannot tell apart are <a href="/about#tied">tied</a> and share a place (=2). A place counts only the models whose whole 95% range is above this one, so places can skip numbers. Efficiency and speed are board scores (100 for first on every challenge board, 0 for last), shown but not scored. <a href="/about#scoring">How scoring works</a>{{if .Provisional}}<small>Provisional models are not yet run on every challenge, or have under {{.MinRuns}} runs on one; they are listed after the ranked ones.</small>{{end}}</p></section>`
 
-const modelBody = `<div class="run-page model-page"><a class="mono" href="/bench">← back to benchmark</a><p class="eyebrow">model profile</p><h1>{{.Name}}</h1><div class="model-tags">{{if .Facts.Thinking}}<span class="tag thinking">thinking</span>{{end}}<span class="tag">{{.Facts.Quant}}</span>{{if ne .Facts.Family "not recorded"}}<span class="tag">{{.Facts.Family}}</span>{{end}}</div><section><h2 class="section-label">Overview</h2><dl class="summary-grid"><div><dt>Overall rank</dt><dd class="big">{{with .Me}}{{if .Rank}}{{if .Tied}}tied {{end}}#{{.Rank}} of {{$.Ranked}}{{else}}provisional{{end}}{{else}}unranked{{end}}</dd><dd>{{with .Me}}score {{.ScoreText}}, <a href="/about#interval">95% interval</a> {{.IntervalText}}{{if .Rank}} · <a href="/about#tied">{{.AboveText}}</a>{{end}}{{with .RankRangeText}} · {{.}}{{end}} · <a href="/#overall">overall board</a>{{else}}no runs on the current minimal prompt{{end}}</dd></div><div><dt>Solved</dt><dd class="big">{{with .Me}}{{.RateText}}{{else}}no runs{{end}}</dd><dd>{{with .Me}}{{.PercentText}} of runs · {{.Covered}} of {{.Total}} challenges run{{end}}</dd></div><div><dt>Parameters</dt><dd class="big">{{.Facts.Params}}</dd><dd>{{.Facts.ParamsDetail}}</dd></div><div><dt>Size on disk</dt><dd class="big">{{.Facts.Size}}</dd><dd>{{.Facts.Quant}} · digest {{.Facts.Digest}}{{if gt .Facts.Digests 1}} · {{.Facts.Digests}} digests{{end}}</dd></div><div><dt>Thinking</dt><dd class="big">{{if .Facts.Thinking}}yes{{else}}no{{end}}</dd><dd>{{if .Facts.Thinking}}a run showed thinking text{{else}}no run showed thinking text{{end}} · setting {{.Facts.ThinkSetting}}</dd></div><div><dt>Engine</dt><dd class="big">{{.Facts.Engine}}</dd><dd>{{.Facts.Hardware}}</dd></div><div><dt>Context window</dt><dd class="big">{{.Facts.Context}}</dd><dd>set by each challenge</dd></div><div><dt>Family</dt><dd class="big">{{.Facts.Family}}</dd><dd>{{.Facts.Capabilities}}</dd></div><div><dt><a href="/about#nudges">Nudges</a></dt><dd class="big">{{.Nudges}}</dd><dd>in {{.Nudged}} of {{.BoardRuns}} runs · {{.CapHits}} <a href="/about#cap-hit">cap {{if eq .CapHits 1}}hit{{else}}hits{{end}}</a> · {{.Timeouts}} {{if eq .Timeouts 1}}timeout{{else}}timeouts{{end}}</dd></div>{{with .Strongest}}<div>{{template "pick" .}}</div>{{end}}{{with .Weakest}}<div>{{template "pick" .}}</div>{{end}}</dl></section><section><h2 class="section-label">Per challenge</h2><div class="table-scroll" role="region" aria-label="Per challenge" tabindex="0"><table class="fastest-table model-challenges"><thead><tr><th>Challenge</th><th>Solved</th><th title="fastest solved run on a quiet machine">Best time</th><th title="median tokens of a solved run">Median tokens/solve</th><th>Least compute</th><th title="each board ranks the model's best run">Board rank · best run</th><th>Runs</th></tr></thead><tbody>{{range .Challenges}}<tr><td><a class="mono cid" href="{{.BoardURL}}">{{.ID}}</a><small>{{.Title}}</small></td><td><span class="token-value mono">{{.RateText}}</span></td><td class="mono">{{.BestTime}}</td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono board-ranks">{{if ne .TimeRank "·"}}<a href="{{.BoardURL}}?sort=time">{{.TimeRank}}</a> <span class="muted">fastest</span><br>{{end}}{{if ne .ComputeRank "·"}}<a href="{{.BoardURL}}?sort=compute">{{.ComputeRank}}</a> <span class="muted">least compute</span><br>{{else if and (not $.HasCompute) (ne .TokensRank "·")}}<span class="muted">compute: no size data</span><br>{{end}}{{if ne .TokensRank "·"}}<a href="{{.BoardURL}}?sort=tokens">{{.TokensRank}}</a> <span class="muted">fewest tokens</span>{{else if .Seeds}}<span class="muted">not solved</span>{{else}}<span class="muted">not run</span>{{end}}</td><td class="seed-runs">{{range .Seeds}}<a class="mono {{if .Passed}}good{{else}}bad{{end}}" href="/r/{{.RunID}}" title="{{.Label}}: {{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}✓{{else}}✗{{end}}</a>{{else}}<span class="muted">no runs</span>{{end}}</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Benchmark runs with the current minimal prompt, as on the challenge boards. Best time is the fastest solved run on a <a href="/about#quiet">quiet machine</a>; tokens/solve is the median tokens of a solved run, as on the home page. Least compute is the fewest nominal FLOPs of a solved run{{if not .HasCompute}}; it needs the model's parameter count, which is not recorded for this model{{end}}. Each mark is one seeded run.</p></section>{{template "overall" .Overall}}<section><h2 class="section-label">Run history</h2><div class="table-scroll" role="region" aria-label="Run history" tabindex="0"><table class="fastest-table history-table"><thead><tr><th>Date</th><th>Challenge</th><th>Result</th><th>Seed</th><th>Prompt</th><th>Inference</th><th>Tokens</th><th>Machine</th><th>Nudges</th><th>Ended</th><th>Run</th></tr></thead><tbody>{{range .History}}<tr><td class="mono">{{.Date}}</td><td><a class="mono cid" href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td class="{{if .Passed}}good{{else}}bad{{end}}">{{if .CouldNotRun}}<a class="result-help" href="/about#could-not-run" title="the patch broke the build or the test setup">{{.Result}}</a>{{else}}{{.Result}}{{end}}</td><td class="mono">{{.Seed}}</td><td>{{.Prompt}}{{if .Older}}<small>older version</small>{{end}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.TimeText}}</span>{{else}}{{.TimeText}}{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{.Machine}}</td><td class="mono">{{.Nudges}}</td><td class="mono">{{.EndReason}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{end}}</tbody></table></div>{{if .MoreHistory}}<p class="muted">The {{.HistoryLimit}} most recent runs.</p>{{end}}</section></div>`
+const modelBody = `<div class="run-page model-page"><a class="mono" href="/bench">← back to benchmark</a><p class="eyebrow">model profile</p><h1>{{.Name}}</h1><div class="model-tags">{{if .Facts.Thinking}}<span class="tag thinking">thinking</span>{{end}}<span class="tag">{{.Facts.Quant}}</span>{{if ne .Facts.Family "not recorded"}}<span class="tag">{{.Facts.Family}}</span>{{end}}</div><section><h2 class="section-label">Overview</h2><dl class="summary-grid"><div><dt>Overall place</dt><dd class="big">{{with .Me}}{{if .Rank}}{{if .Tied}}={{end}}{{.Rank}} of {{$.Ranked}}{{else}}provisional{{end}}{{else}}not placed{{end}}</dd>{{with .Me}}{{if .Rank}}<dd><a href="/about#tied">{{.AboveText}}</a>{{with .RankRangeText}} · {{.}}{{end}}</dd>{{else}}<dd>not placed yet: {{.ProvisionalDetail}}; a place needs {{$.Overall.MinRuns}} runs on every challenge (<a href="/about#provisional">provisional</a>)</dd>{{end}}<dd>score {{.ScoreText}}{{if not .Rank}} {{.ScoreLine}}{{end}}, <a href="/about#interval">95% interval</a> {{.IntervalText}} · <a href="/#overall">overall board</a></dd>{{else}}<dd>no runs on the current minimal prompt</dd>{{end}}</div><div><dt>Solved</dt><dd class="big">{{with .Me}}{{.RateText}}{{else}}no runs{{end}}</dd><dd>{{with .Me}}{{.PercentText}} of runs · {{.Covered}} of {{.Total}} challenges run{{end}}</dd></div><div><dt>Parameters</dt><dd class="big">{{.Facts.Params}}</dd><dd>{{.Facts.ParamsDetail}}</dd></div><div><dt>Size on disk</dt><dd class="big">{{.Facts.Size}}</dd><dd>{{.Facts.Quant}} · digest {{.Facts.Digest}}{{if gt .Facts.Digests 1}} · {{.Facts.Digests}} digests{{end}}</dd></div><div><dt>Thinking</dt><dd class="big">{{if .Facts.Thinking}}yes{{else}}no{{end}}</dd><dd>{{if .Facts.Thinking}}a run showed thinking text{{else}}no run showed thinking text{{end}} · setting {{.Facts.ThinkSetting}}</dd></div><div><dt>Engine</dt><dd class="big">{{.Facts.Engine}}</dd><dd>{{.Facts.Hardware}}</dd></div><div><dt>Context window</dt><dd class="big">{{.Facts.Context}}</dd><dd>set by each challenge</dd></div><div><dt>Family</dt><dd class="big">{{.Facts.Family}}</dd><dd>{{.Facts.Capabilities}}</dd></div><div><dt><a href="/about#nudges">Nudges</a></dt><dd class="big">{{.Nudges}}</dd><dd>in {{.Nudged}} of {{.BoardRuns}} runs · {{.CapHits}} <a href="/about#cap-hit">cap {{if eq .CapHits 1}}hit{{else}}hits{{end}}</a> · {{.Timeouts}} {{if eq .Timeouts 1}}timeout{{else}}timeouts{{end}}</dd></div>{{with .Strongest}}<div>{{template "pick" .}}</div>{{end}}{{with .Weakest}}<div>{{template "pick" .}}</div>{{end}}</dl></section><section><h2 class="section-label">Per challenge</h2><div class="table-scroll" role="region" aria-label="Per challenge" tabindex="0"><table class="fastest-table model-challenges"><thead><tr><th>Challenge</th><th>Solved</th><th title="fastest solved run on a quiet machine">Best time</th><th title="median tokens of a solved run">Median tokens/solve</th><th>Least compute</th><th title="each board ranks the model's best run">Board rank · best run</th><th>Runs</th></tr></thead><tbody>{{range .Challenges}}<tr><td><a class="mono cid" href="{{.BoardURL}}">{{.ID}}</a><small>{{.Title}}</small></td><td><span class="token-value mono">{{.RateText}}</span></td><td class="mono">{{.BestTime}}</td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono board-ranks">{{if ne .TimeRank "·"}}<a href="{{.BoardURL}}?sort=time">{{.TimeRank}}</a> <span class="muted">fastest</span><br>{{end}}{{if ne .ComputeRank "·"}}<a href="{{.BoardURL}}?sort=compute">{{.ComputeRank}}</a> <span class="muted">least compute</span><br>{{else if and (not $.HasCompute) (ne .TokensRank "·")}}<span class="muted">least compute n/a: {{noActiveParams}}</span><br>{{end}}{{if ne .TokensRank "·"}}<a href="{{.BoardURL}}?sort=tokens">{{.TokensRank}}</a> <span class="muted">fewest tokens</span>{{else if .Seeds}}<span class="muted">not solved</span>{{else}}<span class="muted">not run</span>{{end}}</td><td class="seed-runs">{{range .Seeds}}<a class="mono {{if .Passed}}good{{else}}bad{{end}}" href="/r/{{.RunID}}" title="{{.Label}}: {{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}✓{{else}}✗{{end}}</a>{{else}}<span class="muted">no runs</span>{{end}}</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Benchmark runs with the current minimal prompt, as on the challenge boards. Best time is the fastest solved run on a <a href="/about#quiet">quiet machine</a>; tokens/solve is the median tokens of a solved run, as on the home page. Least compute is the fewest nominal FLOPs of a solved run{{if not .HasCompute}}; it needs the model's active parameter count, so for this model it is n/a: {{noActiveParams}}{{end}}. Each mark is one seeded run.</p></section>{{template "overall" .Overall}}<section><h2 class="section-label">Run history</h2><div class="table-scroll" role="region" aria-label="Run history" tabindex="0"><table class="fastest-table history-table"><thead><tr><th>Date (UTC)</th><th>Challenge</th><th>Result</th><th>Seed</th><th>Prompt</th><th>Inference</th><th>Tokens</th><th>Machine</th><th>Nudges</th><th>Ended</th><th>Run</th></tr></thead><tbody>{{range .History}}<tr><td class="mono">{{.Date}}</td><td><a class="mono cid" href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td class="{{if .Passed}}good{{else}}bad{{end}}">{{if .CouldNotRun}}<a class="result-help" href="/about#could-not-run" title="the patch broke the build or the test setup">{{.Result}}</a>{{else}}{{.Result}}{{end}}</td><td class="mono">{{.Seed}}</td><td>{{.Prompt}}{{if .Older}}<small>older version</small>{{end}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.TimeText}}</span>{{else}}{{.TimeText}}{{end}}</td><td class="mono">{{.Tokens}}</td><td class="mono">{{.Machine}}</td><td class="mono">{{.Nudges}}</td><td class="mono">{{.EndReason}}{{with .EndNote}}<small class="end-note">{{.}}</small>{{end}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{end}}</tbody></table></div>{{if .MoreHistory}}<p class="muted">The {{.HistoryLimit}} most recent runs.</p>{{end}}</section></div>`

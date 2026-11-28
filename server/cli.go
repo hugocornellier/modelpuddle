@@ -220,9 +220,9 @@ func (a *app) settings(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "settings unavailable")
 			return
 		}
-		x.Created = time.Unix(created, 0).UTC().Format("2006-01-02")
+		x.Created = time.Unix(created, 0).UTC().Format("2006-01-02 UTC")
 		if last.Valid {
-			x.Last = time.Unix(last.Int64, 0).UTC().Format("2006-01-02")
+			x.Last = time.Unix(last.Int64, 0).UTC().Format("2006-01-02 UTC")
 		} else {
 			x.Last = "Never"
 		}

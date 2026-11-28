@@ -129,7 +129,7 @@ func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
 	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch), endFields: quietMachine(true)})
 	for _, path := range []string{"/", "/model/qwen3.5:9b"} {
 		page := env.get(path)
-		if strings.Count(page, `<small class="board-place" title="100 is first on every`) < 2 || !strings.Contains(page, `<span class="token-value">2.0 s</span><small>median</small>`) {
+		if strings.Count(page, `<small class="board-place" title="board score out of 100, where 100 is best: first on every`) < 2 || !strings.Contains(page, `<span class="token-value">2.0 s</span><small>median</small>`) {
 			t.Errorf("%s: efficiency and speed need the board place hint", path)
 		}
 	}
@@ -140,26 +140,26 @@ func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
 	}
 }
 
-// A Weakest pick among challenges that nothing tells apart (same solve rate, no Fewest
-// tokens place) lists every tied one, and an unsolved pick no longer says "not on the
-// Fewest tokens board".
+// A Weakest pick goes by solve rate alone: challenges that share the rate are named as tied
+// with it, never split by a hidden tokens tie-break, and an unsolved pick no longer says "not
+// on the Fewest tokens board".
 func TestWeakestPickListsTies(t *testing.T) {
-	row := func(id string, rate float64, rateText string, solved int, rank string, place int) modelChallengeRow {
-		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: rateText, Solved: solved, TokensRank: rank, tokensPlace: place, rate: rate, Graded: 3}
+	row := func(id string, rate float64, rateText string, solved int, rank string) modelChallengeRow {
+		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: rateText, Solved: solved, TokensRank: rank, rate: rate, Graded: 3}
 	}
-	played := []modelChallengeRow{row("a-001", 1, "3/3", 3, "#1", 0), row("b-001", 0, "0/3", 0, "·", -1), row("c-001", 0, "0/3", 0, "·", -1)}
-	weak := pickText(played[2], played, false)
-	if weak.Label != "Weakest" || len(weak.Links) != 2 || weak.Links[0].ID != "b-001" || weak.Links[1].ID != "c-001" || weak.Detail != "0/3 solved each · tied" {
+	played := []modelChallengeRow{row("a-001", 1, "3/3", 3, "#1"), row("b-001", 0, "0/3", 0, "·"), row("c-001", 0, "0/3", 0, "·")}
+	weak := ratePick(played, false)
+	if weak.Label != "Weakest" || len(weak.Links) != 1 || weak.Links[0].ID != "b-001" || len(weak.Others) != 1 || weak.Others[0].ID != "c-001" || weak.Detail != "tied at 0/3 with 1 other challenge" {
 		t.Errorf("tied unsolved weakest: %+v", weak)
 	}
-	strong := pickText(played[0], played, true)
-	if len(strong.Links) != 1 || strong.Links[0].ID != "a-001" || strong.Detail != "3/3 solved, its highest solve rate" {
+	strong := ratePick(played, true)
+	if len(strong.Links) != 1 || strong.Links[0].ID != "a-001" || len(strong.Others) != 0 || strong.Detail != "3/3 solved, its highest solve rate" {
 		t.Errorf("strongest: %+v", strong)
 	}
-	// Tied on rate but one has a board place: that one is picked alone, by place.
-	split := []modelChallengeRow{row("a-001", .5, "1/2", 1, "#1", 0), row("b-001", .5, "1/2", 1, "#3", 2)}
-	if p := pickText(split[1], split, false); len(p.Links) != 1 || p.Detail != "1/2 solved · #3 fewest tokens" {
-		t.Errorf("rate tie split by place: %+v", p)
+	// Tied on rate with different board places: still tied, the places are not a tie-break.
+	split := []modelChallengeRow{row("a-001", .5, "1/2", 1, "#1"), row("b-001", .5, "2/4", 2, "#3"), row("c-001", 1, "2/2", 2, "#2")}
+	if p := ratePick(split, false); len(p.Links) != 1 || p.Links[0].ID != "a-001" || len(p.Others) != 1 || p.Detail != "tied at 50% with 1 other challenge" {
+		t.Errorf("rate tie must stay a tie: %+v", p)
 	}
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "m", patch: []byte(fixPatch)})

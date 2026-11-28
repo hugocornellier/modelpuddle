@@ -107,7 +107,7 @@ func TestLeastComputeBoardAndRunPage(t *testing.T) {
 			t.Fatalf("run page lacks %q: %s", want, run)
 		}
 	}
-	if page := get("/r/" + carol); !strings.Contains(page, `<dd class="big">n/a</dd><dd>parameter count not recorded</dd>`) || !strings.Contains(page, `<dd><span class="muted">least compute: n/a, parameter count not recorded</span></dd><dd><a class="mono" href="/c/abc-001?sort=tokens">#1</a> fewest tokens</dd>`) {
+	if page := get("/r/" + carol); !strings.Contains(page, `<dd class="big">n/a</dd><dd>active parameter count unknown</dd>`) || !strings.Contains(page, `<dd><span class="muted">least compute n/a: active parameter count unknown</span></dd><dd><a class="mono" href="/c/abc-001?sort=tokens">#1</a> fewest tokens</dd>`) {
 		t.Fatalf("run without parameters wrong: %s", page)
 	}
 	index := get("/")

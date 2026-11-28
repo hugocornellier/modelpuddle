@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,8 +59,7 @@ func traceBlocks(b []byte) []traceBlock {
 				block.In, block.Out, block.Running = formatCount(in), formatCount(out), formatCount(running)
 				block.HasLedger = true
 			}
-			var thinking int64
-			if json.Unmarshal(v["thinking_tokens_est"], &thinking) == nil && thinking > 0 {
+			if thinking := replyThinking(v); thinking > 0 {
 				block.Thinking = "~" + formatCount(thinking)
 			}
 			blocks = append(blocks, block)
@@ -165,9 +165,12 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		if endReason.String == "cap_hit" && traceEndCap(trace) == contextFullCap {
 			bench.EndDetail = endReasonContextFull
 		}
+		if status == "passed" && endReason.String != "done" && endReason.String != "" {
+			bench.EndNote = passedAtStop
+		}
 		nudges = nudgeCount(a.c.dataDir, id)
 		if bench.CLI == "dev" {
-			bench.CLI, bench.DevBuild = "development build", true
+			bench.CLI, bench.DevBuild = "Unreleased CLI build", true
 		} else if cliVersion.Valid && cliVersion.String != "" {
 			bench.CLIRelease = cliVersion.String
 		}
@@ -211,14 +214,14 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 			case category.Key == "time" && !machineQuiet.Bool:
 				line.Label = "fastest: not ranked, the machine was busy"
 			case category.Key == "compute" && !activeParams.Valid:
-				line.Label = "least compute: n/a, parameter count not recorded"
+				line.Label = "least compute n/a: " + noActiveParams
 			default:
 				line.Label = strings.ToLower(category.Name) + ": not ranked, another run of this model is its best"
 			}
 			rankLines = append(rankLines, line)
 		}
 	}
-	params := "parameter count not recorded"
+	params := noActiveParams
 	if activeParams.Valid {
 		params = formatParams(activeParams.Int64) + " active params"
 		if totalParams.Valid && totalParams.Int64 != activeParams.Int64 {
@@ -254,7 +257,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with
@@ -274,6 +277,10 @@ func traceEndCap(b []byte) string {
 // endReasonContextFull is the end detail of a run that the full context window ended
 // (harness 0.2.1-dev on), a cap_hit of its own.
 const endReasonContextFull = "the conversation filled the context window"
+
+// passedAtStop explains a passed run that a cap or the clock ended: the server grades the patch
+// the run had when it stopped.
+const passedAtStop = "the patch it had when it stopped still passed every test"
 
 // endReasonShort and endReasonText say in words why a bench run ended (benchEndReasons).
 var (
@@ -298,9 +305,8 @@ var patchGradeErrorText = map[string]string{
 	"patch_apply_failed":  "The patch did not apply to the challenge repo.",
 }
 
-// thinkingTotalText is the run's estimated thinking tokens (the llm.response
-// thinking_tokens_est sum, estimated by the CLI from the thinking and answer text lengths)
-// for the summary, or "" when the run reports none.
+// thinkingTotalText is the run's estimated thinking tokens (replyThinking, summed over its
+// replies) for the summary, or "" when the run reports none.
 func thinkingTotalText(trace []byte) string {
 	var total int64
 	for _, line := range bytes.Split(trace, []byte("\n")) {
@@ -308,13 +314,49 @@ func thinkingTotalText(trace []byte) string {
 		if len(line) == 0 || json.Unmarshal(line, &v) != nil || field(v, "event") != "llm.response" {
 			continue
 		}
-		var n int64
-		if json.Unmarshal(v["thinking_tokens_est"], &n) == nil && n > 0 {
-			total += n
-		}
+		total += replyThinking(v)
 	}
 	if total == 0 {
 		return ""
 	}
 	return "~" + formatCount(total)
+}
+
+// replyThinking estimates one reply's thinking tokens. Ollama counts thinking and answer in one
+// eval_count, so the split is by length: thinking over thinking plus answer, where the answer
+// is the text and the tool calls (their names and arguments). Earlier CLIs left the tool calls
+// out of their thinking_tokens_est, so a reply that only thought and called tools came out as
+// all thinking; the estimate is made again here from the trace. A reply with no
+// thinking text keeps the CLI's figure.
+func replyThinking(v map[string]json.RawMessage) int64 {
+	var eval int64
+	think := len(field(v, "thinking"))
+	if think == 0 {
+		var n int64
+		if json.Unmarshal(v["thinking_tokens_est"], &n) == nil && n > 0 {
+			return n
+		}
+		return 0
+	}
+	if json.Unmarshal(v["eval_count"], &eval) != nil || eval <= 0 {
+		return 0
+	}
+	answer := len(field(v, "text"))
+	var calls []struct {
+		Function struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(v["tool_calls"], &calls) == nil {
+		for _, c := range calls {
+			var compact bytes.Buffer
+			if json.Compact(&compact, c.Function.Arguments) != nil {
+				compact.Reset()
+				compact.Write(c.Function.Arguments)
+			}
+			answer += len(c.Function.Name) + compact.Len()
+		}
+	}
+	return int64(math.Round(float64(eval) * float64(think) / float64(think+answer)))
 }

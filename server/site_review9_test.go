@@ -179,7 +179,8 @@ func hexLab(h string) [3]float64 {
 	return [3]float64{116*y - 16, 500 * (x - y), 200 * (y - z)}
 }
 
-// The small print under the /bench table is one short sentence and the scoring link.
+// The small print under the /bench table stays short: the score, the place rule, what is not
+// scored, and the scoring link.
 func TestBenchSmallPrintShort(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch)})
@@ -189,8 +190,8 @@ func TestBenchSmallPrintShort(t *testing.T) {
 		t.Fatal("no small print under the bench table")
 	}
 	words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(m[1], "")))
-	if words > 30 || !strings.Contains(m[1], `<a href="/about#scoring" target="_top">How scoring works</a>`) || !strings.Contains(m[1], `href="/about#quiet"`) {
-		t.Errorf("small print is %d words (want at most 30) or lacks its links: %s", words, m[1])
+	if words > 50 || !strings.Contains(m[1], `<a href="/about#scoring" target="_top">How scoring works</a>`) || !strings.Contains(m[1], `href="/about#quiet"`) {
+		t.Errorf("small print is %d words (want at most 50) or lacks its links: %s", words, m[1])
 	}
 }
 

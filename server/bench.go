@@ -603,7 +603,9 @@ type benchRow struct {
 	Rate, Percent                     string
 	ScoreText, Provisional            string // the model's overall score, and why it is not ranked
 	IntervalText, RankRangeText       string // the score's 95% interval and the model's rank range
+	ScoreLine, ScoreTitle             string // the line under the score, as on the home page (scoreLine)
 	Tied                              bool   // another ranked row has the same place
+	FirstProvisional                  bool   // the first provisional row, under the board's divider
 	low, high                         float64
 	TokensPerSolve, MedianTime        string // over solved runs and quiet solved runs, in words when none
 	QuietSolved                       int
@@ -616,6 +618,10 @@ type benchRow struct {
 	tokensPerSolve                    int64 // -1: no solves
 	bestTokens                        int64
 }
+
+// AboveShort and PlaceTitle word the place cell as on the home page.
+func (x benchRow) AboveShort() string { return aboveShort(x.Rank) }
+func (x benchRow) PlaceTitle() string { return placeTitle(x.Tied, x.RankRangeText) }
 
 func median(values []int64) int64 {
 	if len(values) == 0 {
@@ -641,8 +647,9 @@ func median(values []int64) int64 {
 // record counts as not quiet). Rows rank by their model's overall score (overallScores) over
 // the same runs, so /bench and the home page agree, with its interval and rank range; places
 // follow the intervals (intervalPlaces). Models the score leaves provisional come
-// after the ranked ones. Ties go to solve rate, then tokens per solve, then more runs, then
-// name. With every the score counts every challenge (as the home page does); otherwise only
+// after the ranked ones. Rows are in the home page's order (boardBefore: score, the interval's
+// low end, name); rows of one model go by solve rate, then tokens per solve, then more runs.
+// With every the score counts every challenge (as the home page does); otherwise only
 // the challenges the runs cover.
 func (a *app) benchBoard(scope string, args []any, colors map[string]int, every bool) ([]benchRow, error) {
 	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
@@ -739,6 +746,7 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int, every 
 		score := scores[x.Model]
 		x.score, x.ScoreText, x.Provisional, x.ranked = score.Score, score.ScoreText, score.Provisional, score.Provisional == ""
 		x.IntervalText, x.RankRangeText, x.low, x.high = score.IntervalText, score.RankRangeText, score.Low, score.High
+		x.ScoreLine, x.ScoreTitle = score.ScoreLine, score.ScoreTitle
 		x.tokensPerSolve, x.TokensPerSolve, x.MedianTime = -1, "no solves", "no solves"
 		if len(g.tokens) > 0 {
 			x.tokensPerSolve = median(g.tokens)
@@ -765,11 +773,8 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int, every 
 	}
 	sort.SliceStable(board, func(i, j int) bool {
 		a, b := board[i], board[j]
-		if a.ranked != b.ranked {
-			return a.ranked
-		}
-		if a.score != b.score {
-			return a.score > b.score
+		if before, decided := boardBefore(a.ranked, b.ranked, a.score, b.score, a.low, b.low, a.Model, b.Model); decided {
+			return before
 		}
 		if left, right := int64(a.Solved)*int64(b.Runs), int64(b.Solved)*int64(a.Runs); left != right {
 			return left > right
@@ -777,14 +782,12 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int, every 
 		if pa, pb := uint64(a.tokensPerSolve), uint64(b.tokensPerSolve); pa != pb { // -1 (no solves) sorts last
 			return pa < pb
 		}
-		if a.Runs != b.Runs {
-			return a.Runs > b.Runs
-		}
-		return a.Model < b.Model
+		return a.Runs > b.Runs
 	})
 	spans := make([]placeSpan, len(board))
 	for i, x := range board {
 		spans[i] = placeSpan{Low: x.low, High: x.high, Ranked: x.ranked}
+		board[i].FirstProvisional = !x.ranked && (i == 0 || board[i-1].ranked)
 	}
 	place, shared := intervalPlaces(spans)
 	for i := range board {
@@ -1014,7 +1017,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 var errBadBenchQuery = errors.New("invalid preset")
 
 const benchTableBody = `{{if and (not .BenchBoard) (eq .Preset "guided")}}<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands"><span class="ps">$ </span>puddle bench --preset guided \
-  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Rank</th><th>Model</th><th>Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Hardware</th><th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}10{{else}}9{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Score: mean solve rate per challenge, with its <a href="/about#interval" target="_top">95% interval</a>; =2 marks a <a href="/about#tied" target="_top">shared place</a>. Tokens and time are not scored; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
+  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th>Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Hardware</th><th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{if $.Overall}}10{{else}}9{{end}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.Provisional}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}10{{else}}9{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Score: mean solve rate per challenge, with its <a href="/about#interval" target="_top">95% interval</a>; =2 marks a <a href="/about#tied" target="_top">shared place</a>. A place counts only the models whose whole 95% range is above this one, so places can skip numbers. Tokens and time are not scored; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
 
 const customListBody = `<section><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a class="cid" href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet.</p>{{end}}</div></section>`
 
@@ -1075,6 +1078,7 @@ func presetLabel(presetID string) string {
 type benchRunFacts struct {
 	Preset, PresetShort, PresetURL, Seed, Sampler, Engine, CLI, EndReason, ThinkSetting string
 	EndDetail, Quiet, Machine                                                           string
+	EndNote                                                                             string // a passed run that a cap or the clock ended: its last patch passed (passedAtStop)
 	CLIRelease                                                                          string // the CLI's release number, "" for a development build or when not recorded
 	DevBuild                                                                            bool   // a CLI built from source, with no release number
 }

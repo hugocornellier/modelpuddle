@@ -16,6 +16,12 @@ import (
 // score does. It depends only on the model and the transcript, never on the hardware. The
 // runs.compute_flops column is generated from active_params and tokens_total.
 
+// noActiveParams says why a model has no compute figure, in the same words on every page:
+// compute needs the active count, and for a model with no known one (Ollama gave no tensors
+// and model_params.json does not list it) the total Ollama reports is no stand-in, since a
+// mixture-of-experts model runs only part of it per token.
+const noActiveParams = "active parameter count unknown"
+
 // knownModel is one row of model_params.json: model bytes and parameter counts reported by
 // puddle models params, used when a trace does not carry them.
 type knownModel struct {
