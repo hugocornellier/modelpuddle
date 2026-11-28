@@ -34,12 +34,17 @@ func TestShotsSeed(t *testing.T) {
 	quiet := func(peak float64) map[string]any {
 		return map[string]any{"machine": map[string]any{"load_max": 3.0, "load_median": 2.0, "other_cpu_max": peak, "other_cpu_median": 40.0, "samples": 30, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": true}, "quiet_gate": map[string]any{"waited_ms": 42000, "timed_out": false}}
 	}
+	// withPeak adds run.end engine_memory at the 64K bench context (abc-001's context_window).
+	withPeak := func(fields map[string]any, size, vram int64) map[string]any {
+		fields["engine_memory"] = map[string]any{"size_bytes": size, "size_vram_bytes": vram, "context_length": 65536, "quantization_level": "Q4_K_M", "samples": 10}
+		return fields
+	}
 	busy := func(reason string, peak, median float64) map[string]any {
 		return map[string]any{"machine": map[string]any{"load_max": 4.0, "load_median": 3.0, "other_cpu_max": peak, "other_cpu_median": median, "samples": 40, "foreign_gpu_procs": 0, "foreign_idle_procs": 1, "quiet": median < 200}, "quiet_gate": map[string]any{"waited_ms": 600000, "timed_out": true, "reason": reason}}
 	}
-	bench("", env.alice, benchOpts{model: "gemma4:12b", patch: patch, tokens: 9000, ms: 50000, endFields: quiet(120)})
-	bench("quiet", env.alice, benchOpts{model: "gemma4:12b", patch: patch, tokens: 6000, ms: 30000, endFields: quiet(150)})
-	bench("", env.bob, benchOpts{model: "gpt-oss:20b", patch: patch, tokens: 4000, ms: 25000, endFields: quiet(90)})
+	bench("", env.alice, benchOpts{model: "gemma4:12b", patch: patch, tokens: 9000, ms: 50000, endFields: withPeak(quiet(120), 11_800_000_000, 11_800_000_000)})
+	bench("quiet", env.alice, benchOpts{model: "gemma4:12b", patch: patch, tokens: 6000, ms: 30000, endFields: withPeak(quiet(150), 11_950_000_000, 11_950_000_000)})
+	bench("", env.bob, benchOpts{model: "gpt-oss:20b", patch: patch, tokens: 4000, ms: 25000, endFields: withPeak(quiet(90), 16_400_000_000, 14_200_000_000)})
 	bench("", env.bob, benchOpts{model: "llama3.2:3b", patch: patch, tokens: 12000, ms: 20000, endFields: quiet(60)})
 	bench("", env.alice, benchOpts{model: "qwen3:8b", patch: patch, tokens: 8000, ms: 60000, endFields: busy("other programs use 3.1 cores, needs below 2.0 (busiest pid 9: cpu 130.0%)", 410, 310)})
 	bench("busy", env.alice, benchOpts{model: "qwen3:8b", patch: patch, tokens: 7000, ms: 54600, endFields: busy("quiet for 42s of the 1m0s needed", 250, 150)})

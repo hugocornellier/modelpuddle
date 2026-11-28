@@ -88,6 +88,7 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, tr
 	fillParams(&s)
 	fillModelBytes(&s)
 	b := benchColumns(s)
+	peakSize, peakVRAM, peakContext, peakNumCtx := peakColumns(s)
 	submitted := time.Now().UnixNano()
 	var completed, errorCode any
 	if status == "failed" && s.Bench {
@@ -98,7 +99,7 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, tr
 	if s.EndReason != "" {
 		endReason = s.EndReason
 	}
-	result, e := tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,sampler_sha256,completed_at,error_code,machine_quiet,machine,thinking_seen) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT ? OR (SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued')<?", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, b.samplerSHA, completed, errorCode, b.machineQuiet, b.machine, s.ThinkingSeen, s.Bench && status == "queued", userID, maxQueuedBench)
+	result, e := tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,sampler_sha256,completed_at,error_code,machine_quiet,machine,thinking_seen,peak_mem_bytes,peak_mem_vram_bytes,peak_mem_context,peak_mem_num_ctx) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT ? OR (SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued')<?", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, b.samplerSHA, completed, errorCode, b.machineQuiet, b.machine, s.ThinkingSeen, peakSize, peakVRAM, peakContext, peakNumCtx, s.Bench && status == "queued", userID, maxQueuedBench)
 	if e != nil && s.Bench && strings.Contains(e.Error(), "UNIQUE constraint failed: runs.user_id") {
 		return "", errDuplicateRun
 	}

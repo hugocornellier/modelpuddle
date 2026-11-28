@@ -64,8 +64,10 @@ type score struct {
 	Replies                   []replyWindow
 	LastReply, LastToolResult int
 	EndCap                    string
-	// Machine is a bench run's run.end machine and quiet_gate (nil when the CLI sent neither).
+	// Machine is a bench run's run.end machine and quiet_gate (nil when the CLI sent neither),
+	// and Memory its run.end engine_memory (nil when the CLI sent none).
 	Machine *benchRecord
+	Memory  *engineMemory
 }
 
 // replyWindow is one counted reply at trace line Line: its prompt and reply token counts.
@@ -219,6 +221,9 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			if bench {
 				var e error
 				if result.Machine, e = parseMachine(v); e != nil {
+					return score{}, e
+				}
+				if result.Memory, e = parseEngineMemory(v); e != nil {
 					return score{}, e
 				}
 			}
