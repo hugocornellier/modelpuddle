@@ -33,6 +33,15 @@ submitted run is public. The main value is learning from each other's runs.
   `python3 -m venv /tmp/tuivenv && /tmp/tuivenv/bin/pip install pyte`); render TUI golden
   `.ansi` files to images with `ops/review/ansi2png.py <in.ansi> <out.png>` and view them;
   anything that runs in Docker must be verified for real on the droplet.
+- **Screenshots: `sh ops/shots.sh [--live] [--widths 1440,390] SCRATCH PATH...`** (2026-11-27). The one way
+  to shoot site pages; do not start the server or Chrome by hand (detached servers and Chrome left attached
+  to a Bash call hung several workers). It builds the server from the worktree it sits in, seeds the
+  standard data set (`server/shots_seed_test.go`: abc-001, abc-002, Alice, Bob, bench runs; `/r/@quiet`,
+  `@busy`, `@failededits`, `@timedout` name seeded runs), serves it on a free port, shoots full pages with
+  headless Chrome and kills both on every exit. Output: `SCRATCH/shots/<width>-<slug>.png` and `.html`
+  (rendered DOM, for text checks), one line per shot, `shots: N ok, M failed`, exit 0 or 1. `--live`
+  shoots https://modelpuddle.com instead. A hard limit (`SHOTS_LIMIT`, default 110 s) ends it with
+  exit 124, so it fits the Bash tool's default 2-minute timeout; raise both together for long lists.
 
 ## 3. State right now
 
