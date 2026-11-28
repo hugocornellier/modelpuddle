@@ -95,16 +95,16 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	home := env.get("/")
 	overall := home[strings.Index(home, `id="overall"`):]
 	overall = overall[:strings.Index(overall, "</section>")]
-	unknown := `<span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute score</small>`
+	unknown := `<span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute rating</small>`
 	if strings.Count(overall, unknown) != 1 {
 		t.Error("only mystery's compute is n/a, size unknown")
 	}
 	row := overall[strings.Index(overall, "/model/mystery"):]
 	row = row[:strings.Index(row, "</tr>")]
 	if !strings.Contains(row, unknown) || strings.Contains(row, "Least compute board, 0 is last") {
-		t.Errorf("the marker belongs to mystery's row, which has no compute board score: %s", row)
+		t.Errorf("the marker belongs to mystery's row, which has no compute rating: %s", row)
 	}
-	if !strings.Contains(overall, "<small>n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute score. Its place and score do not change.</small>") {
+	if !strings.Contains(overall, "<small>n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute rating. Its place and score do not change.</small>") {
 		t.Error("the footnote must explain n/a, size unknown")
 	}
 	th := `<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th>`
@@ -159,7 +159,7 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 		t.Error("the /bench intro must limit its 3 runs to placed models")
 	}
 	about := env.get("/about")
-	if !strings.Contains(about, "has no compute figure and <strong>no compute score</strong>") || strings.Contains(about, "parameter count is missing") {
+	if !strings.Contains(about, "has no compute figure and <strong>no compute rating</strong>") || strings.Contains(about, "parameter count is missing") {
 		t.Error("/about must use the same compute wording")
 	}
 }

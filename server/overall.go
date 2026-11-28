@@ -31,7 +31,7 @@ import (
 // model never solved counts 0. Speed is the mean of the Fastest places (quiet runs only), and a
 // solved challenge with no quiet run is left out, since a busy machine says nothing about the
 // model. Compute is the mean of the Least compute places, and a solved challenge with no compute
-// figure is left out; a model with no active parameter count has no compute score at all
+// figure is left out; a model with no active parameter count has no compute rating at all
 // (shown as n/a, size unknown) rather than a last place it may not deserve. Tokens are not
 // scored on their own: they are not comparable across tokenizers, and compute already counts
 // them, weighted by model size.
@@ -67,10 +67,10 @@ type overallRow struct {
 	Solved, Graded, Covered int
 	Total                   int // challenges in the scope
 	SolveRate               float64
-	Compute, Speed, Score   float64 // compute and speed are board scores, 0 to 1
+	Compute, Speed, Score   float64 // compute and speed are the ratings, 0 to 1
 	HasCompute              bool    // the model's active parameter count is known
 	ScoreText, RateText     string
-	ComputeText, SpeedText  string      // the board scores out of 100; ComputeText is "" without one
+	ComputeText, SpeedText  string      // the speed and compute ratings out of 100; ComputeText is "" without one
 	ComputePerSolve         string      // median nominal compute of a solved run, "" when none
 	MedianTime              string      // median inference of a quiet solved run, "" when none
 	Peak                    *peakMemory // nil: not measured at the bench's context

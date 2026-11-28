@@ -160,8 +160,8 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 		}
 	}
 	home := env.get("/")
-	if !strings.Contains(home, `<small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score `) {
-		t.Error("speed must read board score, with 100 is best in its tooltip")
+	if !strings.Contains(home, `<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating `) {
+		t.Error("speed must read speed rating, with 100 is best in its tooltip")
 	}
 	if !strings.Contains(home, `<span class="muted mono section-meta">every graded run on the 2 challenges · minimal prompt</span>`) || strings.Contains(home, "current best") {
 		t.Error("the home caption must say what the board counts")

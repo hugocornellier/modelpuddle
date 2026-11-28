@@ -62,7 +62,7 @@ func TestOverallScores(t *testing.T) {
 	// Places follow the shown score: a 1, b 2. The intervals (a 50 to 100, b 0 to 50) are kept
 	// for the profile and do not decide places.
 	// c: provisional (one of two challenges); score 100 over the challenge it ran, interval
-	// 100 to 100, no place; it solved c1 with no parameter count, so no compute score at all
+	// 100 to 100, no place; it solved c1 with no parameter count, so no compute rating at all
 	// (size unknown), not 0; speed 0.
 	want := []struct {
 		model, score, rate, speed, challenges string
@@ -184,12 +184,12 @@ func TestModelProfilePage(t *testing.T) {
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", `Least compute is the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.`,
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
-		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th><th>Solved</th><th title="median inference of a quiet solved run, and the board score on the Fastest boards (100 is best)">Speed</th><th title="median nominal compute of a solved run (2 × active parameters × tokens), and the board score on the Least compute boards (100 is best)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
+		`<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th><th>Solved</th><th title="median inference of a quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score)">Speed</th><th title="median nominal compute of a solved run (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
 		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, median 19.7 TFLOP shown as 20;
 		// first on both Least compute boards it solved. hf.co/org/m:q4 has no parameter count.
-		`<td class="mono"><span class="token-value">2.0 s</span><small>median</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 100</small></td><td class="mono"><span class="token-value">~20 TFLOP</span><small>per solve</small><small class="board-place" title="board score out of 100, where 100 is best: first on every Least compute board, 0 is last">board score 100</small></td>`,
-		`<td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="board score out of 100, where 100 is best: first on every Fastest board, 0 is last">board score 0</small></td><td class="mono"><span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute score</small></td>`,
-		"n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute score. Its place and score do not change.",
+		`<td class="mono"><span class="token-value">2.0 s</span><small>median</small><small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating 100</small></td><td class="mono"><span class="token-value">~20 TFLOP</span><small>per solve</small><small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating 100</small></td>`,
+		`<td class="mono"><span class="muted">no quiet run</span><small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating 0</small></td><td class="mono"><span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span><small class="size-unknown" title="active parameter count unknown">no compute rating</small></td>`,
+		"n/a, size unknown: no official active parameter count is known for the model, so it has no compute figure or compute rating. Its place and score do not change.",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
