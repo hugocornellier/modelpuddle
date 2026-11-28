@@ -56,6 +56,17 @@ func TestShotsSeed(t *testing.T) {
 	bench("failededits", env.alice, benchOpts{model: "devstral:24b", late: []map[string]any{read, readResult, call, failed, call, failed}, endFields: quiet(100)})
 	empty := map[string]any{"event": "llm.response", "text": "", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
 	bench("timedout", env.bob, benchOpts{model: "devstral:24b", reason: "timeout", late: []map[string]any{read, readResult, empty}, endFields: quiet(100)})
+	// Tested, not ranked: one final, one retrying, and gpt-oss:20b, which is benched above, so
+	// the section leaves it out.
+	for _, u := range []unrankedModel{
+		{"ministral-3:14b", "Q4_K_M", "2026-11-27", "tool-calls", "final", "Asked to read a file, it answered in plain text instead of calling the read tool."},
+		{"gemma4:26b", "nvfp4", "2026-11-27", "stuck", "retrying", "On the short trial task it kept searching the code in a loop until it hit the run limit, and changed no file."},
+		{"gpt-oss:20b", "MXFP4", "2026-11-20", "engine-error", "final", "Ollama failed to load it."},
+	} {
+		if _, e := env.db.Exec("INSERT INTO unranked_models(model,quant,tested,reason,status,detail,updated_at) VALUES(?,?,?,?,?,?,?)", u.Model, u.Quant, u.Tested, u.Reason, u.Status, u.Detail, now()); e != nil {
+			t.Fatal(e)
+		}
+	}
 	if _, e := env.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); e != nil {
 		t.Fatal(e)
 	}
