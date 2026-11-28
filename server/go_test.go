@@ -137,10 +137,10 @@ func TestGoGradingBuild(t *testing.T) {
 	if err := dockerBuild(context.Background(), pythonFixture(t, "go-001"), "go:test", "", goBuildCapture{t}); err != nil {
 		t.Fatal(err)
 	}
-	if err := kind.CheckInvalidFix(gradingResult{2, 2, 6, 8}); err != nil {
+	if err := kind.CheckInvalidFix(gradingResult{2, 2, 6, 8, 0}); err != nil {
 		t.Fatal(err)
 	}
-	if err := kind.CheckInvalidFix(gradingResult{2, 2, 8, 8}); err == nil {
+	if err := kind.CheckInvalidFix(gradingResult{2, 2, 8, 8, 0}); err == nil {
 		t.Fatal("invalid fix passed both suites")
 	}
 }

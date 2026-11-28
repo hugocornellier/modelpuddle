@@ -143,10 +143,10 @@ func TestFlutterGradingBuild(t *testing.T) {
 	if err := dockerBuild(context.Background(), pythonFixture(t, "flutter-001"), "flutter:test", "", flutterBuildCapture{t}); err != nil {
 		t.Fatal(err)
 	}
-	if err := kind.CheckInvalidFix(gradingResult{2, 2, 4, 6}); err != nil {
+	if err := kind.CheckInvalidFix(gradingResult{2, 2, 4, 6, 0}); err != nil {
 		t.Fatal(err)
 	}
-	if err := kind.CheckInvalidFix(gradingResult{2, 2, 6, 6}); err == nil {
+	if err := kind.CheckInvalidFix(gradingResult{2, 2, 6, 6, 0}); err == nil {
 		t.Fatal("invalid fix passed both suites")
 	}
 }
@@ -264,7 +264,7 @@ func TestFlutterSubmitAndGradeLibPatch(t *testing.T) {
 		if !bytes.Equal(got, patch) {
 			t.Fatal("patch changed")
 		}
-		return gradingResult{2, 2, 6, 6}, nil
+		return gradingResult{2, 2, 6, 6, 0}, nil
 	}}
 	job, found, err := g.claimNext()
 	if err != nil || !found || job.id != id {
