@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Model dots: one colour per model on a challenge, in order of first submission, the same on
+// Model dots: one colour per model, in order of first submission, the same on
 // every board, sort and model tag; no First Solve badge anywhere.
 func TestModelColorsPerChallenge(t *testing.T) {
 	c, db, id := deleteFixture(t)
@@ -34,7 +34,7 @@ func TestModelColorsPerChallenge(t *testing.T) {
 	}
 	asBoardRuns(t, db)
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
-	colors, e := a.modelColors("abc-001")
+	colors, e := a.modelColors()
 	if e != nil {
 		t.Fatal(e)
 	}

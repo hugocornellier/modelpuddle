@@ -173,10 +173,10 @@ func TestScoreIntervalOnPages(t *testing.T) {
 			t.Errorf("%s: weak and weak2 are the only tied rows, and the board shows no rank range", path)
 		}
 	}
-	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big">=2 of 3</dd><dd><a href="/about#tied">1 model clearly above</a> · rank in redraws #2</dd><dd>score 0, <a href="/about#interval">95% interval</a> 0 to 0 · <a href="/#overall">overall board</a></dd>`) {
+	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="1 model clearly above · rank in redraws #2">=2 of 3</dd><dd>score 0 (95% interval 0 to 0), solved 0 of `) {
 		t.Error("the profile must give the tied place, the models above, the rank in redraws and the interval")
 	}
-	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big">1 of 3</dd><dd><a href="/about#tied">no model clearly above</a> · rank in redraws #1</dd><dd>score 100, <a href="/about#interval">95% interval</a> 100 to 100 · `) {
+	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="no model clearly above · rank in redraws #1">1 of 3</dd><dd>score 100 (95% interval 100 to 100), solved `) {
 		t.Error("an untied profile")
 	}
 	// A challenge board scores that challenge alone, so its interval comes from the seeds.

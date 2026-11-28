@@ -801,6 +801,32 @@ func (a *app) benchBoard(scope string, args []any, colors map[string]int, every 
 	return board, nil
 }
 
+// benchHardware is the one machine every row of the board ran on, which the board then says
+// once in its caption instead of a Hardware column; "" when the rows differ or one is unknown.
+func benchHardware(board []benchRow) string {
+	same := ""
+	for i, x := range board {
+		if x.Hardware == "·" || x.HardwareTitle != "" || (i > 0 && x.Hardware != same) {
+			return ""
+		}
+		same = x.Hardware
+	}
+	return same
+}
+
+// setBenchBoard puts the board in the page data, with its common hardware and column count.
+func setBenchBoard(data map[string]any, board []benchRow) {
+	hardware := benchHardware(board)
+	columns := 8
+	if data["Overall"] == true {
+		columns++
+	}
+	if hardware == "" {
+		columns++
+	}
+	data["BenchBoard"], data["BenchHardware"], data["BenchColumns"] = board, hardware, columns
+}
+
 // newestBenchHarness is the highest version in benchHarnesses, compared by versionLess;
 // between two equal versions that both have a suffix, the larger string wins.
 func newestBenchHarness() string {
@@ -977,7 +1003,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 	data["Bench"] = true
 	data["PresetTabs"] = presetTabs(base+"?preset=minimal", preset, base+"?preset=custom")
 	data["Preset"] = preset
-	colors, e := a.modelColors(id)
+	colors, e := a.modelColors()
 	if e != nil {
 		return e
 	}
@@ -1012,7 +1038,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 	if e != nil {
 		return e
 	}
-	data["BenchBoard"] = board
+	setBenchBoard(data, board)
 	if prompt != "" {
 		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	}
@@ -1022,7 +1048,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 var errBadBenchQuery = errors.New("invalid preset")
 
 const benchTableBody = `{{if and (not .BenchBoard) (eq .Preset "guided")}}<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands"><span class="ps">$ </span>puddle bench --preset guided \
-  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{scoreMeaning}}">Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}<th>Hardware</th><th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{if $.Overall}}10{{else}}9{{end}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.ProvisionalDetail}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td><td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{if $.Overall}}10{{else}}9{{end}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">Score: mean solve rate per challenge, with its <a href="/about#interval" target="_top">95% interval</a>; =2 marks a <a href="/about#tied" target="_top">shared place</a>. A place counts only the models whose whole 95% range is above this one, so places can skip numbers. Tokens and time are not scored; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
+  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{scoreMeaning}}">Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}{{if not .BenchHardware}}<th>Hardware</th>{{end}}<th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{$.BenchColumns}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.ProvisionalDetail}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}{{if not $.BenchHardware}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td>{{end}}<td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{$.BenchColumns}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">{{with .BenchHardware}}All runs on {{.}}. {{end}}Score: mean solve rate per challenge, with its <a href="/about#interval" target="_top">95% interval</a>; =2 marks a <a href="/about#tied" target="_top">shared place</a>. A place counts only the models whose whole 95% range is above this one, so places can skip numbers. Tokens and time are not scored; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
 
 const customListBody = `<section><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a class="cid" href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet.</p>{{end}}</div></section>`
 
@@ -1037,7 +1063,7 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"Overall": true, "Preset": preset, "PresetTabs": presetTabs("/bench", preset, "/bench/custom")}
-	colors, e := a.modelColors("")
+	colors, e := a.modelColors()
 	if e != nil {
 		fail(w, 500, "benchmark unavailable")
 		return
@@ -1057,7 +1083,7 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "benchmark unavailable")
 		return
 	}
-	data["BenchBoard"] = board
+	setBenchBoard(data, board)
 	a.renderPage(w, r, "Benchmark", benchPageBody, data)
 }
 

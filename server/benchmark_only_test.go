@@ -125,7 +125,7 @@ func TestFastestCountsQuietRunsOnly(t *testing.T) {
 	board := env.get("/c/abc-001?sort=time")
 	table := board[strings.Index(board, `aria-label="Leaderboard"`):]
 	table = table[:strings.Index(table, "</table>")]
-	if strings.Count(table, "<tr><td>") != 1 || !strings.Contains(table, "/r/"+quiet) || strings.Contains(table, "/r/"+busy) || !strings.Contains(table, `<tr class="unranked-head"><td colspan="6"><span class="unranked-note">Unranked: no quiet run.`) || !strings.Contains(table, `<tr class="unranked"><td><span class="muted" title="not ranked: no passing run on a quiet machine">n/r</span></td>`) || strings.Index(table, "/r/"+onlyBusy) < strings.Index(table, "/r/"+quiet) {
+	if strings.Count(table, "<tr><td>") != 1 || !strings.Contains(table, "/r/"+quiet) || strings.Contains(table, "/r/"+busy) || !strings.Contains(table, `<tr class="unranked-head"><td colspan="6"><span class="unranked-note">Not ranked: no quiet run.`) || !strings.Contains(table, `<tr class="unranked"><td><span class="muted nowrap" title="not ranked: no passing run on a quiet machine">not ranked</span></td>`) || strings.Index(table, "/r/"+onlyBusy) < strings.Index(table, "/r/"+quiet) {
 		t.Fatalf("fastest board must rank quiet runs only, then show model-b unranked: %s", table)
 	}
 	if !strings.Contains(board, "are ranked.") {

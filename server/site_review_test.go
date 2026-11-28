@@ -12,7 +12,7 @@ import (
 func TestAboutPageAndLeaderboardRedirect(t *testing.T) {
 	env := newBenchEnv(t)
 	page := env.get("/about")
-	for _, id := range []string{"scoring", "glossary", "interval", "tied", "quiet", "provisional", "unranked", "seed", "minimal", "nudges", "cap-hit", "compute", "digest", "quant", "thinking", "agentic"} {
+	for _, id := range []string{"scoring", "glossary", "interval", "tied", "quiet", "provisional", "not-ranked", "no-patch", "could-not-run", "seed", "minimal", "nudges", "cap-hit", "compute", "digest", "quant", "thinking", "agentic"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("/about lacks #%s", id)
 		}

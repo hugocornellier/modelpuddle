@@ -432,7 +432,7 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 	if e != nil {
 		return nil, in, nil, e
 	}
-	colors, e := a.modelColors("")
+	colors, e := a.modelColors()
 	if e != nil {
 		return nil, in, nil, e
 	}

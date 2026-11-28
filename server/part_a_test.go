@@ -25,7 +25,7 @@ func TestPlayerResultWording(t *testing.T) {
 		{"failed", n(0), n(0), sql.NullInt64{}, sql.NullInt64{}, "Tests could not run", couldNotRunDetail},
 		{"rejected", sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, "Tests could not run", ""},
 	} {
-		got, detail := displayResult(tc.status, tc.pp, tc.pt, tc.hp, tc.ht, 0)
+		got, detail := displayResult(tc.status, "", tc.pp, tc.pt, tc.hp, tc.ht, 0)
 		if got != tc.want || detail != tc.detail {
 			t.Fatalf("%s: %q %q", tc.status, got, detail)
 		}

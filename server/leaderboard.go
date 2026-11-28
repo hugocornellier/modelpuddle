@@ -55,6 +55,7 @@ type challengeCard struct {
 	Passed, Submitted                                                                int
 	Best                                                                             string
 	BestDemo, BestEstimate, FastestDemo, LeastComputeDemo                            bool
+	BestBusy                                                                         bool // the Fewest tokens run was on a busy machine, so Fastest leaves it out
 }
 
 // boardRuns is the SQL condition for the runs the home table and the challenge boards count:
@@ -84,7 +85,7 @@ func challengeCardsQuery() string {
 	fastest, _ := rankingByKey("time")
 	compute, _ := rankingByKey("compute")
 	tokens, _ := rankingByKey("tokens")
-	return `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + `),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status IN ('passed','failed') AND ` + scope + `),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=` + pick(tokens.Filter, tokens.Order) + ` LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=` + pick(fastest.Filter, fastest.Order) + ` LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=` + pick(compute.Filter, compute.Order) + ` LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.id`
+	return `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + `),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status IN ('passed','failed') AND ` + scope + `),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(best.machine_quiet=0,0),COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=` + pick(tokens.Filter, tokens.Order) + ` LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=` + pick(fastest.Filter, fastest.Order) + ` LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=` + pick(compute.Filter, compute.Order) + ` LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.id`
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
@@ -102,7 +103,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 		var x challengeCard
 		var best, bestMS, fastestMS, leanFLOPs sql.NullInt64
 		var bestSource sql.NullString
-		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Passed, &x.Submitted, &best, &bestMS, &bestSource, &x.BestDemo, &fastestMS, &x.FastestDemo, &leanFLOPs, &x.LeastComputeDemo); e != nil {
+		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Passed, &x.Submitted, &best, &bestMS, &bestSource, &x.BestBusy, &x.BestDemo, &fastestMS, &x.FastestDemo, &leanFLOPs, &x.LeastComputeDemo); e != nil {
 			return nil, e
 		}
 		x.DifficultyClass = strings.ToLower(x.Difficulty)
@@ -168,7 +169,7 @@ type ranking struct {
 	Key, Name, Filter, Order string
 	Shown, Ranked            string // a wider filter ("" for every passing run), and the SQL test for a ranked run
 	UnrankedHead             string // the divider over the unranked rows
-	UnrankedTitle            string // the tooltip of an unranked row's n/r
+	UnrankedTitle            string // the tooltip of an unranked row's "not ranked"
 }
 
 // board is the filter of the rows the board shows, and the SQL test that ranks a row.
@@ -180,7 +181,7 @@ func (c ranking) board() (filter, ranked string) {
 }
 
 var rankings = []ranking{
-	{Key: "time", Name: "Fastest", Filter: quietTime, Order: "inference_ms,tokens_total,submitted_at,id", Shown: measuredTime, Ranked: "r.machine_quiet IS 1", UnrankedHead: "Unranked: no quiet run. These models passed only on a busy machine, so their times are not compared.", UnrankedTitle: "not ranked: no passing run on a quiet machine"},
+	{Key: "time", Name: "Fastest", Filter: quietTime, Order: "inference_ms,tokens_total,submitted_at,id", Shown: measuredTime, Ranked: "r.machine_quiet IS 1", UnrankedHead: "Not ranked: no quiet run. These models passed only on a busy machine, so their times are not compared.", UnrankedTitle: "not ranked: no passing run on a quiet machine"},
 	{Key: "compute", Name: "Least compute", Filter: " AND r.active_params IS NOT NULL", Order: "compute_flops,tokens_total,human_turns,submitted_at,id", Ranked: "r.active_params IS NOT NULL", UnrankedHead: "Not ranked: " + noActiveParams + ". These models passed, but their compute cannot be worked out; their tokens are shown.", UnrankedTitle: "not ranked: " + noActiveParams},
 	{Key: "tokens", Name: "Fewest tokens", Filter: "", Order: "tokens_total,human_turns,submitted_at,id"},
 }
@@ -350,7 +351,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid model")
 		return
 	}
-	colors, e := a.modelColors(id)
+	colors, e := a.modelColors()
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -504,16 +505,15 @@ func contextWindowLabel(n int) string {
 }
 
 // modelColorCount is the size of the dot palette in style.css (.model-dot.c0 to .c19): 20 hues
-// that read on both themes, the most distinct first, so a board of up to 20 models never
+// that read on both themes, the most distinct first, so a site with up to 20 models never
 // shows two models in one colour.
 const modelColorCount = 20
 
-// modelColors gives every model with a run on the challenge a palette index, in order of first
-// submission, so a model keeps its dot across boards, sorts and filters and a new model takes the
-// next colour. Colours repeat only once a challenge has more models than the palette. An empty
-// challengeID colours the models of every challenge, for /bench.
-func (a *app) modelColors(challengeID string) (map[string]int, error) {
-	rows, err := a.db.Query("SELECT model_name FROM runs WHERE challenge_id=? OR ?='' GROUP BY model_name ORDER BY MIN(submitted_at),model_name", challengeID, challengeID)
+// modelColors gives every model a palette index, in order of its first-ever submission on any
+// challenge (cycling the palette), so a model has the same dot on every page: home, /bench,
+// each challenge board, sort and filter, and its profile. A new model takes the next colour.
+func (a *app) modelColors() (map[string]int, error) {
+	rows, err := a.db.Query("SELECT model_name FROM runs GROUP BY model_name ORDER BY MIN(submitted_at),model_name")
 	if err != nil {
 		return nil, err
 	}

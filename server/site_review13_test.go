@@ -54,8 +54,8 @@ func TestComputeBoardListsUnknownParams(t *testing.T) {
 	if ranked < 0 || divider < ranked || riddle < divider || mystery < riddle {
 		t.Fatalf("the ranked model, then the divider, then the unknown models by tokens: %s", table)
 	}
-	if strings.Count(table, `<tr class="unranked"><td><span class="muted" title="not ranked: active parameter count unknown">n/r</span></td>`) != 2 || strings.Count(table, "<tr><td>1</td>") != 1 {
-		t.Error("the unknown models are marked n/r, the known one ranked #1")
+	if strings.Count(table, `<tr class="unranked"><td><span class="muted nowrap" title="not ranked: active parameter count unknown">not ranked</span></td>`) != 2 || strings.Count(table, "<tr><td>1</td>") != 1 {
+		t.Error("the unknown models are marked not ranked, the known one ranked #1")
 	}
 	unranked := table[divider:]
 	if !strings.Contains(unranked, `<span class="token-value mono">n/a</span><span class="token-split mono score-secondary">500 tokens</span></td>`) || strings.Contains(unranked, "active params</span>") {
@@ -112,7 +112,7 @@ func TestTokensOnlyAndScoreMeaning(t *testing.T) {
 	}
 	// mystery: 3/3 and 1/3, so 4 of 6 runs but a score of (100 + 33)/2 = 67.
 	profile := env.get("/model/mystery")
-	if !strings.Contains(profile, `· <a href="/#overall">overall board</a></dd><dd>average of per-challenge solve rates, each challenge weighs the same · solved 4 of 6 runs</dd>`) || !strings.Contains(profile, "<dd>score 67, ") {
+	if !strings.Contains(profile, `<dd>score 67 (95% interval `) || !strings.Contains(profile, `), solved 4 of 6 runs</dd><dd><a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd>`) {
 		t.Error("the profile explains the score next to the runs solved")
 	}
 }
@@ -146,7 +146,7 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 			t.Errorf("%s: the place tooltip", path)
 		}
 	}
-	if !strings.Contains(env.get("/model/late"), "<dd>not placed yet: "+reason+"; a place needs 3 runs") {
+	if !strings.Contains(env.get("/model/late"), `<dd><a href="/about#provisional">provisional</a>: `+reason+"</dd>") {
 		t.Error("the profile gives the same reason")
 	}
 	// Too many reasons to list keep the counted form.
@@ -224,7 +224,7 @@ func TestPaletteReadsOnBothThemes(t *testing.T) {
 	for i := 0; i < 16; i++ {
 		env.bench(env.alice, benchOpts{model: "m" + strconv.Itoa(i), patch: []byte(fixPatch)})
 	}
-	colors, e := (&app{c: env.c, db: env.db}).modelColors("abc-001")
+	colors, e := (&app{c: env.c, db: env.db}).modelColors()
 	if e != nil || len(colors) != 16 {
 		t.Fatalf("colours: %v %v", colors, e)
 	}

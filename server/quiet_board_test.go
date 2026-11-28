@@ -42,13 +42,13 @@ func TestFastestShowsBusyOnlyModelsUnranked(t *testing.T) {
 		}
 		last = i
 	}
-	if strings.Count(table, "<tr><td>") != 2 || strings.Count(table, `<tr class="unranked"><td><span class="muted" title="not ranked: no passing run on a quiet machine">n/r</span></td>`) != 2 || strings.Count(table, `<tr class="unranked-head">`) != 1 || strings.Index(table, `<tr class="unranked-head">`) > strings.Index(table, "/r/"+unrecordedD) || strings.Index(table, `<tr class="unranked-head">`) < strings.Index(table, "/r/"+quietC) || strings.Contains(table, "/r/"+busyA) || strings.Contains(table, "/r/"+busyB) {
+	if strings.Count(table, "<tr><td>") != 2 || strings.Count(table, `<tr class="unranked"><td><span class="muted nowrap" title="not ranked: no passing run on a quiet machine">not ranked</span></td>`) != 2 || strings.Count(table, `<tr class="unranked-head">`) != 1 || strings.Index(table, `<tr class="unranked-head">`) > strings.Index(table, "/r/"+unrecordedD) || strings.Index(table, `<tr class="unranked-head">`) < strings.Index(table, "/r/"+quietC) || strings.Contains(table, "/r/"+busyA) || strings.Contains(table, "/r/"+busyB) {
 		t.Fatalf("two ranked rows, then model-b's fastest busy run and model-d's unrecorded run unranked: %s", table)
 	}
 	if !strings.Contains(table, "<tr><td>1</td>") || !strings.Contains(table, "<tr><td>2</td>") || strings.Contains(table, "<tr><td>3</td>") {
 		t.Fatalf("unranked rows must not take a rank: %s", table)
 	}
-	if !strings.Contains(board, "are ranked.<small>Models whose passing runs were all on a busy machine are listed apart, under Unranked") {
+	if !strings.Contains(board, "are ranked.<small>Models whose passing runs were all on a busy machine are listed apart, under Not ranked") {
 		t.Fatal("fastest note does not explain the unranked rows")
 	}
 	if !strings.Contains(board, `href="/c/abc-001?sort=time&amp;model=model-b"`) {

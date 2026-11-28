@@ -167,7 +167,7 @@ func TestModelProfilePage(t *testing.T) {
 		"<h1>qwen3.5:9b</h1>",
 		// Under 3 runs on each challenge, so not ranked yet.
 		// abc-001 1/1 and abc-002 1/2: (1 + 0.5)/2 = 75.
-		`<dt>Overall place</dt><dd class="big">provisional</dd><dd>not placed yet: only 1 run on abc-001, only 2 runs on abc-002; a place needs 3 runs on every challenge (<a href="/about#provisional">provisional</a>)</dd><dd>score 75 (3 runs on 2 of 2 challenges), <a href="/about#interval">95% interval</a> 25 to 100 · <a href="/#overall">overall board</a></dd>`,
+		`<dt>Overall place</dt><dd><a href="/about#provisional">provisional</a>: only 1 run on abc-001, only 2 runs on abc-002</dd><dd>score 75 (95% interval 25 to 100), solved 2 of 3 runs</dd><dd><a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd></div>`,
 		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-dot c0" aria-hidden="true"></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on abc-001, only 2 runs on abc-002</small>`,
 		`<td class="model-name"><span class="model-line"><span class="model-dot c1" aria-hidden="true"></span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on abc-001, not run on abc-002</small>`,
 		`<dd class="big">2/3</dd>`,
@@ -203,7 +203,7 @@ func TestModelProfilePage(t *testing.T) {
 		t.Error("an escaped ':' must find the same profile")
 	}
 	slash := env.get("/model/hf.co/org/m:q4")
-	if !strings.Contains(slash, "<h1>hf.co/org/m:q4</h1>") || !strings.Contains(slash, `<dd class="big">provisional</dd>`) {
+	if !strings.Contains(slash, "<h1>hf.co/org/m:q4</h1>") || !strings.Contains(slash, `<dt>Overall place</dt><dd><a href="/about#provisional">provisional</a>: `) {
 		t.Error("a model with '/' in its tag needs its profile, marked provisional")
 	}
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

@@ -123,7 +123,7 @@ func TestCouldNotRunExplained(t *testing.T) {
 	if player == nil {
 		t.Fatal("run page names no player")
 	}
-	if page := env.get(player[1]); !strings.Contains(page, `<td class="result-cell">`+link+"<small>The patch broke the build or the test setup.</small></td>") {
+	if page := env.get(player[1]); !strings.Contains(page, `<td class="result-cell">`+link+"<small>"+patchGradeErrorText["grading_failed"]+"</small></td>") {
 		t.Error("player page does not explain Tests could not run")
 	}
 	if !strings.Contains(string(mustAsset(t, "static/style.css")), ".result-help{color:inherit;text-decoration:underline dotted;") {
@@ -193,7 +193,11 @@ func TestBenchSmallPrintShort(t *testing.T) {
 	if m == nil {
 		t.Fatal("no small print under the bench table")
 	}
-	words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(m[1], "")))
+	// The one machine every run used is stated first, in place of a Hardware column; it is not counted.
+	if !strings.HasPrefix(m[1], "All runs on Apple M4 Max. ") {
+		t.Errorf("small print must name the shared hardware: %s", m[1])
+	}
+	words := len(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(strings.TrimPrefix(m[1], "All runs on Apple M4 Max. "), "")))
 	if words > 50 || !strings.Contains(m[1], `<a href="/about#scoring" target="_top">How scoring works</a>`) || !strings.Contains(m[1], `href="/about#quiet"`) {
 		t.Errorf("small print is %d words (want at most 50) or lacks its links: %s", words, m[1])
 	}

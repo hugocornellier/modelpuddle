@@ -271,7 +271,7 @@ type parsedRow struct {
 	rank, model, digest, score, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string
 }
 
-var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">[^<]*</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?<td class="hardware-cell"[^>]*>([^<]*)</td>`)
+var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">[^<]*</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?(?:<td class="hardware-cell"[^>]*>([^<]*)</td>)?`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -584,7 +584,7 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 		t.Fatal("solve rate or acceptance missing")
 	}
 	run := env.get("/r/" + timeout)
-	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timed out</dd><dd>it ran out of time</dd>", "temperature 0.6 · top_k 20", "<dd>Ollama 0.40.0</dd>", "<dd>0.5.0</dd>", "No patch: the run changed no file"} {
+	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timed out</dd><dd>it ran out of time</dd>", "temperature 0.6 · top_k 20", "<dd>Ollama 0.40.0</dd>", "<dd>0.5.0</dd>", "FAILED · No patch<small>" + noPatchDetail + "</small>"} {
 		if !strings.Contains(run, want) {
 			t.Fatalf("run page lacks %q", want)
 		}

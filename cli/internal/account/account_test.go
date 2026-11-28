@@ -323,6 +323,23 @@ func TestLegacyVerdictDoesNotInventInferenceTime(t *testing.T) {
 	}
 }
 
+// A bench run that changed no file is failed at upload with error no_patch: the verdict says
+// "No patch", as the run page does, never "Tests could not run".
+func TestVerdictSaysNoPatch(t *testing.T) {
+	v := Verdict{Status: "failed", Mode: ModeBlind, Score: Score{TotalTokens: 10, HumanTurns: 1}, Permalink: "https://modelpuddle.com/r/r1"}
+	v.Error = &struct {
+		Code    string `json:"code"`
+		Message string `json:"message,omitempty"`
+	}{Code: "no_patch"}
+	if got := FormatVerdict(v); !strings.HasPrefix(got, "FAILED · Blind · No patch\n") || strings.Contains(got, "could not run") {
+		t.Fatalf("verdict: %s", got)
+	}
+	v.Error.Code = "grading_failed"
+	if got := FormatVerdict(v); !strings.HasPrefix(got, "FAILED · Blind · Tests could not run\n") {
+		t.Fatalf("a patch that broke grading still could not run: %s", got)
+	}
+}
+
 func TestVerdictUsesOneTestResult(t *testing.T) {
 	score := Score{PromptTokens: 4171, CompletionTokens: 685, TotalTokens: 4856, HumanTurns: 1, InferenceMS: 12_400, InferenceKnown: true}
 	for _, tc := range []struct {

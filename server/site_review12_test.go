@@ -145,7 +145,7 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 		t.Error("the home caption must say what the board counts")
 	}
 	profile := env.get("/model/solid")
-	if !strings.Contains(profile, `<dt>Overall place</dt><dd class="big">1 of 1</dd><dd><a href="/about#tied">no model clearly above</a> · rank in redraws #1</dd>`) || strings.Contains(profile, "Overall rank") {
+	if !strings.Contains(profile, `<dt>Overall place</dt><dd class="big" title="no model clearly above · rank in redraws #1">1 of 1</dd>`) || strings.Contains(profile, "Overall rank") {
 		t.Error("the profile card must say Overall place, then the models above and the rank in redraws")
 	}
 }
@@ -247,7 +247,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	runs := `<small class="mono score-interval" title="provisional, so not placed; 95% interval over the challenges it has run: 100 to 100">(2 runs on 1 of 2 challenges)</small>`
-	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="10">Provisional (not placed)</td></tr>`} {
+	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="9">Provisional (not placed)</td></tr>`} {
 		page := env.get(path)
 		i, j, k := strings.Index(page, `href="/model/ranked"`), strings.Index(page, divider), strings.Index(page, `href="/model/newcomer"`)
 		if strings.Count(page, divider) != 1 || !(i < j && j < k) || !strings.Contains(page, runs) {
@@ -257,7 +257,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 			t.Errorf("%s: a one-point ranked interval reads in words", path)
 		}
 	}
-	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd>not placed yet: only 2 runs on abc-001, not run on abc-002; a place needs 3 runs on every challenge (<a href="/about#provisional">provisional</a>)</dd><dd>score 100 (2 runs on 1 of 2 challenges), `) {
+	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on abc-001, not run on abc-002</dd><dd>score 100 (95% interval 100 to 100), solved 2 of 2 runs</dd>`) {
 		t.Error("the provisional profile must say why, and how few runs its score rests on")
 	}
 	// Too many gaps to list one by one: both reasons are counted.

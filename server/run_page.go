@@ -23,6 +23,7 @@ type traceBlock struct {
 	Estimate                                         bool
 	User, Model, ToolCall, Test, HasLedger           bool
 	Empty                                            bool // a reply with no text, thinking or tool calls, and 0 tokens out
+	Unreported                                       bool // a reply with content whose engine reported 0 tokens in and out
 }
 
 func traceBlocks(b []byte) []traceBlock {
@@ -62,6 +63,7 @@ func traceBlocks(b []byte) []traceBlock {
 				var calls []json.RawMessage
 				json.Unmarshal(v["tool_calls"], &calls)
 				block.Empty = out == 0 && block.Text == "" && block.Detail == "" && len(calls) == 0
+				block.Unreported = in == 0 && out == 0 && !block.Empty
 			}
 			if thinking := replyThinking(v); thinking > 0 {
 				block.Thinking = "~" + formatCount(thinking)
@@ -234,13 +236,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	}
 	modeTitle := strings.ToUpper(mode[:1]) + mode[1:]
 	inferenceText, estimate := formatInference(inferenceMS, inferenceSource)
-	result, resultDetail := displayResult(status, pp, pt, hp, ht, suiteSize(a.db, challengeID))
-	if status == "failed" && errorCode == "no_patch" {
-		result = "No patch: the run changed no file"
-	}
-	if status == "failed" && patchGradeErrors[errorCode] {
-		resultDetail = patchGradeErrorText[errorCode]
-	}
+	result, resultDetail := displayResult(status, errorCode, pp, pt, hp, ht, suiteSize(a.db, challengeID))
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
 	// The headline: which model, on which challenge, and how it went.
 	outcome := status
