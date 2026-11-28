@@ -740,6 +740,12 @@ func TestPlayStreamingToolsStatusAndResults(t *testing.T) {
 	}))
 	defer server.Close()
 	m := newTestModel(t, server.URL)
+	// This play runs abc-001's Vitest suite, so it needs the installed copy.
+	c, err := challenge.Load(testutil.PatientChallenge(t, "../../../challenges/abc-001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.entries[0].Challenge = c
 	m.screen = challengeScreen
 	cmd := special(m, tea.KeyEnter)
 	_, _ = m.Update(cmd())
