@@ -47,8 +47,12 @@ the resulting decompiled.c into repo/reference/.
   (dlsym, exit, printf and so on); the grade set fails closed when the grader has no nm.
 - `PPC_PYTHON=tools/ppc/venv/bin/python scripts/verify.sh`: the stub scores 0/3 and 0/9, the
   solution and both alt-fixes (rewritten, sized) score 3/3 and 9/9, and each invalid fix fails
-  exactly the tests listed in verify.sh. secret/TRACE.md maps each grade test to the ticket
-  sentence it enforces, lists the wrong fixes and records the mutation run.
+  exactly the tests listed in verify.sh. Three broken fixes (secret/broken-fixes: one that
+  does not build, one that crashes, one the import gate rejects) must still give a valid
+  report that fails the listed tests, and every report is checked the way the grading server
+  counts it (one assertion per test, no suite without assertions). secret/TRACE.md maps each
+  grade test to the ticket sentence it enforces, lists the wrong fixes and records the
+  mutation run.
 - Full-source copies of every patch are in secret/full/ (patches are made from them with
   `diff -u` against repo/src/track.cpp).
 

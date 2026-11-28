@@ -51,6 +51,22 @@ separating fixes: they pass every public test and fail only the hidden tests lis
 04 and 03 also fail track_get_malformed because the 40% arbitrary buffers there include
 valid five-byte encodings with high fifth-byte bits and wide deltas.
 
+## Broken fixes (secret/broken-fixes)
+
+A translation that does not build, crashes or calls code outside src/ is an ordinary failed
+grade. verify.sh checks that each one still gives a report the grading server accepts (one
+assertion per test, no suite without assertions) and fails the listed tests:
+
+| Fix | What breaks | Public | Grade |
+|---|---|---|---|
+| build-error | uses a Track member that does not exist | 0/3 (build failed) | 0/9 |
+| crash | track_get writes through a null pointer | 2/3 (track_get, SIGSEGV) | 4/9 (the five track_get tests) |
+| forbidden-import | track_check calls abort() | 0/3 (import gate) | 0/9 |
+
+Before Nov 28 the runner wrote a build failure as a suite with no assertions, which the server
+rejects as invalid_test_report ("hidden ?/?"). All three qwen3:8b pilot seeds hit it with C++
+that did not build. Now every function is reported failed with the build's message.
+
 ## Mutation (gate 3)
 
 A line-level mutator over secret/full/solution.cpp (relational, arithmetic, shift, bitwise and
@@ -74,3 +90,10 @@ against the full grade set:
     (same bits): 144 to 147.
 
 Killed 117 of 117 non-equivalent mutants (100%). No survivor needed a new test.
+
+Rerun after the runner fix (Nov 28), with every fixed-width type swapped for each of the other
+seven: 343 mutants, 123 stillborn, 163 killed, 57 survived, all equivalent (the classes above,
+plus narrow types for loop indexes and byte counts that stay in 0..8, any cast on a store into
+a uint8_t buffer, and narrow casts of the 0 or -1 sign mask). Every stillborn mutant now gives
+a valid report that fails all 9 grade tests (the old runner gave all 123 an invalid report),
+and no other mutant's result changed.

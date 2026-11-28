@@ -215,20 +215,21 @@ def main(argv):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if suite_message:
-        report = {"numPassedTests": 0, "numFailedTests": len(names), "numTotalTests": len(names),
-                  "testResults": [{"name": "build", "message": deslash(suite_message), "assertionResults": []}]}
-    else:
-        n_pass = sum(1 for r in results if r[1])
-        report = {"numPassedTests": n_pass, "numFailedTests": len(results) - n_pass, "numTotalTests": len(results),
-                  "testResults": [{"name": TEST_MODULE, "message": "", "assertionResults": [
-                      {"fullName": n, "title": n, "status": "passed" if ok else "failed",
-                       "failureMessages": [] if ok else [deslash(m)]} for n, ok, m, _ in results]}]}
+        # A build that fails is the translation's failure, not the runner's: every function is
+        # reported failed with the build's message. A suite with no assertions is an invalid report
+        # to the grading server (countTests), which would grade the run "hidden ?/?" instead of 0/N.
+        results = [(n, False, suite_message, 0) for n in names]
+    n_pass = sum(1 for r in results if r[1])
+    report = {"numPassedTests": n_pass, "numFailedTests": len(results) - n_pass, "numTotalTests": len(results),
+              "testResults": [{"name": TEST_MODULE, "message": "", "assertionResults": [
+                  {"fullName": n, "title": n, "status": "passed" if ok else "failed",
+                   "failureMessages": [] if ok else [deslash(m)]} for n, ok, m, _ in results]}]}
     if out == "-":
         print(f"{report['numPassedTests']} of {report['numTotalTests']} functions match ({set_name})")
         if suite_message:
             print(suite_message)
         for n, ok, m, cases in results:
-            print(f"  {'PASS' if ok else 'FAIL'}  {n} ({cases} cases)" + ("" if ok else f": {m}"))
+            print(f"  {'PASS' if ok else 'FAIL'}  {n} ({cases} cases)" + ("" if ok else ": not run" if suite_message else f": {m}"))
     else:
         pathlib.Path(out).write_text(json.dumps(report))
     return 0 if report["numPassedTests"] == report["numTotalTests"] else 1

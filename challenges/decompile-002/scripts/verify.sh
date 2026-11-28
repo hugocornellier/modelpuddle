@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Acceptance check (maintainer only): the stub scores 0, the reference solution and every
 # alternative fix pass every test in both sets, and every invalid fix fails exactly the tests
-# listed for it below (public and grade), with exact counts. Patches are applied to fresh
-# copies of repo/. secret/TRACE.md explains each expectation.
+# listed for it below (public and grade), with exact counts. A broken fix (does not build,
+# crashes, imports a forbidden symbol) must still give a report the grading server accepts,
+# with every test listed and failed as expected. Patches are applied to fresh copies of repo/.
+# secret/TRACE.md explains each expectation.
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -23,7 +25,19 @@ expected_failures() {
     *) echo "unlisted" ;;
   esac
 }
-# Prints "<passed> <total> <failing names, comma-separated>" for one set.
+ALL_PUBLIC=track_check,track_put,track_get
+ALL_GRADE=track_check,track_put,track_get,track_put_full_range,track_get_full_range,track_get_fifth_byte,track_get_malformed,track_put_count_limit,track_get_count_limit
+# broken fix -> "failing public tests|failing grade tests"
+expected_broken() {
+  case "$1" in
+    build-error|forbidden-import) echo "$ALL_PUBLIC|$ALL_GRADE" ;;
+    crash) echo "track_get|track_get,track_get_full_range,track_get_fifth_byte,track_get_malformed,track_get_count_limit" ;;
+    *) echo "unlisted" ;;
+  esac
+}
+# Prints "<passed> <total> <failing names, comma-separated>" for one set. The total is
+# "invalid" when the grading server's countTests would refuse the report (a suite with no
+# assertions, or a count that does not match the assertions).
 result() {
   local json="$TEMP_DIR/report.json"
   rm -f "$json"
@@ -32,6 +46,8 @@ result() {
 import json, sys
 d = json.load(open(sys.argv[1]))
 tests = [a for r in d["testResults"] for a in r["assertionResults"]]
+if not d["testResults"] or any(not r["assertionResults"] for r in d["testResults"]) or len(tests) != d["numTotalTests"]:
+    d["numTotalTests"] = "invalid"
 failed = ",".join(a["title"] for a in tests if a["status"] != "passed")
 print(d["numPassedTests"], d["numTotalTests"], failed or "-")' "$json"
 }
@@ -57,5 +73,9 @@ for p in "$ROOT_DIR"/secret/alt-fixes/*.patch; do check "alt-$(basename "$p" .pa
 for p in "$ROOT_DIR"/secret/invalid-fixes/*.patch; do
   name=$(basename "$p" .patch); want=$(expected_failures "$name")
   check "invalid-$name" "$p" "${want%%|*}" "${want##*|}"
+done
+for p in "$ROOT_DIR"/secret/broken-fixes/*.patch; do
+  name=$(basename "$p" .patch); want=$(expected_broken "$name")
+  check "broken-$name" "$p" "${want%%|*}" "${want##*|}"
 done
 [[ $FAILURES -eq 0 ]] && echo "all checks passed" || { echo "$FAILURES check(s) failed"; exit 1; }
