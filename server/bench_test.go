@@ -271,7 +271,7 @@ type parsedRow struct {
 	rank, model, digest, score, rate, tokens, challenges, time, quiet, hardware, sampler, samplerTitle string
 }
 
-var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">[^<]*</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?(?:<td class="hardware-cell"[^>]*>([^<]*)</td>)?`)
+var benchRowPattern = regexp.MustCompile(`<tr(?: class="[^"]*")?><td>(<span class="place(?: tie-place)?" title="[^"]*">=?\d+</span><small class="above-note">[^<]*</small>|<span class="muted" title="[^"]*">prov\.</span>)</td><td class="model-name"><span class="model-line"><span class="model-dot c\d+" aria-hidden="true"></span><a class="model-link" href="/model/[^"]+" title="digest ([^"]*)"><span>([^<]+)</span></a></span>(?: <span class="tag thinking">thinking</span>)?(?:<span class="token-split mono score-secondary" title="[^"]*">[^<]*</span>)?(?:<span class="token-split mono score-secondary sampler-marker" title="([^"]*)">([^<]*)</span>)?(?:<small class="provisional">(?:[^<]|<span class="cid">[^<]*</span>)*</small>)?</td><td><span class="token-value mono">([^<]+)</span>(?:<small class="mono (?:score-interval|rank-range)" title="[^"]*">[^<]*</small>)*</td><td><span class="token-value mono">([^<]+)</span>.*?</td><td class="mono">([^<]+)</td><td class="mono">([^<]*)(?:<small>(\d+) quiet solves?</small>)?</td><td class="quant mono">[^<]*</td>(?:<td class="mono">([^<]+)</td>)?(?:<td class="hardware-cell"[^>]*>([^<]*)</td>)?`)
 
 // benchRows reads the Benchmark table's rows in rank order.
 func benchRows(t *testing.T, page string) []parsedRow {
@@ -1112,10 +1112,10 @@ func TestBenchMachineRecord(t *testing.T) {
 		t.Fatal("board explanation does not say speed uses quiet runs")
 	}
 	for id, want := range map[string]string{
-		quietA:       `<dd class="big">quiet</dd><dd>load median 1.2 · max 2.0 · 30 samples · other model apps: 0 busy, 1 idle · waited 1 m 01 s for a quiet machine</dd>`,
-		busyRun:      `<dd class="big">not quiet</dd><dd>load median 9.5 · max 14.0 · 30 samples · other model apps: 1 busy, 0 idle · waited 30 m 00 s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
+		quietA:       `<dd class="big">quiet</dd><dd>recorded before the core check · system load (1-min avg) median 1.2, peak 2.0 over 30 samples · other model apps: 0 busy, 1 idle · waited 1 m 01 s for a quiet machine</dd>`,
+		busyRun:      `<dd class="big">busy</dd><dd>recorded before the core check · system load (1-min avg) median 9.5, peak 14.0 over 30 samples · other model apps: 1 busy, 0 idle · waited 30 m 00 s for a quiet machine and ran anyway (load average 9.5, needs below 6)</dd>`,
 		unknown:      `<dd class="big">unknown</dd><dd>not recorded</dd>`,
-		gateTimedOut: `<dd class="big">not quiet</dd><dd>load median 1.0 · max 3.0 · 5 samples · other model apps: 0 busy · waited 30 m 00 s for a quiet machine and ran anyway (gpu busy)</dd>`,
+		gateTimedOut: `<dd class="big">busy</dd><dd>recorded before the core check · system load (1-min avg) median 1.0, peak 3.0 over 5 samples · other model apps: 0 busy · waited 30 m 00 s for a quiet machine and ran anyway (gpu busy)</dd>`,
 		gateOnly:     `<dd class="big">unknown</dd><dd>machine not sampled · waited 0 s for a quiet machine</dd>`,
 	} {
 		if page := env.get("/r/" + id); !strings.Contains(page, want) {

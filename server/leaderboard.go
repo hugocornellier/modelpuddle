@@ -160,6 +160,7 @@ type recordEntry struct {
 	ComputeText                                 string
 	Demo                                        bool
 	TimeEstimate                                bool
+	Busy                                        bool // machine_quiet 0, marked as home marks it
 }
 
 // Ranking categories, in the order the board offers them. Each ranks a model's best passing
@@ -224,7 +225,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 		return nil, fmt.Errorf("unknown ranking %q", order)
 	}
 	filter += category.Filter + modelSizeFilter(size)
-	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
+	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -233,11 +234,11 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 	var best int64
 	for rows.Next() {
 		var runID, model, name string
-		var demo bool
+		var demo, busy bool
 		var tokens, submitted int64
 		var ms, flops sql.NullInt64
 		var source sql.NullString
-		if err := rows.Scan(&runID, &model, &name, &demo, &tokens, &ms, &source, &flops, &submitted); err != nil {
+		if err := rows.Scan(&runID, &model, &name, &demo, &tokens, &ms, &source, &flops, &submitted, &busy); err != nil {
 			return nil, err
 		}
 		value := tokens
@@ -251,7 +252,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 			continue
 		}
 		timeText, estimate := formatInference(ms, source)
-		record := recordEntry{RunID: runID, Model: model, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, Demo: demo, ComputeText: formatCompute(flops)}
+		record := recordEntry{RunID: runID, Model: model, Date: time.Unix(0, submitted).UTC().Format("2006-01-02"), Player: name, Tokens: formatCount(tokens), TimeText: timeText, TimeEstimate: estimate, Demo: demo, ComputeText: formatCompute(flops), Busy: busy}
 		if len(records) > 0 {
 			switch order {
 			case "time":

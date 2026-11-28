@@ -122,7 +122,7 @@ func TestHomeOrderAndOneRankingSiteWide(t *testing.T) {
 	if strings.Join(homeOrder, " ") != strings.Join(want, " ") || strings.Join(benchOrder, " ") != strings.Join(want, " ") {
 		t.Fatalf("home ranks %v and /bench ranks %v, want both %v", homeOrder, benchOrder, want)
 	}
-	if !strings.Contains(bench, `<small class="provisional">provisional: only 1 run on abc-001, not run on abc-002</small>`) {
+	if !strings.Contains(bench, `<small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`) {
 		t.Error("/bench must mark the provisional model as home does")
 	}
 }
@@ -177,8 +177,8 @@ func TestRunPageNudgesCLIAndTrimmedText(t *testing.T) {
 	if !strings.Contains(nudged, `<dt>Nudges</dt><dd class="big">1</dd><dd><a href="/about#nudges">the frozen nudge</a>, sent while the tests failed</dd>`) {
 		t.Error("a nudged run keeps the explanation")
 	}
-	if !strings.Contains(quiet, `<dt>CLI</dt><dd><a href="/about#dev-build">Unreleased CLI build</a></dd><dd>built from source, not a numbered release</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd></div>`) {
-		t.Error("the CLI line needs the version, or the glossary's Unreleased CLI build for a dev build")
+	if !strings.Contains(quiet, `<dt>CLI</dt><dd><a href="/about#dev-build">unreleased build</a></dd><dd>built from source, not a numbered release</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd></div>`) {
+		t.Error("the CLI line needs the version, or the glossary's unreleased build for a dev build")
 	}
 	if !strings.Contains(quiet, `<div class="model-text"><p>Looking at the code.</p></div>`) {
 		t.Error("model text must be trimmed")

@@ -89,7 +89,7 @@ func TestBackLinksAndByLine(t *testing.T) {
 	if player == nil {
 		t.Fatal("the run page names no player")
 	}
-	back := regexp.MustCompile(`>← ([^<]*)</a>`)
+	back := regexp.MustCompile(`>← ([^<]*(?:<span class="cid">[^<]*</span>)?)</a>`)
 	current := regexp.MustCompile(`<nav aria-label="Primary">.*?<a href="[^"]*" aria-current="page">([^<]*)</a>`)
 	for path, want := range map[string][2]string{
 		"/c/abc-001":        {"back to home", "Challenges"},
@@ -108,7 +108,7 @@ func TestBackLinksAndByLine(t *testing.T) {
 			t.Errorf("%s: no back link", path)
 		}
 		for _, l := range links {
-			if l[1] != want[0] {
+			if text := regexp.MustCompile(`<[^>]*>`).ReplaceAllString(l[1], ""); text != want[0] {
 				t.Errorf("%s: back link %q, want %q", path, l[1], want[0])
 			}
 		}
@@ -158,7 +158,7 @@ func TestWeakestPickListsTies(t *testing.T) {
 	}
 	// Tied on rate with different board places: still tied, the places are not a tie-break.
 	split := []modelChallengeRow{row("a-001", .5, "1/2", 1, "#1"), row("b-001", .5, "2/4", 2, "#3"), row("c-001", 1, "2/2", 2, "#2")}
-	if p := ratePick(split, false); len(p.Links) != 1 || p.Links[0].ID != "a-001" || len(p.Others) != 1 || p.Detail != "tied at 50% with 1 other challenge" {
+	if p := ratePick(split, false); len(p.Links) != 1 || p.Links[0].ID != "a-001" || len(p.Others) != 1 || p.Detail != "tied at 1/2 with 1 other challenge" {
 		t.Errorf("rate tie must stay a tie: %+v", p)
 	}
 	env := newBenchEnv(t)

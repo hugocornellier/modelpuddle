@@ -54,7 +54,7 @@ func TestComputeBoardListsUnknownParams(t *testing.T) {
 	if ranked < 0 || divider < ranked || riddle < divider || mystery < riddle {
 		t.Fatalf("the ranked model, then the divider, then the unknown models by tokens: %s", table)
 	}
-	if strings.Count(table, `<tr class="unranked"><td><span class="muted nowrap" title="not ranked: active parameter count unknown">not ranked</span></td>`) != 2 || strings.Count(table, "<tr><td>1</td>") != 1 {
+	if strings.Count(table, `<tr class="unranked"><td><span class="muted rank-label" title="not ranked: active parameter count unknown">not ranked</span></td>`) != 2 || strings.Count(table, "<tr><td>1</td>") != 1 {
 		t.Error("the unknown models are marked not ranked, the known one ranked #1")
 	}
 	unranked := table[divider:]
@@ -133,10 +133,10 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 	for _, c := range []string{"abc-001", "abc-002"} {
 		env.bench(env.alice, benchOpts{challenge: c, model: "late", patch: fix})
 	}
-	const reason = "only 1 run on abc-001"
+	const reason, shown = "only 1 run on abc-001", `only 1 run on <span class="cid">abc-001</span>`
 	for _, path := range []string{"/", "/bench"} {
 		page := env.get(path)
-		if !strings.Contains(page, `<small class="provisional">provisional: `+reason+`</small>`) || !strings.Contains(page, `title="provisional: `+reason+`">prov.</span>`) {
+		if !strings.Contains(page, `<small class="provisional">provisional: `+shown+`</small>`) || !strings.Contains(page, `title="provisional: `+reason+`">prov.</span>`) {
 			t.Errorf("%s: the provisional reason must be the profile's", path)
 		}
 		if strings.Contains(page, "under 3 runs on 1 challenge") {
@@ -146,7 +146,7 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 			t.Errorf("%s: the place tooltip", path)
 		}
 	}
-	if !strings.Contains(env.get("/model/late"), `<dd><a href="/about#provisional">provisional</a>: `+reason+"</dd>") {
+	if !strings.Contains(env.get("/model/late"), `<dd><a href="/about#provisional">provisional</a>: `+shown+"</dd>") {
 		t.Error("the profile gives the same reason")
 	}
 	// Too many reasons to list keep the counted form.

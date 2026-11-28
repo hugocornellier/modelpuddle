@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"html/template"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -52,7 +53,17 @@ const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
-var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }}
+var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }, "cids": cids}
+
+// inlineCID is a challenge ID inside running text (safeID with at least one hyphen, as every
+// challenge ID has): "sql-001", "webdev-001".
+var inlineCID = regexp.MustCompile(`\b[a-z0-9]+(?:-[a-z0-9]+)+\b`)
+
+// cids escapes text and keeps each challenge ID in it on one line, so "only 2 runs on sql-001"
+// never breaks as "sql-" and "001". It is for element text, never an attribute.
+func cids(text string) template.HTML {
+	return template.HTML(inlineCID.ReplaceAllString(template.HTMLEscapeString(text), `<span class="cid">$0</span>`))
+}
 
 func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
 	u, signed := a.session(r)
@@ -165,7 +176,7 @@ const homeBody = `<div class="home-layout"><section class="hero"><div><p class="
   https://modelpuddle.com/install.sh | sh
 <span class="ps">$ </span>puddle login
 <span class="ps">$ </span>puddle bench --preset minimal \
-  --challenges all --submit</pre></div></section>{{template "overall" .Overall}}<section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Run a local model</h3><p>Every model gets the same prompt and no human help.</p></div><div><span>03</span><h3>Submit the runs</h3><p>The server replays each patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by inference time, by nominal compute, or by tokens; models rank by <a href="/about#scoring">Score</a>.</p></div></div></section><section id="challenges"><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><nav class="model-tags" aria-label="Challenge tags">{{range .TagFilters}}<a class="tag {{if .Selected}}selected{{end}}" href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><div class="table-scroll" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least compute</th><th>Fewest tokens</th></tr></thead><tbody>{{range .Cards}}<tr><td class="mono"><a class="cid" href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}{{if .Submitted}}<small>{{.Passed}} of {{.Submitted}} passed</small>{{end}}</td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>in {{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}{{if .BestBusy}} (<a href="/about#quiet" title="run on a busy machine, so the Fastest column leaves it out">busy</a>){{end}}</small>{{end}}</td></tr>{{else}}<tr><td colspan="7">No challenges match this selection.</td></tr>{{end}}</tbody></table></div></section></div>`
+  --challenges all --submit</pre></div></section>{{template "overall" .Overall}}<section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Run a local model</h3><p>Every model gets the same prompt and no human help.</p></div><div><span>03</span><h3>Submit the runs</h3><p>The server replays each patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by inference time, by nominal compute, or by tokens; models rank by <a href="/about#scoring">Score</a>.</p></div></div></section><section id="challenges"><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><nav class="model-tags" aria-label="Challenge tags">{{range .TagFilters}}<a class="tag {{if .Selected}}selected{{end}}" href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><div class="table-scroll stacks" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least compute</th><th>Fewest tokens</th></tr></thead><tbody>{{range .Cards}}<tr><td class="mono"><a class="cid" href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}{{if .Submitted}}<small>{{.Passed}} of {{.Submitted}} passed</small>{{end}}</td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>in {{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}{{if .BestBusy}} (<a href="/about#quiet" title="run on a busy machine, so the Fastest column leaves it out">busy</a>){{end}}</small>{{end}}</td></tr>{{else}}<tr class="empty"><td colspan="7">No challenges match this selection.</td></tr>{{end}}</tbody></table></div></section></div>`
 
 func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {

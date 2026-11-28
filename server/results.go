@@ -3,11 +3,15 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // couldNotRunDetail explains a failed run without test counts: grading stopped before
 // any test ran (see the /about#could-not-run glossary entry).
-const couldNotRunDetail = "The patch broke the build or the test setup."
+const (
+	couldNotRunResult = "Tests could not run"
+	couldNotRunDetail = "The patch broke the build or the test setup."
+)
 
 // noPatchResult and noPatchDetail name a failed bench run that changed no file (error
 // no_patch): there was nothing to grade, so it is its own outcome, never "Tests could not run"
@@ -21,17 +25,34 @@ const (
 // link's tooltip. The zero value links nowhere.
 type resultHelp struct{ Anchor, Title string }
 
-// outcomeHelp is the glossary link of a result displayResult gave a failed run.
-func outcomeHelp(status, result string) resultHelp {
+// runOutcome is a run's outcome as every page names it: the result, the sentence under it,
+// and the result's glossary link. The run page, the model's run history and the player's
+// recent runs all take it from outcomeOf, so no page can word a run differently.
+type runOutcome struct {
+	Result, Detail string
+	Help           resultHelp
+}
+
+// outcomeOf is displayResult with the glossary link; the link's tooltip is the detail the run
+// page shows, so a profile's tooltip and the run page say the same thing.
+func outcomeOf(status, errorCode string, includedPassed, includedTotal, fullPassed, fullTotal sql.NullInt64, suite int64) runOutcome {
+	result, detail := displayResult(status, errorCode, includedPassed, includedTotal, fullPassed, fullTotal, suite)
+	o := runOutcome{Result: result, Detail: detail}
 	switch {
 	case status != "failed":
-		return resultHelp{}
 	case result == noPatchResult:
-		return resultHelp{"no-patch", "the model never edited a file"}
-	case result == "Tests could not run":
-		return resultHelp{"could-not-run", "the patch broke the build or the test setup"}
+		o.Help = resultHelp{"no-patch", "the model never edited a file"}
+	case result == couldNotRunResult:
+		if detail == "" {
+			detail = couldNotRunDetail
+		}
+		anchor := "could-not-run"
+		if detail == patchGradeErrorText["invalid_test_report"] {
+			anchor = "no-usable-report"
+		}
+		o.Help = resultHelp{anchor, strings.ToLower(detail[:1]) + strings.TrimSuffix(detail[1:], ".")}
 	}
-	return resultHelp{}
+	return o
 }
 
 // suiteSizes maps each challenge to its full suite size: the most tests any graded run of it
@@ -69,7 +90,7 @@ func displayResult(status, errorCode string, includedPassed, includedTotal, full
 		return noPatchResult, noPatchDetail
 	}
 	if status == "failed" && patchGradeErrors[errorCode] {
-		return "Tests could not run", patchGradeErrorText[errorCode]
+		return couldNotRunResult, patchGradeErrorText[errorCode]
 	}
 	switch status {
 	case "passed":
@@ -78,7 +99,7 @@ func displayResult(status, errorCode string, includedPassed, includedTotal, full
 		if fullPassed.Valid && fullTotal.Valid && fullTotal.Int64 > 0 {
 			total := max(fullTotal.Int64, suite)
 			if fullPassed.Int64 == 0 && fullTotal.Int64 < total {
-				return "Tests could not run", couldNotRunDetail
+				return couldNotRunResult, couldNotRunDetail
 			}
 			detail := ""
 			if includedPassed.Valid && includedTotal.Valid && includedTotal.Int64 > 0 && includedPassed.Int64 == includedTotal.Int64 {
@@ -86,10 +107,10 @@ func displayResult(status, errorCode string, includedPassed, includedTotal, full
 			}
 			return fmt.Sprintf("%d of %d tests passed", fullPassed.Int64, total), detail
 		}
-		return "Tests could not run", couldNotRunDetail
+		return couldNotRunResult, couldNotRunDetail
 	case "queued", "grading":
 		return "Tests pending", ""
 	default:
-		return "Tests could not run", ""
+		return couldNotRunResult, ""
 	}
 }

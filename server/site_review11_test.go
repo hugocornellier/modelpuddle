@@ -62,7 +62,7 @@ func TestRunPageHarnessAndThinkingStory(t *testing.T) {
 		}
 	}
 	dev := env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), start: map[string]any{"cli_version": "dev"}})
-	if page := env.get("/r/" + dev); !strings.Contains(page, `<a href="/about#harness">Harness</a> <span class="nowrap">0.2.0-dev</span></dd>`) || strings.Contains(page, ", in CLI") {
+	if page := env.get("/r/" + dev); !strings.Contains(page, `<a href="/about#harness">Harness</a> <span class="nowrap">0.2.0-dev</span>, in an <a href="/about#dev-build">unreleased build</a> of the CLI</dd>`) || strings.Contains(page, ", in CLI") {
 		t.Error("a development build names no CLI release")
 	}
 }

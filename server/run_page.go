@@ -161,7 +161,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var bench *benchRunFacts
 	backURL := "/c/" + challengeID
 	if track == "benchmark" {
-		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "not recorded", Sampler: samplerText(sampler), Engine: orWords(engine, "not recorded"), CLI: orWords(cliVersion, "not recorded"), EndReason: orWords(endReason, "not recorded"), ThinkSetting: orWords(thinkSetting, "not recorded"), Quiet: "unknown", Machine: machineText(machine)}
+		bench = &benchRunFacts{Preset: presetLabel(presetID.String), Seed: "not recorded", Sampler: samplerText(sampler), Engine: orWords(engine, "not recorded"), EndReason: orWords(endReason, "not recorded"), ThinkSetting: orWords(thinkSetting, "not recorded"), Quiet: "unknown", Machine: machineText(machine)}
 		if engine.Valid && engine.String != "" {
 			bench.Engine = "Ollama " + engine.String
 		}
@@ -175,13 +175,10 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 			bench.EndNote = passedAtStop
 		}
 		nudges = nudgeCount(a.c.dataDir, id)
-		if bench.CLI == "dev" {
-			bench.CLI, bench.DevBuild = "Unreleased CLI build", true
-		} else if cliVersion.Valid && cliVersion.String != "" {
-			bench.CLIRelease = cliVersion.String
-		}
+		bench.CLI, bench.DevBuild, bench.CLIUnnamed = cliBuild(cliVersion)
+		bench.CLIRecorded = strings.TrimSpace(cliVersion.String) != ""
 		if machineQuiet.Valid {
-			bench.Quiet = map[bool]string{true: "quiet", false: "not quiet"}[machineQuiet.Bool]
+			bench.Quiet = map[bool]string{true: "quiet", false: "busy"}[machineQuiet.Bool]
 		}
 		if seed.Valid {
 			bench.Seed = fmt.Sprint(seed.Int64)
@@ -236,7 +233,8 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	}
 	modeTitle := strings.ToUpper(mode[:1]) + mode[1:]
 	inferenceText, estimate := formatInference(inferenceMS, inferenceSource)
-	result, resultDetail := displayResult(status, errorCode, pp, pt, hp, ht, suiteSize(a.db, challengeID))
+	outcomeWords := outcomeOf(status, errorCode, pp, pt, hp, ht, suiteSize(a.db, challengeID))
+	result, resultDetail := outcomeWords.Result, outcomeWords.Detail
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
 	// The headline: which model, on which challenge, and how it went.
 	outcome := status
@@ -257,7 +255,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	} else if status == "failed" {
 		verdictClass = "fail"
 	}
-	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "Bench": bench, "BackURL": backURL})
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": strings.TrimSpace(string(patch)) == "", "Bench": bench, "BackURL": backURL})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with
@@ -301,7 +299,7 @@ var patchGradeErrorText = map[string]string{
 	"grading_timeout":     "The tests did not finish within the grading time limit.",
 	"output_limit":        "The tests printed more output than the grader keeps.",
 	"grading_failed":      "The test container exited with an error.",
-	"invalid_test_report": "The tests wrote no usable report.",
+	"invalid_test_report": "The patch broke the build or the test setup, so the tests wrote no usable report.",
 	"patch_apply_failed":  "The patch did not apply to the challenge repo.",
 }
 

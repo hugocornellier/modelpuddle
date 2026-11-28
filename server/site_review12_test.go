@@ -257,7 +257,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 			t.Errorf("%s: a one-point ranked interval reads in words", path)
 		}
 	}
-	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on abc-001, not run on abc-002</dd><dd>score 100 (95% interval 100 to 100), solved 2 of 2 runs</dd>`) {
+	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd>score 100 (95% interval 100 to 100), solved 2 of 2 runs</dd>`) {
 		t.Error("the provisional profile must say why, and how few runs its score rests on")
 	}
 	// Too many gaps to list one by one: both reasons are counted.
@@ -267,7 +267,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	}
 }
 
-// Wording and dates: run pages use the glossary's Unreleased CLI build and give the time in
+// Wording and dates: run pages use the glossary's unreleased build and give the time in
 // UTC; run tables say their dates are UTC; compute n/a reads the same everywhere; and on a
 // phone the current-model tint covers the sticky Model cell too.
 func TestWordingDatesAndPhoneTint(t *testing.T) {
@@ -277,7 +277,7 @@ func TestWordingDatesAndPhoneTint(t *testing.T) {
 	if !regexp.MustCompile(`<dt>Submitted</dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC</dd>`).MatchString(run) || !regexp.MustCompile(`· \d{4}-\d\d-\d\d \d\d:\d\d UTC ·`).MatchString(run) {
 		t.Error("the run page must give its date and time in UTC")
 	}
-	if !strings.Contains(run, `<a href="/about#dev-build">Unreleased CLI build</a>`) || strings.Contains(run, "development build") {
+	if !strings.Contains(run, `<a href="/about#dev-build">unreleased build</a>`) || strings.Contains(run, "development build") {
 		t.Error("the run page must use the glossary term")
 	}
 	for _, path := range []string{"/model/m", "/u/Alice"} {

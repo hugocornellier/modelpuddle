@@ -42,7 +42,7 @@ func TestFastestShowsBusyOnlyModelsUnranked(t *testing.T) {
 		}
 		last = i
 	}
-	if strings.Count(table, "<tr><td>") != 2 || strings.Count(table, `<tr class="unranked"><td><span class="muted nowrap" title="not ranked: no passing run on a quiet machine">not ranked</span></td>`) != 2 || strings.Count(table, `<tr class="unranked-head">`) != 1 || strings.Index(table, `<tr class="unranked-head">`) > strings.Index(table, "/r/"+unrecordedD) || strings.Index(table, `<tr class="unranked-head">`) < strings.Index(table, "/r/"+quietC) || strings.Contains(table, "/r/"+busyA) || strings.Contains(table, "/r/"+busyB) {
+	if strings.Count(table, "<tr><td>") != 2 || strings.Count(table, `<tr class="unranked"><td><span class="muted rank-label" title="not ranked: no passing run on a quiet machine">not ranked</span></td>`) != 2 || strings.Count(table, `<tr class="unranked-head">`) != 1 || strings.Index(table, `<tr class="unranked-head">`) > strings.Index(table, "/r/"+unrecordedD) || strings.Index(table, `<tr class="unranked-head">`) < strings.Index(table, "/r/"+quietC) || strings.Contains(table, "/r/"+busyA) || strings.Contains(table, "/r/"+busyB) {
 		t.Fatalf("two ranked rows, then model-b's fastest busy run and model-d's unrecorded run unranked: %s", table)
 	}
 	if !strings.Contains(table, "<tr><td>1</td>") || !strings.Contains(table, "<tr><td>2</td>") || strings.Contains(table, "<tr><td>3</td>") {
@@ -121,7 +121,7 @@ func TestMachineRecordOtherCPU(t *testing.T) {
 	if e != nil || record.Machine.OtherCPUMedian == nil || *record.Machine.OtherCPUMedian != 40 || *record.Machine.OtherCPUMax != 150.25 || record.quiet() != true {
 		t.Fatalf("a quiet run with a high load average and little other CPU: %+v %v", record, e)
 	}
-	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); text != "other programs median 0.4 cores · max 1.5 · load median 60.5 · max 147.0 · 30 samples · other model apps: 0 busy, 1 idle" {
+	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); text != "other programs used 0.4 cores (limit 2.0) · median of 30 samples, peak 1.5 cores · other model apps: 0 busy, 1 idle" {
 		t.Fatalf("machine text: %q", text)
 	}
 	for _, bad := range []any{-1, "40", nil, true} {
@@ -137,7 +137,7 @@ func TestMachineRecordOtherCPU(t *testing.T) {
 	if record, e = parseMachine(end(m)); e != nil || record.Machine.OtherCPUMedian != nil {
 		t.Fatalf("an older CLI's record has no other CPU: %+v %v", record, e)
 	}
-	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); strings.Contains(text, "other programs") {
+	if text := machineText(sql.NullString{String: record.Stored, Valid: true}); strings.Contains(text, "other programs") || !strings.HasPrefix(text, "recorded before the core check · system load (1-min avg) median 60.5, peak 147.0 over 30 samples") {
 		t.Fatalf("machine text without other CPU: %q", text)
 	}
 }

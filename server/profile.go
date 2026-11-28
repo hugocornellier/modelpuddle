@@ -220,8 +220,8 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 			// A bench run is always blind; its board is the preset.
 			x.Track, x.Mode = "Benchmark", presetLabel(preset)
 		}
-		x.Result, x.ResultDetail = displayResult(status, code, pp, pt, hp, ht, suites[x.Challenge])
-		x.Help = outcomeHelp(status, x.Result)
+		o := outcomeOf(status, code, pp, pt, hp, ht, suites[x.Challenge])
+		x.Result, x.ResultDetail, x.Help = o.Result, o.Detail, o.Help
 		x.Tokens = formatCount(tokens)
 		x.Time, x.Estimate = formatInference(ms, source)
 		x.Date = time.Unix(0, stamp).UTC().Format("2006-01-02")

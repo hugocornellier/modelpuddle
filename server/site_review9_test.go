@@ -93,7 +93,7 @@ func TestHarnessLineAndGlossary(t *testing.T) {
 	for _, want := range []string{
 		`<div id="harness"><dt>Harness</dt><dd>The part of the puddle CLI that runs a model on a challenge`,
 		`<div id="could-not-run"><dt>Tests could not run</dt><dd>The patch broke the build or the test setup, so the tests never started.`,
-		`<div id="dev-build"><dt>Unreleased CLI build</dt><dd>The run was made with a puddle CLI built from source rather than a numbered release`,
+		`<div id="dev-build"><dt>Unreleased build</dt><dd>The run was made with a puddle CLI built from source rather than a numbered release`,
 	} {
 		if !strings.Contains(about, want) {
 			t.Errorf("about lacks %q", want)
@@ -111,7 +111,7 @@ func TestCouldNotRunExplained(t *testing.T) {
 	}
 	run := env.bench(env.alice, benchOpts{model: "m", patch: []byte(almostPatch)})
 	env.g.grade = pass
-	link := `<a class="result-help" href="/about#could-not-run" title="the patch broke the build or the test setup">Tests could not run</a>`
+	link := `<a class="result-help" href="/about#could-not-run" title="the test container exited with an error">Tests could not run</a>`
 	if page := env.get("/model/m"); !strings.Contains(page, `<td class="bad">`+link+`</td>`) {
 		t.Error("model profile history does not explain Tests could not run")
 	}

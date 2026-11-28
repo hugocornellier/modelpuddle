@@ -472,9 +472,42 @@ func parseMachine(end map[string]json.RawMessage) (*benchRecord, error) {
 	return &record, nil
 }
 
+// cliBuild is the run page's CLI version, the one form its CLI card and summary both show:
+// the version string when the CLI sent one, "unreleased build" for a CLI built from source
+// that sent only "dev", and not recorded when it sent none. dev is either kind of source
+// build ("dev" or "0.4.2-dev"); unnamed is the one with no version string.
+func cliBuild(version sql.NullString) (text string, dev, unnamed bool) {
+	v := strings.TrimSpace(version.String)
+	switch {
+	case v == "":
+		return "not recorded", false, false
+	case v == "dev":
+		return "unreleased build", true, true
+	}
+	return v, strings.HasSuffix(v, "-dev"), false
+}
+
+// quietCoresLimit is the quiet rule newer CLIs judge a machine by (bench.QuietCPU): other
+// programs use under two cores, median over the run's samples.
+const quietCoresLimit = 2.0
+
+// gateReasonWords rewrite the CLI's quiet-gate reason for readers: the rule as the run page
+// states it (the card leads with the limit), and the busiest program by its CPU, never by
+// its process id.
+var gateReasonWords = []struct {
+	pattern *regexp.Regexp
+	words   string
+}{
+	{regexp.MustCompile(`other programs use ([0-9.]+) cores, needs below ([0-9.]+) \(busiest pid \d+: cpu ([0-9.]+)%\)`), "other programs were using $1 cores; busiest other program: $3% CPU"},
+	{regexp.MustCompile(`(\d+) other busy model runner\(s\) \(pid [^)]*\)`), "$1 other model app(s) busy"},
+	{regexp.MustCompile(` ?\((?:busiest )?pid [^)]*\)`), ""},
+}
+
 // machineText is the run page's line for a stored machine record. It reads the record with
 // parseMachine, so the page matches field names exactly as the upload check did (Go's json
 // would also take "Timed_Out" for timed_out) and shows what machine_quiet was computed from.
+// It leads with the quiet rule: other programs' cores against the limit, or, for a run
+// recorded before the CLI measured them, that the core check did not exist yet.
 func machineText(raw sql.NullString) string {
 	var fields map[string]json.RawMessage
 	if !raw.Valid || json.Unmarshal([]byte(raw.String), &fields) != nil {
@@ -489,24 +522,33 @@ func machineText(raw sql.NullString) string {
 		parts = append(parts, "machine not sampled")
 	} else {
 		m := record.Machine
-		runners := fmt.Sprintf("%d busy", m.ForeignGPUProcs)
+		samples := fmt.Sprintf("%d %s", m.Samples, plural(int(m.Samples), "sample", "samples"))
+		if m.OtherCPUMedian != nil && m.OtherCPUMax != nil {
+			parts = append(parts, fmt.Sprintf("other programs used %.1f cores (limit %.1f)", *m.OtherCPUMedian/100, quietCoresLimit), fmt.Sprintf("median of %s, peak %.1f cores", samples, *m.OtherCPUMax/100))
+		} else {
+			parts = append(parts, "recorded before the core check", fmt.Sprintf("system load (1-min avg) median %.1f, peak %.1f over %s", m.LoadMedian, m.LoadMax, samples))
+		}
+		runners := fmt.Sprintf("other model apps: %d busy", m.ForeignGPUProcs)
 		if m.ForeignIdleProcs != nil {
 			runners += fmt.Sprintf(", %d idle", *m.ForeignIdleProcs)
 		}
-		if m.OtherCPUMedian != nil && m.OtherCPUMax != nil {
-			parts = append(parts, fmt.Sprintf("other programs median %.1f cores · max %.1f", *m.OtherCPUMedian/100, *m.OtherCPUMax/100))
-		}
-		parts = append(parts, fmt.Sprintf("load median %.1f · max %.1f · %d samples · other model apps: %s", m.LoadMedian, m.LoadMax, m.Samples, runners))
+		parts = append(parts, runners)
 	}
 	if gate := record.Gate; gate != nil {
 		text := fmt.Sprintf("waited %s for a quiet machine", formatWait(gate.WaitedMS))
 		if gate.TimedOut {
 			text += " and ran anyway"
-			if reason := []rune(gate.Reason); len(reason) > 200 {
-				text += " (" + string(reason[:200]) + "...)"
-			} else if len(reason) > 0 {
-				text += " (" + gate.Reason + ")"
+			reason := gate.Reason
+			for _, w := range gateReasonWords {
+				reason = w.pattern.ReplaceAllString(reason, w.words)
 			}
+			if r := []rune(reason); len(r) > 200 {
+				text += " (" + string(r[:200]) + "...)"
+			} else if len(r) > 0 {
+				text += " (" + reason + ")"
+			}
+		} else if record.Machine != nil && !record.Machine.Quiet {
+			text += ", then it got busy during the run"
 		}
 		parts = append(parts, text)
 	}
@@ -1048,7 +1090,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 var errBadBenchQuery = errors.New("invalid preset")
 
 const benchTableBody = `{{if and (not .BenchBoard) (eq .Preset "guided")}}<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands"><span class="ps">$ </span>puddle bench --preset guided \
-  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{scoreMeaning}}">Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}{{if not .BenchHardware}}<th>Hardware</th>{{end}}<th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{$.BenchColumns}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{.ProvisionalDetail}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}{{if not $.BenchHardware}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td>{{end}}<td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{$.BenchColumns}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">{{with .BenchHardware}}All runs on {{.}}. {{end}}Score: mean solve rate per challenge, with its <a href="/about#interval" target="_top">95% interval</a>; =2 marks a <a href="/about#tied" target="_top">shared place</a>. A place counts only the models whose whole 95% range is above this one, so places can skip numbers. Tokens and time are not scored; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
+  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{scoreMeaning}}">Score /100</th><th>Solved</th><th title="median tokens of a solved run">Tokens/solve</th><th title="median inference of a quiet solved run">Median time</th><th>Quant</th>{{if .Overall}}<th>Challenges</th>{{end}}{{if not .BenchHardware}}<th>Hardware</th>{{end}}<th>Profile</th></tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{$.BenchColumns}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line"><span class="model-dot c{{.Color}}" aria-hidden="true"></span><a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{cids .ProvisionalDetail}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{.TokensPerSolve}}</td><td class="mono">{{.MedianTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}</td><td class="quant mono">{{.Quant}}</td>{{if $.Overall}}<td class="mono">{{.ChallengeText}}</td>{{end}}{{if not $.BenchHardware}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td>{{end}}<td><a href="{{modelURL .Model}}" title="model profile">View</a></td></tr>{{else}}<tr><td colspan="{{$.BenchColumns}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div><p class="board-explanation">{{with .BenchHardware}}All runs on {{.}}. {{end}}Score: mean solve rate per challenge, with its <a href="/about#interval" target="_top">95% interval</a>; =2 marks a <a href="/about#tied" target="_top">shared place</a>. A place counts only the models whose whole 95% range is above this one, so places can skip numbers. Tokens and time are not scored; time counts only <a href="/about#quiet" target="_top">quiet-machine</a> runs. <a href="/about#scoring" target="_top">How scoring works</a></p>{{end}}`
 
 const customListBody = `<section><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a class="cid" href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet.</p>{{end}}</div></section>`
 
@@ -1110,8 +1152,7 @@ type benchRunFacts struct {
 	Preset, PresetShort, PresetURL, Seed, Sampler, Engine, CLI, EndReason, ThinkSetting string
 	EndDetail, Quiet, Machine                                                           string
 	EndNote                                                                             string // a passed run that a cap or the clock ended: its last patch passed (passedAtStop)
-	CLIRelease                                                                          string // the CLI's release number, "" for a development build or when not recorded
-	DevBuild                                                                            bool   // a CLI built from source, with no release number
+	DevBuild, CLIUnnamed, CLIRecorded                                                   bool   // from cliBuild: a source build, one with no version string, and any CLI version sent
 }
 
 func samplerText(raw sql.NullString) string {
