@@ -9,6 +9,7 @@ local server. Nothing reaches modelpuddle.com.
 |---|---|---|
 | `pilot-server.sh` | `$PILOT/bin` (installed by `setup`) | local server: `setup`, `start`, `stop`, `status`, `load BRANCH ID`, `hash ID` |
 | `docker-shim.py` | `$PILOT/bin/docker` | the `docker` commands the grader runs, done natively (see Fidelity) |
+| `flutter-prepare.py` | `$PILOT/bin` | the CLI's locked Flutter package preparation (`.pub-ready-*` marker) for the grader's runtime clone, offline; `load` runs it for flutter-kind challenges |
 | `hardlimit` | `$PILOT/bin/hardlimit` | `hardlimit SECONDS CMD...`: ends CMD's whole process group at the limit |
 | `sweep/pilot.sh` | `scratch-bench/models/scripts/pilot.sh` (live copy) | one pilot: `pilot.sh CHALLENGE MODEL` |
 | `sweep/pilots.sh` | `scratch-bench/models/scripts/pilots.sh` (live copy) | the driver's pilot slot: runs `bench-v2/pilots/PENDING.txt` |
@@ -52,7 +53,7 @@ so the shim runs the server's unchanged grading script natively:
 | `--memory 768m`, `--pids-limit 128` | not enforced | a solution that needs more memory or processes passes here and fails there |
 | `--cpus 1` | `GOMAXPROCS=1` for Go, `nice 10`; load from other work | timing only; the server's 120 s grading timeout is the same, and the shim's own watchdog ends a run at 150 s |
 | Dockerfile `RUN` steps | only `npm ci` runs; `apt-get`, `chmod`, `chown` are no-ops | the images' setup is mirrored in the shim (writable flutter `bin/cache`) |
-| flutter base warms flutter-001 and dart-001 pub caches | the CLI's runtime, whose pub cache the CLI prepared | dart-002 (and later flutter-002) resolve here; the droplet's flutter base may need their prepare step |
+| flutter base warms flutter-001 and dart-001 pub caches | the grader's runtime clone; `load` writes each flutter challenge's `.pub-ready-*` marker there (`flutter-prepare.py`, offline, from the clone's pub cache) | dart-002 (and later flutter-002) resolve here; the droplet's flutter base may need their prepare step. Without the marker every test run fails as `invalid_test_report: public report: Vitest JSON report missing or malformed` |
 
 Why that is enough for a pilot: the pilot answers "does this challenge separate a weak, a mid
 and a strong model, and are the failures the model's fault". The verdicts above can only differ

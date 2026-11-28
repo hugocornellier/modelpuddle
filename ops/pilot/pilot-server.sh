@@ -13,7 +13,8 @@
 #   pilot-server.sh load BRANCH ID   publish challenges/ID from origin/BRANCH (git archive of
 #                                    that one folder), then grade its solution and one wrong
 #                                    fix (admin selftest). A changed draft keeps the same id:
-#                                    the old revision is renamed ID-r<hash8> first.
+#                                    the old revision is renamed ID-r<hash8> first. A flutter
+#                                    challenge's locked packages are prepared offline first.
 #   pilot-server.sh hash ID          the published content hash of ID
 #   pilot-server.sh env              the server environment, for running admin commands
 #
@@ -47,6 +48,7 @@ setup() {
 	(cd "$SELF_DIR/../../server" && GOMAXPROCS=4 limit 900 nice -n 10 go build -p 4 -o "$PILOT/bin/modelpuddle-server" .)
 	git -C "$SELF_DIR" rev-parse HEAD > "$PILOT/bin/server.rev"
 	install -m 755 "$SELF_DIR/docker-shim.py" "$PILOT/bin/docker"
+	[[ $SELF_DIR == "$PILOT/bin" ]] || install -m 755 "$SELF_DIR/flutter-prepare.py" "$PILOT/bin/flutter-prepare.py"
 	[[ $SELF_DIR == "$PILOT/bin" ]] || install -m 755 "$SELF_DIR/hardlimit" "$PILOT/bin/hardlimit"
 	[[ $SELF_DIR == "$PILOT/bin" ]] || install -m 755 "$0" "$PILOT/bin/pilot-server.sh"
 	# APFS clones: the grader's toolchains, same versions the CLI pins (no extra disk).
@@ -113,6 +115,11 @@ load() {
 		git -C "$REPO" archive "$sha" "challenges/$id" | tar -x -C "$src.tmp"
 		mv "$src.tmp/challenges/$id" "$src" && rm -rf "$src.tmp"
 	fi
+	# The grader's flutter runtime is a one-time clone: a flutter challenge needs its own locked
+	# package preparation there (the CLI's .pub-ready marker), or no test runs.
+	if grep -q '^kind: flutter$' "$src/challenge.yaml"; then
+		limit 600 /usr/bin/python3 -I "$SELF_DIR/flutter-prepare.py" "$src/repo" "$PILOT/runtimes/flutter-3.47.9-darwin-arm64"
+	fi
 	local old; old=$(hash_of "$id")
 	if ! out=$(admin publish "$src" 2>&1); then
 		if [[ -n $old ]] && grep -q "different content" <<<"$out"; then
@@ -137,5 +144,5 @@ case "${1:-}" in
 	load) [[ $# == 3 ]] || { echo "usage: $0 load BRANCH ID" >&2; exit 2; }; load "$2" "$3" ;;
 	hash) hash_of "$2" ;;
 	env) shift; server_env "$@" ;;
-	*) sed -n '2,21p' "$0" >&2; exit 2 ;;
+	*) sed -n '2,22p' "$0" >&2; exit 2 ;;
 esac
