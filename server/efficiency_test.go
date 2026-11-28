@@ -90,10 +90,10 @@ func TestBoardColumnsEfficiency(t *testing.T) {
 		return strings.Join(names, ", ")
 	}
 	home, bench := env.get("/"), env.get("/bench")
-	if got := headers(home, `id="overall"`); got != "Place, Model, Score /100, Solved, Speed, Compute, Challenges" {
+	if got := headers(home, `id="overall"`); got != "Place, Model, Score /100, Solved, Speed, Compute, Peak memory, Challenges" {
 		t.Errorf("home columns: %s", got)
 	}
-	if got := headers(bench, `aria-label="Benchmark"`); !strings.HasPrefix(got, "Place, Model, Score /100, Solved, Speed, Compute, Challenges, Quant") {
+	if got := headers(bench, `aria-label="Benchmark"`); !strings.HasPrefix(got, "Place, Model, Score /100, Solved, Speed, Compute, Peak memory, Challenges, Quant") {
 		t.Errorf("/bench columns: %s", got)
 	}
 	for path, page := range map[string]string{"/": home, "/bench": bench} {

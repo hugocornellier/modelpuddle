@@ -67,9 +67,10 @@ type overallRow struct {
 	Compute, Speed, Score      float64 // compute and speed are board scores, 0 to 1
 	HasCompute                 bool    // the model's active parameter count is known
 	ScoreText, RateText        string
-	ComputeText, SpeedText     string // the board scores out of 100; ComputeText is "" without one
-	ComputePerSolve            string // median nominal compute of a solved run, "" when none
-	MedianTime                 string // median inference of a quiet solved run, "" when none
+	ComputeText, SpeedText     string      // the board scores out of 100; ComputeText is "" without one
+	ComputePerSolve            string      // median nominal compute of a solved run, "" when none
+	MedianTime                 string      // median inference of a quiet solved run, "" when none
+	Peak                       *peakMemory // nil: not measured at the bench's context
 	PercentText, ChallengeText string
 	Provisional                string  // why the model is not ranked, "" when it is
 	ProvisionalDetail          string  // the same, challenge by challenge: "only 2 runs on webdev-001"
@@ -426,8 +427,12 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 	if e != nil {
 		return nil, in, nil, e
 	}
+	peaks, _, e := peakMemories(a.db)
+	if e != nil {
+		return nil, in, nil, e
+	}
 	board := overallScores(in)
-	provisional, sizeUnknown := 0, false
+	provisional, sizeUnknown, peakUnknown := 0, false, false
 	for i := range board {
 		board[i].Current = board[i].Model == current
 		board[i].Color = colors[board[i].Model]
@@ -435,8 +440,12 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 			provisional++
 		}
 		sizeUnknown = sizeUnknown || (board[i].Solved > 0 && !board[i].HasCompute)
+		if p, ok := peaks[peakKey(board[i].Model)]; ok {
+			board[i].Peak = &p
+		}
+		peakUnknown = peakUnknown || board[i].Peak == nil
 	}
-	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "SizeUnknown": sizeUnknown, "MinRuns": overallMinRuns}, in, board, nil
+	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "SizeUnknown": sizeUnknown, "PeakUnknown": peakUnknown, "MinRuns": overallMinRuns}, in, board, nil
 }
 
 // plural picks the singular or plural word for n.

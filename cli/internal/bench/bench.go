@@ -50,28 +50,29 @@ func CheckEnvironment(ctx context.Context, home string, c challenge.Challenge) e
 
 // Line is one finished run in the sweep summary ($PUDDLE_HOME/bench/summary.jsonl).
 type Line struct {
-	RunID          string   `json:"run_id"`
-	RunDir         string   `json:"run_dir"`
-	Model          string   `json:"model"`
-	ChallengeID    string   `json:"challenge_id"`
-	Preset         string   `json:"preset"`
-	PromptSHA256   string   `json:"prompt_sha256"`
-	Seed           int      `json:"seed"`
-	HarnessVersion string   `json:"harness_version"`
-	Reason         string   `json:"reason"`
-	Timeout        string   `json:"timeout,omitempty"`
-	Cap            string   `json:"cap,omitempty"`
-	Solved         bool     `json:"solved"`
-	Passed         int      `json:"passed"`
-	Total          int      `json:"total"`
-	TotalTokens    int      `json:"total_tokens"`
-	InferenceMS    int64    `json:"inference_ms"`
-	WallMS         int64    `json:"wall_ms"`
-	Nudges         int      `json:"nudges"`
-	Error          string   `json:"error,omitempty"`
-	Machine        *Machine `json:"machine,omitempty"`
-	QuietGate      *Gate    `json:"quiet_gate,omitempty"`
-	FinishedAt     string   `json:"finished_at"`
+	RunID          string        `json:"run_id"`
+	RunDir         string        `json:"run_dir"`
+	Model          string        `json:"model"`
+	ChallengeID    string        `json:"challenge_id"`
+	Preset         string        `json:"preset"`
+	PromptSHA256   string        `json:"prompt_sha256"`
+	Seed           int           `json:"seed"`
+	HarnessVersion string        `json:"harness_version"`
+	Reason         string        `json:"reason"`
+	Timeout        string        `json:"timeout,omitempty"`
+	Cap            string        `json:"cap,omitempty"`
+	Solved         bool          `json:"solved"`
+	Passed         int           `json:"passed"`
+	Total          int           `json:"total"`
+	TotalTokens    int           `json:"total_tokens"`
+	InferenceMS    int64         `json:"inference_ms"`
+	WallMS         int64         `json:"wall_ms"`
+	Nudges         int           `json:"nudges"`
+	Error          string        `json:"error,omitempty"`
+	Machine        *Machine      `json:"machine,omitempty"`
+	QuietGate      *Gate         `json:"quiet_gate,omitempty"`
+	EngineMemory   *EngineMemory `json:"engine_memory,omitempty"`
+	FinishedAt     string        `json:"finished_at"`
 }
 
 // Key identifies a combination for --resume.
@@ -179,7 +180,8 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 
 // RunOne runs one benchmark run to its end and always writes final.patch and run.end
 // (unless the run could not start at all). A non-nil watch samples the machine while the
-// model works and records it as run.end "machine".
+// model works and records it as run.end "machine". The engine's memory for the model is
+// polled throughout and its peak recorded as run.end "engine_memory".
 func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness.Preset, watch *Watch) (Line, error) {
 	c := job.Challenge
 	line := Line{Model: job.Model, ChallengeID: c.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}
@@ -200,9 +202,11 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 	rules := *cfg.Bench
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(rules.RunTimeoutSeconds)*time.Second)
 	defer cancel()
+	stopMemory := watchMemory(ctx, MemoryInterval, client.LoadedMemory)
 	stopWatch := watch.Start(ctx)
 	nudges, turnErr := Converse(runCtx, a, preset, rules)
 	machine := stopWatch()
+	memory := stopMemory()
 	line.Nudges = nudges
 	reason, extra := EndReason(ctx, turnErr)
 	extra["nudges"] = nudges
@@ -210,6 +214,10 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 		extra["machine"] = machine
 		extra["quiet_gate"] = machine.Gate
 		line.Machine, line.QuietGate = machine, &machine.Gate
+	}
+	if memory != nil {
+		extra["engine_memory"] = memory
+		line.EngineMemory = memory
 	}
 	line.Reason = reason
 	if t, ok := extra["timeout"].(string); ok {

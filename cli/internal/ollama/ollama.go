@@ -107,6 +107,30 @@ func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 	return identity, nil
 }
 
+// Loaded is the client's model as the engine holds it in memory (GET /api/ps): Size is the
+// whole loaded footprint in bytes (weights, KV cache for ContextLength tokens and runtime
+// buffers), SizeVRAM the part of it in GPU memory.
+type Loaded struct {
+	Size, SizeVRAM int64
+	ContextLength  int
+	Quant          string
+}
+
+// LoadedMemory reports the client's model from GET /api/ps; ok is false while the engine
+// does not hold it.
+func (c *Client) LoadedMemory(ctx context.Context) (Loaded, bool, error) {
+	ps, e := c.API.ListRunning(ctx)
+	if e != nil {
+		return Loaded{}, false, e
+	}
+	for _, m := range ps.Models {
+		if m.Name == c.Model || m.Model == c.Model || m.Name == c.Model+":latest" {
+			return Loaded{Size: m.Size, SizeVRAM: m.SizeVRAM, ContextLength: m.ContextLength, Quant: m.Details.QuantizationLevel}, true, nil
+		}
+	}
+	return Loaded{}, false, nil
+}
+
 // EngineVersion is the connected engine's version from GET /api/version, managed or the
 // player's own Ollama, or nil when the engine does not report one.
 func (c *Client) EngineVersion(ctx context.Context) any {

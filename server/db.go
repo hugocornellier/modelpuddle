@@ -57,8 +57,20 @@ func openDB(dir string) (*sql.DB, error) {
 			db.Close()
 			return nil, txErr
 		}
-		if _, txErr = tx.Exec(string(body)); txErr == nil {
-			_, txErr = tx.Exec("INSERT INTO schema_migrations(version) VALUES(?)", version)
+		// The web and grader services start together and both migrate: the version row is
+		// claimed first, inside the transaction, so the one that waits on the other's write
+		// lock sees the migration done and skips it instead of running it twice.
+		claim, txErr := tx.Exec("INSERT OR IGNORE INTO schema_migrations(version) VALUES(?)", version)
+		var claimed int64
+		if txErr == nil {
+			claimed, txErr = claim.RowsAffected()
+		}
+		if txErr == nil && claimed == 0 {
+			tx.Rollback()
+			continue
+		}
+		if txErr == nil {
+			_, txErr = tx.Exec(string(body))
 		}
 		if txErr != nil {
 			tx.Rollback()

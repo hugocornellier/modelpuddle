@@ -39,6 +39,7 @@ type fakeOllama struct {
 	options  []map[string]any
 	messages [][]string
 	requests []map[string]any // every chat request body
+	ps       string           // the /api/ps reply; "" answers 404, as old engines do
 }
 
 func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
@@ -49,6 +50,15 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			fmt.Fprint(w, `{"done":true}`)
 		case "/api/tags":
 			fmt.Fprint(w, `{"models":[{"name":"fake:latest","model":"fake:latest","digest":"abc"}]}`)
+		case "/api/ps":
+			f.mu.Lock()
+			ps := f.ps
+			f.mu.Unlock()
+			if ps == "" {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprint(w, ps)
 		case "/api/show":
 			fmt.Fprint(w, `{"details":{"family":"fake"},"capabilities":["completion","tools"],"parameters":"temperature 0.7\ntop_k 20\ntop_p 0.8\nmin_p 0\nrepeat_penalty 1.05\nstop \"<|im_end|>\"\nnum_ctx 4096\nnum_predict 64\nseed 9"}`)
 		case "/api/chat":
