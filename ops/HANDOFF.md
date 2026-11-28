@@ -36,6 +36,23 @@ submitted run is public. The main value is learning from each other's runs.
 
 ## 3. State right now
 
+### CLI 0.4.2 release (branch `feat/cli-0.4.2`, 2026-11-27): read this first
+- Public CLI 0.4.2 = the sweep's `scratch-bench/bin/puddle-current` (0.4.2-dev, built from 462ca7c) in everything
+  model-facing: bench harness 0.2.1-dev, agent, tools, trace, prompts, minimal preset `66f6db60c452...`. Players'
+  runs land on the same boards as the sweep's (boards key on track, preset and prompt SHA, not on harness or CLI
+  version). Added on top, display only: "No patch" in the CLI verdict (from 20a9b50) and the sweep log's
+  "machine busy:" (from 93cdc0c). Left out on purpose: 92ced98's thinking-estimate change in `agent.go`, which
+  changes the trace's `thinking_tokens_est`; the run page recomputes that from the trace, so nothing is lost.
+- Why 0.4.2, not 0.4.1: production runs already record CLI "0.4.1" (the quiet-gate build `bin/puddle-0.4.1-h020`
+  from 529c050, harness 0.2.0-dev), so 0.4.1 keeps meaning that build. 0.4.2 follows the sweep's 0.4.2-dev.
+- The harness stays "0.2.1-dev": the server only accepts the bench harnesses it knows (`server/bench.go`:
+  0.2.0-dev, 0.2.1-dev), so a "0.2.1" label would be refused on upload.
+- Tests: `PatientChallenge` now installs abc-001's packages from its lockfile into a shared cache
+  (`PUDDLE_TEST_NODE_CACHE`, default the user cache directory), so a fresh checkout passes the full CLI suite
+  without a hand-run `npm install`; the first run needs the npm registry.
+- Release: `sh ops/release.sh 0.4.2` from this branch (the version comes only from the build flag
+  `-X main.version`).
+
 ### Bench harness 0.2.1-dev (branch `feat/bench-harness-021`, 2026-11-27): read this first
 - The CLI's bench harness is 0.2.1-dev: the same settings and presets as 0.2.0-dev, plus an enforced context window
   (`truncate:false`, `shift:false`; a full window ends the run `cap_hit` "context window full", the full reply's tool
