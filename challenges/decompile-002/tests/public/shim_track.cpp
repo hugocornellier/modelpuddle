@@ -1,4 +1,4 @@
-// extern "C" wrappers for tests/public/test_track.py (ctypes).
+// extern "C" wrappers for tests/public/test_track.py (called by runner/host).
 #include <cstdint>
 
 #include "track.h"
