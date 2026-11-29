@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/testutil"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestPlayerResultDoesNotChangeToolOutput(t *testing.T) {
@@ -164,6 +167,72 @@ func TestDeterministicAndCaps(t *testing.T) {
 		}
 	}
 }
+func TestRootPathsListTheWorkspace(t *testing.T) {
+	r := fixture(t)
+	os.Remove(filepath.Join(r.Workspace, "escape"))
+	ctx := context.Background()
+	for _, p := range []any{nil, "", ".", "./", "./.", "src/.."} {
+		args := map[string]any{}
+		if p != nil {
+			args["path"] = p
+		}
+		list, e := r.Call(ctx, "list_files", args)
+		if p == "src/.." {
+			if e == nil {
+				t.Fatalf("list %q accepted", p)
+			}
+			continue
+		}
+		if e != nil || list.Output != "outside.ts\nsrc/a.ts" {
+			t.Fatalf("list %v: %q %v", p, list.Output, e)
+		}
+		args["text"] = "beta"
+		hits, e := r.Call(ctx, "search", args)
+		if e != nil || hits.Output != "src/a.ts:2: beta" {
+			t.Fatalf("search %v: %q %v", p, hits.Output, e)
+		}
+	}
+	for _, p := range []string{"./src", "src/", "./src/"} {
+		list, e := r.Call(ctx, "list_files", map[string]any{"path": p})
+		if e != nil || list.Output != "src/a.ts" {
+			t.Fatalf("list %q: %q %v", p, list.Output, e)
+		}
+	}
+	for _, p := range []string{"/", "/workspace", "..", "../", "./..", "escape/.."} {
+		if _, e := r.Call(ctx, "list_files", map[string]any{"path": p}); e == nil {
+			t.Fatalf("list %q accepted", p)
+		}
+	}
+}
+func TestDirectoryAndMissingPathErrors(t *testing.T) {
+	r := fixture(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"read_file", map[string]any{"path": "src"}, "path is a directory; use list_files"},
+		{"read_file", map[string]any{"path": "src/"}, "path is a directory; use list_files"},
+		{"read_file", map[string]any{"path": "."}, "path is the workspace root, not a file"},
+		{"read_file", map[string]any{"path": "src/missing.ts"}, "file not found"},
+		{"edit_file", map[string]any{"path": "src/.", "old_text": "a", "new_text": "b"}, "edit outside allowed paths; editable: src/"},
+		{"list_files", map[string]any{"path": "test"}, `cannot list path "test": not found`},
+		{"search", map[string]any{"path": "test", "text": "x"}, `cannot search path "test": not found`},
+	} {
+		_, e := r.Call(ctx, tc.name, tc.args)
+		if e == nil || !strings.Contains(e.Error(), tc.want) {
+			t.Errorf("%s %v: %v, want %q", tc.name, tc.args, e, tc.want)
+		}
+	}
+	if e := os.Mkdir(filepath.Join(r.Workspace, "src", "sub"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	_, e := r.Call(ctx, "edit_file", map[string]any{"path": "src/sub", "old_text": "a", "new_text": "b"})
+	if e == nil || !strings.Contains(e.Error(), "path is a directory") {
+		t.Fatalf("edit on a directory: %v", e)
+	}
+}
 func TestNormalize(t *testing.T) {
 	b, e := os.ReadFile("testdata/vitest.json")
 	if e != nil {
@@ -204,6 +273,67 @@ func TestNormalizeBuggyRepo(t *testing.T) {
 		t.Fatalf("suite errors=%d; summary=%q", s.SuiteErrors, s.String())
 	}
 }
+
+// TestNormalizeKeepsFailureDetail covers the reporters' real message shapes: the line that
+// says what went wrong is rarely the first one.
+func TestNormalizeKeepsFailureDetail(t *testing.T) {
+	report := func(title, message string) []byte {
+		b, e := json.Marshal(map[string]any{"numPassedTests": 0, "numFailedTests": 1, "numTotalTests": 1, "testResults": []any{map[string]any{"name": "/tmp/x/suite", "assertionResults": []any{map[string]any{"fullName": title, "status": "failed", "failureMessages": []string{message}}}}}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	cases := []struct{ name, title, message, want string }{
+		{"flutter", "added item appears in the list",
+			"Test failed. See exception logs above.\nThe test description was: added item appears in the list\n\x1b[31m══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══════════════════════════════════\x1b[0m\nThe following TestFailure was thrown running a test:\nExpected: exactly one matching candidate\n  Actual: _TextWidgetFinder:<Found 0 widgets with text \"milk\": []>\n   Which: means none were found but one was expected\n\nWhen the exception was thrown, this was the stack:\n#4      main.<anonymous closure> (file:///private/var/folders/x/puddle-flutter.1/repo/test/challenge_test.dart:14:5)\n<asynchronous suspension>\n",
+			"added item appears in the list: Test failed. See exception logs above.\n  The test description was: added item appears in the list\n  ══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞═══\n  The following TestFailure was thrown running a test:\n  Expected: exactly one matching candidate\n    Actual: _TextWidgetFinder:<Found 0 widgets with text \"milk\": []>\n     Which: means none were found but one was expected"},
+		{"go", "TestSecondPage",
+			"=== RUN   TestSecondPage\n    todos_test.go:14: Page(2, 3) = [4 5 6], want [3 4 5]\n--- FAIL: TestSecondPage (0.00s)",
+			"TestSecondPage:     todos_test.go:14: Page(2, 3) = [4 5 6], want [3 4 5]"},
+		{"go build", "go test",
+			"No tests discovered or go test failed: # example.com/todos [example.com/todos.test]\n./todos.go:9:2: declared and not used: start\nFAIL\texample.com/todos [build failed]",
+			"go test: No tests discovered or go test failed: # example.com/todos [example.com/todos.test]\n  ./todos.go:9:2: declared and not used: start\n  FAIL\texample.com/todos [build failed]"},
+		{"dart expect", "formats hours",
+			"Expected: '1:05:09'\n  Actual: '65:09'\n   Which: is different.\n\npackage:matcher expect\ntest/challenge_test.dart 6:5  main.<fn>\n",
+			"formats hours: Expected: '1:05:09'\n    Actual: '65:09'\n     Which: is different."},
+		{"dart load", "loading /private/var/folders/x/puddle-dart.2/repo/test/challenge_test.dart",
+			"Failed to load \"/private/var/folders/x/puddle-dart.2/repo/test/challenge_test.dart\":\nlib/format_duration.dart:5:10: Error: Expected ';' after this.\n  return x\n         ^",
+			"loading <path>/challenge_test.dart: Failed to load \"<path>/challenge_test.dart\":\n  lib/format_duration.dart:5:10: Error: Expected ';' after this.\n    return x\n           ^"},
+		{"vitest", "makes one request",
+			"AssertionError: expected \"vi.fn()\" to be called 1 times, but got 3 times\n    at /tmp/w/tests/one-request.test.tsx:40:21\n    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
+			"makes one request: AssertionError: expected \"vi.fn()\" to be called 1 times, but got 3 times"},
+	}
+	for _, c := range cases {
+		s, e := Normalize(report(c.title, c.message))
+		if e != nil {
+			t.Fatalf("%s: %v", c.name, e)
+		}
+		if got := strings.TrimPrefix(s.String(), "0 passed, 1 failed, 1 total\n"); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestFailureTextCaps keeps a long failure to failureLines lines and failureBytes bytes.
+func TestFailureTextCaps(t *testing.T) {
+	var many []string
+	for i := range 40 {
+		many = append(many, fmt.Sprintf("line %d", i))
+	}
+	got := strings.Split(failureText(strings.Join(many, "\n")), "\n")
+	if len(got) != failureLines+1 || got[failureLines] != "  ..." || got[0] != "line 0" {
+		t.Fatalf("line cap: %q", got)
+	}
+	long := failureText(strings.Repeat("é", failureBytes))
+	if !utf8.ValidString(long) || !strings.HasSuffix(long, "...") || len(long) > failureBytes+3 {
+		t.Fatalf("byte cap: %d bytes, valid %v", len(long), utf8.ValidString(long))
+	}
+	if got := failureText("x\n" + strings.Repeat("y", failureBytes)); got != "x\n  ..." {
+		t.Fatalf("byte cap after the first line: %q", got)
+	}
+}
+
 func TestBuggyRepoPublicToolSummary(t *testing.T) {
 	c, e := challenge.Load(testutil.PatientChallenge(t, "../../../challenges/abc-001"))
 	if e != nil {
@@ -226,4 +356,60 @@ func TestBuggyRepoPublicToolSummary(t *testing.T) {
 		t.Fatalf("summary: %+v", result.Test)
 	}
 	t.Logf("tool output: %s", result.Output)
+}
+
+// Models often send line numbers as strings or as whole floats; other tool-calling frameworks
+// take those, so read_file does too, and still refuses anything that is not a whole number.
+func TestReadFileLineArgumentsAcceptStringsAndWholeFloats(t *testing.T) {
+	r := fixture(t)
+	ctx := context.Background()
+	for _, start := range []any{float64(2), "2", " 2 ", "2.0", float64(2.0), 2, json.Number("2")} {
+		res, e := r.Call(ctx, "read_file", map[string]any{"path": "src/a.ts", "start_line": start, "end_line": "2"})
+		if e != nil || res.Output != "2: beta" {
+			t.Errorf("start_line %#v: %q %v", start, res.Output, e)
+		}
+	}
+	for _, bad := range []any{"two", "2.5", float64(2.5), "", true, nil, []any{2}, "NaN", "Inf", "1e300"} {
+		_, e := r.Call(ctx, "read_file", map[string]any{"path": "src/a.ts", "start_line": bad})
+		if e == nil || !strings.Contains(e.Error(), "start_line must be an integer, not ") {
+			t.Errorf("start_line %#v accepted: %v", bad, e)
+		}
+	}
+}
+
+// RunTests creates the report file before the runner starts, so a runner that writes nothing
+// leaves an empty file: that must read as "no report" with the end of the runner's output,
+// not as a JSON parse error.
+func TestRunTestsWithoutReport(t *testing.T) {
+	cfg, err := harness.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 3000)
+	for _, tc := range []struct{ name, script, want, notWant string }{
+		{"empty report", "#!/bin/sh\necho 'SyntaxError: Unexpected token' >&2\nexit 1\n", "the test runner produced no report (exit status 1). The end of its output:\nSyntaxError: Unexpected token", ""},
+		{"removed report", "#!/bin/sh\nrm -f \"$VITEST_JSON_OUTPUT\"\necho boom\n", "the test runner produced no report (exit status 0). The end of its output:\nboom", ""},
+		{"blank report", "#!/bin/sh\nprintf '\\n' > \"$VITEST_JSON_OUTPUT\"\nexit 1\n", "the test runner produced no report (exit status 1) and printed nothing", ""},
+		{"long output", "#!/bin/sh\necho start-" + long + "\necho last-line\nexit 1\n", "\n..." + strings.Repeat("x", 1490) + "\nlast-line", "start-"},
+	} {
+		dir := filepath.Join(t.TempDir(), "challenge")
+		if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "scripts", "run-tests.sh"), []byte(tc.script), 0755); err != nil {
+			t.Fatal(err)
+		}
+		r := Runner{Challenge: challenge.Challenge{Dir: dir}, Workspace: t.TempDir(), RunDir: t.TempDir(), Config: cfg}
+		_, err := r.RunTests(context.Background())
+		if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.notWant != "" && strings.Contains(err.Error(), tc.notWant)) || strings.Contains(err.Error(), "JSON") {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if err != nil && len(err.Error()) > 1700 {
+			t.Errorf("%s: %d bytes", tc.name, len(err.Error()))
+		}
+		res, err := r.Call(context.Background(), "run_tests", nil)
+		if err == nil || res.Test != nil {
+			t.Errorf("%s: run_tests must fail without a summary: %+v %v", tc.name, res, err)
+		}
+	}
 }

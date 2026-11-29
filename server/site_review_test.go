@@ -171,10 +171,10 @@ func TestRunPageNudgesCLIAndTrimmedText(t *testing.T) {
 	reply := map[string]any{"event": "llm.response", "text": "Looking at the code.\n\n\n\n", "prompt_eval_count": 0, "eval_count": 0, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0}
 	quiet := env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), start: map[string]any{"cli_version": "dev"}, late: []map[string]any{reply}}))
 	nudged := env.get("/r/" + env.bench(env.alice, benchOpts{model: "m", patch: []byte(fixPatch), nudges: []string{benchNudge}}))
-	if !strings.Contains(quiet, `<dt>Nudges</dt><dd class="big">0</dd><dd>none sent</dd>`) || strings.Contains(quiet, "sent while the tests failed") {
+	if !strings.Contains(quiet, `<dt>Nudges</dt><dd class="big">0</dd><dd>none sent</dd>`) || strings.Contains(quiet, "sent before the tests passed") {
 		t.Error("zero nudges must read none sent")
 	}
-	if !strings.Contains(nudged, `<dt>Nudges</dt><dd class="big">1</dd><dd><a href="/about#nudges">the frozen nudge</a>, sent while the tests failed</dd>`) {
+	if !strings.Contains(nudged, `<dt>Nudges</dt><dd class="big">1</dd><dd><a href="/about#nudges">frozen nudges</a>, sent before the tests passed</dd>`) {
 		t.Error("a nudged run keeps the explanation")
 	}
 	if !strings.Contains(quiet, `<dt>CLI</dt><dd><a href="/about#dev-build">unreleased build</a></dd><dd>built from source, no version recorded</dd>`) || !strings.Contains(nudged, `<dt>CLI</dt><dd>0.5.0</dd></div>`) {

@@ -36,8 +36,11 @@ func TestHarnessFloorSettingIsChecked(t *testing.T) {
 	if e := setBenchFloor("0.2.2-dev", ""); e != nil || benchFloorMode != "strict" {
 		t.Fatalf("default mode: %v %q", e, benchFloorMode)
 	}
-	if got := floorHarnesses(); got != "('0.2.2-dev')" {
+	if got := floorHarnesses(); got != "('0.2.2-dev','0.2.3-dev')" {
 		t.Fatalf("harnesses at the floor: %s", got)
+	}
+	if e := setBenchFloor("0.2.3-dev", "switch"); e != nil || floorHarnesses() != "('0.2.3-dev')" {
+		t.Fatalf("0.2.3-dev floor: %v %s", e, floorHarnesses())
 	}
 	if e := setBenchFloor("", ""); e != nil || harnessCounted("r") != "" {
 		t.Fatalf("cleared floor: %v %q", e, harnessCounted("r"))

@@ -36,6 +36,10 @@ type Config struct {
 	// EnforceContextWindow sends truncate:false and shift:false, so the engine never drops or
 	// shifts old messages, and ends the run when a reply fills num_ctx (harness 0.2.1-dev on).
 	EnforceContextWindow bool `json:"enforce_context_window,omitempty"`
+	// ReplyCutNotice tells the model, when a reply hits the reply cap before any tool call,
+	// that it ran out of tokens and must call a tool now, and lets the turn go on instead of
+	// ending it as if the model had stopped (bench harness 0.2.3-dev on).
+	ReplyCutNotice bool `json:"reply_cut_notice,omitempty"`
 	// Bench holds the frozen rules of autonomous benchmark runs; only bench harnesses set it.
 	Bench *BenchRules `json:"bench,omitempty"`
 }
@@ -43,16 +47,33 @@ type Config struct {
 // BenchRules are the frozen parts of a benchmark run: every model gets the same opening
 // message (a preset), the same nudge while the tests fail, and the same time limits.
 type BenchRules struct {
-	Presets               map[string]string `json:"presets"`
-	Nudge                 string            `json:"nudge"`
-	MaxNudges             int               `json:"max_nudges"`
-	RunTimeoutSeconds     int               `json:"run_timeout_seconds"`
-	RequestTimeoutSeconds int               `json:"request_timeout_seconds"`
-	SamplerSource         string            `json:"sampler_source"`
+	Presets map[string]string `json:"presets"`
+	Nudge   string            `json:"nudge"`
+	// NudgeUntested and NudgeEdited replace Nudge when it would not be true (bench harness
+	// 0.2.3-dev on): no test run has finished yet, or files changed after the last one.
+	NudgeUntested         string `json:"nudge_untested,omitempty"`
+	NudgeEdited           string `json:"nudge_edited,omitempty"`
+	MaxNudges             int    `json:"max_nudges"`
+	RunTimeoutSeconds     int    `json:"run_timeout_seconds"`
+	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
+	SamplerSource         string `json:"sampler_source"`
+}
+
+// NudgeFor is the nudge for a run's test state: untested when no test run has finished, edited
+// when files changed after the last one (which failed). A harness without the state nudges
+// sends its one Nudge whatever the state.
+func (r BenchRules) NudgeFor(untested, edited bool) string {
+	switch {
+	case untested && r.NudgeUntested != "":
+		return r.NudgeUntested
+	case edited && !untested && r.NudgeEdited != "":
+		return r.NudgeEdited
+	}
+	return r.Nudge
 }
 
 // BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
-const BenchVersion = "0.2.1-dev"
+const BenchVersion = "0.2.3-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

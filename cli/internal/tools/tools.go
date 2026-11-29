@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -69,7 +71,13 @@ func (r Runner) resolve(path string, allowEmpty bool) (string, error) {
 		}
 	}
 	clean := filepath.Clean(path)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || clean == "." {
+	if clean == "." && allowEmpty {
+		return r.Workspace, nil
+	}
+	if clean == "." {
+		return "", fmt.Errorf("path is the workspace root, not a file")
+	}
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
 		return "", fmt.Errorf("path escapes workspace")
 	}
 	full := filepath.Join(r.Workspace, clean)
@@ -118,16 +126,39 @@ func argString(a map[string]any, k string, required bool) (string, error) {
 	}
 	return s, nil
 }
+
+// argInt reads an integer argument. Like other tool-calling frameworks it also takes a whole
+// number written as a string ("5") or as a float (5.0), which models often send; anything
+// else, such as "five" or 5.5, is refused.
 func argInt(a map[string]any, k string, def int) (int, error) {
 	v, ok := a[k]
 	if !ok {
 		return def, nil
 	}
-	n, ok := v.(float64)
-	if !ok || n != float64(int(n)) {
-		return 0, fmt.Errorf("%s must be an integer", k)
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case int:
+		return x, nil
+	case int64:
+		n = float64(x)
+	case json.Number:
+		n, ok = parseWhole(x.String())
+	case string:
+		n, ok = parseWhole(x)
+	default:
+		ok = false
+	}
+	if !ok || math.IsInf(n, 0) || math.IsNaN(n) || n != math.Trunc(n) || math.Abs(n) > 1<<53 {
+		shown, _ := json.Marshal(v)
+		return 0, fmt.Errorf("%s must be an integer, not %s", k, shown)
 	}
 	return int(n), nil
+}
+func parseWhole(s string) (float64, bool) {
+	n, e := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return n, e == nil
 }
 func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Result, error) {
 	switch name {
@@ -161,7 +192,7 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 			return nil
 		})
 		if e != nil {
-			return Result{}, fmt.Errorf("cannot list path %q", path)
+			return Result{}, walkError("list", path, e)
 		}
 		sort.Strings(files)
 		res := r.cap(name, strings.Join(files, "\n"))
@@ -213,7 +244,7 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 			return nil
 		})
 		if e != nil {
-			return Result{}, fmt.Errorf("cannot search path %q", path)
+			return Result{}, walkError("search", path, e)
 		}
 		res := r.cap(name, strings.Join(hits, "\n"))
 		res.Summary = fmt.Sprintf("%d matches", len(hits))
@@ -225,6 +256,9 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 		}
 		p, e := r.resolve(path, false)
 		if e != nil {
+			return Result{}, e
+		}
+		if e = notDir(p); e != nil {
 			return Result{}, e
 		}
 		b, e := os.ReadFile(p)
@@ -267,7 +301,7 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 			}
 		}
 		if !allowed {
-			return Result{}, fmt.Errorf("edit outside allowed paths")
+			return Result{}, fmt.Errorf("edit outside allowed paths; editable: %s", strings.Join(r.Challenge.Meta.AllowedPaths, ", "))
 		}
 		old, e := argString(args, "old_text", true)
 		if e != nil {
@@ -279,6 +313,9 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 		}
 		if old == "" {
 			return Result{}, fmt.Errorf("old_text empty")
+		}
+		if e = notDir(p); e != nil {
+			return Result{}, e
 		}
 		b, e := os.ReadFile(p)
 		if e != nil {
@@ -315,6 +352,18 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 		return Result{}, fmt.Errorf("unknown tool %q", name)
 	}
 }
+func notDir(p string) error {
+	if info, e := os.Stat(p); e == nil && info.IsDir() {
+		return fmt.Errorf("path is a directory; use list_files to see its files")
+	}
+	return nil
+}
+func walkError(verb, path string, e error) error {
+	if errors.Is(e, os.ErrNotExist) {
+		return fmt.Errorf("cannot %s path %q: not found", verb, path)
+	}
+	return fmt.Errorf("cannot %s path %q", verb, path)
+}
 func fileError(e error) error {
 	if errors.Is(e, os.ErrNotExist) {
 		return fmt.Errorf("file not found")
@@ -328,12 +377,60 @@ type Failure struct {
 }
 
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-var absPathPattern = regexp.MustCompile(`/[^\s:]+`)
 
-func firstLine(s string) string {
-	line := strings.Split(strings.TrimSpace(s), "\n")[0]
-	line = ansiPattern.ReplaceAllString(line, "")
-	return absPathPattern.ReplaceAllString(line, "<path>")
+// absPathPattern matches an absolute path (or file:// URL) where a path can start, so the
+// run's temporary directories stay out of the output while relative paths such as
+// lib/main.dart:5:3 or example.com/todos stay readable.
+var absPathPattern = regexp.MustCompile(`(^|[\s"'(\[<=])(?:file://)?/[^\s:"')\]>]*`)
+
+// noiseLine matches lines that only fill the output: stack frames (Dart "#3 ..." and
+// "test/x.dart 6:5  main", JavaScript "at f (file:3:9)"), Dart's stack header and async
+// markers, and Go's test progress lines.
+var noiseLine = regexp.MustCompile(`^(#\d+\s|at\s.*:\d+\)?$|(package:\S+|\S+\.dart \d+(:\d+)?)\s+\S|<asynchronous suspension>|When the exception was thrown, this was the stack|=== (RUN|PAUSE|CONT|NAME)\b|--- FAIL: )`)
+
+// ruleRun is a long run of box-drawing characters, as in Flutter's exception banners.
+var ruleRun = regexp.MustCompile(`[═─━]{4,}`)
+
+// Per failure, the message keeps at most this many lines and bytes: enough for an
+// expected/actual pair or a compiler error with its location.
+const failureLines, failureBytes = 12, 1000
+
+func scrubPaths(s string) string {
+	return absPathPattern.ReplaceAllStringFunc(s, func(m string) string {
+		lead := absPathPattern.FindStringSubmatch(m)[1]
+		path := strings.TrimRight(m[len(lead):], "/")
+		if base := filepath.Base(strings.TrimPrefix(path, "file://")); base != "/" && base != "." {
+			return lead + "<path>/" + base
+		}
+		return lead + "<path>"
+	})
+}
+
+// failureText is the part of a test failure message the model sees: its lines without
+// colour codes, temporary paths, stack frames and progress noise, capped by failureLines
+// and failureBytes, continuation lines indented under the first.
+func failureText(s string) string {
+	var lines []string
+	size := 0
+	for _, line := range strings.Split(ansiPattern.ReplaceAllString(s, ""), "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if strings.TrimSpace(line) == "" || noiseLine.MatchString(strings.TrimSpace(line)) {
+			continue
+		}
+		line = ruleRun.ReplaceAllString(scrubPaths(line), "═══")
+		if len(lines) == failureLines || size+len(line) > failureBytes {
+			if len(lines) == 0 {
+				line = strings.ToValidUTF8(line[:failureBytes], "") + "..."
+			} else {
+				line = "..."
+			}
+			lines = append(lines, line)
+			break
+		}
+		lines = append(lines, line)
+		size += len(line) + 1
+	}
+	return strings.Join(lines, "\n  ")
 }
 
 type TestSummary struct {
@@ -389,7 +486,7 @@ func Normalize(b []byte) (TestSummary, error) {
 	for _, file := range report.TestResults {
 		if file.Message != "" && len(file.AssertionResults) == 0 {
 			s.SuiteErrors++
-			s.Failures = append(s.Failures, Failure{filepath.Base(file.Name), firstLine(file.Message)})
+			s.Failures = append(s.Failures, Failure{filepath.Base(file.Name), failureText(file.Message)})
 		}
 		for _, a := range file.AssertionResults {
 			if a.Status != "failed" {
@@ -399,9 +496,10 @@ func Normalize(b []byte) (TestSummary, error) {
 			if title == "" {
 				title = a.Title
 			}
+			title = scrubPaths(title)
 			msg := ""
 			if len(a.FailureMessages) > 0 {
-				msg = firstLine(a.FailureMessages[0])
+				msg = failureText(a.FailureMessages[0])
 			}
 			s.Failures = append(s.Failures, Failure{title, msg})
 		}
@@ -453,9 +551,34 @@ func (r Runner) RunTests(ctx context.Context) (TestSummary, error) {
 			return TestSummary{}, fmt.Errorf("harness environment error: %s", strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
 		}
 	}
+	// The report file is created above, so a runner that wrote nothing leaves it empty.
 	b, re := os.ReadFile(path)
-	if re != nil {
-		return TestSummary{}, fmt.Errorf("test runner did not produce JSON: %v: %s", e, strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
+	if re != nil || len(bytes.TrimSpace(b)) == 0 {
+		return TestSummary{}, noReport(e, strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
 	}
 	return Normalize(b)
+}
+
+// noReportTail is how much of the runner's output a missing report shows: the end, where
+// the error usually is, within the error output cap.
+const noReportTail = 1500
+
+// noReport is the error for a test run that wrote no report (a crash before the reporter
+// ran, a syntax error the runner could not load), with the end of the runner's output.
+func noReport(runErr error, output string) error {
+	status := "exit status 0"
+	if runErr != nil {
+		status = runErr.Error()
+	}
+	if output == "" {
+		return fmt.Errorf("the test runner produced no report (%s) and printed nothing", status)
+	}
+	if len(output) > noReportTail {
+		cut := len(output) - noReportTail
+		for cut < len(output) && output[cut]&0xC0 == 0x80 {
+			cut++
+		}
+		output = "..." + output[cut:]
+	}
+	return fmt.Errorf("the test runner produced no report (%s). The end of its output:\n%s", status, output)
 }

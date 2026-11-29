@@ -90,12 +90,16 @@ func TestOverallSpeedComputeCellsTwoLines(t *testing.T) {
 	for _, path := range []string{"/", "/bench", "/model/qwen3.5:9b", "/model/mystery", "/about"} {
 		page := strings.ToLower(env.get(path))
 		for _, old := range []string{"board score", "compute score", "speed score", "speed rating", "compute rating"} {
-			if strings.Contains(page, old) {
+			// /about explains the ratings that only a challenge's own board shows.
+			if strings.Contains(page, old) && !(path == "/about" && strings.HasSuffix(old, "rating")) {
 				t.Errorf("%s still says %q", path, old)
 			}
 		}
 	}
 	about := env.get("/about")
+	if !strings.Contains(about, "On a challenge's own board, the speed and compute ratings (0 to 100) show how high the model places on that challenge's Fastest and Least compute boards: 100 is first, 0 is last or not solved.") {
+		t.Error("/about must explain the per-challenge speed and compute ratings")
+	}
 	if !strings.Contains(about, "Equal times go by how high the model places on the challenges&#39; Fastest boards, then the one whose runs passed more hidden tests, then by name.") && !strings.Contains(about, "Equal times go by how high the model places on the challenges' Fastest boards, then the one whose runs passed more hidden tests, then by name.") {
 		t.Error("/about must give the tie order in plain words")
 	}

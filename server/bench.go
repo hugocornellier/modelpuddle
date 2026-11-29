@@ -54,6 +54,7 @@ var harnessBases = map[string]harnessBase{
 	"0.2.0-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.1-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.2-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.2.3-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -68,9 +69,17 @@ const contextFullCap = "context window full"
 // cli/internal/harness/configs/<version>.json (checked by TestHarnessBasesMatchCLIConfigs).
 // Every bench run uses a bench harness, whatever harness its challenge pins.
 type benchRules struct {
-	Presets                                             map[string]string
-	Nudge                                               string
+	Presets map[string]string
+	Nudge   string
+	// NudgeUntested and NudgeEdited are the nudges from harness 0.2.3-dev for a run with no
+	// finished test run yet, or with edits after the last one; older harnesses send only Nudge.
+	NudgeUntested, NudgeEdited                          string
 	MaxNudges, RunTimeoutSeconds, RequestTimeoutSeconds int64
+}
+
+// isNudge is whether text is one of the harness's frozen nudges.
+func (r benchRules) isNudge(text string) bool {
+	return text == r.Nudge || (r.NudgeUntested != "" && text == r.NudgeUntested) || (r.NudgeEdited != "" && text == r.NudgeEdited)
 }
 
 // benchRules020 are the rules of 0.2.0-dev, which 0.2.1-dev and 0.2.2-dev keep.
@@ -85,10 +94,20 @@ var benchRules020 = benchRules{
 	RequestTimeoutSeconds: 600,
 }
 
+// benchRules023 are the rules of 0.2.3-dev: 0.2.0-dev's, plus a nudge for each test state, so
+// a nudge never says the tests fail when no test run has said so.
+var benchRules023 = func() benchRules {
+	r := benchRules020
+	r.NudgeUntested = "The tests have not run yet. Run them and keep working until they all pass."
+	r.NudgeEdited = "You edited files after the last test run. Run the tests again and keep working until they all pass."
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
 	"0.2.2-dev": benchRules020,
+	"0.2.3-dev": benchRules023,
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -212,11 +231,13 @@ func validateBench(s score, pins benchPins) error {
 	}
 	var reported struct {
 		Nudge                 *string `json:"nudge"`
+		NudgeUntested         string  `json:"nudge_untested"`
+		NudgeEdited           string  `json:"nudge_edited"`
 		MaxNudges             *int64  `json:"max_nudges"`
 		RunTimeoutSeconds     *int64  `json:"run_timeout_seconds"`
 		RequestTimeoutSeconds *int64  `json:"request_timeout_seconds"`
 	}
-	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
+	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
 		return fmt.Errorf("bench run: bench_rules do not match harness %s", s.Harness)
 	}
 	if s.Turns != 0 {
@@ -242,8 +263,8 @@ func validateBench(s score, pins benchPins) error {
 		return fmt.Errorf("bench run: %d nudges, harness %s allows %d", len(nudges), s.Harness, rules.MaxNudges)
 	}
 	for _, m := range nudges {
-		if m.Kind != "nudge" || m.Text != rules.Nudge {
-			return errors.New("bench run: a later harness message is not the frozen nudge")
+		if m.Kind != "nudge" || !rules.isNudge(m.Text) {
+			return errors.New("bench run: a later harness message is not a frozen nudge")
 		}
 	}
 	if n, ok := startInt(s, "num_ctx"); !ok || n != pins.NumCtx {
@@ -1177,7 +1198,7 @@ func benchQuery(r *http.Request) (string, string, bool) {
 
 // benchExplanation is a template fragment: the boards' shared note on how benchmark runs are
 // made and ranked, folded in an info toggle.
-const benchExplanation = `<details class="info-tip"><summary>How this board works</summary><div class="info-body"><p>{{if eq .Preset "custom"}}Custom prompts: a person wrote each one. Each gets its own board, never mixed with Minimal or Guided.{{else if eq .Preset "guided"}}Guided prompt: the task plus a work plan. Find the code, explain the cause, make the smallest fix, test.{{else}}Minimal prompt: the model gets the task and nothing on how to work.{{end}}</p><p>No human help. Every model gets the same fixed <a href="/about#nudges" target="_top">nudge</a>.</p><p>Placed models have at least 3 seeded runs per challenge. Every graded run counts.</p><p>One row per model, ranked by Score: the share of runs solved, averaged over the challenges.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). The faster model (shorter avg time per challenge) is listed first. Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>{{if .Overall}}Speed and compute are not part of the Score. Speed: avg time per challenge, <a href="/about#quiet" target="_top">quiet-machine</a> runs only. Compute: typical compute per solve, averaged per challenge.{{else}}Speed and compute ratings are not part of the Score. Speed counts only runs on a <a href="/about#quiet" target="_top">quiet machine</a>.{{end}}</p><p>Runs are self-reported. The server grades every one. <a href="/about#uploads" target="_top">Who runs them and what gets uploaded</a>.</p><p class="info-more"><a href="/about#scoring" target="_top">How scoring works</a></p></div></details>`
+const benchExplanation = `<details class="info-tip"><summary>How this board works</summary><div class="info-body"><p>{{if eq .Preset "custom"}}Custom prompts: a person wrote each one. Each gets its own board, never mixed with Minimal or Guided.{{else if eq .Preset "guided"}}Guided prompt: the task plus a work plan. Find the code, explain the cause, make the smallest fix, test.{{else}}Minimal prompt: the model gets the task and nothing on how to work.{{end}}</p><p>No human help. Every model gets the same fixed <a href="/about#nudges" target="_top">nudges</a>.</p><p>Placed models have at least 3 seeded runs per challenge. Every graded run counts.</p><p>One row per model, ranked by Score: the share of runs solved, averaged over the challenges.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). The faster model (shorter avg time per challenge) is listed first. Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>{{if .Overall}}Speed and compute are not part of the Score. Speed: avg time per challenge, <a href="/about#quiet" target="_top">quiet-machine</a> runs only. Compute: typical compute per solve, averaged per challenge.{{else}}Speed and compute ratings are not part of the Score. Speed counts only runs on a <a href="/about#quiet" target="_top">quiet machine</a>.{{end}}</p><p>Runs are self-reported. The server grades every one. <a href="/about#uploads" target="_top">Who runs them and what gets uploaded</a>.</p><p class="info-more"><a href="/about#scoring" target="_top">How scoring works</a></p></div></details>`
 
 // challengeBenchBoard fills the challenge page's Benchmark board for one preset and prompt
 // version (/c/<id>?preset=...&prompt=..., linked from /bench and run pages).

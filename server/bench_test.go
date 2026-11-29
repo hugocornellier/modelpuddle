@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -374,7 +375,7 @@ func TestBenchUploadValidation(t *testing.T) {
 		{"human message", benchOpts{human: []string{"try again"}}, "has 1 human messages"},
 		{"opening message differs", benchOpts{opening: &customText}, "opening message is not the preset text"},
 		{"edited minimal preset", benchOpts{text: minimalPrompt + " Look in src/a.js."}, "preset text is not harness 0.2.0-dev's minimal preset"},
-		{"edited nudge", benchOpts{nudges: []string{"Try src/a.js."}}, "not the frozen nudge"},
+		{"edited nudge", benchOpts{nudges: []string{"Try src/a.js."}}, "not a frozen nudge"},
 		{"too many nudges", benchOpts{nudges: []string{benchNudge, benchNudge, benchNudge, benchNudge}}, "4 nudges, harness 0.2.0-dev allows 3"},
 		{"run timeout changed", benchOpts{start: map[string]any{"bench_rules": map[string]any{"nudge": benchNudge, "max_nudges": 3, "run_timeout_seconds": 3600, "request_timeout_seconds": 600}}}, "bench_rules do not match"},
 		{"no digest", benchOpts{start: map[string]any{"model_identity": map[string]any{"name": "qwen3:8b", "quantization_level": "Q4_K_M"}}}, "model_identity needs digest and quantization_level"},
@@ -1063,6 +1064,8 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 			Bench      *struct {
 				Presets               map[string]string `json:"presets"`
 				Nudge                 string            `json:"nudge"`
+				NudgeUntested         string            `json:"nudge_untested"`
+				NudgeEdited           string            `json:"nudge_edited"`
 				MaxNudges             int64             `json:"max_nudges"`
 				RunTimeoutSeconds     int64             `json:"run_timeout_seconds"`
 				RequestTimeoutSeconds int64             `json:"request_timeout_seconds"`
@@ -1081,7 +1084,7 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 			t.Errorf("harness %s: bench harness on one side only", c.Version)
 			continue
 		}
-		if c.Bench != nil && (!reflect.DeepEqual(rules.Presets, c.Bench.Presets) || rules.Nudge != c.Bench.Nudge || rules.MaxNudges != c.Bench.MaxNudges || rules.RunTimeoutSeconds != c.Bench.RunTimeoutSeconds || rules.RequestTimeoutSeconds != c.Bench.RequestTimeoutSeconds || c.Bench.SamplerSource != "model-defaults") {
+		if c.Bench != nil && (!reflect.DeepEqual(rules.Presets, c.Bench.Presets) || rules.Nudge != c.Bench.Nudge || rules.NudgeUntested != c.Bench.NudgeUntested || rules.NudgeEdited != c.Bench.NudgeEdited || rules.MaxNudges != c.Bench.MaxNudges || rules.RunTimeoutSeconds != c.Bench.RunTimeoutSeconds || rules.RequestTimeoutSeconds != c.Bench.RequestTimeoutSeconds || c.Bench.SamplerSource != "model-defaults") {
 			t.Errorf("harness %s: server bench rules %+v, CLI %+v", c.Version, rules, *c.Bench)
 		}
 	}
@@ -1510,5 +1513,48 @@ func TestMachineTextCutsReasonByCharacter(t *testing.T) {
 	sampled := `{"machine":{"load_max":1,"load_median":1,"other_cpu_max":10,"other_cpu_median":5,"samples":3,"foreign_gpu_procs":0,"quiet":true},"quiet_gate":{"waited_ms":1000,"timed_out":true,"reason":"` + strings.Repeat("€", 300) + `"}}`
 	if why := machineWhy(sql.NullString{String: sampled, Valid: true}); !utf8.ValidString(why) || !strings.HasSuffix(why, strings.Repeat("€", 200)+"...") || strings.Count(why, "€") != 200 {
 		t.Fatalf("reason under busy cut badly: %q", why)
+	}
+}
+
+// Harness 0.2.3-dev has a nudge for each test state and tells the model when the reply cap cut
+// a reply before any tool call; older harnesses keep the one nudge.
+func TestBenchStateNudgesAndReplyCut(t *testing.T) {
+	env := newBenchEnv(t)
+	patch := []byte(fixPatch)
+	untested := "The tests have not run yet. Run them and keep working until they all pass."
+	edited := "You edited files after the last test run. Run the tests again and keep working until they all pass."
+	rules023 := map[string]any{"nudge": benchNudge, "nudge_untested": untested, "nudge_edited": edited, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}
+	cut := "Your reply reached the 2048-token limit before any tool call. Call a tool now."
+	cutReply := []map[string]any{
+		{"event": "llm.response", "text": "Let me think", "prompt_eval_count": 100, "eval_count": 2048, "prompt_eval_duration_ms": 0, "eval_duration_ms": 0, "done_reason": "length"},
+		{"event": "llm.reply_cut", "text": cut, "reply_cap": 2048},
+	}
+	id := env.bench(env.alice, benchOpts{harness: "0.2.3-dev", patch: patch, start: map[string]any{"bench_rules": rules023}, nudges: []string{untested, benchNudge, edited}, late: cutReply})
+	run := env.get("/r/" + id)
+	for _, want := range []string{"0.2.3-dev", "HARNESS · REPLY CUT", html.EscapeString(cut), html.EscapeString(untested), html.EscapeString(edited), `<dt>Nudges</dt><dd class="big">3</dd>`} {
+		if !strings.Contains(run, want) {
+			t.Errorf("0.2.3-dev run page lacks %q", want)
+		}
+	}
+	refused := []struct {
+		name string
+		o    benchOpts
+		want string
+	}{
+		{"0.2.3-dev without the state nudges in bench_rules", benchOpts{harness: "0.2.3-dev"}, "bench_rules do not match"},
+		{"0.2.3-dev with an edited state nudge", benchOpts{harness: "0.2.3-dev", start: map[string]any{"bench_rules": map[string]any{"nudge": benchNudge, "nudge_untested": untested + " Look in src/a.js.", "nudge_edited": edited, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}}}, "bench_rules do not match"},
+		{"0.2.3-dev with an unknown nudge", benchOpts{harness: "0.2.3-dev", start: map[string]any{"bench_rules": rules023}, nudges: []string{"Look in src/a.js."}}, "not a frozen nudge"},
+		{"0.2.3-dev with too many state nudges", benchOpts{harness: "0.2.3-dev", start: map[string]any{"bench_rules": rules023}, nudges: []string{untested, edited, benchNudge, benchNudge}}, "4 nudges, harness 0.2.3-dev allows 3"},
+		{"0.2.2-dev with a state nudge", benchOpts{harness: "0.2.2-dev", nudges: []string{untested}}, "not a frozen nudge"},
+		{"0.2.2-dev reporting state nudges", benchOpts{harness: "0.2.2-dev", start: map[string]any{"bench_rules": rules023}}, "bench_rules do not match"},
+	}
+	for _, tc := range refused {
+		tc.o.patch = patch
+		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), patch, "bench", "1")
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		if status != 400 || !strings.Contains(message, tc.want) {
+			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
+		}
 	}
 }

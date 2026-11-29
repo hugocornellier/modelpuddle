@@ -186,7 +186,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	evs := events(t, line.RunDir)
 	start, end := evs[1], evs[len(evs)-1]
 	p := start["preset"].(map[string]any)
-	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.1-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
+	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.3-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
 		t.Fatalf("run.start: %v", start)
 	}
 	s := start["sampler"].(map[string]any)
@@ -685,5 +685,126 @@ func TestOtherStreamErrorsStillEndAsError(t *testing.T) {
 	}
 	if line.Reason != "error" || !strings.Contains(line.Error, "model runner") {
 		t.Fatalf("line: %+v", line)
+	}
+}
+
+// cutReply is a reply the reply cap stopped (done_reason "length") before any tool call.
+func cutReply(evalCount int) string {
+	return fmt.Sprintf(`raw:{"message":{"role":"assistant","content":"Let me think about the fix"},"done":true,"done_reason":"length","prompt_eval_count":10,"eval_count":%d,"prompt_eval_duration":2000000,"eval_duration":3000000}`+"\n", evalCount)
+}
+
+func harnessMessages(evs []map[string]any) []string {
+	var texts []string
+	for _, e := range evs {
+		if e["event"] == "harness.msg" {
+			texts = append(texts, e["kind"].(string)+": "+e["text"].(string))
+		}
+	}
+	return texts
+}
+
+// A reply the reply cap cut before any tool call did not end the model's turn: from bench
+// harness 0.2.3-dev the model is told so and the turn goes on, with no nudge.
+func TestReplyCutBeforeAToolCallAsksForOne(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		return []string{cutReply(2048), fixCall, testCall, stopReply}[min(i, 4)-1]
+	})
+	a, rules := benchAgent(t, f.URL)
+	if !a.Config.ReplyCutNotice {
+		t.Fatal("the bench harness must have reply_cut_notice")
+	}
+	nudges, err := Converse(context.Background(), a, minimal(t), rules)
+	if err != nil || nudges != 0 || !a.LastTest.AllPassed() || len(f.messages) != 4 {
+		t.Fatalf("nudges %d, err %v, tests %+v, requests %d", nudges, err, a.LastTest, len(f.messages))
+	}
+	want := "Your reply reached the 2048-token limit before any tool call. Call a tool now."
+	if got := f.messages[1]; len(got) != 2 || got[1] != want {
+		t.Fatalf("user messages of request 2: %q", got)
+	}
+	if _, err := a.EndWith("done", map[string]any{"nudges": nudges}); err != nil {
+		t.Fatal(err)
+	}
+	evs := events(t, a.RunDir)
+	var cut map[string]any
+	for _, e := range evs {
+		if e["event"] == "llm.reply_cut" {
+			cut = e
+		}
+	}
+	if count(evs, "llm.reply_cut") != 1 || cut["text"] != want || cut["reply_cap"] != float64(2048) || count(evs, "harness.msg") != 1 {
+		t.Fatalf("reply cut %v, harness messages %q", cut, harnessMessages(evs))
+	}
+	if err := trace.CheckBenchSubmission(a.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Replies that are all cut still end on the request cap, as any other loop does.
+func TestRepeatedReplyCutsEndOnTheRequestCap(t *testing.T) {
+	f := newFakeOllama(t, func(int) string { return cutReply(2048) })
+	a, rules := benchAgent(t, f.URL)
+	_, err := Converse(context.Background(), a, minimal(t), rules)
+	if reason, extra := EndReason(context.Background(), err); reason != "cap_hit" || extra["cap"] != "model request cap reached" || len(f.messages) != a.Config.Caps.MaxModelRequestsPerTurn {
+		t.Fatalf("reason %s %v after %d requests", reason, extra, len(f.messages))
+	}
+}
+
+// Older bench harnesses and play keep ending the turn on a cut reply.
+func TestReplyCutEndsTheTurnWithoutTheNotice(t *testing.T) {
+	cfg, err := harness.Load("0.2.2-dev")
+	if err != nil || cfg.ReplyCutNotice {
+		t.Fatalf("0.2.2-dev: %v %v", cfg.ReplyCutNotice, err)
+	}
+	if play, _ := harness.LoadDefault(); play.ReplyCutNotice {
+		t.Fatal("play must not have reply_cut_notice")
+	}
+	f := newFakeOllama(t, func(i int) string { return []string{cutReply(2048), stopReply}[min(i, 2)-1] })
+	client, err := ollama.New(f.URL, "fake:latest", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := agent.NewBench(context.Background(), loadABC(t), cfg, client, t.TempDir(), agent.Bench{Preset: minimal(t), Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := *cfg.Bench
+	rules.MaxNudges = 1
+	if nudges, err := Converse(context.Background(), a, minimal(t), rules); err != nil || nudges != 1 || len(f.messages) != 2 || f.messages[1][1] != cfg.Bench.Nudge {
+		t.Fatalf("nudges %d, err %v, messages %q", nudges, err, f.messages)
+	}
+}
+
+// The nudge says the run's actual test state: no finished test run yet, files edited after
+// the last (failing) run, or a failing last run. It never says the tests fail when no test
+// run has said so.
+func TestNudgeSaysTheTestState(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		return []string{stopReply, testCall, stopReply, fixCall, stopReply, stopReply}[min(i, 6)-1]
+	})
+	a, rules := benchAgent(t, f.URL)
+	nudges, err := Converse(context.Background(), a, minimal(t), rules)
+	if err != nil || nudges != 3 || len(f.messages) != 6 {
+		t.Fatalf("nudges %d, err %v, requests %d", nudges, err, len(f.messages))
+	}
+	if _, err := a.EndWith("done", map[string]any{"nudges": nudges}); err != nil {
+		t.Fatal(err)
+	}
+	untested := "nudge: The tests have not run yet. Run them and keep working until they all pass."
+	failing := "nudge: The tests are not passing yet. Keep working until they all pass."
+	edited := "nudge: You edited files after the last test run. Run the tests again and keep working until they all pass."
+	got := harnessMessages(events(t, a.RunDir))
+	if len(got) != 4 || got[1] != untested || got[2] != failing || got[3] != edited {
+		t.Fatalf("harness messages %q", got)
+	}
+	if rules.NudgeFor(true, true) != rules.NudgeUntested || rules.NudgeFor(false, false) != rules.Nudge || rules.NudgeFor(false, true) != rules.NudgeEdited {
+		t.Fatal("NudgeFor")
+	}
+	if err := trace.CheckBenchSubmission(a.RunDir); err != nil {
+		t.Fatal(err)
+	}
+	// A harness without the state nudges sends its one nudge in every state.
+	old, _ := harness.Load("0.2.2-dev")
+	if old.Bench.NudgeFor(true, false) != old.Bench.Nudge || old.Bench.NudgeFor(false, true) != old.Bench.Nudge {
+		t.Fatal("0.2.2-dev must keep its one nudge")
 	}
 }
