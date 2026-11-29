@@ -51,6 +51,10 @@ func traceBlocks(b []byte) []traceBlock {
 			blocks = append(blocks, traceBlock{Kind: "❯ YOU", Text: field(v, "text"), User: true})
 		case "harness.msg":
 			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · " + strings.ToUpper(field(v, "kind")), Text: field(v, "text"), User: true})
+		case "llm.reply_cut":
+			// Harness 0.2.3-dev on: the reply cap cut a reply before any tool call, and the
+			// harness told the model so instead of ending its turn.
+			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · REPLY CUT", Text: field(v, "text"), User: true})
 		case "llm.response":
 			block := traceBlock{Kind: "MODEL", Text: strings.TrimSpace(field(v, "text")), Detail: strings.TrimSpace(field(v, "thinking")), Model: true}
 			block.HTML = modelMarkdown(block.Text)

@@ -357,3 +357,59 @@ func TestBuggyRepoPublicToolSummary(t *testing.T) {
 	}
 	t.Logf("tool output: %s", result.Output)
 }
+
+// Models often send line numbers as strings or as whole floats; other tool-calling frameworks
+// take those, so read_file does too, and still refuses anything that is not a whole number.
+func TestReadFileLineArgumentsAcceptStringsAndWholeFloats(t *testing.T) {
+	r := fixture(t)
+	ctx := context.Background()
+	for _, start := range []any{float64(2), "2", " 2 ", "2.0", float64(2.0), 2, json.Number("2")} {
+		res, e := r.Call(ctx, "read_file", map[string]any{"path": "src/a.ts", "start_line": start, "end_line": "2"})
+		if e != nil || res.Output != "2: beta" {
+			t.Errorf("start_line %#v: %q %v", start, res.Output, e)
+		}
+	}
+	for _, bad := range []any{"two", "2.5", float64(2.5), "", true, nil, []any{2}, "NaN", "Inf", "1e300"} {
+		_, e := r.Call(ctx, "read_file", map[string]any{"path": "src/a.ts", "start_line": bad})
+		if e == nil || !strings.Contains(e.Error(), "start_line must be an integer, not ") {
+			t.Errorf("start_line %#v accepted: %v", bad, e)
+		}
+	}
+}
+
+// RunTests creates the report file before the runner starts, so a runner that writes nothing
+// leaves an empty file: that must read as "no report" with the end of the runner's output,
+// not as a JSON parse error.
+func TestRunTestsWithoutReport(t *testing.T) {
+	cfg, err := harness.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 3000)
+	for _, tc := range []struct{ name, script, want, notWant string }{
+		{"empty report", "#!/bin/sh\necho 'SyntaxError: Unexpected token' >&2\nexit 1\n", "the test runner produced no report (exit status 1). The end of its output:\nSyntaxError: Unexpected token", ""},
+		{"removed report", "#!/bin/sh\nrm -f \"$VITEST_JSON_OUTPUT\"\necho boom\n", "the test runner produced no report (exit status 0). The end of its output:\nboom", ""},
+		{"blank report", "#!/bin/sh\nprintf '\\n' > \"$VITEST_JSON_OUTPUT\"\nexit 1\n", "the test runner produced no report (exit status 1) and printed nothing", ""},
+		{"long output", "#!/bin/sh\necho start-" + long + "\necho last-line\nexit 1\n", "\n..." + strings.Repeat("x", 1490) + "\nlast-line", "start-"},
+	} {
+		dir := filepath.Join(t.TempDir(), "challenge")
+		if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "scripts", "run-tests.sh"), []byte(tc.script), 0755); err != nil {
+			t.Fatal(err)
+		}
+		r := Runner{Challenge: challenge.Challenge{Dir: dir}, Workspace: t.TempDir(), RunDir: t.TempDir(), Config: cfg}
+		_, err := r.RunTests(context.Background())
+		if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.notWant != "" && strings.Contains(err.Error(), tc.notWant)) || strings.Contains(err.Error(), "JSON") {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if err != nil && len(err.Error()) > 1700 {
+			t.Errorf("%s: %d bytes", tc.name, len(err.Error()))
+		}
+		res, err := r.Call(context.Background(), "run_tests", nil)
+		if err == nil || res.Test != nil {
+			t.Errorf("%s: run_tests must fail without a summary: %+v %v", tc.name, res, err)
+		}
+	}
+}

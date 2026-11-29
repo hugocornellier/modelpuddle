@@ -54,6 +54,7 @@ var harnessBases = map[string]harnessBase{
 	"0.2.0-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.1-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.2-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.2.3-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -68,9 +69,17 @@ const contextFullCap = "context window full"
 // cli/internal/harness/configs/<version>.json (checked by TestHarnessBasesMatchCLIConfigs).
 // Every bench run uses a bench harness, whatever harness its challenge pins.
 type benchRules struct {
-	Presets                                             map[string]string
-	Nudge                                               string
+	Presets map[string]string
+	Nudge   string
+	// NudgeUntested and NudgeEdited are the nudges from harness 0.2.3-dev for a run with no
+	// finished test run yet, or with edits after the last one; older harnesses send only Nudge.
+	NudgeUntested, NudgeEdited                          string
 	MaxNudges, RunTimeoutSeconds, RequestTimeoutSeconds int64
+}
+
+// isNudge is whether text is one of the harness's frozen nudges.
+func (r benchRules) isNudge(text string) bool {
+	return text == r.Nudge || (r.NudgeUntested != "" && text == r.NudgeUntested) || (r.NudgeEdited != "" && text == r.NudgeEdited)
 }
 
 // benchRules020 are the rules of 0.2.0-dev, which 0.2.1-dev and 0.2.2-dev keep.
@@ -85,10 +94,20 @@ var benchRules020 = benchRules{
 	RequestTimeoutSeconds: 600,
 }
 
+// benchRules023 are the rules of 0.2.3-dev: 0.2.0-dev's, plus a nudge for each test state, so
+// a nudge never says the tests fail when no test run has said so.
+var benchRules023 = func() benchRules {
+	r := benchRules020
+	r.NudgeUntested = "The tests have not run yet. Run them and keep working until they all pass."
+	r.NudgeEdited = "You edited files after the last test run. Run the tests again and keep working until they all pass."
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
 	"0.2.2-dev": benchRules020,
+	"0.2.3-dev": benchRules023,
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -212,11 +231,13 @@ func validateBench(s score, pins benchPins) error {
 	}
 	var reported struct {
 		Nudge                 *string `json:"nudge"`
+		NudgeUntested         string  `json:"nudge_untested"`
+		NudgeEdited           string  `json:"nudge_edited"`
 		MaxNudges             *int64  `json:"max_nudges"`
 		RunTimeoutSeconds     *int64  `json:"run_timeout_seconds"`
 		RequestTimeoutSeconds *int64  `json:"request_timeout_seconds"`
 	}
-	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
+	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
 		return fmt.Errorf("bench run: bench_rules do not match harness %s", s.Harness)
 	}
 	if s.Turns != 0 {
@@ -242,8 +263,8 @@ func validateBench(s score, pins benchPins) error {
 		return fmt.Errorf("bench run: %d nudges, harness %s allows %d", len(nudges), s.Harness, rules.MaxNudges)
 	}
 	for _, m := range nudges {
-		if m.Kind != "nudge" || m.Text != rules.Nudge {
-			return errors.New("bench run: a later harness message is not the frozen nudge")
+		if m.Kind != "nudge" || !rules.isNudge(m.Text) {
+			return errors.New("bench run: a later harness message is not a frozen nudge")
 		}
 	}
 	if n, ok := startInt(s, "num_ctx"); !ok || n != pins.NumCtx {

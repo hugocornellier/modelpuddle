@@ -42,6 +42,9 @@ type Agent struct {
 	InferenceMS                               int64
 	ThinkingTokens                            int // estimated thinking tokens over the run (see thinkingEstimate)
 	LastTest                                  *tools.TestSummary
+	// EditedSinceTest is whether an edit was applied after LastTest's run (or, with no
+	// LastTest, at all), so LastTest no longer says how the workspace does.
+	EditedSinceTest bool
 	// ContextUsed is the last request's prompt plus reply, the conversation's size in the
 	// window; ContextPeak is the largest so far.
 	ContextUsed, ContextPeak int
@@ -155,7 +158,14 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		start["preset"] = bench.Preset
 		start["seed"] = bench.Seed
 		start["sampler_source"] = cfg.Bench.SamplerSource
-		start["bench_rules"] = map[string]any{"nudge": cfg.Bench.Nudge, "max_nudges": cfg.Bench.MaxNudges, "run_timeout_seconds": cfg.Bench.RunTimeoutSeconds, "request_timeout_seconds": cfg.Bench.RequestTimeoutSeconds}
+		rules := map[string]any{"nudge": cfg.Bench.Nudge, "max_nudges": cfg.Bench.MaxNudges, "run_timeout_seconds": cfg.Bench.RunTimeoutSeconds, "request_timeout_seconds": cfg.Bench.RequestTimeoutSeconds}
+		if cfg.Bench.NudgeUntested != "" {
+			rules["nudge_untested"] = cfg.Bench.NudgeUntested
+		}
+		if cfg.Bench.NudgeEdited != "" {
+			rules["nudge_edited"] = cfg.Bench.NudgeEdited
+		}
+		start["bench_rules"] = rules
 		start["challenge_harness_version"] = c.Meta.HarnessVersion
 	}
 	e = tw.Event("run.start", start)
@@ -252,12 +262,23 @@ func (a *Agent) noteContext(resp api.ChatResponse) {
 			a.OnContextFull(a.Config.NumCtx)
 		}
 	} else if a.OnReplyCut != nil {
-		cap := a.Config.NumPredict
-		if a.Client != nil {
-			cap = a.Client.ReplyCap()
-		}
-		a.OnReplyCut(cap)
+		a.OnReplyCut(a.replyCap())
 	}
+}
+
+// replyCap is the run's cap on one reply's generated tokens (num_predict, raised when the
+// model thinks).
+func (a *Agent) replyCap() int {
+	if a.Client != nil {
+		return a.Client.ReplyCap()
+	}
+	return a.Config.NumPredict
+}
+
+// ReplyCutText is what a harness with ReplyCutNotice tells the model when a reply reached
+// the reply cap before any tool call.
+func ReplyCutText(replyCap int) string {
+	return fmt.Sprintf("Your reply reached the %d-token limit before any tool call. Call a tool now.", replyCap)
 }
 func (a *Agent) Turn(ctx context.Context, input string) error {
 	if a.Turns+a.HarnessTurns >= a.Config.Caps.MaxTurns {
@@ -378,6 +399,13 @@ func (a *Agent) work(ctx context.Context) error {
 			a.Trace.Event("llm.malformed", map[string]any{"text": resp.Message.Content})
 			a.Messages = append(a.Messages, api.Message{Role: "user", Content: "Malformed tool call. Use the native tool-calling interface."})
 			continue
+		} else if len(calls) == 0 && a.Config.ReplyCutNotice && resp.DoneReason == "length" && !(a.Config.NumCtx > 0 && resp.PromptEvalCount+resp.EvalCount >= a.Config.NumCtx) {
+			// The reply cap stopped the model mid-reply (often mid-thought): it did not choose
+			// to end its turn, so tell it and let the turn go on, within the request cap.
+			notice := ReplyCutText(a.replyCap())
+			a.Trace.Event("llm.reply_cut", map[string]any{"text": notice, "reply_cap": a.replyCap()})
+			a.Messages = append(a.Messages, api.Message{Role: "user", Content: notice})
+			continue
 		} else if len(calls) == 0 {
 			return nil
 		}
@@ -390,11 +418,12 @@ func (a *Agent) work(ctx context.Context) error {
 			}
 			a.Trace.Event("tool.result", map[string]any{"name": call.Function.Name, "output": result.Output, "bytes": len(result.Output), "truncated": result.Truncated})
 			if result.Edited {
+				a.EditedSinceTest = true
 				patch, _ := a.Patch()
 				a.Trace.Event("fs.diff", map[string]any{"patch": patch})
 			}
 			if result.Test != nil {
-				a.LastTest = result.Test
+				a.LastTest, a.EditedSinceTest = result.Test, false
 				a.Trace.Event("test.run", map[string]any{"summary": result.Test.String(), "passed": result.Test.Passed, "failed": result.Test.Failed, "total": result.Test.Total})
 			}
 			a.Messages = append(a.Messages, api.Message{Role: "tool", ToolName: call.Function.Name, ToolCallID: call.ID, Content: result.Output})

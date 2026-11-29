@@ -17,8 +17,8 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := c.Bench
-	if c.Version != "0.2.2-dev" || !c.EnforceContextWindow {
-		t.Fatalf("bench harness version %q, enforce_context_window %v", c.Version, c.EnforceContextWindow)
+	if c.Version != "0.2.3-dev" || !c.EnforceContextWindow || !c.ReplyCutNotice {
+		t.Fatalf("bench harness version %q, enforce_context_window %v, reply_cut_notice %v", c.Version, c.EnforceContextWindow, c.ReplyCutNotice)
 	}
 	want := map[string]string{
 		"minimal": "Fix the issue described in the ticket. Run the tests to confirm your fix.",
@@ -27,7 +27,7 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 	if !reflect.DeepEqual(b.Presets, want) {
 		t.Fatalf("presets changed: %q", b.Presets)
 	}
-	if b.Nudge != "The tests are not passing yet. Keep working until they all pass." || b.MaxNudges != 3 || b.RunTimeoutSeconds != 900 || b.RequestTimeoutSeconds != 600 || b.SamplerSource != "model-defaults" {
+	if b.Nudge != "The tests are not passing yet. Keep working until they all pass." || b.NudgeUntested != "The tests have not run yet. Run them and keep working until they all pass." || b.NudgeEdited != "You edited files after the last test run. Run the tests again and keep working until they all pass." || b.MaxNudges != 3 || b.RunTimeoutSeconds != 900 || b.RequestTimeoutSeconds != 600 || b.SamplerSource != "model-defaults" {
 		t.Fatalf("bench rules changed: %+v", b)
 	}
 }
@@ -58,7 +58,7 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 	}
 	// 0.2.2-dev changes only the tools' path descriptions: every path is relative to the
 	// workspace root (0.2.1-dev said edit_file paths were "under src/", wrong for lib/ challenges).
-	fresh, _ := Load(BenchVersion)
+	fresh, _ := Load("0.2.2-dev")
 	paths := map[string]string{}
 	for i, tool := range fresh.Tools {
 		if p, ok := tool.Function.Parameters.Properties.Get("path"); ok {
@@ -73,7 +73,7 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 			old.Tools[i].Function.Parameters.Properties.Set("path", p)
 		}
 	}
-	old.Version = BenchVersion
+	old.Version = "0.2.2-dev"
 	if !reflect.DeepEqual(old, fresh) {
 		t.Fatal("0.2.2-dev must keep 0.2.1-dev's settings and change only the path descriptions")
 	}
@@ -84,6 +84,17 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 		if !strings.Contains(d, "relative to the workspace root") || strings.Contains(d, "src/") {
 			t.Errorf("%s path description %q", name, d)
 		}
+	}
+	// 0.2.3-dev keeps 0.2.2-dev's settings and adds the reply cut notice and the nudges for a
+	// run with no finished test run or with edits after the last one.
+	next, _ := Load("0.2.3-dev")
+	prev, _ := Load("0.2.2-dev")
+	if !next.ReplyCutNotice || next.Bench.NudgeUntested == "" || next.Bench.NudgeEdited == "" {
+		t.Fatalf("0.2.3-dev: reply_cut_notice %v, bench %+v", next.ReplyCutNotice, next.Bench)
+	}
+	next.Version, next.ReplyCutNotice, next.Bench.NudgeUntested, next.Bench.NudgeEdited = "0.2.2-dev", false, "", ""
+	if !reflect.DeepEqual(prev, next) {
+		t.Fatal("0.2.3-dev must keep 0.2.2-dev's settings and add only the reply cut notice and the state nudges")
 	}
 	if d, _ := LoadDefault(); d.Bench != nil || d.Version != "0.1.2-dev" {
 		t.Fatalf("play default changed: %s %+v", d.Version, d.Bench)

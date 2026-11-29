@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -124,16 +126,39 @@ func argString(a map[string]any, k string, required bool) (string, error) {
 	}
 	return s, nil
 }
+
+// argInt reads an integer argument. Like other tool-calling frameworks it also takes a whole
+// number written as a string ("5") or as a float (5.0), which models often send; anything
+// else, such as "five" or 5.5, is refused.
 func argInt(a map[string]any, k string, def int) (int, error) {
 	v, ok := a[k]
 	if !ok {
 		return def, nil
 	}
-	n, ok := v.(float64)
-	if !ok || n != float64(int(n)) {
-		return 0, fmt.Errorf("%s must be an integer", k)
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case int:
+		return x, nil
+	case int64:
+		n = float64(x)
+	case json.Number:
+		n, ok = parseWhole(x.String())
+	case string:
+		n, ok = parseWhole(x)
+	default:
+		ok = false
+	}
+	if !ok || math.IsInf(n, 0) || math.IsNaN(n) || n != math.Trunc(n) || math.Abs(n) > 1<<53 {
+		shown, _ := json.Marshal(v)
+		return 0, fmt.Errorf("%s must be an integer, not %s", k, shown)
 	}
 	return int(n), nil
+}
+func parseWhole(s string) (float64, bool) {
+	n, e := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return n, e == nil
 }
 func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Result, error) {
 	switch name {
@@ -526,9 +551,34 @@ func (r Runner) RunTests(ctx context.Context) (TestSummary, error) {
 			return TestSummary{}, fmt.Errorf("harness environment error: %s", strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
 		}
 	}
+	// The report file is created above, so a runner that wrote nothing leaves it empty.
 	b, re := os.ReadFile(path)
-	if re != nil {
-		return TestSummary{}, fmt.Errorf("test runner did not produce JSON: %v: %s", e, strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
+	if re != nil || len(bytes.TrimSpace(b)) == 0 {
+		return TestSummary{}, noReport(e, strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
 	}
 	return Normalize(b)
+}
+
+// noReportTail is how much of the runner's output a missing report shows: the end, where
+// the error usually is, within the error output cap.
+const noReportTail = 1500
+
+// noReport is the error for a test run that wrote no report (a crash before the reporter
+// ran, a syntax error the runner could not load), with the end of the runner's output.
+func noReport(runErr error, output string) error {
+	status := "exit status 0"
+	if runErr != nil {
+		status = runErr.Error()
+	}
+	if output == "" {
+		return fmt.Errorf("the test runner produced no report (%s) and printed nothing", status)
+	}
+	if len(output) > noReportTail {
+		cut := len(output) - noReportTail
+		for cut < len(output) && output[cut]&0xC0 == 0x80 {
+			cut++
+		}
+		output = "..." + output[cut:]
+	}
+	return fmt.Errorf("the test runner produced no report (%s). The end of its output:\n%s", status, output)
 }
