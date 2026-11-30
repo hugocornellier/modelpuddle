@@ -1275,12 +1275,13 @@ func TestBenchBoardThinkingTagNeedsThinkingText(t *testing.T) {
 	thought := env.bench(env.alice, benchOpts{model: "qwen3:8b", patch: []byte(fixPatch), think: true, late: []map[string]any{thoughtReply}})
 	env.bench(env.alice, benchOpts{model: "qwen3:8b", patch: []byte(almostPatch), think: true})
 	tag := `<span class="tag thinking">thinking</span>`
-	for _, path := range []string{"/c/abc-001?preset=minimal", "/bench"} {
-		page := env.get(path)
-		rows := benchRows(t, page)
-		if len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span></a></span> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span></a></span> "+tag) {
-			t.Fatalf("%s: only the qwen3:8b row, whose runs include thinking text, must be tagged thinking: %+v", path, rows)
-		}
+	page := env.get("/c/abc-001?preset=minimal")
+	if rows := benchRows(t, page); len(rows) != 3 || strings.Count(page, tag) != 1 || !strings.Contains(page, "<span>qwen3:8b</span></a></span> "+tag) || strings.Contains(page, "<span>qwen3:4b-instruct</span></a></span> "+tag) {
+		t.Fatalf("only the qwen3:8b row, whose runs include thinking text, must be tagged thinking: %+v", rows)
+	}
+	// The /bench ranking, like the leaderboard, leaves the tag out; its rows stay split by think.
+	if page = env.get("/bench"); len(benchRows(t, page)) != 3 || strings.Contains(page, tag) {
+		t.Fatalf("/bench keeps the 3 rows and shows no thinking tag: %+v", benchRows(t, page))
 	}
 	var seen []sql.NullBool
 	for _, id := range []string{quiet, thought} {

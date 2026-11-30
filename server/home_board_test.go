@@ -22,7 +22,8 @@ func overallSection(page string) string {
 // The home page opens with the overall board, cut to its top 15 rows with a "View more" link to
 // /leaderboard, which shows every row in the same order, both under a larger heading; the hero,
 // its sign-in button and the install box are gone, the top bar still signs in, and /about has
-// the install commands. The overall board never tags a model thinking; the challenge boards do.
+// the install commands. The overall board and /bench never tag a model thinking; the challenge
+// boards do.
 func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
@@ -121,8 +122,14 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 			t.Errorf("%s: the overall board must list newcomer-0 with no thinking tag", path)
 		}
 	}
+	if page := env.get("/bench"); !strings.Contains(page, `href="/model/newcomer-0"`) || strings.Contains(page, tag) {
+		t.Error("/bench must list newcomer-0 with no thinking tag")
+	}
 	if table := boardTable(t, env.get("/c/abc-001?sort=tokens")); !strings.Contains(table, "<span>newcomer-0</span></a></span> "+tag) {
 		t.Error("the challenge board still tags a run that used thinking")
+	}
+	if page := env.get("/c/abc-001?preset=minimal"); !strings.Contains(page, "<span>newcomer-0</span></a></span> "+tag) {
+		t.Error("the challenge page's Benchmark board still tags a run that used thinking")
 	}
 	if page := env.get("/model/newcomer-0"); !strings.Contains(page, `<div class="model-tags"><span class="tag thinking">thinking</span>`) {
 		t.Error("the model profile still tags the model thinking")
