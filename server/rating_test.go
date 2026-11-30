@@ -100,7 +100,7 @@ func TestOverallSpeedComputeCellsTwoLines(t *testing.T) {
 	if !strings.Contains(about, "On a challenge's own board, the speed and compute ratings (0 to 100) show how high the model places on that challenge's Fastest and Least compute boards: 100 is first, 0 is last or not solved.") {
 		t.Error("/about must explain the per-challenge speed and compute ratings")
 	}
-	if !strings.Contains(about, "Equal times go by how high the model places on the challenges&#39; Fastest boards, then the one whose runs passed more hidden tests, then by name.") && !strings.Contains(about, "Equal times go by how high the model places on the challenges' Fastest boards, then the one whose runs passed more hidden tests, then by name.") {
+	if !strings.Contains(about, "then by how high the model places on the challenges&#39; Fastest boards, then the one whose runs passed more hidden tests, then by name.") && !strings.Contains(about, "then by how high the model places on the challenges' Fastest boards, then the one whose runs passed more hidden tests, then by name.") {
 		t.Error("/about must give the tie order in plain words")
 	}
 	// One challenge's per-preset board keeps its "~", per solve, quiet solves and ratings.

@@ -163,7 +163,7 @@ func TestTypicalComputeOnBoards(t *testing.T) {
 		if row := cell("mystery"); !strings.Contains(row, ">n/a, size unknown</span>") || strings.Contains(row, "per solve") {
 			t.Errorf("%s: mystery must show n/a, size unknown: %s", path, row)
 		}
-		if !strings.Contains(page, `<th title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens; not part of the Score)">Compute</th>`) {
+		if !strings.Contains(page, `<th title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens; part of the Score&#39;s efficiency)">Compute</th>`) {
 			t.Errorf("%s: the Compute header must explain the typical compute", path)
 		}
 	}

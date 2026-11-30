@@ -28,13 +28,13 @@ func TestExplanationsFoldedInInfoTips(t *testing.T) {
 	}
 	env.bench(env.alice, benchOpts{model: "newcomer", patch: []byte(fixPatch)})
 	for _, tc := range []struct{ path, label, want string }{
-		{"/", "How scoring works", "<p>Score: the share of runs solved, averaged over the challenges."},
+		{"/", "How scoring works", "<p>Score: the share of runs solved, averaged over the challenges, comes first."},
 		{"/bench", "How this board works", "<p>Minimal prompt: the model gets the task and nothing on how to work.</p>"},
 		{"/bench?preset=guided", "How this board works", "<p>Guided prompt: the task plus a work plan."},
 		{"/c/abc-001", "How this board works", "<p>Fastest ranks by inference time, which depends on the hardware."},
 		{"/c/abc-001?sort=compute", "How this board works", "<p>Least compute ranks by "},
 		{"/c/abc-001?preset=minimal", "How this board works", "<p>One row per model, ranked by Score"},
-		{"/model/solid", "How scoring works", "The faster model (shorter avg time per challenge) is listed first."},
+		{"/model/solid", "How scoring works", "So models that solve as much are ordered by how efficient they are."},
 		{"/model/solid", "What the columns mean", "<p>Best time: the fastest solved run on a "},
 	} {
 		page := env.get(tc.path)
@@ -62,9 +62,9 @@ func TestExplanationsFoldedInInfoTips(t *testing.T) {
 	if strings.Contains(head, "Profile") || strings.Count(head, "</th>") != 8 || strings.Contains(bench, `title="model profile">View</a>`) {
 		t.Errorf("/bench: 8 columns, no Profile column: %s", head)
 	}
-	// The tie order: the faster model first, on the toggles and in /about.
+	// The tie order: the higher unrounded Score, then the faster model first, in /about.
 	about := env.get("/about")
-	for _, want := range []string{"Within a shared place, the faster model (shorter avg time per challenge) is listed first. Equal times go by how high the model places on the challenges' Fastest boards, then the one whose runs passed more hidden tests, then by name. That order never changes the place.", "Within a shared place, the faster model (shorter avg time per challenge) is listed first.</dd>"} {
+	for _, want := range []string{"Within a shared place, the higher unrounded Score is listed first. Exactly equal Scores go by the faster model (shorter avg time per challenge), then by how high the model places on the challenges' Fastest boards, then the one whose runs passed more hidden tests, then by name. That order never changes the place.", "With exactly the same Score, the faster model (shorter avg time per challenge) is listed first.</dd>"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("/about lacks %q", want)
 		}

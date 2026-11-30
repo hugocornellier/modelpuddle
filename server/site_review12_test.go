@@ -13,7 +13,8 @@ import (
 // provisional rows, and small wording and date points.
 
 // The live board reads as places on the shown score, each Score cell one number, and the
-// provisional model sits under its own divider.
+// provisional model sits under its own divider. The fixture has no time, compute or peak
+// memory, so every Score is 95% of the solve rate and the three at 90.5% still share =2.
 func TestLiveBoardPlacesRead(t *testing.T) {
 	var got []string
 	for _, r := range overallScores(liveBoardInput()) {
@@ -30,19 +31,19 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 		got = append(got, place+" "+r.Model+" "+r.ScoreText)
 	}
 	want := []string{
-		"1 muse-glimmer:30b 100.0",
-		"=2 gemma4:12b 90.5",
-		"=2 glm-4.7-flash 90.5",
-		"=2 qwen3.5:9b 90.5",
-		"5 ornith:9b 76.2",
-		"6 qwen3.5:4b 66.7",
-		"7 qwen3:4b-instruct 47.6",
-		"8 qwen3:8b 38.1",
-		"9 nemotron-3-nano:4b 28.6",
-		"10 gemma4:e2b 23.8",
-		"11 llama3.2:3b 0.0",
+		"1 muse-glimmer:30b 95.00",
+		"=2 gemma4:12b 85.95",
+		"=2 glm-4.7-flash 85.95",
+		"=2 qwen3.5:9b 85.95",
+		"5 ornith:9b 72.38",
+		"6 qwen3.5:4b 63.33",
+		"7 qwen3:4b-instruct 45.23",
+		"8 qwen3:8b 36.19",
+		"9 nemotron-3-nano:4b 27.14",
+		"10 gemma4:e2b 22.61",
+		"11 llama3.2:3b 0.00",
 		"-- Provisional (not placed)",
-		"prov. nemotron-cascade-2:30b 95.2",
+		"prov. nemotron-cascade-2:30b 90.47",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("board:\n%s", strings.Join(got, "\n"))
@@ -54,7 +55,7 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 		if r.Model == "glm-4.7-flash" && r.PlaceTitle() != "shared: another model has the same score · place = 1 + the number of models with a higher score" {
 			t.Errorf("glm place tooltip: %q", r.PlaceTitle())
 		}
-		if r.Model == "nemotron-cascade-2:30b" && (r.ProvisionalDetail != "only 2 runs on webdev-001" || r.ScoreSummary() != "Score 95.2. 95% range 81.0 to 100.0 over 20 runs on 7 of 7 challenges.") {
+		if r.Model == "nemotron-cascade-2:30b" && (r.ProvisionalDetail != "only 2 runs on webdev-001" || r.ScoreSummary() != "Score 90.47. 95% range 76.90 to 95.00 over 20 runs on 7 of 7 challenges.") {
 			t.Errorf("cascade provisional detail %q, summary %q", r.ProvisionalDetail, r.ScoreSummary())
 		}
 	}
@@ -151,10 +152,12 @@ func TestTieOrderHiddenShareThenName(t *testing.T) {
 	}
 }
 
-// Within a shared place the faster model comes first, before the hidden share and the name:
-// z-fast shows the shorter time (1.0 s against 5.0 s; speed 100 and 0), and a-none, with no quiet
-// run, has no time and no speed value and comes after both, though its hidden share is the
-// highest and its name the first. The places stay =2.
+// The faster model comes first, before the hidden share and the name: z-fast shows the shorter
+// time (1.0 s against 5.0 s; speed 100 and 0), and a-none, with no quiet run, has no time and no
+// speed value and comes after both, though its hidden share is the highest and its name the
+// first. The three solve as much, so efficiency now parts them: z-fast 50.00, a-slow 49.50 and
+// a-none 47.50 (no efficiency figure) take places 2, 3 and 4. Exact ties keep this order
+// (TestEffScoreExactTieFasterFirst).
 func TestTieOrderFasterFirst(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
@@ -174,7 +177,7 @@ func TestTieOrderFasterFirst(t *testing.T) {
 			}
 		}
 	}
-	// Score 50 each for the three tied models; failed runs pass 5 of 6 hidden tests (a-none),
+	// Solve rate 50 each for the three models; failed runs pass 5 of 6 hidden tests (a-none),
 	// 3 of 6 (a-slow) or 1 of 6 (z-fast).
 	for _, q := range []string{
 		"UPDATE runs SET hidden_passed=3 WHERE model_name='a-slow' AND status='failed'",
@@ -198,8 +201,8 @@ func TestTieOrderFasterFirst(t *testing.T) {
 		if got := strings.Join(order(page), " "); !strings.HasPrefix(got, want) {
 			t.Errorf("%s order %q, want %q", path, got, want)
 		}
-		if strings.Count(page, tied) != 3 {
-			t.Errorf("%s: the three models at 50.0 share =2 whatever their speed", path)
+		if got := strings.Join(placesOf(page), " "); strings.Contains(page, tied) || !strings.HasPrefix(got, "1 2 3 4") {
+			t.Errorf("%s: efficiency parts the three models at a 50%% solve rate: places %q", path, got)
 		}
 		for _, shown := range []string{">1.0 s</span>", ">5.0 s</span>"} {
 			if !strings.Contains(page, shown) {
@@ -218,15 +221,16 @@ func TestTieOrderFasterFirst(t *testing.T) {
 	if got := strings.Join(order(board), " "); !strings.HasPrefix(got, want) {
 		t.Errorf("profile board order %q, want %q", got, want)
 	}
-	if strings.Count(board, tied) != 3 {
-		t.Error("profile board: the three models at 50.0 share =2 whatever their speed")
+	if got := strings.Join(placesOf(board), " "); strings.Contains(board, tied) || !strings.HasPrefix(got, "1 2 3 4") {
+		t.Errorf("profile board: efficiency parts the three models at a 50%% solve rate: places %q", got)
 	}
 }
 
 // The tie order goes by the time the visitor reads, not the speed rating, when they disagree.
 // a-rating places better on the Fastest boards (first on abc-001 by 50 ms, second on abc-002:
 // rating 83), but z-time shows the shorter time (3.2 s against 8.9 s; rating 67), so z-time is
-// listed first. By name or rating alone the order would differ. The places stay =2.
+// listed first. By name or rating alone the order would differ. The shown time is also what the
+// efficiency reads, so the three models at a 50% solve rate now take places 2, 3 and 4.
 func TestTieOrderShownTimeOverRating(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
@@ -264,8 +268,8 @@ func TestTieOrderShownTimeOverRating(t *testing.T) {
 		if got := strings.Join(order(page), " "); !strings.HasPrefix(got, want) {
 			t.Errorf("%s order %q, want %q", path, got, want)
 		}
-		if strings.Count(page, tied) != 3 {
-			t.Errorf("%s: the three models at 50.0 share =2 whatever their speed", path)
+		if got := strings.Join(placesOf(page), " "); strings.Contains(page, tied) || !strings.HasPrefix(got, "1 2 3 4") {
+			t.Errorf("%s: efficiency parts the three models at a 50%% solve rate: places %q", path, got)
 		}
 		for _, shown := range []string{">3.2 s</span>", ">8.9 s</span>", ">9.5 s</span>"} {
 			if !strings.Contains(page, shown) {
@@ -279,6 +283,15 @@ func TestTieOrderShownTimeOverRating(t *testing.T) {
 	if got := speedShown(t, env); got["a-rating"] != 83 || got["z-time"] != 67 || got["m-third"] != 50 {
 		t.Errorf("speed values %v, want a-rating 83, z-time 67, m-third 50", got)
 	}
+}
+
+// placesOf is the place column of a page's board, in row order.
+func placesOf(page string) []string {
+	var places []string
+	for _, m := range regexp.MustCompile(`<span class="place(?: tie-place)?" title="[^"]*">(=?\d+)</span>`).FindAllStringSubmatch(page, -1) {
+		places = append(places, m[1])
+	}
+	return places
 }
 
 // speedShown is each model's speed rating as boardBefore compares it, from the home page's
@@ -448,7 +461,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	}
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
-	runs := `<td><span class="token-value mono">100.0</span></td>`
+	runs := `<td><span class="token-value mono">95.00</span></td>`
 	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="8">Provisional (not placed)</td></tr>`} {
 		page := env.get(path)
 		i, j, k := strings.Index(page, `href="/model/ranked"`), strings.Index(page, divider), strings.Index(page, `href="/model/newcomer"`)
@@ -461,7 +474,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 			t.Errorf("%s: no interval or run line under a Score", path)
 		}
 	}
-	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 100.0. 95% range 100.0 to 100.0 over 2 runs on 1 of 2 challenges.</dd>`) {
+	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 95.00. 95% range 95.00 to 95.00 over 2 runs on 1 of 2 challenges.</dd>`) {
 		t.Error("the provisional profile must say why, and how few runs its score rests on")
 	}
 	// Too many gaps to list one by one: both reasons are counted.

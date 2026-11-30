@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func bootstrapBoard() ([]string, map[string]map[string]overallCount, map[string]
 // and a model added to the board leaves the other models' intervals as they were.
 func TestBootstrapDeterministic(t *testing.T) {
 	challenges, counts, ranked := bootstrapBoard()
-	first, second := bootstrapScores(challenges, counts, ranked), bootstrapScores(challenges, counts, ranked)
+	first, second := bootstrapScores(challenges, counts, ranked, nil), bootstrapScores(challenges, counts, ranked, nil)
 	if !reflect.DeepEqual(first, second) || len(first) != 3 {
 		t.Fatalf("two runs differ: %+v %+v", first, second)
 	}
@@ -37,20 +38,26 @@ func TestBootstrapDeterministic(t *testing.T) {
 	}
 	counts["z"] = map[string]overallCount{"c1": {3, 1}, "c2": {3, 1}, "c3": {3, 1}, "c4": {3, 1}, "c5": {3, 1}}
 	ranked["z"] = true
-	more := bootstrapScores(challenges, counts, ranked)
+	more := bootstrapScores(challenges, counts, ranked, nil)
 	for _, m := range []string{"a", "b", "p"} {
 		if more[m].Low != first[m].Low || more[m].High != first[m].High {
 			t.Errorf("%s: interval moved when z joined: %+v, was %+v", m, more[m], first[m])
 		}
 	}
 	// The cache gives back the same result, and a changed count recomputes.
-	cached := cachedBootstrapScores(challenges, counts, ranked)
-	if again := cachedBootstrapScores(challenges, counts, ranked); !reflect.DeepEqual(cached, more) || reflect.ValueOf(again).Pointer() != reflect.ValueOf(cached).Pointer() {
+	cached := cachedBootstrapScores(challenges, counts, ranked, nil)
+	if again := cachedBootstrapScores(challenges, counts, ranked, nil); !reflect.DeepEqual(cached, more) || reflect.ValueOf(again).Pointer() != reflect.ValueOf(cached).Pointer() {
 		t.Error("the cache must return the stored result for the same board")
 	}
 	counts["z"]["c1"] = overallCount{3, 3}
-	if changed := cachedBootstrapScores(challenges, counts, ranked); reflect.ValueOf(changed).Pointer() == reflect.ValueOf(cached).Pointer() || reflect.DeepEqual(changed["z"], cached["z"]) {
+	if changed := cachedBootstrapScores(challenges, counts, ranked, nil); reflect.ValueOf(changed).Pointer() == reflect.ValueOf(cached).Pointer() || reflect.DeepEqual(changed["z"], cached["z"]) {
 		t.Error("a changed count must recompute")
+	}
+	// The efficiency factor scales the redrawn scores and is part of the cache key.
+	plain := cachedBootstrapScores(challenges, counts, ranked, nil)
+	scaled := cachedBootstrapScores(challenges, counts, ranked, map[string]float64{"z": 0.97})
+	if reflect.ValueOf(scaled).Pointer() == reflect.ValueOf(plain).Pointer() || math.Abs(scaled["z"].High-0.97*plain["z"].High) > 1e-9 || scaled["a"] != plain["a"] {
+		t.Errorf("a factor must recompute and scale only its model: %+v, plain %+v", scaled["z"], plain["z"])
 	}
 }
 
@@ -64,12 +71,12 @@ func TestBootstrapKnownCases(t *testing.T) {
 		"none":  {"c1": {3, 0}, "c2": {3, 0}, "c3": {5, 0}},
 		"none2": {"c1": {3, 0}, "c2": {3, 0}, "c3": {3, 0}},
 	}
-	stats := bootstrapScores(challenges, counts, map[string]bool{"all": true, "none": true, "none2": true})
+	stats := bootstrapScores(challenges, counts, map[string]bool{"all": true, "none": true, "none2": true}, nil)
 	want := map[string]scoreStats{"all": {100, 100, 1, 1}, "none": {0, 0, 2, 2}, "none2": {0, 0, 2, 2}}
 	if !reflect.DeepEqual(stats, want) {
 		t.Fatalf("got %+v, want %+v", stats, want)
 	}
-	if intervalText(100, 100) != "100.0 to 100.0" || intervalText(81.64, 94.35) != "81.6 to 94.4" || rankRangeText(2, 4) != "rank in redraws #2 to #4" || rankRangeText(1, 1) != "rank in redraws #1" || rankRangeText(0, 0) != "" {
+	if intervalText(100, 100) != "99.99 to 99.99" || intervalText(81.649, 94.351) != "81.64 to 94.35" || rankRangeText(2, 4) != "rank in redraws #2 to #4" || rankRangeText(1, 1) != "rank in redraws #1" || rankRangeText(0, 0) != "" {
 		t.Error("interval or rank range text")
 	}
 	// Each challenge weighs the same, whatever its seed count: 10/10 and 0/2 make 50, not 83.
@@ -79,7 +86,7 @@ func TestBootstrapKnownCases(t *testing.T) {
 }
 
 // Places are standard competition ranking on the shown score: 1 + the number of placed models
-// whose one-decimal score is higher. Rows share a place ("=") only when their shown scores are
+// whose two-decimal score is higher. Rows share a place ("=") only when their shown scores are
 // equal, also when the scores differ before rounding; provisional rows take no place.
 func TestScorePlacesCompetition(t *testing.T) {
 	rows := []placeRow{
@@ -90,11 +97,11 @@ func TestScorePlacesCompetition(t *testing.T) {
 	if !reflect.DeepEqual(place, []int{1, 2, 2, 4, 4, 4, 7, 0, 0}) || !reflect.DeepEqual(shared, []bool{false, true, true, true, true, true, false, false, false}) {
 		t.Fatalf("place %v shared %v", place, shared)
 	}
-	// 95.24 and 95.16 differ before rounding but both show 95.2, so they share =1; 95.14 shows
-	// 95.1 and is third, not =1.
+	// 95.239 and 95.231 differ before rounding but both show 95.23, so they share =1; 95.229
+	// shows 95.22 and is third, not =1.
 	var keys []placeRow
-	for i, score := range []float64{95.24, 95.16, 95.14} {
-		keys = append(keys, placeRow{fmt.Sprint(i), shownTenths(score), true})
+	for i, score := range []float64{95.239, 95.231, 95.229} {
+		keys = append(keys, placeRow{fmt.Sprint(i), shownHundredths(score), true})
 	}
 	if place, shared := scorePlaces(keys); !reflect.DeepEqual(place, []int{1, 1, 3}) || !reflect.DeepEqual(shared, []bool{true, true, false}) {
 		t.Errorf("rounded ties: %v %v", place, shared)
@@ -105,11 +112,12 @@ func TestScorePlacesCompetition(t *testing.T) {
 	}
 }
 
-// The board shows one decimal, always: 100.0, 0.0, and 95.238 as 95.2; a half rounds up.
-func TestScoreTextOneDecimal(t *testing.T) {
+// One challenge's bench board shows the plain pass rate with one decimal, always: 100.0, 0.0,
+// and 95.238 as 95.2; a half rounds up.
+func TestTenthsTextOneDecimal(t *testing.T) {
 	for score, want := range map[float64]string{100: "100.0", 0: "0.0", 95.238: "95.2", 200.0 / 3: "66.7", 100.0 / 3: "33.3", 12.25: "12.3", 99.96: "100.0", 0.04: "0.0"} {
-		if got := scoreText(score); got != want {
-			t.Errorf("scoreText(%v) = %q, want %q", score, got, want)
+		if got := tenthsText(score); got != want {
+			t.Errorf("tenthsText(%v) = %q, want %q", score, got, want)
 		}
 	}
 	if shownTenths(95.238) != 952 || shownTenths(100) != 1000 {
@@ -118,8 +126,10 @@ func TestScoreTextOneDecimal(t *testing.T) {
 }
 
 // The live board of 2026-11-27 (12 models, 7 challenges, 3 seeds each): places follow the shown
-// score, three models at 90.5 share =2, and the cascade has 2 runs on webdev-001, so it is
-// provisional. The interval stays on each row for the profile.
+// score, and the cascade has 2 runs on webdev-001, so it is provisional. The fixture has no
+// time, compute or peak memory, so every efficiency is 0 and every score is 95% of the solve
+// rate: the three models at 90.5% solved still share =2 at 85.95. The interval stays on each row
+// for the profile, scaled the same way.
 func TestLivePlaces(t *testing.T) {
 	in := liveBoardInput()
 	var got []string
@@ -134,10 +144,10 @@ func TestLivePlaces(t *testing.T) {
 		got = append(got, place+" "+r.Model+" "+r.ScoreText+" "+r.IntervalText)
 	}
 	want := []string{
-		"1 muse-glimmer:30b 100.0 100.0 to 100.0", "=2 gemma4:12b 90.5 71.4 to 100.0", "=2 glm-4.7-flash 90.5 66.7 to 100.0", "=2 qwen3.5:9b 90.5 66.7 to 100.0",
-		"5 ornith:9b 76.2 52.4 to 95.2", "6 qwen3.5:4b 66.7 38.1 to 90.5", "7 qwen3:4b-instruct 47.6 19.0 to 76.2", "8 qwen3:8b 38.1 9.5 to 71.4",
-		"9 nemotron-3-nano:4b 28.6 4.8 to 61.9", "10 gemma4:e2b 23.8 4.8 to 47.6", "11 llama3.2:3b 0.0 0.0 to 0.0",
-		"prov. nemotron-cascade-2:30b 95.2 81.0 to 100.0",
+		"1 muse-glimmer:30b 95.00 95.00 to 95.00", "=2 gemma4:12b 85.95 67.85 to 95.00", "=2 glm-4.7-flash 85.95 63.33 to 95.00", "=2 qwen3.5:9b 85.95 63.33 to 95.00",
+		"5 ornith:9b 72.38 49.76 to 90.47", "6 qwen3.5:4b 63.33 36.19 to 85.95", "7 qwen3:4b-instruct 45.23 18.09 to 72.38", "8 qwen3:8b 36.19 9.04 to 67.85",
+		"9 nemotron-3-nano:4b 27.14 4.52 to 58.80", "10 gemma4:e2b 22.61 4.52 to 45.23", "11 llama3.2:3b 0.00 0.00 to 0.00",
+		"prov. nemotron-cascade-2:30b 90.47 76.90 to 95.00",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("board:\n%s", strings.Join(got, "\n"))
@@ -165,7 +175,7 @@ func TestPlainScoreOnPages(t *testing.T) {
 	cell := func(score string) string { return `<td><span class="token-value mono">` + score + `</span></td>` }
 	for _, path := range []string{"/", "/bench", "/model/weak"} {
 		page := env.get(path)
-		for _, want := range []string{solid, tied, cell("100.0"), cell("0.0"), `href="/about#tied"`, `<th>Place</th>`} {
+		for _, want := range []string{solid, tied, cell("95.00"), cell("0.00"), `href="/about#tied"`, `<th>Place</th>`} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s lacks %q", path, want)
 			}
@@ -175,26 +185,27 @@ func TestPlainScoreOnPages(t *testing.T) {
 		}
 		board := page[strings.Index(page, "<table"):]
 		board = board[:strings.Index(board, "</table>")]
-		for _, gone := range []string{"score-interval", "above-note", "clearly above", " to 100.0", "redraws", "95%", "runs passed", "no run passed"} {
+		for _, gone := range []string{"score-interval", "above-note", "clearly above", " to 95.00", "redraws", "95%", "runs passed", "no run passed"} {
 			if strings.Contains(board, gone) {
 				t.Errorf("%s: the board's cells must not show %q", path, gone)
 			}
 		}
 	}
-	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="shared: another model has the same score · `+rule+`">=2 of 3</dd><dd class="score-summary">Score 0.0. 95% range 0.0 to 0.0 over 6 runs. Rerun with other seeds, it would likely place #2.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring"`) {
+	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="shared: another model has the same score · `+rule+`">=2 of 3</dd><dd class="score-summary">Score 0.00. 95% range 0.00 to 0.00 over 6 runs. Rerun with other seeds, it would likely place #2.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring"`) {
 		t.Error("the profile must give the tied place, the score with its range and runs, and the rank in redraws")
 	}
-	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="`+rule+`">1 of 3</dd><dd class="score-summary">Score 100.0. 95% range 100.0 to 100.0 over 6 runs. Rerun with other seeds, it would likely place #1.</dd>`) {
+	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="`+rule+`">1 of 3</dd><dd class="score-summary">Score 95.00. 95% range 95.00 to 95.00 over 6 runs. Rerun with other seeds, it would likely place #1.</dd>`) {
 		t.Error("an untied profile")
 	}
 	about := env.get("/about")
 	for _, want := range []string{
-		"Score is the percentage of runs solved, averaged over the challenges so each counts the same (100.0 = every run of every challenge solved). Models with the same Score share a place.",
+		"Score puts solving first: its base is the percentage of runs solved, averaged over the challenges so each counts the same.",
+		"The top Score is 99.99 (100.00 is never shown), and a model that solves nothing scores 0.00.",
+		"Models with the same shown Score share a place",
 		"each model's profile page shows the 95% range of its Score and how many runs it stands on",
 		"(1, =2, =2, 4)", "then by name. That order never changes the place.",
-		"A model that passes every seed of every challenge has the range 100.0 to 100.0",
+		"A model that passes every seed of every challenge has a range of one value, its Score",
 		"The range does not decide places.",
-		"Speed depends on the machine; compute depends on the model's size.",
 	} {
 		if !strings.Contains(about, want) {
 			t.Errorf("/about lacks %q", want)

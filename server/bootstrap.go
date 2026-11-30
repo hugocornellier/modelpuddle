@@ -23,6 +23,8 @@ import (
 // the passes in n draws of a seed index below n, so the counts are all the bootstrap needs.
 // The RNG seeds are fixed, so a page shows the same interval until its runs change, and each
 // model draws its seeds from its own stream, so adding a model leaves the others' intervals.
+// The efficiency is not redrawn: each resampled solve rate is multiplied by the model's
+// efficiency factor (efficiencyFactor), as its score is.
 const (
 	bootstrapResamples = 2000
 	bootstrapSeed      = 20261127
@@ -79,7 +81,14 @@ func modelStream(model string) uint64 {
 // bootstrapScores runs the bootstrap for every model in counts over challenges. Ranked models
 // (all of which have graded runs on every challenge) share each resample's challenge draw and
 // get a rank range; the others resample only the challenges they cover and get no rank.
-func bootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool) map[string]scoreStats {
+// factor is each model's efficiency factor; a model with none is scored on its pass rate alone.
+func bootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64) map[string]scoreStats {
+	scale := func(m string) float64 {
+		if f, ok := factor[m]; ok {
+			return f
+		}
+		return 1
+	}
 	var rankedModels, others []string
 	for m := range counts {
 		if ranked[m] {
@@ -113,7 +122,7 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 			for _, p := range picks {
 				sum += resampledRate(streams[i], counts[m][challenges[p]])
 			}
-			scores[i][b] = 100 * sum / float64(k)
+			scores[i][b] = 100 * sum / float64(k) * scale(m)
 		}
 		for i := range rankedModels {
 			rank := 1
@@ -147,7 +156,7 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 			for range covered {
 				sum += resampledRate(rng, covered[rng.IntN(len(covered))])
 			}
-			samples[b] = 100 * sum / float64(len(covered))
+			samples[b] = 100 * sum / float64(len(covered)) * scale(m)
 		}
 		sort.Float64s(samples)
 		out[m] = scoreStats{Low: percentile(samples, 0.025), High: percentile(samples, 0.975)}
@@ -165,7 +174,7 @@ var bootstrapCache struct {
 const bootstrapCacheSize = 64
 
 // cachedBootstrapScores is bootstrapScores, cached. Callers must not change the result.
-func cachedBootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool) map[string]scoreStats {
+func cachedBootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64) map[string]scoreStats {
 	var key strings.Builder
 	fmt.Fprintf(&key, "%q", challenges)
 	models := make([]string, 0, len(counts))
@@ -174,7 +183,8 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	}
 	sort.Strings(models)
 	for _, m := range models {
-		fmt.Fprintf(&key, "\x00%q %t", m, ranked[m])
+		f, ok := factor[m]
+		fmt.Fprintf(&key, "\x00%q %t %t %v", m, ranked[m], ok, f)
 		for _, c := range challenges {
 			x := counts[m][c]
 			fmt.Fprintf(&key, " %d/%d", x.Solved, x.Graded)
@@ -187,7 +197,7 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	if ok {
 		return hit
 	}
-	stats := bootstrapScores(challenges, counts, ranked)
+	stats := bootstrapScores(challenges, counts, ranked, factor)
 	bootstrapCache.Lock()
 	if bootstrapCache.m == nil || len(bootstrapCache.m) >= bootstrapCacheSize {
 		bootstrapCache.m = map[string]map[string]scoreStats{}
@@ -197,7 +207,7 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	return stats
 }
 
-// intervalText shows a 95% interval with one decimal, as the score: "81.0 to 100.0".
+// intervalText shows a 95% interval with two decimals, as the score: "81.04 to 97.91".
 func intervalText(low, high float64) string {
 	return scoreText(low) + " to " + scoreText(high)
 }

@@ -12,38 +12,59 @@ import (
 
 // The overall leaderboard ranks each model over every challenge, on the same runs as the
 // challenge boards (boardRuns: benchmark runs of the minimal preset at its current prompt
-// version):
+// version). The score puts solving first and lets efficiency order the models that solve as
+// much:
 //
-//	score = 100 × the mean over challenges of the model's pass rate on each
+//	score = 100 × S × (1 - efficiencyShare + efficiencyShare × E)
 //
-// Each challenge weighs the same, whatever its seed count. Only graded runs count: passed or
-// failed, which a benchmark run is only when it ended done, cap_hit or timeout (benchEndReasons);
-// a run that ended in an error is never uploaded, and one the grader could not grade is not
-// passed or failed. The boards show the score with one decimal, and a model's place is 1 + the
-// number of ranked models whose shown score is strictly higher (scorePlaces), so models with
-// the same shown score share a place: 1, =2, =2, 4. A two-level bootstrap (bootstrapScores)
-// gives the score's 95% interval and the model's rank range, which only the model's profile
-// shows; they never decide a place.
+// S is the solve rate, the mean over challenges of the model's pass rate on each
+// (passRateScore / 100). Each challenge weighs the same, whatever its seed count. Only graded
+// runs count: passed or failed, which a benchmark run is only when it ended done, cap_hit or
+// timeout (benchEndReasons); a run that ended in an error is never uploaded, and one the grader
+// could not grade is not passed or failed. E is the efficiency, 0 to 1 (efficiency): the
+// weighted mean of the model's typical time, typical compute and peak memory, the values its
+// row shows, each placed on a log scale between fixed anchors. So efficiency moves a score by at
+// most efficiencyShare of its value, and a model that solves more stays ahead unless the gap is
+// under that share. The boards show the score with two decimals, floored and never above 99.99
+// (shownHundredths), so 100.00 is never shown; a model that solves nothing shows 0.00. Rows go
+// by the unrounded score, and a model's place is 1 + the number of ranked models whose shown
+// score is strictly higher (scorePlaces), so models with the same shown score share a place:
+// 1, =2, =2, 4. A two-level bootstrap (bootstrapScores) gives the score's 95% interval and the
+// model's rank range, which only the model's profile shows; it redraws S and keeps the
+// model's efficiency, and it never decides a place.
 //
-// Speed and compute are the efficiency signals, shown beside the score but not part of it:
-// time depends on the machine, and compute on a parameter count the model card gives. Both
-// come from the model's place on each challenge board, scaled from 1 for the first row to 0 for
-// the last (1 when the model is alone on it), and averaged over the challenges; a challenge the
-// model never solved counts 0. Speed is the mean of the Fastest places (quiet runs only), and a
-// solved challenge with no quiet run is left out, since a busy machine says nothing about the
-// model. Compute is the mean of the Least compute places, and a solved challenge with no compute
+// One challenge's benchmark board (the challenge page's Benchmark tab) keeps the plain score:
+// the pass rate alone with one decimal (overallInput.SolveRateOnly), ordered and placed as shown.
+//
+// The speed and compute ratings, shown on one challenge's bench board only, come from the
+// model's place on each challenge board, scaled from 1 for the first row to 0 for the last (1
+// when the model is alone on it), and averaged over the challenges; a challenge the model never
+// solved counts 0. Speed is the mean of the Fastest places (quiet runs only), and a solved
+// challenge with no quiet run is left out, since a busy machine says nothing about the model.
+// Compute is the mean of the Least compute places, and a solved challenge with no compute
 // figure is left out; a model with no active parameter count has no compute rating at all
 // (shown as n/a, size unknown) rather than a last place it may not deserve. Tokens are not
 // scored on their own: they are not comparable across tokenizers, and compute already counts
 // them, weighted by model size.
-// Models are ordered by shown score, then within a shared place by shown typical time (shorter
-// first, a model with no time after those with one), then shown speed rating (higher first,
-// none last), then the share of hidden tests passed (hiddenShare), then name (boardBefore), the
-// same on every page; that order never changes a place. Only models with at least overallMinRuns graded runs on every challenge are
-// ranked; the rest are listed after them as provisional, with their score over the challenges
-// they cover.
+// Rows with exactly the same score are ordered by shown typical time (shorter first, a model
+// with no time after those with one), then shown speed rating (higher first, none last), then
+// the share of hidden tests passed (hiddenShare), then name (boardBefore), the same on every
+// page; that order never changes a place. Only models with at least overallMinRuns graded runs
+// on every challenge are ranked; the rest are listed after them as provisional, with their
+// score over the challenges they cover.
 // The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
 const overallMinRuns = 3 // graded runs (seeds) a model needs on each challenge to be ranked
+
+// The efficiency in the score: how much it can weigh, and each metric's weight and log-scale
+// anchors. A value at lo or better scores 1, at hi or worse 0 (logScale).
+const (
+	efficiencyShare = 0.05 // the most efficiency moves a score, as a share of its value
+
+	speedWeight, speedLo, speedHi       = 1.0 / 3, 1.0, 3600.0 // typical time, in seconds
+	computeWeight, computeLo, computeHi = 1.0 / 3, 1.0, 1e5    // typical compute, in TFLOP
+	peakWeight, peakLo, peakHi          = 1.0 / 3, 1.0, 256.0  // peak memory, in GB
+	maxShownHundredths                  = 9999                 // 99.99: a score never shows 100.00
+)
 
 // overallCount is one model's graded and solved board runs on one challenge.
 type overallCount struct{ Graded, Solved int }
@@ -62,6 +83,8 @@ type overallInput struct {
 	SolvedCompute map[string]map[string][]int64      // model -> challenge -> nominal FLOPs of each solved run with a parameter count
 	QuietMS       map[string]map[string][]int64      // model -> challenge -> inference ms of each quiet solved run
 	Hidden        map[string]map[string]float64      // model -> challenge -> hidden tests passed over its graded runs, 0 to 1 (hiddenCredit)
+	Peaks         map[string]peakMemory              // peakKey(model) -> its shown peak memory (peakMemories)
+	SolveRateOnly bool                               // one challenge's bench board: the score is the pass rate alone, with one decimal
 }
 
 type overallRow struct {
@@ -72,6 +95,7 @@ type overallRow struct {
 	Total                   int // challenges in the scope
 	SolveRate               float64
 	Compute, Speed, Score   float64 // compute and speed are the ratings, 0 to 1
+	Efficiency              float64 // E in the score, 0 to 1 (efficiency); unused with SolveRateOnly
 	HasCompute              bool    // the model's active parameter count is known
 	ScoreText, RateText     string
 	ComputeText, SpeedText  string      // the speed and compute ratings out of 100, shown only on one challenge's bench board; ComputeText is "" without one
@@ -87,10 +111,11 @@ type overallRow struct {
 	Badge                   modelBadge // the model's badge, as on /bench
 	Low, High               float64    // the score's 95% interval
 	RankLow, RankHigh       int        // the 95% rank range; 0 when provisional
-	IntervalText            string     // "81.0 to 100.0", shown on the profile only
+	IntervalText            string     // "81.04 to 97.91", shown on the profile only
 	RankRangeText           string     // "rank in redraws #2 to #4", "" when provisional; profile only
 	Tied                    bool       // another ranked model has the same place
-	Tenths                  int        // the score as shown (ScoreText, one decimal), in tenths (shownTenths)
+	Shown                   int        // the score as shown (ScoreText), in its last digit: hundredths (shownHundredths), or tenths with SolveRateOnly (shownTenths)
+	order                   float64    // what the board orders by: the unrounded score, or the shown one with SolveRateOnly
 	HiddenShare             float64    // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
 	SpeedShown              int        // the speed rating rounded as SpeedText, 0 to 100, a tie-break in boardBefore; -1: no speed value
 	TimeShown               int64      // the typical time as shown (shownTime), in ms; -1: no time
@@ -98,14 +123,14 @@ type overallRow struct {
 
 // key is the row as boardBefore orders it.
 func (x overallRow) key(ranked bool) boardKey {
-	return boardKey{Ranked: ranked, Tenths: x.Tenths, Time: x.TimeShown, Speed: x.SpeedShown, Hidden: x.HiddenShare, Model: x.Model}
+	return boardKey{Ranked: ranked, Score: x.order, Time: x.TimeShown, Speed: x.SpeedShown, Hidden: x.HiddenShare, Model: x.Model}
 }
 
 // PlaceTitle is the place cell's tooltip.
 func (x overallRow) PlaceTitle() string { return placeTitle(x.Tied) }
 
 // ScoreSummary is the profile's plain account of the score, with what the boards leave out:
-// "Score 95.2. 95% range 81.0 to 100.0 over 21 runs." A provisional model's range covers only
+// "Score 95.23. 95% range 81.04 to 97.91 over 21 runs." A provisional model's range covers only
 // the challenges it has run, so it says how many.
 func (x overallRow) ScoreSummary() string {
 	runs := fmt.Sprintf("%d %s", x.Graded, plural(x.Graded, "run", "runs"))
@@ -128,20 +153,69 @@ func (x overallRow) RankSummary() string {
 	return fmt.Sprintf("Rerun with other seeds, it would likely place #%d to #%d.", x.RankLow, x.RankHigh)
 }
 
-// shownTenths is a score as the boards show it, in tenths: 95.238 is 952 ("95.2"). A half
-// rounds up; the small nudge keeps a score that is exactly a half from rounding down on float
-// error. Places and the board order compare these, so what is shown is what is ranked.
+// shownHundredths is a score as the overall boards show it, in hundredths: floored, so 97.839
+// is 9783 ("97.83"), and never above maxShownHundredths, so no score shows 100.00. The small
+// nudge keeps a score that is exactly on a hundredth from flooring down on float error. Places
+// compare these, so models share a place only when their shown scores are equal.
+func shownHundredths(score float64) int {
+	return min(int(math.Floor(score*100+1e-9)), maxShownHundredths)
+}
+
+// scoreText shows an overall score with exactly two decimals: "97.83", "99.99", "0.00".
+func scoreText(score float64) string {
+	h := shownHundredths(score)
+	return fmt.Sprintf("%d.%02d", h/100, h%100)
+}
+
+// shownTenths is a plain pass-rate score (SolveRateOnly) as one challenge's bench board shows
+// it, in tenths: 95.238 is 952 ("95.2"). A half rounds up; the small nudge keeps a score that is
+// exactly a half from rounding down on float error. Places and the board order compare these,
+// so what is shown is what is ranked.
 func shownTenths(score float64) int { return int(math.Floor(score*10 + 0.5 + 1e-9)) }
 
-// scoreText shows a score with exactly one decimal: "95.2", "100.0", "0.0".
-func scoreText(score float64) string {
+// tenthsText shows a plain pass-rate score with exactly one decimal: "95.2", "100.0", "0.0".
+func tenthsText(score float64) string {
 	t := shownTenths(score)
 	return fmt.Sprintf("%d.%d", t/10, t%10)
 }
 
-// scoreMeaning says what a score is, in the score's tooltip and on the profile: a solved
-// share counts each challenge once, however many runs it had.
-const scoreMeaning = "average of per-challenge solve rates, each challenge weighs the same"
+// logScale places v on a log scale from hi (0) to lo (1), clamped to 0 to 1: with lo 1 and hi
+// 3600, 1 s and less is 1, 60 s is 0.5 and an hour or more is 0.
+func logScale(v, lo, hi float64) float64 {
+	return min(max((math.Log(hi)-math.Log(v))/(math.Log(hi)-math.Log(lo)), 0), 1)
+}
+
+// efficiency is E in the score, 0 to 1: the weighted mean of logScale over the model's typical
+// time (seconds), typical compute (TFLOP) and peak memory (GB). A value of 0 or less is
+// missing (no quiet solve, no compute figure, peak memory not measured): it is left out and
+// the other weights count in full. With none, E is 0.
+func efficiency(seconds, tflop, gb float64) float64 {
+	sum, weights := 0.0, 0.0
+	for _, m := range [...]struct{ v, weight, lo, hi float64 }{
+		{seconds, speedWeight, speedLo, speedHi},
+		{tflop, computeWeight, computeLo, computeHi},
+		{gb, peakWeight, peakLo, peakHi},
+	} {
+		if m.v > 0 {
+			sum += m.weight * logScale(m.v, m.lo, m.hi)
+			weights += m.weight
+		}
+	}
+	if weights == 0 {
+		return 0
+	}
+	return sum / weights
+}
+
+// efficiencyFactor is what the solve rate is multiplied by in the score: 1 - efficiencyShare
+// at E 0, up to 1 at E 1.
+func efficiencyFactor(e float64) float64 { return 1 - efficiencyShare + efficiencyShare*e }
+
+// scoreMeaning says what an overall score is, in the score's tooltip and on the profile.
+const scoreMeaning = "solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 5%; max 99.99"
+
+// solveRateMeaning says what the score is on one challenge's bench board (SolveRateOnly).
+const solveRateMeaning = "share of runs solved on this challenge"
 
 // placeTitle explains a place in its tooltip.
 func placeTitle(tied bool) string {
@@ -155,26 +229,26 @@ func placeTitle(tied bool) string {
 // boardKey is what boardBefore orders a board row by.
 type boardKey struct {
 	Ranked bool
-	Tenths int     // the shown score in tenths (shownTenths)
+	Score  float64 // the unrounded score, or the shown one on a SolveRateOnly board
 	Time   int64   // the shown typical time in ms (shownTime), shorter is faster; -1: no time
 	Speed  int     // the shown speed rating, 0 to 100 (higher is faster); -1: no speed value
 	Hidden float64 // the hidden share (hiddenShare)
 	Model  string
 }
 
-// boardBefore is the one board order every page uses: ranked models first, then by shown
-// score (tenths), then by shown typical time (shorter first; no time goes after any), then by
+// boardBefore is the one board order every page uses: ranked models first, then by score
+// (Score: unrounded on the overall boards), then by shown typical time (shorter first; no time goes after any), then by
 // shown speed rating (higher first; none goes after any), then by the share of hidden tests
 // passed, then by name. Times and ratings compare as shown, so the visitor sees the faster
 // model first, and two rows showing "19.4 s" fall through to the rating. Only the order within
-// a place depends on speed and the hidden share. decided is false when the two rows are the same
+// a place, among exactly equal scores, depends on speed and the hidden share. decided is false when the two rows are the same
 // model, which a caller may order further.
 func boardBefore(a, b boardKey) (before, decided bool) {
 	switch {
 	case a.Ranked != b.Ranked:
 		return a.Ranked, true
-	case a.Tenths != b.Tenths:
-		return a.Tenths > b.Tenths, true
+	case a.Score != b.Score:
+		return a.Score > b.Score, true
 	case a.Time != b.Time: // -1 (none) is after every time
 		if a.Time < 0 || b.Time < 0 {
 			return b.Time < 0, true
@@ -193,7 +267,7 @@ func boardBefore(a, b boardKey) (before, decided bool) {
 // placeRow is one board row as scorePlaces sees it.
 type placeRow struct {
 	Model  string
-	Tenths int
+	Shown  int // the score as shown, in its last digit (overallRow.Shown)
 	Ranked bool
 }
 
@@ -210,7 +284,7 @@ func scorePlaces(rows []placeRow) (place []int, shared []bool) {
 		}
 		above := map[string]bool{}
 		for _, o := range rows {
-			if o.Ranked && o.Tenths > s.Tenths {
+			if o.Ranked && o.Shown > s.Shown {
 				above[o.Model] = true
 			}
 		}
@@ -295,7 +369,7 @@ func shownTime(ms int64) int64 {
 }
 
 // typicalMeaning is the Speed column's header tooltip.
-const typicalMeaning = "typical time: the geometric mean over challenges of each challenge's median quiet solved run (not part of the Score)"
+const typicalMeaning = "typical time: the geometric mean over challenges of each challenge's median quiet solved run (part of the Score's efficiency)"
 
 // typicalTitle is a typical time's tooltip; it says how many challenges the time is over when
 // that is not all of them.
@@ -311,7 +385,7 @@ func typicalTitle(n, total int) string {
 func (x overallRow) TimeTitle() string { return typicalTitle(x.TimeChallenges, x.Total) }
 
 // computeMeaning is the Compute column's header tooltip on the overall boards.
-const computeMeaning = "typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge's median solved run, in nominal compute (2 × active parameters × tokens; not part of the Score)"
+const computeMeaning = "typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge's median solved run, in nominal compute (2 × active parameters × tokens; part of the Score's efficiency)"
 
 // computeTitle is a typical compute's tooltip; it says how many challenges the value is over
 // when that is not all of them.
@@ -350,8 +424,9 @@ func placeOn(board []string, model string) int {
 	return -1
 }
 
-// overallScores computes and orders the overall board: ranked models by shown score (then the
-// typical time, the speed rating, the hidden share and name: boardBefore), then the provisional ones the same way.
+// overallScores computes and orders the overall board: ranked models by score (then, for
+// exactly equal scores, the typical time, the speed rating, the hidden share and name:
+// boardBefore), then the provisional ones the same way.
 func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
@@ -395,15 +470,28 @@ func overallScores(in overallInput) []overallRow {
 		if speedN > 0 {
 			x.Speed = speed / float64(speedN)
 		}
+		var seconds, tflop, gb float64 // the efficiency's metrics, 0 when missing
 		if flops, n := typicalCompute(in.SolvedCompute[model]); n > 0 {
 			x.TypicalCompute, x.ComputeChallenges = formatComputeShort(flops), n
+			tflop = float64(flops) / 1e12
 		}
 		x.TimeShown = -1
 		if ms, n := typicalTime(in.QuietMS[model]); n > 0 {
 			x.TypicalTime, x.TimeChallenges, x.TimeShown = formatTypical(ms), n, shownTime(ms)
+			seconds = float64(ms) / 1000
+		}
+		if p, ok := in.Peaks[peakKey(model)]; ok {
+			gb = float64(p.Bytes) / 1e9
 		}
 		x.Score, _ = passRateScore(counts, in.Challenges)
-		x.Tenths, x.ScoreText = shownTenths(x.Score), scoreText(x.Score)
+		if in.SolveRateOnly {
+			x.Shown, x.ScoreText = shownTenths(x.Score), tenthsText(x.Score)
+			x.order = float64(x.Shown)
+		} else {
+			x.Efficiency = efficiency(seconds, tflop, gb)
+			x.Score *= efficiencyFactor(x.Efficiency)
+			x.Shown, x.ScoreText, x.order = shownHundredths(x.Score), scoreText(x.Score), x.Score
+		}
 		x.HiddenShare = hiddenShare(counts, in.Hidden[model], in.Challenges)
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
@@ -430,11 +518,20 @@ func overallScores(in overallInput) []overallRow {
 	for _, x := range rows {
 		isRanked[x.Model] = ranked(x)
 	}
-	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked)
+	factors := map[string]float64{}
+	if !in.SolveRateOnly {
+		for _, x := range rows {
+			factors[x.Model] = efficiencyFactor(x.Efficiency)
+		}
+	}
+	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked, factors)
 	for i := range rows {
 		x, s := &rows[i], stats[rows[i].Model]
 		x.Low, x.High, x.RankLow, x.RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
 		x.IntervalText, x.RankRangeText = intervalText(s.Low, s.High), rankRangeText(s.RankLow, s.RankHigh)
+		if in.SolveRateOnly {
+			x.IntervalText = tenthsText(s.Low) + " to " + tenthsText(s.High)
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -443,7 +540,7 @@ func overallScores(in overallInput) []overallRow {
 	})
 	keys := make([]placeRow, len(rows))
 	for i := range rows {
-		keys[i] = placeRow{Model: rows[i].Model, Tenths: rows[i].Tenths, Ranked: ranked(rows[i])}
+		keys[i] = placeRow{Model: rows[i].Model, Shown: rows[i].Shown, Ranked: ranked(rows[i])}
 		rows[i].FirstProvisional = !ranked(rows[i]) && (i == 0 || ranked(rows[i-1]))
 	}
 	place, shared := scorePlaces(keys)
@@ -491,7 +588,8 @@ func (a *app) loadOverall() (overallInput, error) {
 }
 
 // loadOverallWhere reads the input of an overall board over the runs r that where (with its
-// args) keeps: every challenge, or with played only the challenges those runs cover.
+// args) keeps: every challenge, or with played only the challenges those runs cover, and every
+// model's shown peak memory.
 // Challenges are in ID order, as on the home page.
 func (a *app) loadOverallWhere(where string, args []any, played bool) (overallInput, error) {
 	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedCompute: map[string]map[string][]int64{}, QuietMS: map[string]map[string][]int64{}, Hidden: map[string]map[string]float64{}}
@@ -582,7 +680,8 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 		}
 		in.Boards[category.Key] = boards
 	}
-	return in, nil
+	in.Peaks, _, e = peakMemories(a.db)
+	return in, e
 }
 
 // boardOrdersWhere lists every challenge board's ranked models in one category, in rank
@@ -615,10 +714,6 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 	if e != nil {
 		return nil, in, nil, e
 	}
-	peaks, _, e := peakMemories(a.db)
-	if e != nil {
-		return nil, in, nil, e
-	}
 	board := overallScores(in)
 	provisional, sizeUnknown, peakUnknown := 0, false, false
 	for i := range board {
@@ -628,7 +723,7 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 			provisional++
 		}
 		sizeUnknown = sizeUnknown || (board[i].Solved > 0 && !board[i].HasCompute)
-		if p, ok := peaks[peakKey(board[i].Model)]; ok {
+		if p, ok := in.Peaks[peakKey(board[i].Model)]; ok {
 			board[i].Peak = &p
 		}
 		peakUnknown = peakUnknown || board[i].Peak == nil

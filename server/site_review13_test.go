@@ -104,16 +104,17 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	if !strings.Contains(row, unknown) || strings.Contains(row, "Least compute board, 0 is last") {
 		t.Errorf("the marker belongs to mystery's row, which has no compute figure: %s", row)
 	}
-	if !strings.Contains(overall, "<p>n/a, size unknown: no official active parameter count is known for the model. So it has no compute figure. Its place and Score do not change.</p>") {
+	if !strings.Contains(overall, "<p>n/a, size unknown: no official active parameter count is known for the model. So it has no compute figure, and its efficiency uses speed and peak memory only.</p>") {
 		t.Error("the footnote must explain n/a, size unknown")
 	}
-	th := `<th title="average of per-challenge solve rates, each challenge weighs the same">Score</th>`
+	th := `<th title="solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 5%; max 99.99">Score</th>`
 	if !strings.Contains(home, th) || !strings.Contains(env.get("/bench"), th) {
 		t.Error("the Score column says what a score is, on home and /bench")
 	}
-	// mystery: 3/3 and 1/3, so 4 of 6 runs but a score of (100 + 33.3)/2 = 66.7.
+	// mystery: 3/3 and 1/3, so 4 of 6 runs but a solve rate of (100 + 33.3)/2 = 66.7; no quiet
+	// run, no size and no peak memory, so no efficiency figure: 66.67 × 0.95 = 63.33.
 	profile := env.get("/model/mystery")
-	if !strings.Contains(profile, `<dd class="score-summary">Score 66.7. 95% range `) || !strings.Contains(profile, ` over 6 runs.`) || !strings.Contains(profile, `<a href="/about#scoring" title="average of per-challenge solve rates, each challenge weighs the same">how the score works</a></dd>`) {
+	if !strings.Contains(profile, `<dd class="score-summary">Score 63.33. 95% range `) || !strings.Contains(profile, ` over 6 runs.`) || !strings.Contains(profile, `<a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 5%; max 99.99">how the score works</a></dd>`) {
 		t.Error("the profile explains the score next to the runs solved")
 	}
 }
