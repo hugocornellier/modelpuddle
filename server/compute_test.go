@@ -111,7 +111,7 @@ func TestLeastComputeBoardAndRunPage(t *testing.T) {
 		t.Fatalf("run without parameters wrong: %s", page)
 	}
 	index := get("/")
-	if !strings.Contains(index, "<th>Fastest</th><th>Least compute</th><th>Fewest tokens</th>") || !strings.Contains(index, `<td class="mono">4.0 s</td><td class="mono">5.4 TFLOP</td><td class="mono">50</td>`) || !strings.Contains(index, "rank by inference time, by nominal compute, or by tokens") {
+	if !strings.Contains(index, "<th>Fastest</th><th>Least compute</th><th>Fewest tokens</th>") || !strings.Contains(index, `<td class="mono">4.0 s</td><td class="mono">5.4 TFLOP</td><td class="mono">50</td>`) {
 		t.Fatalf("home columns wrong: %s", index)
 	}
 	if res, e := http.Get(srv.URL + "/c/abc-001?sort=flops"); e != nil || res.StatusCode != 400 {

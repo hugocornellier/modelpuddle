@@ -127,7 +127,7 @@ func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
 	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch), endFields: quietMachine(true)})
 	for _, path := range []string{"/", "/model/qwen3.5:9b"} {
 		page := env.get(path)
-		if strings.Contains(page, `<small class="board-place"`) || !strings.Contains(page, `">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run`) || !strings.Contains(page, `">avg per challenge</small>`) {
+		if strings.Contains(page, `<small class="board-place"`) || !strings.Contains(page, `">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run`) || !strings.Contains(page, `">avg per solve</small>`) {
 			t.Errorf("%s: speed shows its typical time, with no rating line", path)
 		}
 	}

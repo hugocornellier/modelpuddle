@@ -199,7 +199,7 @@ func TestModelProfilePage(t *testing.T) {
 		`<th title="solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 10%; max 99.99">Score</th><th>Solved</th><th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run (part of the Score&#39;s efficiency)">Speed</th><th title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens; part of the Score&#39;s efficiency)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
 		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, typical 19.6 TFLOP shown as 20,
 		// with no "~" and no rating line. hf.co/org/m:q4 has no parameter count.
-		`<td class="mono"><span class="token-value" title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">avg per challenge</small></td><td class="mono"><span class="token-value" title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run">20 TFLOP</span><small title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run">per solve</small></td>`,
+		`<td class="mono"><span class="token-value" title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">avg per solve</small></td><td class="mono"><span class="token-value" title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run">20 TFLOP</span><small title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run">avg per solve</small></td>`,
 		`<td class="mono"><span class="muted">no quiet run</span></td><td class="mono"><span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span></td>`,
 		"<p>n/a, size unknown: no official active parameter count is known for the model. So it has no compute figure, and its efficiency uses speed and peak memory only.</p>",
 	} {
@@ -247,7 +247,7 @@ func TestModelProfilePage(t *testing.T) {
 		t.Error("board link for a tag with '/'")
 	}
 	home := env.get("/")
-	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<span class="model-badge c4" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, "How it works") || strings.Contains(home, `class="current-model"`) {
+	if !strings.Contains(home, `<section id="overall" class="overall">`) || !strings.Contains(home, `<span class="model-badge c4" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a>`) || strings.Index(home, `id="overall"`) > strings.Index(home, `id="challenges"`) || strings.Contains(home, `class="current-model"`) {
 		t.Error("home must lead with the overall board, no row marked")
 	}
 	if run := env.get("/r/" + first); !strings.Contains(run, `<h1><a href="/model/qwen3.5:9b">qwen3.5:9b</a> on <a class="cid" href="/c/abc-001">abc-001</a>: passed, 2.0`+"\u00a0"+`s</h1>`) || !strings.Contains(run, "<title>qwen3.5:9b · abc-001 · ModelPuddle</title>") {
@@ -255,7 +255,7 @@ func TestModelProfilePage(t *testing.T) {
 	}
 	// hf.co/org/m:q4 has no parameter count: the cells say n/a, size unknown, and the note
 	// says why once.
-	perChallenge := slash[strings.Index(slash, `<h2 class="section-label">Per challenge</h2>`):]
+	perChallenge := slash[strings.Index(slash, `<h2 class="section-label table-title">Per challenge</h2>`):]
 	perChallenge = perChallenge[:strings.Index(perChallenge, "</section>")]
 	if !strings.Contains(perChallenge, `<td class="mono">n/a, size unknown</td>`) || strings.Count(perChallenge, "count is unknown") != 1 || !strings.Contains(slash, "It needs the model's active parameter count. This model's count is unknown, so it is n/a, size unknown.") {
 		t.Error("a model with no parameter count must say so in its Least compute column")

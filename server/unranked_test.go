@@ -118,7 +118,7 @@ func TestTestedNotRankedSection(t *testing.T) {
 		section := page[i:]
 		section = section[:strings.Index(section, "</section>")]
 		for _, want := range []string{
-			`<h2 class="section-label">Tested, not ranked</h2><span class="muted mono section-meta">2 models · not on the board</span>`,
+			`<h2 class="section-label table-title">Tested, not ranked</h2><span class="muted mono section-meta">2 models · not on the board</span>`,
 			`<a href="/about#tested-not-ranked" target="_top">What this means</a>`,
 			`<li><div class="tested-model"><span class="mono">gemma4:26b</span> <span class="quant mono">nvfp4</span></div><div class="tested-why"><strong>Got stuck on the trial task</strong><small>Kept searching in a loop &amp; changed no file.</small></div><div class="tested-meta mono"><span class="tag retrying" title="another try is queued">retrying</span><small>tested 2026-11-27</small></div></li>`,
 			`<span class="mono">ministral-3:14b</span> <span class="quant mono">Q4_K_M</span></div><div class="tested-why"><strong>Tool calls do not work</strong><small>Answered in plain text instead of calling the read tool.</small></div><div class="tested-meta mono"><span class="tag" title="not retested until its Ollama build or our harness changes">final</span><small>tested 2026-11-27</small>`,

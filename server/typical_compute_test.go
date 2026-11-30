@@ -112,7 +112,7 @@ func TestTypicalComputeLeanerOnMostChallenges(t *testing.T) {
 }
 
 // The same on the rendered boards: the home page's overall board, a model profile's and /bench
-// show each model's typical compute, labeled per solve with no "~", never the pooled median; the
+// show each model's typical compute, labeled avg per solve with no "~", never the pooled median; the
 // tooltip says how many challenges a model that solved only some is over; a model with no
 // parameter count shows n/a, size unknown. One challenge's per-preset board keeps the median
 // per solve.
@@ -150,8 +150,8 @@ func TestTypicalComputeOnBoards(t *testing.T) {
 		}
 		for model, want := range map[string]string{"lean": ">45 TFLOP</span>", "heavy": ">60 TFLOP</span>", "part": ">8.0 TFLOP</span>"} {
 			row := cell(model)
-			if !strings.Contains(row, want+`<small title="`) || !strings.Contains(row, `">per solve</small></td>`) || strings.Contains(row, "~") {
-				t.Errorf("%s: %s's compute cell lacks %q labeled per solve: %s", path, model, want, row)
+			if !strings.Contains(row, want+`<small title="`) || !strings.Contains(row, `">avg per solve</small></td>`) || strings.Contains(row, "~") {
+				t.Errorf("%s: %s's compute cell lacks %q labeled avg per solve: %s", path, model, want, row)
 			}
 		}
 		if row := cell("lean"); strings.Contains(row, "100 TFLOP") || !strings.Contains(row, `title="`+all+`"`) {

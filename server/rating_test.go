@@ -32,8 +32,8 @@ func overallCells(t *testing.T, page, anchor string) map[string][2]string {
 }
 
 // On the overall boards (home, a model profile, /bench) the Speed cell is two lines, the time
-// and "avg per challenge", and the Compute cell is two lines, the value in TFLOP with no "~"
-// and "per solve". Neither shows a speed or compute rating, or (on /bench) a quiet-solve count;
+// and "avg per solve", and the Compute cell is two lines, the value in TFLOP with no "~"
+// and "avg per solve". Neither shows a speed or compute rating, or (on /bench) a quiet-solve count;
 // a model with no value shows one short line instead. No header, toggle or /about names a
 // rating, and "score" only ever means the Score column. One challenge's board is unchanged.
 func TestOverallSpeedComputeCellsTwoLines(t *testing.T) {
@@ -47,8 +47,8 @@ func TestOverallSpeedComputeCellsTwoLines(t *testing.T) {
 			env.bench(env.alice, benchOpts{challenge: c, model: "qwen3:4b-instruct", patch: almost, tokens: 500, endFields: quietMachine(true)})
 		}
 	}
-	speed := regexp.MustCompile(`^<span(?: class="token-value")? title="typical time: [^"~]*">\d+\.\d s</span><small title="typical time: [^"~]*">avg per challenge</small>$`)
-	compute := regexp.MustCompile(`^<span(?: class="token-value")? title="typical compute per solve, averaged per challenge: [^"~]*">\d[\d.,]* TFLOP</span><small title="typical compute per solve, averaged per challenge: [^"~]*">per solve</small>$`)
+	speed := regexp.MustCompile(`^<span(?: class="token-value")? title="typical time: [^"~]*">\d+\.\d s</span><small title="typical time: [^"~]*">avg per solve</small>$`)
+	compute := regexp.MustCompile(`^<span(?: class="token-value")? title="typical compute per solve, averaged per challenge: [^"~]*">\d[\d.,]* TFLOP</span><small title="typical compute per solve, averaged per challenge: [^"~]*">avg per solve</small>$`)
 	single := regexp.MustCompile(`^(?:<span class="muted"(?: title="[^"]*")?>)?(no quiet run|no quiet solve|no solves|n/a, size unknown)(?:</span>)?$`)
 	for _, c := range []struct{ path, anchor string }{{"/", `id="overall"`}, {"/model/qwen3.5:9b", `id="overall"`}, {"/bench", `aria-label="Benchmark"`}} {
 		page := env.get(c.path)

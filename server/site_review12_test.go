@@ -356,8 +356,8 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 	if strings.Contains(home, `<small class="board-place"`) || strings.Contains(home, "speed rating") {
 		t.Error("the overall board shows no speed rating")
 	}
-	if !strings.Contains(home, `<span class="muted mono section-meta">every graded run on the 2 challenges · minimal prompt</span>`) || strings.Contains(home, "current best") {
-		t.Error("the home caption must say what the board counts")
+	if strings.Contains(home, "every graded run on") || strings.Contains(home, "current best") {
+		t.Error("the board heading has no caption")
 	}
 	profile := env.get("/model/solid")
 	if !strings.Contains(profile, `<dt>Overall place</dt><dd class="big" title="place = 1 &#43; the number of models with a higher score">1 of 1</dd>`) || strings.Contains(profile, "Overall rank") {

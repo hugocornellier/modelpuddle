@@ -56,16 +56,16 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 		t.Error("no View more link while the whole board fits")
 	}
 	inMain := home[strings.Index(home, "<main>"):]
-	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head"><h2 class="section-label board-title">Leaderboard (coding general)</h2>`) {
+	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head"><h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
 		t.Errorf("the home page must open with the board: %.200s", inMain)
 	}
-	for _, gone := range []string{`class="hero"`, "Sign in with Google", "<h1>Local models, real coding bugs, server-graded.</h1>", "Get started", "install.sh | sh", "puddle login", "Overall leaderboard", `id="tested-not-ranked"`} {
+	for _, gone := range []string{`class="hero"`, "Sign in with Google", "<h1>Local models, real coding bugs, server-graded.</h1>", "Get started", "install.sh | sh", "puddle login", "Overall leaderboard", `id="tested-not-ranked"`, "How it works", `class="steps"`, "install the CLI", "every graded run on", "avg per challenge", "at 64K context</small>"} {
 		if strings.Contains(home, gone) {
 			t.Errorf("home still has %q", gone)
 		}
 	}
-	if !strings.Contains(home, `<div class="account"><a href="/auth/google/start" data-turbo="false">Sign in</a></div>`) || !strings.Contains(home, `<a class="mono section-meta" href="/about#get-started">install the CLI</a>`) || !strings.Contains(home, `aria-label="Leaderboard (coding general)"`) {
-		t.Error("home needs the top bar's Sign in, a link to the install commands and the board's label")
+	if !strings.Contains(home, `<div class="account"><a href="/auth/google/start" data-turbo="false">Sign in</a></div>`) || !strings.Contains(home, `aria-label="Leaderboard (coding general)"`) || !strings.Contains(home, `<h2 class="section-label table-title">Challenges</h2>`) {
+		t.Error("home needs the top bar's Sign in, the board's label and the Challenges table heading")
 	}
 
 	env.bench(env.alice, benchOpts{model: "newcomer-12", patch: fix, tokens: 900, endFields: quietMachine(true)})
@@ -82,7 +82,7 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 			t.Errorf("/leaderboard row %d is %s, want %s", i+1, fullOrder[i][1], want)
 		}
 	}
-	if !strings.Contains(fullBoard, `<h2 class="section-label board-title">Leaderboard (coding general)</h2>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
+	if !strings.Contains(fullBoard, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
 		t.Error("/leaderboard needs the same heading, provisional divider, notes and a way home")
 	}
 
@@ -107,7 +107,7 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 	// The model profile keeps the whole board under the new heading at its usual size, with no
 	// link.
 	profile := overallSection(env.get("/model/newcomer-13"))
-	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "View more") || !strings.Contains(profile, `<h2 class="section-label">Leaderboard (coding general)</h2>`) {
+	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "View more") || !strings.Contains(profile, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
 		t.Errorf("profile board: %d rows, want 17 under the new heading with no View more", got)
 	}
 

@@ -107,7 +107,7 @@ func TestTypicalTimeFasterOnMostChallenges(t *testing.T) {
 }
 
 // The same on the rendered boards: the home page's overall board and /bench show each model's
-// typical time, labeled avg per challenge, never the pooled median, and the tooltip says how
+// typical time, labeled avg per solve, never the pooled median, and the tooltip says how
 // many challenges a model with quiet solves on only some is over.
 func TestTypicalTimeOnBoards(t *testing.T) {
 	env := newBenchEnv(t)
@@ -138,8 +138,8 @@ func TestTypicalTimeOnBoards(t *testing.T) {
 		}
 		for model, want := range map[string]string{"fast": ">53.9 s</span>", "slow": ">1 m 17 s</span>", "part": ">5.0 s</span>"} {
 			row := cell(model)
-			if !strings.Contains(row, want) || !strings.Contains(row, `">avg per challenge</small>`) {
-				t.Errorf("%s: %s's speed cell lacks %q labeled avg per challenge: %s", path, model, want, row)
+			if !strings.Contains(row, want) || !strings.Contains(row, `">avg per solve</small>`) {
+				t.Errorf("%s: %s's speed cell lacks %q labeled avg per solve: %s", path, model, want, row)
 			}
 		}
 		if row := cell("fast"); strings.Contains(row, "4 m 50 s") || !strings.Contains(row, `title="`+strings.ReplaceAll(all, "'", "&#39;")+`"`) {
@@ -154,7 +154,7 @@ func TestTypicalTimeOnBoards(t *testing.T) {
 	}
 	// One challenge's per-preset board keeps its plain median.
 	board := env.get("/c/abc-002?preset=minimal")
-	if strings.Contains(board, "avg per challenge") || !strings.Contains(board, `<th title="median inference of a quiet solved run, and the speed rating`) || !strings.Contains(board, "4 m 50 s") {
+	if strings.Contains(board, "avg per solve") || !strings.Contains(board, `<th title="median inference of a quiet solved run, and the speed rating`) || !strings.Contains(board, "4 m 50 s") {
 		t.Error("a challenge's per-preset board must show the plain median")
 	}
 }

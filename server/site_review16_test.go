@@ -118,7 +118,7 @@ func TestModelFilteredRecordHistory(t *testing.T) {
 		return page[i : i+strings.Index(page[i:], "</section>")]
 	}
 	fastest := history("/c/abc-001?model=" + url.QueryEscape("qwen3:8b"))
-	if !strings.Contains(fastest, `<h2 class="section-label">Record history for qwen3:8b</h2>`) || !strings.Contains(fastest, "/r/"+busySlow) || !strings.Contains(fastest, "/r/"+busyFast) || strings.Contains(fastest, "/r/"+busySlower) || strings.Contains(fastest, "/r/"+other) {
+	if !strings.Contains(fastest, `<h2 class="section-label table-title">Record history for qwen3:8b</h2>`) || !strings.Contains(fastest, "/r/"+busySlow) || !strings.Contains(fastest, "/r/"+busyFast) || strings.Contains(fastest, "/r/"+busySlower) || strings.Contains(fastest, "/r/"+other) {
 		t.Errorf("qwen3:8b's busy-only Fastest history: %s", fastest)
 	}
 	if !strings.Contains(fastest, `<span class="margin">(-5.4`) || strings.Count(fastest, `>busy</a>)`) != 2 || strings.Contains(fastest, "No passing runs") {
