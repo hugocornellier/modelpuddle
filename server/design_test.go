@@ -29,7 +29,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 	body, _ := io.ReadAll(guest.Body)
 	guest.Body.Close()
-	if !strings.Contains(string(body), "Sign in with Google") || strings.Contains(string(body), "Connected CLIs") || !strings.Contains(string(body), "easy") || !strings.Contains(string(body), "Title") {
+	if !strings.Contains(string(body), `<a href="/auth/google/start" data-turbo="false">Sign in</a>`) || strings.Contains(string(body), "Connected CLIs") || !strings.Contains(string(body), "easy") || !strings.Contains(string(body), "Title") {
 		t.Fatal("guest shell or real challenge fields missing")
 	}
 	csp := guest.Header.Get("Content-Security-Policy")
@@ -80,7 +80,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 	afterBody, _ := io.ReadAll(after.Body)
 	after.Body.Close()
-	if strings.Contains(string(afterBody), "Connected CLIs") || !strings.Contains(string(afterBody), "Sign in with Google") {
+	if strings.Contains(string(afterBody), "Connected CLIs") || !strings.Contains(string(afterBody), `<a href="/auth/google/start" data-turbo="false">Sign in</a>`) {
 		t.Fatal("signout left session active")
 	}
 	for _, path := range []string{"/missing", "/c/missing", "/r/missing"} {

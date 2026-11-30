@@ -90,11 +90,12 @@ func TestImportUnranked(t *testing.T) {
 }
 
 // The "Tested, not ranked" section lists each model with its reason, detail, date and status
-// under the home and minimal /bench boards, leaves out a model that has board runs, is absent
-// with no rows and on the guided board, and /about explains it.
+// under the full overall board (/leaderboard) and the minimal /bench board, never on the home
+// page; it leaves out a model that has board runs, is absent with no rows and on the guided board,
+// and /about explains it.
 func TestTestedNotRankedSection(t *testing.T) {
 	env := newBenchEnv(t)
-	if page := env.get("/"); strings.Contains(page, `id="tested-not-ranked"`) {
+	if page := env.get("/leaderboard"); strings.Contains(page, `id="tested-not-ranked"`) {
 		t.Fatal("no section without rows")
 	}
 	env.bench(env.alice, benchOpts{model: "benched:7b", patch: []byte(fixPatch)})
@@ -105,7 +106,7 @@ func TestTestedNotRankedSection(t *testing.T) {
 	if !strings.Contains(out.String(), "add benched:7b: engine-error, final, tested 2026-11-20 (it has 1 graded run on the board, so the section does not show it)") {
 		t.Errorf("import must say a benched model is hidden: %q", out.String())
 	}
-	for _, path := range []string{"/", "/bench", "/bench?preset=minimal"} {
+	for _, path := range []string{"/leaderboard", "/bench", "/bench?preset=minimal"} {
 		page := env.get(path)
 		i := strings.Index(page, `<section id="tested-not-ranked" class="tested-not-ranked">`)
 		if i < 0 {
@@ -133,6 +134,9 @@ func TestTestedNotRankedSection(t *testing.T) {
 	if page := env.get("/bench?preset=guided"); strings.Contains(page, `id="tested-not-ranked"`) {
 		t.Error("the guided board has no tested, not ranked section")
 	}
+	if page := env.get("/"); strings.Contains(page, `id="tested-not-ranked"`) {
+		t.Error("the home page shows only the board's top rows, without the section")
+	}
 	about := env.get("/about")
 	if !strings.Contains(about, `<div id="tested-not-ranked"><dt>Tested, not ranked</dt>`) || !strings.Contains(about, "until its Ollama build or our harness changes; then it can be retested") || !strings.Contains(about, "Once a model has benchmark runs, it is on the board and leaves the list.") {
 		t.Error("/about must explain tested, not ranked and retesting")
@@ -140,7 +144,7 @@ func TestTestedNotRankedSection(t *testing.T) {
 	if _, e := env.db.Exec("DELETE FROM unranked_models WHERE model!='benched:7b'"); e != nil {
 		t.Fatal(e)
 	}
-	if page := env.get("/"); strings.Contains(page, `id="tested-not-ranked"`) {
+	if page := env.get("/leaderboard"); strings.Contains(page, `id="tested-not-ranked"`) {
 		t.Error("with only benched models listed, the section is not shown")
 	}
 }

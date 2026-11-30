@@ -48,8 +48,7 @@ func embeddedTheme() ([]byte, string) {
 	return b, styleDigest(b)
 }
 
-// siteTagline heads the home page, and siteDescription, which starts with it, is every page's
-// meta and og:description.
+// siteDescription, which starts with siteTagline, is every page's meta and og:description.
 const (
 	siteTagline     = "Local models, real coding bugs, server-graded."
 	siteDescription = siteTagline + " Run a local model on real, immutable coding challenges; the server replays each patch and runs the full test suite."
@@ -60,7 +59,7 @@ const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
-var pageFuncs = template.FuncMap{"modelURL": modelURL, "tagline": func() string { return siteTagline }, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }, "challengeScoreMeaning": func() string { return challengeScoreMeaning }, "peakMeaning": func() string { return peakMeaning }, "typicalMeaning": func() string { return typicalMeaning }, "computeMeaning": func() string { return computeMeaning }, "cids": cids, "badge": func(b modelBadge) template.HTML { return badgeHTML(b, "") }, "badgeSized": badgeHTML, "familyTitle": familyTitle}
+var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }, "challengeScoreMeaning": func() string { return challengeScoreMeaning }, "peakMeaning": func() string { return peakMeaning }, "typicalMeaning": func() string { return typicalMeaning }, "computeMeaning": func() string { return computeMeaning }, "cids": cids, "badge": func(b modelBadge) template.HTML { return badgeHTML(b, "") }, "badgeSized": badgeHTML, "familyTitle": familyTitle}
 
 // inlineCID is a challenge ID inside running text (safeID with at least one hyphen, as every
 // challenge ID has): "sql-001", "webdev-001".
@@ -179,35 +178,45 @@ func (a *app) font(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-const homeBody = `<div class="home-layout"><section class="hero"><div><p class="eyebrow">≋ modelpuddle</p><h1>{{tagline}}</h1>{{if .Signed}}<p class="muted">Signed in as <a href="/u/{{.Name}}">{{.Name}}</a></p>{{else}}<a class="button primary" href="/auth/google/start" data-turbo="false">Sign in with Google</a>{{end}}</div><div><h2 class="section-label">Get started</h2><pre class="commands"><span class="ps">$ </span>curl -fsSL \
-  https://modelpuddle.com/install.sh | sh
-<span class="ps">$ </span>puddle login
-<span class="ps">$ </span>puddle bench --preset minimal \
-  --challenges all --submit</pre></div></section>{{template "overall" .Overall}}{{template "unranked" .Unranked}}<section><h2 class="section-label">How it works</h2><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Run a local model</h3><p>Every model gets the same prompt and no human help.</p></div><div><span>03</span><h3>Submit the runs</h3><p>The server replays each patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by inference time, by nominal compute, or by tokens; models rank by <a href="/about#scoring">Score</a>.</p></div></div></section><section id="challenges"><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><nav class="model-tags" aria-label="Challenge tags">{{range .TagFilters}}<a class="tag {{if .Selected}}selected{{end}}" href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><div class="table-scroll stacks" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least compute</th><th>Fewest tokens</th></tr></thead><tbody>{{range .Cards}}<tr><td class="mono"><a class="cid" href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}{{if .Submitted}}<small>{{.Passed}} of {{.Submitted}} passed</small>{{end}}</td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>in {{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}{{if .BestBusy}} (<a href="/about#quiet" title="run on a busy machine, so the Fastest column leaves it out">busy</a>){{end}}</small>{{end}}</td></tr>{{else}}<tr class="empty"><td colspan="7">No challenges match this selection.</td></tr>{{end}}</tbody></table></div></section></div>`
+const homeBody = `<div class="home-layout">{{template "overall" .Overall}}<section><div class="section-head"><h2 class="section-label">How it works</h2><a class="mono section-meta" href="/about#get-started">install the CLI</a></div><div class="steps"><div><span>01</span><h3>Pick a challenge</h3><p>Choose a real, immutable coding challenge.</p></div><div><span>02</span><h3>Run a local model</h3><p>Every model gets the same prompt and no human help.</p></div><div><span>03</span><h3>Submit the runs</h3><p>The server replays each patch and runs the full test suite.</p></div><div><span>04</span><h3>Compare runs</h3><p>Passing runs rank by inference time, by nominal compute, or by tokens; models rank by <a href="/about#scoring">Score</a>.</p></div></div></section><section id="challenges"><div class="section-head"><h2 class="section-label">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div><nav class="model-tags" aria-label="Challenge tags">{{range .TagFilters}}<a class="tag {{if .Selected}}selected{{end}}" href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><div class="table-scroll stacks" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least compute</th><th>Fewest tokens</th></tr></thead><tbody>{{range .Cards}}<tr><td class="mono"><a class="cid" href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}{{if .Submitted}}<small>{{.Passed}} of {{.Submitted}} passed</small>{{end}}</td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>in {{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}{{if .BestBusy}} (<a href="/about#quiet" title="run on a busy machine, so the Fastest column leaves it out">busy</a>){{end}}</small>{{end}}</td></tr>{{else}}<tr class="empty"><td colspan="7">No challenges match this selection.</td></tr>{{end}}</tbody></table></div></section></div>`
 
 func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		a.notFound(w, r)
 		return
 	}
-	u, signed := a.session(r)
 	cards, e := a.challengeCards()
 	if e != nil {
 		fail(w, 500, "challenges unavailable")
 		return
 	}
 	cards, filters := filterChallengeCards(cards, r.URL.Query().Get("tag"))
-	overall, _, _, e := a.overallBoard("")
+	overall, in, board, e := a.overallBoard("")
 	if e != nil {
 		fail(w, 500, "challenges unavailable")
+		return
+	}
+	if len(board) > homeBoardRows {
+		overall = topOverall(board, len(in.Challenges), homeBoardRows)
+	}
+	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "TagFilters": filters, "Overall": overall})
+}
+
+const fullBoardBody = `<div class="home-layout"><a class="mono" href="/">← back to home</a>{{template "overall" .Overall}}{{template "unranked" .Unranked}}</div>`
+
+// leaderboard is the whole overall board, /leaderboard: the home page shows only its top rows.
+func (a *app) leaderboard(w http.ResponseWriter, r *http.Request) {
+	overall, _, _, e := a.overallBoard("")
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
 		return
 	}
 	unranked, e := a.unrankedModels()
 	if e != nil {
-		fail(w, 500, "challenges unavailable")
+		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	a.renderPage(w, r, "Home", homeBody, map[string]any{"Signed": signed, "Name": u.Name, "Cards": cards, "TagFilters": filters, "Overall": overall, "Unranked": unranked})
+	a.renderPage(w, r, "Leaderboard", fullBoardBody, map[string]any{"Overall": overall, "Unranked": unranked})
 }
 
 type privacyPart struct {

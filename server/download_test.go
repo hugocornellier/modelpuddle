@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestDownloadRoutesAndHomeInstallCommand(t *testing.T) {
+func TestDownloadRoutesAndAboutInstallCommand(t *testing.T) {
 	c, db, _ := deleteFixture(t)
 	a := &app{c: c, db: db, pending: map[string]authPending{}, limits: map[string]bucket{}}
 	get := func(path string) *httptest.ResponseRecorder {
@@ -22,8 +22,8 @@ func TestDownloadRoutesAndHomeInstallCommand(t *testing.T) {
 	if before := get("/download/latest.json"); before.Code != 404 || !strings.Contains(before.Body.String(), "No release is available") || !strings.HasPrefix(before.Header().Get("Content-Type"), "text/plain") {
 		t.Fatal("unpublished release did not return a plain 404")
 	}
-	if home := get("/"); home.Code != 200 || !strings.Contains(home.Body.String(), "curl -fsSL \\\n  https://modelpuddle.com/install.sh | sh\n<span class=\"ps\">$ </span>puddle login\n<span class=\"ps\">$ </span>puddle bench --preset minimal \\\n  --challenges all --submit</pre>") || strings.Contains(home.Body.String(), "puddle submit --last --blind</pre>") {
-		t.Fatal("home install instructions missing or out of order")
+	if about := get("/about"); about.Code != 200 || !strings.Contains(about.Body.String(), "curl -fsSL \\\n  https://modelpuddle.com/install.sh | sh\n<span class=\"ps\">$ </span>puddle login\n<span class=\"ps\">$ </span>puddle bench --preset minimal \\\n  --challenges all --submit</pre>") || strings.Contains(about.Body.String(), "puddle submit --last --blind</pre>") {
+		t.Fatal("/about install instructions missing or out of order")
 	}
 	if challenge := get("/c/abc-001"); challenge.Code != 200 || strings.Contains(pageWithoutStyle(challenge.Body.String()), "Patch scope") {
 		t.Fatal("challenge still displays Patch scope")

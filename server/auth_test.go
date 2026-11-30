@@ -538,7 +538,7 @@ func TestGoogleNamesNeverBlockSignIn(t *testing.T) {
 			if !generatedNamePattern.MatchString(got) || got == email || got == tc.name || !utf8.ValidString(got) {
 				t.Fatalf("stored name %q, Google claim %q, email %q", got, tc.name, email)
 			}
-			if !strings.Contains(string(page), ">"+got+"</a>") || strings.Contains(string(page), email) || (tc.name != "" && strings.Contains(string(page), tc.name)) {
+			if !strings.Contains(string(page), "<strong>"+got+"</strong>") || !strings.Contains(string(page), `<a href="/u/`+got+`" >Profile</a>`) || strings.Contains(string(page), email) || (tc.name != "" && strings.Contains(string(page), tc.name)) {
 				t.Fatalf("generated display name wrong: %s", page)
 			}
 			if _, err = db.Exec("UPDATE users SET name='ChosenName' WHERE google_sub='google-sub-1'"); err != nil {

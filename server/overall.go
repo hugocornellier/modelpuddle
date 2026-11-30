@@ -693,20 +693,43 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 		return nil, in, nil, e
 	}
 	board := overallScores(in)
-	provisional, sizeUnknown, peakUnknown := 0, false, false
 	for i := range board {
 		board[i].Current = board[i].Model == current
 		board[i].Badge = colors.of(board[i].Model)
-		if board[i].Rank == 0 {
-			provisional++
-		}
-		sizeUnknown = sizeUnknown || (board[i].Solved > 0 && !board[i].HasCompute)
 		if p, ok := in.Peaks[peakKey(board[i].Model)]; ok {
 			board[i].Peak = &p
 		}
-		peakUnknown = peakUnknown || board[i].Peak == nil
 	}
-	return map[string]any{"Rows": board, "Challenges": len(in.Challenges), "Provisional": provisional, "SizeUnknown": sizeUnknown, "PeakUnknown": peakUnknown, "MinRuns": overallMinRuns}, in, board, nil
+	return overallView(board, len(in.Challenges)), in, board, nil
+}
+
+// overallView is the overall board's template data for the rows shown; the notes under the
+// board ("How scoring works") cover only those rows.
+func overallView(rows []overallRow, challenges int) map[string]any {
+	provisional, sizeUnknown, peakUnknown := 0, false, false
+	for _, row := range rows {
+		if row.Rank == 0 {
+			provisional++
+		}
+		sizeUnknown = sizeUnknown || (row.Solved > 0 && !row.HasCompute)
+		peakUnknown = peakUnknown || row.Peak == nil
+	}
+	return map[string]any{"Rows": rows, "Challenges": challenges, "Provisional": provisional, "SizeUnknown": sizeUnknown, "PeakUnknown": peakUnknown, "MinRuns": overallMinRuns}
+}
+
+// homeBoardRows is how many rows of the overall board the home page shows; /leaderboard shows
+// them all.
+const homeBoardRows = 15
+
+// topOverall cuts an overall board to its first n rows (ranked models come first), with Total,
+// the full board's row count, set when rows were cut, which shows the "View more" link.
+func topOverall(board []overallRow, challenges, n int) map[string]any {
+	if len(board) <= n {
+		return overallView(board, challenges)
+	}
+	view := overallView(board[:n], challenges)
+	view["Total"] = len(board)
+	return view
 }
 
 // plural picks the singular or plural word for n.

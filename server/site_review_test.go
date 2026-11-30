@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// /about explains the score and every board word, the nav links it, and the old
-// /leaderboard address sends visitors to the home page's overall board.
-func TestAboutPageAndLeaderboardRedirect(t *testing.T) {
+// /about explains the score and every board word, the nav links it, and /leaderboard is the full
+// overall board's own page (it used to redirect to the home page).
+func TestAboutPageAndLeaderboardPage(t *testing.T) {
 	env := newBenchEnv(t)
 	page := env.get("/about")
 	for _, id := range []string{"scoring", "glossary", "interval", "tied", "quiet", "provisional", "not-ranked", "no-patch", "could-not-run", "seed", "minimal", "nudges", "cap-hit", "compute", "digest", "quant", "thinking", "agentic"} {
@@ -35,8 +35,8 @@ func TestAboutPageAndLeaderboardRedirect(t *testing.T) {
 		t.Fatal(e)
 	}
 	res.Body.Close()
-	if res.StatusCode != http.StatusMovedPermanently || res.Header.Get("Location") != "/#overall" {
-		t.Fatalf("/leaderboard: %d to %q, want 301 to /#overall", res.StatusCode, res.Header.Get("Location"))
+	if res.StatusCode != http.StatusOK || res.Header.Get("Location") != "" {
+		t.Fatalf("/leaderboard: %d to %q, want the full board page, 200", res.StatusCode, res.Header.Get("Location"))
 	}
 }
 
@@ -141,7 +141,7 @@ func TestCommandBoxesCopyAsCommands(t *testing.T) {
 	env := newBenchEnv(t)
 	tags := regexp.MustCompile(`<span class="ps">\$ </span>`)
 	for path, want := range map[string]string{
-		"/":          "curl -fsSL https://modelpuddle.com/install.sh | sh\npuddle login\npuddle bench --preset minimal --challenges all --submit",
+		"/about":     "curl -fsSL https://modelpuddle.com/install.sh | sh\npuddle login\npuddle bench --preset minimal --challenges all --submit",
 		"/c/abc-001": "puddle login\npuddle bench --preset minimal --challenge abc-001 --submit",
 		// The guided board's empty state uses the same box (no inline code wider than a phone).
 		"/bench?preset=guided": "puddle bench --preset guided --challenges all --submit",

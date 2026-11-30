@@ -1,0 +1,111 @@
+package main
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+var boardModelRe = regexp.MustCompile(`<td class="model-name"><span class="model-line">` + badgeAny + `<a class="model-link" href="/model/([^"]+)">`)
+
+// overallSection is the overall board's section of a page, "" when the page has none.
+func overallSection(page string) string {
+	i := strings.Index(page, `<section id="overall"`)
+	if i < 0 {
+		return ""
+	}
+	s := page[i:]
+	return s[:strings.Index(s, "</section>")]
+}
+
+// The home page opens with the overall board, cut to its top 15 rows with a "View more" link to
+// /leaderboard, which shows every row in the same order; the hero, its sign-in button and the
+// install box are gone, the top bar still signs in, and /about has the install commands.
+func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
+	env := newBenchEnv(t)
+	fix, almost := []byte(fixPatch), []byte(almostPatch)
+	for m, solved := range []int{3, 2, 1} {
+		for _, challenge := range []string{"abc-001", "abc-002"} {
+			for i := 0; i < 3; i++ {
+				patch := almost
+				if i < solved {
+					patch = fix
+				}
+				env.bench(env.alice, benchOpts{challenge: challenge, model: "ranked-" + strconv.Itoa(m), patch: patch, tokens: 1000, endFields: quietMachine(true)})
+			}
+		}
+	}
+	for i := 0; i < 12; i++ {
+		env.bench(env.alice, benchOpts{model: "newcomer-" + strconv.Itoa(i), patch: fix, tokens: 500 + 10*i, endFields: quietMachine(true)})
+	}
+
+	// 15 models: the home board shows them all and has no link.
+	home := env.get("/")
+	board := overallSection(home)
+	if got := len(boardModelRe.FindAllStringSubmatch(board, -1)); got != 15 {
+		t.Fatalf("home board with 15 models: %d rows", got)
+	}
+	if strings.Contains(home, "View more") || strings.Contains(home, `class="board-more"`) {
+		t.Error("no View more link while the whole board fits")
+	}
+	inMain := home[strings.Index(home, "<main>"):]
+	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head"><h2 class="section-label">Leaderboard (coding general)</h2>`) {
+		t.Errorf("the home page must open with the board: %.200s", inMain)
+	}
+	for _, gone := range []string{`class="hero"`, "Sign in with Google", "<h1>Local models, real coding bugs, server-graded.</h1>", "Get started", "install.sh | sh", "puddle login", "Overall leaderboard", `id="tested-not-ranked"`} {
+		if strings.Contains(home, gone) {
+			t.Errorf("home still has %q", gone)
+		}
+	}
+	if !strings.Contains(home, `<div class="account"><a href="/auth/google/start" data-turbo="false">Sign in</a></div>`) || !strings.Contains(home, `<a class="mono section-meta" href="/about#get-started">install the CLI</a>`) || !strings.Contains(home, `aria-label="Leaderboard (coding general)"`) {
+		t.Error("home needs the top bar's Sign in, a link to the install commands and the board's label")
+	}
+
+	env.bench(env.alice, benchOpts{model: "newcomer-12", patch: fix, tokens: 900, endFields: quietMachine(true)})
+	env.bench(env.alice, benchOpts{model: "newcomer-13", patch: almost, tokens: 900, endFields: quietMachine(true)})
+
+	full := env.get("/leaderboard")
+	fullBoard := overallSection(full)
+	fullOrder := boardModelRe.FindAllStringSubmatch(fullBoard, -1)
+	if len(fullOrder) != 17 || !strings.Contains(full, "<title>Leaderboard · ModelPuddle</title>") || strings.Contains(full, "View more") {
+		t.Fatalf("/leaderboard must show all 17 rows and no View more: %d rows", len(fullOrder))
+	}
+	for i, want := range []string{"ranked-0", "ranked-1", "ranked-2"} {
+		if fullOrder[i][1] != want {
+			t.Errorf("/leaderboard row %d is %s, want %s", i+1, fullOrder[i][1], want)
+		}
+	}
+	if !strings.Contains(fullBoard, `<h2 class="section-label">Leaderboard (coding general)</h2>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
+		t.Error("/leaderboard needs the same heading, provisional divider, notes and a way home")
+	}
+
+	home = env.get("/")
+	board = overallSection(home)
+	homeOrder := boardModelRe.FindAllStringSubmatch(board, -1)
+	if len(homeOrder) != 15 {
+		t.Fatalf("home board with 17 models: %d rows, want 15", len(homeOrder))
+	}
+	for i := range homeOrder {
+		if homeOrder[i][1] != fullOrder[i][1] {
+			t.Errorf("home row %d is %s, /leaderboard has %s", i+1, homeOrder[i][1], fullOrder[i][1])
+		}
+	}
+	if !strings.Contains(board, `<p class="board-more"><a class="button" href="/leaderboard">View more</a><span class="muted mono">top 15 of 17 models</span></p>`) {
+		t.Error("home needs the View more link under its 15 rows")
+	}
+	if strings.Index(board, `class="board-more"`) < strings.Index(board, "</table>") || strings.Index(board, `class="board-more"`) > strings.Index(board, "<summary>How scoring works</summary>") {
+		t.Error("View more goes between the table and the scoring notes")
+	}
+
+	// The model profile keeps the whole board under the new heading, with no link.
+	profile := overallSection(env.get("/model/newcomer-13"))
+	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "View more") || !strings.Contains(profile, `<h2 class="section-label">Leaderboard (coding general)</h2>`) {
+		t.Errorf("profile board: %d rows, want 17 under the new heading with no View more", got)
+	}
+
+	about := env.get("/about")
+	if !strings.Contains(about, `<h2 id="get-started">Get started</h2>`) || !strings.Contains(about, "https://modelpuddle.com/install.sh | sh\n<span class=\"ps\">$ </span>puddle login\n<span class=\"ps\">$ </span>puddle bench --preset minimal") {
+		t.Error("/about must carry the install commands")
+	}
+}
