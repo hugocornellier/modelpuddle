@@ -199,6 +199,7 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	if len(board) > homeBoardRows {
 		overall = topOverall(board, len(in.Challenges), homeBoardRows)
 	}
+	overall["Lead"] = true // the board heads the page: a larger heading
 	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "TagFilters": filters, "Overall": overall})
 }
 
@@ -216,6 +217,7 @@ func (a *app) leaderboard(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
+	overall["Lead"] = true
 	a.renderPage(w, r, "Leaderboard", fullBoardBody, map[string]any{"Overall": overall, "Unranked": unranked})
 }
 

@@ -20,8 +20,9 @@ func overallSection(page string) string {
 }
 
 // The home page opens with the overall board, cut to its top 15 rows with a "View more" link to
-// /leaderboard, which shows every row in the same order; the hero, its sign-in button and the
-// install box are gone, the top bar still signs in, and /about has the install commands.
+// /leaderboard, which shows every row in the same order, both under a larger heading; the hero,
+// its sign-in button and the install box are gone, the top bar still signs in, and /about has
+// the install commands. The overall board never tags a model thinking; the challenge boards do.
 func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
@@ -37,7 +38,11 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 		}
 	}
 	for i := 0; i < 12; i++ {
-		env.bench(env.alice, benchOpts{model: "newcomer-" + strconv.Itoa(i), patch: fix, tokens: 500 + 10*i, endFields: quietMachine(true)})
+		o := benchOpts{model: "newcomer-" + strconv.Itoa(i), patch: fix, tokens: 500 + 10*i, endFields: quietMachine(true)}
+		if i == 0 {
+			o.think, o.late = true, []map[string]any{thoughtReply}
+		}
+		env.bench(env.alice, o)
 	}
 
 	// 15 models: the home board shows them all and has no link.
@@ -50,7 +55,7 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 		t.Error("no View more link while the whole board fits")
 	}
 	inMain := home[strings.Index(home, "<main>"):]
-	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head"><h2 class="section-label">Leaderboard (coding general)</h2>`) {
+	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head"><h2 class="section-label board-title">Leaderboard (coding general)</h2>`) {
 		t.Errorf("the home page must open with the board: %.200s", inMain)
 	}
 	for _, gone := range []string{`class="hero"`, "Sign in with Google", "<h1>Local models, real coding bugs, server-graded.</h1>", "Get started", "install.sh | sh", "puddle login", "Overall leaderboard", `id="tested-not-ranked"`} {
@@ -76,7 +81,7 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 			t.Errorf("/leaderboard row %d is %s, want %s", i+1, fullOrder[i][1], want)
 		}
 	}
-	if !strings.Contains(fullBoard, `<h2 class="section-label">Leaderboard (coding general)</h2>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
+	if !strings.Contains(fullBoard, `<h2 class="section-label board-title">Leaderboard (coding general)</h2>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
 		t.Error("/leaderboard needs the same heading, provisional divider, notes and a way home")
 	}
 
@@ -98,7 +103,8 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 		t.Error("View more goes between the table and the scoring notes")
 	}
 
-	// The model profile keeps the whole board under the new heading, with no link.
+	// The model profile keeps the whole board under the new heading at its usual size, with no
+	// link.
 	profile := overallSection(env.get("/model/newcomer-13"))
 	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "View more") || !strings.Contains(profile, `<h2 class="section-label">Leaderboard (coding general)</h2>`) {
 		t.Errorf("profile board: %d rows, want 17 under the new heading with no View more", got)
@@ -107,5 +113,18 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 	about := env.get("/about")
 	if !strings.Contains(about, `<h2 id="get-started">Get started</h2>`) || !strings.Contains(about, "https://modelpuddle.com/install.sh | sh\n<span class=\"ps\">$ </span>puddle login\n<span class=\"ps\">$ </span>puddle bench --preset minimal") {
 		t.Error("/about must carry the install commands")
+	}
+
+	tag := `<span class="tag thinking">thinking</span>`
+	for path, board := range map[string]string{"/": board, "/leaderboard": fullBoard, "/model/newcomer-13": profile} {
+		if !strings.Contains(board, `href="/model/newcomer-0"`) || strings.Contains(board, tag) || strings.Contains(board, "thinking") {
+			t.Errorf("%s: the overall board must list newcomer-0 with no thinking tag", path)
+		}
+	}
+	if table := boardTable(t, env.get("/c/abc-001?sort=tokens")); !strings.Contains(table, "<span>newcomer-0</span></a></span> "+tag) {
+		t.Error("the challenge board still tags a run that used thinking")
+	}
+	if page := env.get("/model/newcomer-0"); !strings.Contains(page, `<div class="model-tags"><span class="tag thinking">thinking</span>`) {
+		t.Error("the model profile still tags the model thinking")
 	}
 }
