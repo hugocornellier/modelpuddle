@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -206,19 +207,63 @@ func TestEffScoreExactTieFasterFirst(t *testing.T) {
 	}
 }
 
-// One challenge's bench board (SolveRateOnly) keeps the plain pass rate to one decimal, and
-// efficiency does not touch it.
-func TestEffScoreSolveRateOnlyKeepsOneDecimal(t *testing.T) {
-	in := effBoard(effModel{"m", 14, 1, 1, 1}, effModel{"n", 21, 3600, 1e5, 256})
-	in.SolveRateOnly = true
-	got := map[string]overallRow{}
+// One challenge's bench board uses the same Score over that challenge alone: S is the pass rate
+// there, E comes from the median quiet solved time, the median solved compute and the peak memory.
+// p solves 3 of 4 at the anchors' midpoints (60 s, sqrt(1e5) TFLOP, 16 GB): E 0.5, so
+// 75 × 0.975 = 73.12. r solves as much at the best anchors: 75.00, ahead of p. q solves all 4 at
+// the worst anchors: 95.00, first.
+func TestEffScoreOneChallenge(t *testing.T) {
+	in := overallInput{
+		Challenges: []string{"c1"},
+		Counts:     map[string]map[string]overallCount{"p": {"c1": {4, 3}}, "q": {"c1": {4, 4}}, "r": {"c1": {4, 3}}},
+		Boards:     map[string]map[string][]string{},
+		QuietMS:    map[string]map[string][]int64{"p": {"c1": {20000, 60000, 300000}}, "q": {"c1": {3600000, 3600000, 7200000, 3600000}}, "r": {"c1": {500, 1000, 900}}},
+		SolvedCompute: map[string]map[string][]int64{
+			"p": {"c1": {1e14, int64(math.Round(math.Sqrt(1e5) * 1e12)), 1e17}},
+			"q": {"c1": {1e17, 1e17, 1e17, 1e17}},
+			"r": {"c1": {1e12, 1e12, 1e12}},
+		},
+		Peaks: map[string]peakMemory{"p": {Bytes: 16e9}, "q": {Bytes: 256e9}, "r": {Bytes: 1e9}},
+	}
+	var got []string
 	for _, x := range overallScores(in) {
-		got[x.Model] = x
+		got = append(got, fmt.Sprintf("%d %s %s %.4f", x.Rank, x.Model, x.ScoreText, x.Efficiency))
 	}
-	if m := got["m"]; m.ScoreText != "66.7" || !near(m.Score, 200.0/3) || m.Efficiency != 0 {
-		t.Errorf("m: %+v", m)
+	want := []string{"1 q 95.00 0.0000", "2 r 75.00 1.0000", "3 p 73.12 0.5000"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("one challenge:\n%s", strings.Join(got, "\n"))
 	}
-	if n := got["n"]; n.ScoreText != "100.0" || n.Score != 100 || n.IntervalText != "100.0 to 100.0" {
-		t.Errorf("n: %+v", n)
+}
+
+// The challenge page's Benchmark tab ranks by that Score, from that challenge's runs only: slow
+// is fast on abc-002, which must not count on abc-001's board. fast solves 3 of 3 in 1 s (E 1):
+// 99.99; slow solves 3 of 3 in 60 s (E 0.5): 97.50. Neither has a size or a peak memory reading.
+func TestEffScoreChallengeBoardPage(t *testing.T) {
+	env := newBenchEnv(t)
+	fix := []byte(fixPatch)
+	for range 3 {
+		env.bench(env.alice, benchOpts{challenge: "abc-001", model: "slow", patch: fix, tokens: 1000, ms: 60000, endFields: quietMachine(true)})
+		env.bench(env.alice, benchOpts{challenge: "abc-001", model: "fast", patch: fix, tokens: 1000, ms: 1000, endFields: quietMachine(true)})
+		env.bench(env.alice, benchOpts{challenge: "abc-002", model: "slow", patch: fix, tokens: 1000, ms: 1000, endFields: quietMachine(true)})
+	}
+	page := env.get("/c/abc-001?preset=minimal")
+	i := strings.Index(page, `aria-label="Benchmark"`)
+	if i < 0 {
+		t.Fatal("no Benchmark board")
+	}
+	board := page[i:]
+	board = board[:strings.Index(board, "</table>")]
+	var got []string
+	for _, m := range regexp.MustCompile(`href="/model/([^"]+)"|<span class="token-value mono">([0-9.]+)</span></td>`).FindAllStringSubmatch(board, -1) {
+		got = append(got, m[1]+m[2])
+	}
+	if s := strings.Join(got, " "); s != "fast 99.99 slow 97.50" {
+		t.Errorf("abc-001 board: %q", s)
+	}
+	if p := strings.Join(placesOf(board), " "); p != "1 2" {
+		t.Errorf("places %q", p)
+	}
+	if !strings.Contains(board, `<th title="`+challengeScoreMeaning+`">Score</th>`) {
+		t.Error("the Score header says what a challenge's Score is")
 	}
 }

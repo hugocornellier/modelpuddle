@@ -112,19 +112,6 @@ func TestScorePlacesCompetition(t *testing.T) {
 	}
 }
 
-// One challenge's bench board shows the plain pass rate with one decimal, always: 100.0, 0.0,
-// and 95.238 as 95.2; a half rounds up.
-func TestTenthsTextOneDecimal(t *testing.T) {
-	for score, want := range map[float64]string{100: "100.0", 0: "0.0", 95.238: "95.2", 200.0 / 3: "66.7", 100.0 / 3: "33.3", 12.25: "12.3", 99.96: "100.0", 0.04: "0.0"} {
-		if got := tenthsText(score); got != want {
-			t.Errorf("tenthsText(%v) = %q, want %q", score, got, want)
-		}
-	}
-	if shownTenths(95.238) != 952 || shownTenths(100) != 1000 {
-		t.Error("shownTenths")
-	}
-}
-
 // The live board of 2026-11-27 (12 models, 7 challenges, 3 seeds each): places follow the shown
 // score, and the cascade has 2 runs on webdev-001, so it is provisional. The fixture has no
 // time, compute or peak memory, so every efficiency is 0 and every score is 95% of the solve

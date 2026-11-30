@@ -33,8 +33,9 @@ import (
 // model's rank range, which only the model's profile shows; it redraws S and keeps the
 // model's efficiency, and it never decides a place.
 //
-// One challenge's benchmark board (the challenge page's Benchmark tab) keeps the plain score:
-// the pass rate alone with one decimal (overallInput.SolveRateOnly), ordered and placed as shown.
+// One challenge's benchmark board (the challenge page's Benchmark tab) uses the same score over
+// that one challenge: S is the model's pass rate there, and E comes from that challenge's median
+// quiet solved time, median solved compute and the model's peak memory.
 //
 // The speed and compute ratings, shown on one challenge's bench board only, come from the
 // model's place on each challenge board, scaled from 1 for the first row to 0 for the last (1
@@ -84,7 +85,6 @@ type overallInput struct {
 	QuietMS       map[string]map[string][]int64      // model -> challenge -> inference ms of each quiet solved run
 	Hidden        map[string]map[string]float64      // model -> challenge -> hidden tests passed over its graded runs, 0 to 1 (hiddenCredit)
 	Peaks         map[string]peakMemory              // peakKey(model) -> its shown peak memory (peakMemories)
-	SolveRateOnly bool                               // one challenge's bench board: the score is the pass rate alone, with one decimal
 }
 
 type overallRow struct {
@@ -95,7 +95,7 @@ type overallRow struct {
 	Total                   int // challenges in the scope
 	SolveRate               float64
 	Compute, Speed, Score   float64 // compute and speed are the ratings, 0 to 1
-	Efficiency              float64 // E in the score, 0 to 1 (efficiency); unused with SolveRateOnly
+	Efficiency              float64 // E in the score, 0 to 1 (efficiency)
 	HasCompute              bool    // the model's active parameter count is known
 	ScoreText, RateText     string
 	ComputeText, SpeedText  string      // the speed and compute ratings out of 100, shown only on one challenge's bench board; ComputeText is "" without one
@@ -114,8 +114,8 @@ type overallRow struct {
 	IntervalText            string     // "81.04 to 97.91", shown on the profile only
 	RankRangeText           string     // "rank in redraws #2 to #4", "" when provisional; profile only
 	Tied                    bool       // another ranked model has the same place
-	Shown                   int        // the score as shown (ScoreText), in its last digit: hundredths (shownHundredths), or tenths with SolveRateOnly (shownTenths)
-	order                   float64    // what the board orders by: the unrounded score, or the shown one with SolveRateOnly
+	Shown                   int        // the score as shown (ScoreText), in hundredths (shownHundredths)
+	order                   float64    // what the board orders by: the unrounded score
 	HiddenShare             float64    // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
 	SpeedShown              int        // the speed rating rounded as SpeedText, 0 to 100, a tie-break in boardBefore; -1: no speed value
 	TimeShown               int64      // the typical time as shown (shownTime), in ms; -1: no time
@@ -167,18 +167,6 @@ func scoreText(score float64) string {
 	return fmt.Sprintf("%d.%02d", h/100, h%100)
 }
 
-// shownTenths is a plain pass-rate score (SolveRateOnly) as one challenge's bench board shows
-// it, in tenths: 95.238 is 952 ("95.2"). A half rounds up; the small nudge keeps a score that is
-// exactly a half from rounding down on float error. Places and the board order compare these,
-// so what is shown is what is ranked.
-func shownTenths(score float64) int { return int(math.Floor(score*10 + 0.5 + 1e-9)) }
-
-// tenthsText shows a plain pass-rate score with exactly one decimal: "95.2", "100.0", "0.0".
-func tenthsText(score float64) string {
-	t := shownTenths(score)
-	return fmt.Sprintf("%d.%d", t/10, t%10)
-}
-
 // logScale places v on a log scale from hi (0) to lo (1), clamped to 0 to 1: with lo 1 and hi
 // 3600, 1 s and less is 1, 60 s is 0.5 and an hour or more is 0.
 func logScale(v, lo, hi float64) float64 {
@@ -214,8 +202,8 @@ func efficiencyFactor(e float64) float64 { return 1 - efficiencyShare + efficien
 // scoreMeaning says what an overall score is, in the score's tooltip and on the profile.
 const scoreMeaning = "solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 5%; max 99.99"
 
-// solveRateMeaning says what the score is on one challenge's bench board (SolveRateOnly).
-const solveRateMeaning = "share of runs solved on this challenge"
+// challengeScoreMeaning says what the score is on one challenge's bench board.
+const challengeScoreMeaning = "solve rate on this challenge first; its speed, compute and peak memory there move it by up to 5%; max 99.99"
 
 // placeTitle explains a place in its tooltip.
 func placeTitle(tied bool) string {
@@ -229,7 +217,7 @@ func placeTitle(tied bool) string {
 // boardKey is what boardBefore orders a board row by.
 type boardKey struct {
 	Ranked bool
-	Score  float64 // the unrounded score, or the shown one on a SolveRateOnly board
+	Score  float64 // the unrounded score
 	Time   int64   // the shown typical time in ms (shownTime), shorter is faster; -1: no time
 	Speed  int     // the shown speed rating, 0 to 100 (higher is faster); -1: no speed value
 	Hidden float64 // the hidden share (hiddenShare)
@@ -484,14 +472,9 @@ func overallScores(in overallInput) []overallRow {
 			gb = float64(p.Bytes) / 1e9
 		}
 		x.Score, _ = passRateScore(counts, in.Challenges)
-		if in.SolveRateOnly {
-			x.Shown, x.ScoreText = shownTenths(x.Score), tenthsText(x.Score)
-			x.order = float64(x.Shown)
-		} else {
-			x.Efficiency = efficiency(seconds, tflop, gb)
-			x.Score *= efficiencyFactor(x.Efficiency)
-			x.Shown, x.ScoreText, x.order = shownHundredths(x.Score), scoreText(x.Score), x.Score
-		}
+		x.Efficiency = efficiency(seconds, tflop, gb)
+		x.Score *= efficiencyFactor(x.Efficiency)
+		x.Shown, x.ScoreText, x.order = shownHundredths(x.Score), scoreText(x.Score), x.Score
 		x.HiddenShare = hiddenShare(counts, in.Hidden[model], in.Challenges)
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
@@ -519,19 +502,14 @@ func overallScores(in overallInput) []overallRow {
 		isRanked[x.Model] = ranked(x)
 	}
 	factors := map[string]float64{}
-	if !in.SolveRateOnly {
-		for _, x := range rows {
-			factors[x.Model] = efficiencyFactor(x.Efficiency)
-		}
+	for _, x := range rows {
+		factors[x.Model] = efficiencyFactor(x.Efficiency)
 	}
 	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked, factors)
 	for i := range rows {
 		x, s := &rows[i], stats[rows[i].Model]
 		x.Low, x.High, x.RankLow, x.RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
 		x.IntervalText, x.RankRangeText = intervalText(s.Low, s.High), rankRangeText(s.RankLow, s.RankHigh)
-		if in.SolveRateOnly {
-			x.IntervalText = tenthsText(s.Low) + " to " + tenthsText(s.High)
-		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
