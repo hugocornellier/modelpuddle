@@ -114,8 +114,8 @@ func TestScorePlacesCompetition(t *testing.T) {
 
 // The live board of 2026-11-27 (12 models, 7 challenges, 3 seeds each): places follow the shown
 // score, and the cascade has 2 runs on webdev-001, so it is provisional. The fixture has no
-// time, compute or peak memory, so every efficiency is 0 and every score is 95% of the solve
-// rate: the three models at 90.5% solved still share =2 at 85.95. The interval stays on each row
+// time, compute or peak memory, so every efficiency is 0 and every score is 90% of the solve
+// rate: the three models at 90.5% solved still share =2 at 81.42. The interval stays on each row
 // for the profile, scaled the same way.
 func TestLivePlaces(t *testing.T) {
 	in := liveBoardInput()
@@ -131,10 +131,10 @@ func TestLivePlaces(t *testing.T) {
 		got = append(got, place+" "+r.Model+" "+r.ScoreText+" "+r.IntervalText)
 	}
 	want := []string{
-		"1 muse-glimmer:30b 95.00 95.00 to 95.00", "=2 gemma4:12b 85.95 67.85 to 95.00", "=2 glm-4.7-flash 85.95 63.33 to 95.00", "=2 qwen3.5:9b 85.95 63.33 to 95.00",
-		"5 ornith:9b 72.38 49.76 to 90.47", "6 qwen3.5:4b 63.33 36.19 to 85.95", "7 qwen3:4b-instruct 45.23 18.09 to 72.38", "8 qwen3:8b 36.19 9.04 to 67.85",
-		"9 nemotron-3-nano:4b 27.14 4.52 to 58.80", "10 gemma4:e2b 22.61 4.52 to 45.23", "11 llama3.2:3b 0.00 0.00 to 0.00",
-		"prov. nemotron-cascade-2:30b 90.47 76.90 to 95.00",
+		"1 muse-glimmer:30b 90.00 90.00 to 90.00", "=2 gemma4:12b 81.42 64.28 to 90.00", "=2 glm-4.7-flash 81.42 60.00 to 90.00", "=2 qwen3.5:9b 81.42 60.00 to 90.00",
+		"5 ornith:9b 68.57 47.14 to 85.71", "6 qwen3.5:4b 60.00 34.28 to 81.42", "7 qwen3:4b-instruct 42.85 17.14 to 68.57", "8 qwen3:8b 34.28 8.57 to 64.28",
+		"9 nemotron-3-nano:4b 25.71 4.28 to 55.71", "10 gemma4:e2b 21.42 4.28 to 42.85", "11 llama3.2:3b 0.00 0.00 to 0.00",
+		"prov. nemotron-cascade-2:30b 85.71 72.85 to 90.00",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("board:\n%s", strings.Join(got, "\n"))
@@ -162,7 +162,7 @@ func TestPlainScoreOnPages(t *testing.T) {
 	cell := func(score string) string { return `<td><span class="token-value mono">` + score + `</span></td>` }
 	for _, path := range []string{"/", "/bench", "/model/weak"} {
 		page := env.get(path)
-		for _, want := range []string{solid, tied, cell("95.00"), cell("0.00"), `href="/about#tied"`, `<th>Place</th>`} {
+		for _, want := range []string{solid, tied, cell("90.00"), cell("0.00"), `href="/about#tied"`, `<th>Place</th>`} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s lacks %q", path, want)
 			}
@@ -172,7 +172,7 @@ func TestPlainScoreOnPages(t *testing.T) {
 		}
 		board := page[strings.Index(page, "<table"):]
 		board = board[:strings.Index(board, "</table>")]
-		for _, gone := range []string{"score-interval", "above-note", "clearly above", " to 95.00", "redraws", "95%", "runs passed", "no run passed"} {
+		for _, gone := range []string{"score-interval", "above-note", "clearly above", " to 90.00", "redraws", "95%", "runs passed", "no run passed"} {
 			if strings.Contains(board, gone) {
 				t.Errorf("%s: the board's cells must not show %q", path, gone)
 			}
@@ -181,7 +181,7 @@ func TestPlainScoreOnPages(t *testing.T) {
 	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="shared: another model has the same score · `+rule+`">=2 of 3</dd><dd class="score-summary">Score 0.00. 95% range 0.00 to 0.00 over 6 runs. Rerun with other seeds, it would likely place #2.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring"`) {
 		t.Error("the profile must give the tied place, the score with its range and runs, and the rank in redraws")
 	}
-	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="`+rule+`">1 of 3</dd><dd class="score-summary">Score 95.00. 95% range 95.00 to 95.00 over 6 runs. Rerun with other seeds, it would likely place #1.</dd>`) {
+	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="`+rule+`">1 of 3</dd><dd class="score-summary">Score 90.00. 95% range 90.00 to 90.00 over 6 runs. Rerun with other seeds, it would likely place #1.</dd>`) {
 		t.Error("an untied profile")
 	}
 	about := env.get("/about")

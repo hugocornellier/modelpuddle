@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The overall Score is 100 × solve rate × (0.95 + 0.05 × E), E the equal-weight mean of speed,
+// The overall Score is 100 × solve rate × (0.90 + 0.10 × E), E the equal-weight mean of speed,
 // compute and peak memory, each on a log scale between fixed anchors.
 
 // effModel is one model on a 7-challenge, 3-seed board: how many seeds it solves (21 is all),
@@ -89,7 +89,7 @@ func TestEffScoreLogScaleAndClamp(t *testing.T) {
 			t.Errorf("logScale(%v, %v, %v) = %v, want %v", c.v, c.lo, c.hi, got, c.want)
 		}
 	}
-	if speedLo != 1 || speedHi != 3600 || computeLo != 1 || computeHi != 1e5 || peakLo != 1 || peakHi != 256 || !near(speedWeight+computeWeight+peakWeight, 1) || efficiencyShare != 0.05 {
+	if speedLo != 1 || speedHi != 3600 || computeLo != 1 || computeHi != 1e5 || peakLo != 1 || peakHi != 256 || !near(speedWeight+computeWeight+peakWeight, 1) || efficiencyShare != 0.10 {
 		t.Error("anchors, weights or share changed")
 	}
 }
@@ -112,8 +112,8 @@ func TestEffScoreMissingMetricRenormalized(t *testing.T) {
 			t.Errorf("efficiency(%v, %v, %v) = %v, want %v", c.seconds, c.tflop, c.gb, got, c.want)
 		}
 	}
-	if !near(efficiencyFactor(0), 0.95) || !near(efficiencyFactor(1), 1) || !near(efficiencyFactor(0.5), 0.975) {
-		t.Error("efficiencyFactor is 0.95 + 0.05 × E")
+	if !near(efficiencyFactor(0), 0.90) || !near(efficiencyFactor(1), 1) || !near(efficiencyFactor(0.5), 0.95) {
+		t.Error("efficiencyFactor is 0.90 + 0.10 × E")
 	}
 }
 
@@ -148,7 +148,7 @@ func TestEffScoreZeroSolvedAndTop(t *testing.T) {
 }
 
 // The live top four all solve 21/21; efficiency now orders them, each in its own place:
-// flint 97.78, inkling 97.52, nemotron-cascade 97.39, muse-glimmer 97.17.
+// flint 95.57, inkling 95.05, nemotron-cascade 94.79, muse-glimmer 94.35.
 func TestEffScoreTopFourOrdered(t *testing.T) {
 	rows := overallScores(effBoard(effTopFour[3], effTopFour[1], effTopFour[2], effTopFour[0]))
 	var got []string
@@ -159,10 +159,10 @@ func TestEffScoreTopFourOrdered(t *testing.T) {
 		}
 	}
 	want := []string{
-		"1 false flint:40b 97.78",
-		"2 false inkling-2-mini 97.52",
-		"3 false nemotron-cascade-2:30b 97.39",
-		"4 false muse-glimmer:30b 97.17",
+		"1 false flint:40b 95.57",
+		"2 false inkling-2-mini 95.05",
+		"3 false nemotron-cascade-2:30b 94.79",
+		"4 false muse-glimmer:30b 94.35",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("top four:\n%s", strings.Join(got, "\n"))
@@ -170,10 +170,11 @@ func TestEffScoreTopFourOrdered(t *testing.T) {
 }
 
 // A model that misses one seed of 21 but has perfect efficiency (1 s, 1 TFLOP, 1 GB) scores
-// 100 × (6 + 2/3)/7 = 95.23. That stays under every live 21/21 model (97.17 and up). It only
-// outranks a 21/21 model whose efficiency is under 0.0476, here one at the worst anchors (1 hour,
-// 100,000 TFLOP, 256 GB), which scores 95.00.
-func TestEffScoreNearPerfectEfficiencyBelowFullSolvers(t *testing.T) {
+// 100 × (6 + 2/3)/7 = 95.23. It outranks every 21/21 model whose efficiency is under 0.5238:
+// of the live top four, only flint (E 0.558, 95.57) stays ahead; inkling (95.05),
+// nemotron-cascade (94.79) and muse-glimmer (94.35) fall below it. A 21/21 model at the worst
+// anchors (1 hour, 100,000 TFLOP, 256 GB) scores the floor, 90.00.
+func TestEffScorePerfectTwentyAmongFullSolvers(t *testing.T) {
 	models := append([]effModel{}, effTopFour...)
 	models = append(models, effModel{"perfect-20", 20, 1, 1, 1}, effModel{"worst-21", 21, 3600, 1e5, 256})
 	var got []string
@@ -181,18 +182,18 @@ func TestEffScoreNearPerfectEfficiencyBelowFullSolvers(t *testing.T) {
 		got = append(got, fmt.Sprintf("%d %s %s", x.Rank, x.Model, x.ScoreText))
 	}
 	want := []string{
-		"1 flint:40b 97.78",
-		"2 inkling-2-mini 97.52",
-		"3 nemotron-cascade-2:30b 97.39",
-		"4 muse-glimmer:30b 97.17",
-		"5 perfect-20 95.23",
-		"6 worst-21 95.00",
+		"1 flint:40b 95.57",
+		"2 perfect-20 95.23",
+		"3 inkling-2-mini 95.05",
+		"4 nemotron-cascade-2:30b 94.79",
+		"5 muse-glimmer:30b 94.35",
+		"6 worst-21 90.00",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("board:\n%s", strings.Join(got, "\n"))
 	}
-	// The break-even: a 21/21 model passes a perfect 20/21 one once 0.95 + 0.05 E > 20/21.
-	if e := (20.0/21 - 0.95) / 0.05; math.Abs(e-0.0476) > 1e-4 {
+	// The break-even: a 21/21 model passes a perfect 20/21 one once 0.90 + 0.10 E > 20/21.
+	if e := (20.0/21 - 0.90) / 0.10; math.Abs(e-0.5238) > 1e-4 {
 		t.Errorf("break-even E %v", e)
 	}
 }
@@ -210,8 +211,8 @@ func TestEffScoreExactTieFasterFirst(t *testing.T) {
 // One challenge's bench board uses the same Score over that challenge alone: S is the pass rate
 // there, E comes from the median quiet solved time, the median solved compute and the peak memory.
 // p solves 3 of 4 at the anchors' midpoints (60 s, sqrt(1e5) TFLOP, 16 GB): E 0.5, so
-// 75 × 0.975 = 73.12. r solves as much at the best anchors: 75.00, ahead of p. q solves all 4 at
-// the worst anchors: 95.00, first.
+// 75 × 0.95 = 71.25. r solves as much at the best anchors: 75.00, ahead of p. q solves all 4 at
+// the worst anchors: 90.00, first.
 func TestEffScoreOneChallenge(t *testing.T) {
 	in := overallInput{
 		Challenges: []string{"c1"},
@@ -229,7 +230,7 @@ func TestEffScoreOneChallenge(t *testing.T) {
 	for _, x := range overallScores(in) {
 		got = append(got, fmt.Sprintf("%d %s %s %.4f", x.Rank, x.Model, x.ScoreText, x.Efficiency))
 	}
-	want := []string{"1 q 95.00 0.0000", "2 r 75.00 1.0000", "3 p 73.12 0.5000"}
+	want := []string{"1 q 90.00 0.0000", "2 r 75.00 1.0000", "3 p 71.25 0.5000"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("one challenge:\n%s", strings.Join(got, "\n"))
 	}
@@ -237,7 +238,7 @@ func TestEffScoreOneChallenge(t *testing.T) {
 
 // The challenge page's Benchmark tab ranks by that Score, from that challenge's runs only: slow
 // is fast on abc-002, which must not count on abc-001's board. fast solves 3 of 3 in 1 s (E 1):
-// 99.99; slow solves 3 of 3 in 60 s (E 0.5): 97.50. Neither has a size or a peak memory reading.
+// 99.99; slow solves 3 of 3 in 60 s (E 0.5): 95.00. Neither has a size or a peak memory reading.
 func TestEffScoreChallengeBoardPage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix := []byte(fixPatch)
@@ -257,7 +258,7 @@ func TestEffScoreChallengeBoardPage(t *testing.T) {
 	for _, m := range regexp.MustCompile(`href="/model/([^"]+)"|<span class="token-value mono">([0-9.]+)</span></td>`).FindAllStringSubmatch(board, -1) {
 		got = append(got, m[1]+m[2])
 	}
-	if s := strings.Join(got, " "); s != "fast 99.99 slow 97.50" {
+	if s := strings.Join(got, " "); s != "fast 99.99 slow 95.00" {
 		t.Errorf("abc-001 board: %q", s)
 	}
 	if p := strings.Join(placesOf(board), " "); p != "1 2" {

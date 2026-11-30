@@ -14,7 +14,7 @@ import (
 
 // The live board reads as places on the shown score, each Score cell one number, and the
 // provisional model sits under its own divider. The fixture has no time, compute or peak
-// memory, so every Score is 95% of the solve rate and the three at 90.5% still share =2.
+// memory, so every Score is 90% of the solve rate and the three at 90.5% still share =2.
 func TestLiveBoardPlacesRead(t *testing.T) {
 	var got []string
 	for _, r := range overallScores(liveBoardInput()) {
@@ -31,19 +31,19 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 		got = append(got, place+" "+r.Model+" "+r.ScoreText)
 	}
 	want := []string{
-		"1 muse-glimmer:30b 95.00",
-		"=2 gemma4:12b 85.95",
-		"=2 glm-4.7-flash 85.95",
-		"=2 qwen3.5:9b 85.95",
-		"5 ornith:9b 72.38",
-		"6 qwen3.5:4b 63.33",
-		"7 qwen3:4b-instruct 45.23",
-		"8 qwen3:8b 36.19",
-		"9 nemotron-3-nano:4b 27.14",
-		"10 gemma4:e2b 22.61",
+		"1 muse-glimmer:30b 90.00",
+		"=2 gemma4:12b 81.42",
+		"=2 glm-4.7-flash 81.42",
+		"=2 qwen3.5:9b 81.42",
+		"5 ornith:9b 68.57",
+		"6 qwen3.5:4b 60.00",
+		"7 qwen3:4b-instruct 42.85",
+		"8 qwen3:8b 34.28",
+		"9 nemotron-3-nano:4b 25.71",
+		"10 gemma4:e2b 21.42",
 		"11 llama3.2:3b 0.00",
 		"-- Provisional (not placed)",
-		"prov. nemotron-cascade-2:30b 90.47",
+		"prov. nemotron-cascade-2:30b 85.71",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("board:\n%s", strings.Join(got, "\n"))
@@ -55,7 +55,7 @@ func TestLiveBoardPlacesRead(t *testing.T) {
 		if r.Model == "glm-4.7-flash" && r.PlaceTitle() != "shared: another model has the same score · place = 1 + the number of models with a higher score" {
 			t.Errorf("glm place tooltip: %q", r.PlaceTitle())
 		}
-		if r.Model == "nemotron-cascade-2:30b" && (r.ProvisionalDetail != "only 2 runs on webdev-001" || r.ScoreSummary() != "Score 90.47. 95% range 76.90 to 95.00 over 20 runs on 7 of 7 challenges.") {
+		if r.Model == "nemotron-cascade-2:30b" && (r.ProvisionalDetail != "only 2 runs on webdev-001" || r.ScoreSummary() != "Score 85.71. 95% range 72.85 to 90.00 over 20 runs on 7 of 7 challenges.") {
 			t.Errorf("cascade provisional detail %q, summary %q", r.ProvisionalDetail, r.ScoreSummary())
 		}
 	}
@@ -461,7 +461,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	}
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
-	runs := `<td><span class="token-value mono">95.00</span></td>`
+	runs := `<td><span class="token-value mono">90.00</span></td>`
 	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="8">Provisional (not placed)</td></tr>`} {
 		page := env.get(path)
 		i, j, k := strings.Index(page, `href="/model/ranked"`), strings.Index(page, divider), strings.Index(page, `href="/model/newcomer"`)
@@ -474,7 +474,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 			t.Errorf("%s: no interval or run line under a Score", path)
 		}
 	}
-	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 95.00. 95% range 95.00 to 95.00 over 2 runs on 1 of 2 challenges.</dd>`) {
+	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 90.00. 95% range 90.00 to 90.00 over 2 runs on 1 of 2 challenges.</dd>`) {
 		t.Error("the provisional profile must say why, and how few runs its score rests on")
 	}
 	// Too many gaps to list one by one: both reasons are counted.

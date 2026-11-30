@@ -59,7 +59,7 @@ const overallMinRuns = 3 // graded runs (seeds) a model needs on each challenge 
 // The efficiency in the score: how much it can weigh, and each metric's weight and log-scale
 // anchors. A value at lo or better scores 1, at hi or worse 0 (logScale).
 const (
-	efficiencyShare = 0.05 // the most efficiency moves a score, as a share of its value
+	efficiencyShare = 0.10 // the most efficiency moves a score, as a share of its value
 
 	speedWeight, speedLo, speedHi       = 1.0 / 3, 1.0, 3600.0 // typical time, in seconds
 	computeWeight, computeLo, computeHi = 1.0 / 3, 1.0, 1e5    // typical compute, in TFLOP
@@ -200,10 +200,10 @@ func efficiency(seconds, tflop, gb float64) float64 {
 func efficiencyFactor(e float64) float64 { return 1 - efficiencyShare + efficiencyShare*e }
 
 // scoreMeaning says what an overall score is, in the score's tooltip and on the profile.
-const scoreMeaning = "solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 5%; max 99.99"
+const scoreMeaning = "solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 10%; max 99.99"
 
 // challengeScoreMeaning says what the score is on one challenge's bench board.
-const challengeScoreMeaning = "solve rate on this challenge first; its speed, compute and peak memory there move it by up to 5%; max 99.99"
+const challengeScoreMeaning = "solve rate on this challenge first; its speed, compute and peak memory there move it by up to 10%; max 99.99"
 
 // placeTitle explains a place in its tooltip.
 func placeTitle(tied bool) string {

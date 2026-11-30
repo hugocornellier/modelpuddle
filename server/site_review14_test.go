@@ -157,7 +157,7 @@ func TestOverallPlaceCardThreeLines(t *testing.T) {
 	if strings.Count(card, "<dd") != 3 || strings.Count(card, ">provisional<") != 1 || strings.Contains(card, "(provisional)") || strings.Contains(card, "overall board") {
 		t.Errorf("three lines and one provisional: %s", card)
 	}
-	if !strings.Contains(card, `<dd class="score-summary">Score 95.00. 95% range 95.00 to 95.00 over 1 run on 1 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 5%; max 99.99">how the score works</a></dd>`) {
+	if !strings.Contains(card, `<dd class="score-summary">Score 90.00. 95% range 90.00 to 90.00 over 1 run on 1 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 10%; max 99.99">how the score works</a></dd>`) {
 		t.Errorf("score line and the one link: %s", card)
 	}
 }
