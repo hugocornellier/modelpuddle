@@ -171,6 +171,27 @@ It must print `benchmark: 0`. Then deploy the older server. To roll forward agai
 
 `modelpuddle-server admin peak-memory-uploader add|remove <name> [--yes]` puts a player (by display name, any case) on the peak memory uploader list or takes them off; it prints the player and how many quiet bench runs with a reading at the bench context they have, and the default is a dry run. `admin peak-memory-uploader list` prints the list. On the droplet: `sudo /usr/local/lib/modelpuddle/admin.sh web peak-memory-uploader add 'Hugo Cornellier'`, then append `--yes`.
 
+## Qualifying and v2 rounds
+
+Optional `PUDDLE_V2_QUALIFYING` (comma-separated challenge ids) turns the rounds on; unset, every board, page and JSON output is as before and `/leaderboard/qualifying` and `/leaderboard/v2` redirect (302) to `/leaderboard`. `PUDDLE_V2_CHALLENGES` lists the v2 challenges (default: every published challenge); set, it must include every qualifying challenge and add at least one. `PUDDLE_V2_CUT` (default 20) is how many models of the qualifying round go on to v2, and `PUDDLE_V2_MIN_MODELS` (default 10) how many must have complete v2 results before the home page ranks v2. Ids must be lowercase challenge ids without repeats, and the numbers whole and at least 1; a bad value stops the server at startup. Each round is ranked like the overall board above (Score, Place, `overallMinRuns` graded runs per challenge, the harness floor), over its own challenges only. v2 has started only when every v2 challenge is published and at least one is not a qualifying one; until then no model is complete on v2.
+
+A model is in the top N when it is placed on the qualifying board at place N or better, so every model tied at place N is in. Its stage is `v2 complete` (placed on the v2 board), `v2 in progress` (in the top N, not run on every v2 challenge yet; with `K of M new challenges done` once v2 has started) or `did not qualify for v2` (placed on the qualifying board below the top N). A model that is not placed on the qualifying board has no stage. Nothing is removed: every model keeps its qualifying results.
+
+`GET /leaderboard/qualifying` always ranks the qualifying round, with each model's stage under its name and a divider row `Below the top N: did not qualify for v2` before the first model below the cut. `GET /leaderboard/v2` always ranks v2: the models with complete v2 results are placed by their v2 Score (a complete model below the cut is still placed), then, in qualifying order and without a place, the models in progress, those that did not qualify and the provisional ones, each group under its own divider row, with `qualifying` under their Score (which is their qualifying Score) and `qualifying place N` beside their stage. `GET /` and `GET /leaderboard` show the qualifying board until `PUDDLE_V2_MIN_MODELS` models have complete v2 results and the v2 board from then on; a short note above each board says which round it ranks and links to the other. `/bench` without `preset`/`prompt`, minimal preset, follows the home page's round. The model profile shows the stage under Overall place, and a model not placed on the board the home page shows gets its qualifying place there instead. `/about#rounds` explains the rounds.
+
+`GET /api/rounds` (JSON, `Cache-Control: no-cache`) is `{"enabled":false}` when the rounds are off. Otherwise:
+
+```
+{"enabled":true,"cut":20,"min_models":10,
+ "qualifying_challenges":["dart-001",...],"v2_challenges":["dart-001",...],
+ "v2_started":true,"v2_complete_models":3,"home_board":"qualifying",
+ "models":[{"model":"qwen3:8b","qualifying_complete":true,"qualifying_score":71.43,
+            "qualifying_place":4,"in_top_n":true,"stage":"v2 in progress",
+            "v2_challenges_done":11,"v2_complete":false}, ...]}
+```
+
+`home_board` is `qualifying` or `v2`. `models` lists every model with a board run on a qualifying or v2 challenge, in qualifying board order (placed, then provisional), then models with v2 runs only. `qualifying_complete` is true when the model is placed on the qualifying board (at least `overallMinRuns` graded runs on every qualifying challenge); `qualifying_score` is its Score as the site shows it (two decimals) and `qualifying_place` its place (0 when not placed). `v2_challenges_done` counts the v2 challenges with at least `overallMinRuns` graded runs. `v2_score` and `v2_place` appear only when `v2_complete` is true. `stage` is empty for a model with no stage. `GET /api/rounds?model=<name>` gives `{"cut":20,"model":{...}}` for one model (`model_name`, exact), so a client can ask whether a model with complete qualifying results is in the top N (`in_top_n`); an unknown model is HTTP 404 `{"error":{"code":"model_not_found","message":"model not found"}}`.
+
 ## Challenge tags
 
 `admin set-tags <challenge-id> <tag-id>... [--yes]` replaces the complete tag set in one transaction. Without `--yes`, it prints the current and proposed sets and writes nothing. `admin set-tags <challenge-id> --clear [--yes]` empties the set. Unknown challenge IDs and tag IDs are refused, with the unknown ID in the error. `admin tags [<challenge-id>]` lists tags in vocabulary order for all challenges or the specified one, including untagged challenges as `[]`.
