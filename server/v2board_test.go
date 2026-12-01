@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -207,7 +208,7 @@ func TestV2OffLeavesBoardsAsBefore(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, status, to)
 		}
 	}
-	if body := env.get("/api/rounds"); strings.TrimSpace(body) != `{"enabled":false}` {
+	if body := env.get("/api/rounds"); strings.TrimSpace(body) != `{"bench_harnesses":`+harnessList(t)+`,"enabled":false,"harness_floor":""}` {
 		t.Fatalf("/api/rounds: %s", body)
 	}
 	if about := env.get("/about"); strings.Contains(about, `id="rounds"`) || strings.Contains(about, `id="qualifying"`) {
@@ -304,8 +305,15 @@ func TestV2RoundsAPI(t *testing.T) {
 	env.each("gamma", 1, 3, "q-001", "q-002")
 	env.runs("delta", "q-001", 3, 3)
 	env.runs("epsilon", "n-001", 3, 3) // v2 runs only
+	floor, mode := benchFloor, benchFloorMode
+	t.Cleanup(func() { benchFloor, benchFloorMode = floor, mode })
+	if e := setBenchFloor("0.2.0-dev", ""); e != nil {
+		t.Fatal(e)
+	}
 	var all struct {
 		Enabled              bool          `json:"enabled"`
+		BenchHarnesses       []string      `json:"bench_harnesses"`
+		HarnessFloor         string        `json:"harness_floor"`
 		Cut                  int           `json:"cut"`
 		MinModels            int           `json:"min_models"`
 		QualifyingChallenges []string      `json:"qualifying_challenges"`
@@ -320,6 +328,9 @@ func TestV2RoundsAPI(t *testing.T) {
 	}
 	if !all.Enabled || all.Cut != 2 || all.MinModels != 10 || strings.Join(all.QualifyingChallenges, ",") != "q-001,q-002" || strings.Join(all.V2Challenges, ",") != "n-001,q-001,q-002" || !all.V2Started || all.V2Complete != 1 || all.HomeBoard != "qualifying" {
 		t.Fatalf("settings: %+v", all)
+	}
+	if list, _ := json.Marshal(all.BenchHarnesses); string(list) != harnessList(t) || all.HarnessFloor != "0.2.0-dev" || !strings.Contains(string(list), `"0.2.3-dev","0.2.4-dev"`) {
+		t.Fatalf("harnesses: %s, floor %q", list, all.HarnessFloor)
 	}
 	var got []string
 	for _, m := range all.Models {
@@ -355,4 +366,19 @@ func TestV2RoundsAPI(t *testing.T) {
 	if status, body := env.fetch("/api/rounds?model=nobody"); status != 404 || !strings.Contains(body, `"code":"model_not_found"`) {
 		t.Fatalf("unknown model: %d %s", status, body)
 	}
+}
+
+// harnessList is every bench harness the server takes, oldest first, as JSON.
+func harnessList(t *testing.T) string {
+	t.Helper()
+	var list []string
+	for version := range benchHarnesses {
+		list = append(list, version)
+	}
+	sort.Slice(list, func(i, j int) bool { return versionLess(list[i], list[j]) })
+	b, e := json.Marshal(list)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return string(b)
 }

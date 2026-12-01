@@ -179,10 +179,11 @@ A model is in the top N when it is placed on the qualifying board at place N or 
 
 `GET /leaderboard/qualifying` always ranks the qualifying round, with each model's stage under its name and a divider row `Below the top N: did not qualify for v2` before the first model below the cut. `GET /leaderboard/v2` always ranks v2: the models with complete v2 results are placed by their v2 Score (a complete model below the cut is still placed), then, in qualifying order and without a place, the models in progress, those that did not qualify and the provisional ones, each group under its own divider row, with `qualifying` under their Score (which is their qualifying Score) and `qualifying place N` beside their stage. `GET /` and `GET /leaderboard` show the qualifying board until `PUDDLE_V2_MIN_MODELS` models have complete v2 results and the v2 board from then on; a short note above each board says which round it ranks and links to the other. `/bench` without `preset`/`prompt`, minimal preset, follows the home page's round. The model profile shows the stage under Overall place, and a model not placed on the board the home page shows gets its qualifying place there instead. `/about#rounds` explains the rounds.
 
-`GET /api/rounds` (JSON, `Cache-Control: no-cache`) is `{"enabled":false}` when the rounds are off. Otherwise:
+`GET /api/rounds` (JSON, `Cache-Control: no-cache`) is `{"bench_harnesses":[...],"enabled":false,"harness_floor":"0.2.3-dev"}` when the rounds are off. Otherwise:
 
 ```
-{"enabled":true,"cut":20,"min_models":10,
+{"enabled":true,"bench_harnesses":["0.2.0-dev",...,"0.2.4-dev"],"harness_floor":"0.2.3-dev",
+ "cut":20,"min_models":10,
  "qualifying_challenges":["dart-001",...],"v2_challenges":["dart-001",...],
  "v2_started":true,"v2_complete_models":3,"home_board":"qualifying",
  "models":[{"model":"qwen3:8b","qualifying_complete":true,"qualifying_score":71.43,
@@ -190,7 +191,7 @@ A model is in the top N when it is placed on the qualifying board at place N or 
             "v2_challenges_done":11,"v2_complete":false}, ...]}
 ```
 
-`home_board` is `qualifying` or `v2`. `models` lists every model with a board run on a qualifying or v2 challenge, in qualifying board order (placed, then provisional), then models with v2 runs only. `qualifying_complete` is true when the model is placed on the qualifying board (at least `overallMinRuns` graded runs on every qualifying challenge); `qualifying_score` is its Score as the site shows it (two decimals; for a model that is not placed, over the qualifying challenges it ran, as its provisional row shows) and `qualifying_place` its place (0 when not placed). `v2_challenges_done` counts the v2 challenges with at least `overallMinRuns` graded runs. `v2_score` and `v2_place` appear only when `v2_complete` is true. `stage` is empty for a model with no stage. `GET /api/rounds?model=<name>` gives `{"cut":20,"model":{...}}` for one model (`model_name`, exact), so a client can ask whether a model with complete qualifying results is in the top N (`in_top_n`); an unknown model is HTTP 404 `{"error":{"code":"model_not_found","message":"model not found"}}`.
+`bench_harnesses` lists, oldest first, every bench harness whose runs `POST /api/runs` takes, and `harness_floor` is `PUDDLE_BENCH_MIN_HARNESS` (empty when unset), the oldest one the boards count; both are there with the rounds on or off. `home_board` is `qualifying` or `v2`. `models` lists every model with a board run on a qualifying or v2 challenge, in qualifying board order (placed, then provisional), then models with v2 runs only. `qualifying_complete` is true when the model is placed on the qualifying board (at least `overallMinRuns` graded runs on every qualifying challenge); `qualifying_score` is its Score as the site shows it (two decimals; for a model that is not placed, over the qualifying challenges it ran, as its provisional row shows) and `qualifying_place` its place (0 when not placed). `v2_challenges_done` counts the v2 challenges with at least `overallMinRuns` graded runs. `v2_score` and `v2_place` appear only when `v2_complete` is true. `stage` is empty for a model with no stage. `GET /api/rounds?model=<name>` gives `{"cut":20,"model":{...}}` for one model (`model_name`, exact), so a client can ask whether a model with complete qualifying results is in the top N (`in_top_n`); an unknown model is HTTP 404 `{"error":{"code":"model_not_found","message":"model not found"}}`.
 
 ## Challenge tags
 

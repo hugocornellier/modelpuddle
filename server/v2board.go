@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -397,9 +398,16 @@ func (r *rounds) model(name string) (roundsModel, bool) {
 // round). With no rounds it says only {"enabled":false}.
 func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
+	// Which harnesses POST /api/runs takes as bench runs, and the oldest the boards count: a sweep
+	// driver checks these before it starts, with the rounds on or off.
+	harnesses := make([]string, 0, len(benchHarnesses))
+	for version := range benchHarnesses {
+		harnesses = append(harnesses, version)
+	}
+	sort.Slice(harnesses, func(i, j int) bool { return versionLess(harnesses[i], harnesses[j]) })
 	if !v2On() {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]bool{"enabled": false})
+		json.NewEncoder(w).Encode(map[string]any{"enabled": false, "bench_harnesses": harnesses, "harness_floor": benchFloor})
 		return
 	}
 	x, e := a.loadRounds()
@@ -434,7 +442,7 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"enabled": true, "cut": v2Config.Cut, "min_models": v2Config.MinModels,
+		"enabled": true, "bench_harnesses": harnesses, "harness_floor": benchFloor, "cut": v2Config.Cut, "min_models": v2Config.MinModels,
 		"qualifying_challenges": nonNil(x.Qualifying), "v2_challenges": nonNil(x.V2), "v2_started": x.New > 0,
 		"v2_complete_models": x.Complete, "home_board": home, "models": models,
 	})
