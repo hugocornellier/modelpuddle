@@ -106,6 +106,11 @@ ssh deploy@146.190.218.146 "sudo /usr/local/lib/modelpuddle/grader-selftest.sh /
 
 - Each publish should print `challenge <id> ready`, and each self-test should pass: the
   reference solution passes every hidden test, and the invalid fix fails at least one.
+  Publishing an id again with unchanged content also prints `ready` and changes nothing, so a
+  loop stopped halfway can be rerun from the start. go-003's self-test took about 8 minutes in
+  the Mac rehearsal.
+- The repo has no `challenges/webdev-001`: prod's webdev-001 is the repo's `abc-001`, renamed.
+  It is already published, so this step never touches it.
 - Base images: the kinds are the ones already live (go, python, flutter, decompile and webdev).
   `modelpuddle-go-base:1`, `modelpuddle-python-base:1`, `modelpuddle-flutter-base:1` and
   `modelpuddle-decompile-base:1` are already on the droplet. webdev-002 pulls `node:22.20.0`,
@@ -146,14 +151,16 @@ curl -s 'https://modelpuddle.com/api/rounds?model=qwen3:8b'
   - `/about#rounds`.
   - `/c/sql-002` and the other new challenge pages.
 - The driver's self-check (`DRIVER_SELFCHECK_ONLY=1`) now passes. Driver v6's
-  `scripts/server.py` reads the cut endpoint. Point it at `/api/rounds` and set its field names
-  (see "Driver endpoint" below) before resuming the sweep.
+  `scripts/server.py` already reads `/api/rounds` with its field names (see "Driver endpoint"
+  below). Check it before resuming the sweep: `python3 -I scripts/server.py accepts 0.2.4-dev`
+  says yes (exit 0), `qualifies <a top 20 model>` says yes, and `board 20` lists the top 20.
 
 ## Driver endpoint
 
 The sweep driver (v6, `scripts/server.py`) was written against a proposed
 `/api/bench/v2/cut`. The server ships `/api/rounds` instead (see `server/API.md`, "Qualifying and
-v2 rounds"). Set these constants at the top of `server.py`, or use `MP_CUT_PATH=/api/rounds`:
+v2 rounds"). `server.py` now defaults to `/api/rounds` (`MP_CUT_PATH`) with these constants, so
+nothing needs setting. The table is kept for reference:
 
 | server.py constant | proposed | `/api/rounds` |
 | --- | --- | --- |
