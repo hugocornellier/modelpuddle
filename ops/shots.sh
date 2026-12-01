@@ -18,6 +18,9 @@
 # runs; delete SCRATCH/seed to reseed), serves a copy of it with PUDDLE_ENV=dev on a free port
 # (never 11500 or 18080), and shoots through headless Chrome with its own profile. "@name" in a
 # path is that seeded run's id (SCRATCH/seed/runs.txt: busy, failededits, quiet, timedout).
+# SHOTS_SEED names another seed test, for example TestShotsSeedV2 (server/shots_seed_v2_test.go:
+# the 15 v2 challenges and 32 models, no "@name" runs); use a SCRATCH of its own for it. The server
+# gets this script's environment, so PUDDLE_V2_* settings set for the run apply.
 # Everything runs under nice -n 15; server and Chrome are fully detached (nohup, no shared stdio)
 # and are killed on every exit (done, failure, INT, TERM, HUP).
 #
@@ -146,7 +149,7 @@ else
 	if [ ! -s "$scratch/seed/runs.txt" ]; then
 		echo "seeding $scratch/seed"
 		rm -rf "$scratch/seed" && mkdir -p "$scratch/seed"
-		(cd "$repo/server" && PUDDLE_SHOTS_SEED_OUT="$scratch/seed" nice -n 15 go test -count=1 -run '^TestShotsSeed$' .) </dev/null >"$work/seed.log" 2>&1 ||
+		(cd "$repo/server" && PUDDLE_SHOTS_SEED_OUT="$scratch/seed" nice -n 15 go test -count=1 -run "^${SHOTS_SEED:-TestShotsSeed}\$" .) </dev/null >"$work/seed.log" 2>&1 ||
 			{ rm -rf "$scratch/seed"; fail "seeding failed, see $work/seed.log"; }
 	fi
 	cp "$scratch/seed/runs.txt" "$work/runs.txt"

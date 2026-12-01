@@ -25,6 +25,7 @@ type roundsEnv struct {
 	t   *testing.T
 	db  *sql.DB
 	srv *httptest.Server
+	dir string // the data folder
 	n   int
 }
 
@@ -37,7 +38,7 @@ func newRoundsEnv(t *testing.T, ids ...string) *roundsEnv {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
-	env := &roundsEnv{t: t, db: db}
+	env := &roundsEnv{t: t, db: db, dir: c.dataDir}
 	for _, id := range ids {
 		env.publish(id)
 	}
@@ -242,7 +243,7 @@ func TestV2BoardsSwitchOnceEnoughModelsComplete(t *testing.T) {
 	if note := boardNote(page); !strings.HasSuffix(note, "which adds 2 new challenges. Main leaderboard") || !strings.Contains(page, "<title>Qualifying round · ModelPuddle</title>") {
 		t.Fatalf("qualifying page note %q", note)
 	}
-	v2Before := []string{"1 alpha", "-- v2 in progress: top 2 of the qualifying round, not run on every v2 challenge yet", "· beta [v2 in progress, 1 of 2 new challenges done · qualifying place 2] (q)", "-- Did not qualify for v2: below the top 2 of the qualifying round", "· gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)"}
+	v2Before := []string{"1 alpha", "-- v2 in progress: in the top 2 of the qualifying round", "· beta [v2 in progress, 1 of 2 new challenges done · qualifying place 2] (q)", "-- Did not qualify for v2: below the top 2 of the qualifying round", "· gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)"}
 	page = env.get("/leaderboard/v2")
 	sameLines(t, "/leaderboard/v2 before the switch", boardLines(t, page), v2Before...)
 	if note := boardNote(page); note != "Ranked on v2: 4 challenges, the 2 qualifying ones and 2 new. Only the top 2 of the qualifying round run the new ones. Not on the home page yet: 1 of the 2 models it needs have complete v2 results." {

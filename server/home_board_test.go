@@ -82,7 +82,7 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 			t.Errorf("/leaderboard row %d is %s, want %s", i+1, fullOrder[i][1], want)
 		}
 	}
-	if !strings.Contains(fullBoard, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
+	if !strings.Contains(fullBoard, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7"><span class="unranked-note">Provisional (not placed)</span></td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
 		t.Error("/leaderboard needs the same heading, provisional divider, notes and a way home")
 	}
 

@@ -462,7 +462,7 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "newcomer", patch: []byte(fixPatch)})
 	runs := `<td><span class="token-value mono">90.00</span></td>`
-	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7">Provisional (not placed)</td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="8">Provisional (not placed)</td></tr>`} {
+	for path, divider := range map[string]string{"/": `<tr class="unranked-head"><td colspan="7"><span class="unranked-note">Provisional (not placed)</span></td></tr>`, "/bench": `<tr class="unranked-head"><td colspan="8">Provisional (not placed)</td></tr>`} {
 		page := env.get(path)
 		i, j, k := strings.Index(page, `href="/model/ranked"`), strings.Index(page, divider), strings.Index(page, `href="/model/newcomer"`)
 		if strings.Count(page, divider) != 1 || !(i < j && j < k) || !strings.Contains(page[k:], runs) {

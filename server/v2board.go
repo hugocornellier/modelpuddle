@@ -297,7 +297,7 @@ func (r *rounds) v2Board() []overallRow {
 		}
 	}
 	if len(running) > 0 {
-		running[0].Divider = fmt.Sprintf("v2 in progress: top %d of the qualifying round, not run on every v2 challenge yet", v2Config.Cut)
+		running[0].Divider = fmt.Sprintf("v2 in progress: in the top %d of the qualifying round", v2Config.Cut)
 	}
 	if len(out) > 0 {
 		out[0].Divider = fmt.Sprintf("Did not qualify for v2: below the top %d of the qualifying round", v2Config.Cut)
@@ -366,7 +366,7 @@ type roundsModel struct {
 	V2Done             int      `json:"v2_challenges_done"`
 	V2Complete         bool     `json:"v2_complete"`
 	V2Score            *float64 `json:"v2_score,omitempty"`
-	V2Place            int      `json:"v2_place"`
+	V2Place            int      `json:"v2_place,omitempty"`
 }
 
 func (r *rounds) model(name string) (roundsModel, bool) {
