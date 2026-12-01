@@ -113,6 +113,8 @@ func (m *Model) homeView() ([]string, string) {
 	}
 	lines := []string{"", "  " + t.accent("FIND YOUR NEXT CHALLENGE"), "  " + t.subtle("Pick a problem, choose a local model, and solve it through chat."), "  " + t.accent("[w] Work mode") + "  " + t.subtle("Use your local model for anything on this computer."), "", t.rule(w), ""}
 	lines = append(lines, "  "+t.subtle(fmt.Sprintf("%-10s %-*s %-9s %-12s %s", "ID", titleWidth, "TITLE", "DIFFICULTY", "STATUS", "BEST")), "")
+	head := len(lines)
+	selectedRow := 0
 	ids := m.matches()
 	if len(ids) == 0 {
 		message := "No challenges match your filter."
@@ -135,6 +137,7 @@ func (m *Model) homeView() ([]string, string) {
 			status = "✓ Solved"
 		}
 		if i == m.selected {
+			selectedRow = len(lines) - head
 			prefix := fmt.Sprintf("❯ %-10s %-*s %-9s ", short(meta.ID, 10), titleWidth, short(meta.Title, titleWidth), strings.ToUpper(meta.Difficulty))
 			lines = append(lines, t.selectedStatus(prefix, fmt.Sprintf("%-12s", status), " "+best, w))
 		} else {
@@ -152,6 +155,8 @@ func (m *Model) homeView() ([]string, string) {
 	if len(m.entries) == 1 {
 		countWord = "challenge"
 	}
+	rows := lines[head:]
+	lines = lines[:head:head]
 	lines = append(lines, "", t.rule(w), "  "+t.subtle(fmt.Sprintf("%d %s  ·  local progress", len(m.entries), countWord)))
 	if m.offline && len(m.entries) > 0 {
 		lines = append(lines, "  "+t.warn("Offline. Showing challenges already set up."))
@@ -167,11 +172,35 @@ func (m *Model) homeView() ([]string, string) {
 	} else if m.filter != "" {
 		lines = append(lines, "  "+t.subtle("Filter: "+m.filter))
 	}
+	tail := lines[head:]
+	lines = append(append(append([]string{}, lines[:head]...), fitRows(rows, selectedRow, m.height-2-head-physicalCount(tail, m.width), t)...), tail...)
 	if m.opts.ModelWarning != "" {
 		return lines, "  " + t.bad("s new model folder") + t.subtle("    ↑↓ / j k move    enter open    / filter    ? help    q quit")
 	}
 	return lines, t.subtle("  ↑↓ / j k move    enter open    w work    / filter    m models    ? help    q quit")
 }
+
+// fitRows keeps the challenge list within room lines so the notices under it stay on screen:
+// a window of rows around the selected one, with a line saying how many are above and below.
+func fitRows(rows []string, selected, room int, t theme) []string {
+	if len(rows) <= room || room < 2 {
+		return rows
+	}
+	shown := room - 1
+	start := min(max(0, selected-shown/2), len(rows)-shown)
+	out := append([]string{}, rows[start:start+shown]...)
+	return append(out, "  "+t.subtle(fmt.Sprintf("%d above · %d below · ↑↓ to scroll", start, len(rows)-start-shown)))
+}
+
+// physicalCount is how many screen lines lines take at width.
+func physicalCount(lines []string, width int) int {
+	n := 0
+	for _, line := range lines {
+		n += len(physicalLines(line, width))
+	}
+	return n
+}
+
 func (m *Model) challengeView() ([]string, string) {
 	t := m.theme
 	e := m.current()

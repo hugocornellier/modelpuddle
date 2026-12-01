@@ -1507,3 +1507,31 @@ type agentForGolden struct{ c challenge.Challenge }
 func (g agentForGolden) Agent() *agent.Agent {
 	return &agent.Agent{Challenge: g.c, Config: harness.Config{Version: "0.1.2-dev", NumCtx: 16384}, PromptTokens: 8433, EvalTokens: 1203, InferenceMS: 12_400, Turns: 1, ContextUsed: 4856, ContextPeak: 4856, Start: time.Now(), LastTest: &tools.TestSummary{Passed: 3, Total: 3}}
 }
+func TestHomeListKeepsSelectionAndNoticesOnScreen(t *testing.T) {
+	notice := "puddle 1.2.4 is available. Run: puddle update"
+	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", Model: "fake:latest", UpdateNotice: notice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for len(m.entries) < 40 {
+		e := m.entries[len(m.entries)%len(m.entries)]
+		e.Challenge.Meta.ID = fmt.Sprintf("zzz-%03d", len(m.entries))
+		m.entries = append(m.entries, e)
+	}
+	for i := range len(m.entries) {
+		m.selected = i
+		view := ansi.Strip(m.render())
+		id := short(m.entries[i].Challenge.Meta.ID, 10)
+		if len(strings.Split(view, "\n")) != m.height || !strings.Contains(view, "❯ "+id) || !strings.Contains(view, notice) || !strings.Contains(view, "40 challenges") {
+			t.Fatalf("row %d (%s) of 40 at height %d:\n%s", i, id, m.height, view)
+		}
+		if !strings.Contains(view, "below · ↑↓ to scroll") {
+			t.Fatalf("no scroll line at row %d:\n%s", i, view)
+		}
+	}
+	m.entries = m.entries[:3]
+	m.selected = 0
+	if view := ansi.Strip(m.render()); strings.Contains(view, "to scroll") || !strings.Contains(view, notice) {
+		t.Fatalf("short list:\n%s", view)
+	}
+}
