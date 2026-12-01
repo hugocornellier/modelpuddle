@@ -476,11 +476,15 @@ func TestTableMediansAndSolved(t *testing.T) {
 }
 
 // parseFailures are the stream ends Ollama 0.40.18 sent qwen3.5:4b in the Nov 27 sweep, where
-// its tool-call parser could not read the model's call (dart-001, go-001, decompile-001).
+// its tool-call parser could not read the model's call (dart-001, go-001, decompile-001), and
+// ministral-3:8b in the Dec 1 sweep, where its Ministral parser could not read the call's
+// arguments or did not know the tool it named.
 var parseFailures = []string{
 	"XML syntax error on line 3: element <function> closed by </parameter>",
 	"XML syntax error on line 6: element <function> closed by </parameter>",
 	"XML syntax error on line 6: unexpected EOF",
+	"invalid character 'o' looking for beginning of object key string",
+	"tool 'create_directory' not found",
 }
 
 // malformedStream is how the engine streams such a reply: thinking, any calls it parsed
@@ -685,6 +689,29 @@ func TestOtherStreamErrorsStillEndAsError(t *testing.T) {
 	}
 	if line.Reason != "error" || !strings.Contains(line.Error, "model runner") {
 		t.Fatalf("line: %+v", line)
+	}
+}
+
+// A reply line the client itself cannot decode is the harness's failure even mid-stream, and
+// so is the engine's own JSON failure (its message has a prefix): both end the run as error.
+func TestClientDecodeAndRunnerJSONFailuresStillEndAsError(t *testing.T) {
+	for _, tc := range []struct{ name, stream, want string }{
+		{"line the client cannot decode", `{"message":{"role":"assistant","content":"Let me fix it."},"done":false}` + "\n" + `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"read_file","arguments":"{o}"}}]},"done":false}` + "\n", "closing '}'"},
+		{"runner JSON failure", `{"message":{"role":"assistant","content":"Let me fix it."},"done":false}` + "\n" + `{"error":"error unmarshalling llama-server response: invalid character 'o' looking for beginning of object key string"}` + "\n", "llama-server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeOllama(t, func(int) string { return "raw:" + tc.stream })
+			line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line.Reason != "error" || !strings.Contains(line.Error, tc.want) {
+				t.Fatalf("line: %+v", line)
+			}
+			if count(events(t, line.RunDir), "llm.malformed") != 0 {
+				t.Fatal("a harness failure was traced as the model's malformed call")
+			}
+		})
 	}
 }
 

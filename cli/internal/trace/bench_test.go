@@ -35,6 +35,7 @@ func TestBenchSubmissionAllowsOnlyTimedOutReplyWithoutUsage(t *testing.T) {
 	}{
 		{"timed out", "{\"event\":\"llm.response\",\"prompt_eval_count\":null,\"eval_count\":null,\"cancelled\":true,\"timed_out\":\"request\"}", "timeout", nil, ErrIncompleteUsage},
 		{"tool call the engine could not parse", "{\"event\":\"llm.response\",\"prompt_eval_count\":null,\"eval_count\":null,\"tool_call_error\":\"XML syntax error on line 3: element <function> closed by </parameter>\"}", "done", nil, ErrIncompleteUsage},
+		{"tool call to a tool the engine does not know", "{\"event\":\"llm.response\",\"prompt_eval_count\":null,\"eval_count\":null,\"tool_call_error\":\"tool 'create_directory' not found\"}", "done", nil, ErrIncompleteUsage},
 		{"cut without timeout", "{\"event\":\"llm.response\",\"prompt_eval_count\":null,\"eval_count\":null,\"cancelled\":true}", "timeout", ErrIncompleteUsage, ErrIncompleteUsage},
 		{"interrupt", "{\"event\":\"user.interrupt\"}", "timeout", ErrIncompleteUsage, ErrIncompleteUsage},
 	} {

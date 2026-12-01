@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -27,13 +28,55 @@ func FriendlyError(err error) error {
 }
 
 // ToolCallParseError reports whether a chat error is the engine failing to parse the
-// model's own tool call. Ollama's XML tool-call parser (qwen3-coder, qwen3.5, glm-4.6)
-// buffers the call, and when the model writes it malformed it ends the stream with
-// encoding/xml's message ("XML syntax error on line 3: element <function> closed by
-// </parameter>", "... unexpected EOF") instead of the call. The raw call text never
-// reaches the client.
+// model's own tool call. The engine's tool-call parser buffers the call, and when the
+// model writes it malformed it ends the stream with the parser's error instead of the
+// call; the raw call text never reaches the client. Only errors the engine sent count
+// (see engineMessage), and only these:
+//   - Ollama's XML parser (qwen3-coder, qwen3.5, glm-4.6): encoding/xml's message ("XML
+//     syntax error on line 3: element <function> closed by </parameter>", "... unexpected
+//     EOF").
+//   - Ollama's Ministral parser ([TOOL_CALLS]name[ARGS]{...}): a call to a tool the request
+//     does not have ("tool 'create_directory' not found"), or arguments that are not JSON,
+//     sent as encoding/json's bare message ("invalid character 'o' looking for beginning of
+//     object key string"). The engine's own JSON failures (its runner's replies) carry a
+//     prefix ("error unmarshalling llama-server response: ..."), and a bare JSON message
+//     counts only as a stream's last line: an error status before any reply can also be
+//     the engine failing to tokenize the prompt.
 func ToolCallParseError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "XML syntax error")
+	msg, streamed, ok := engineMessage(err)
+	if !ok {
+		return false
+	}
+	return strings.Contains(msg, "XML syntax error") || unknownToolMessage.MatchString(msg) || streamed && strings.HasPrefix(msg, "invalid character '")
+}
+
+// unknownToolMessage is the Ministral parser's message for a call to a tool that is not in
+// the request (model/parsers/ministral.go, toolByName).
+var unknownToolMessage = regexp.MustCompile(`^tool '[^']*' not found$`)
+
+// engineMessage is the message of a chat error the engine sent itself, and whether it came
+// as the last line of a stream already under way. The api client returns such a line as
+// a plain error with the engine's text, and an error status (sent when nothing was
+// streamed yet) as api.StatusError. A reply line the client itself cannot decode comes
+// back as encoding/json's own error types, which are never the engine's message even when
+// their text is the same, or as the ordered map's message for tool arguments of the wrong
+// shape ("Value looks like object, but can't find closing '}' symbol"). The client decodes
+// only lines that already parsed as JSON, so none of those has a JSON syntax message; a
+// failed connection comes back as a net error. The matches above take none of them.
+func engineMessage(err error) (msg string, streamed, ok bool) {
+	if err == nil {
+		return "", false, false
+	}
+	var status api.StatusError
+	if errors.As(err, &status) {
+		return status.ErrorMessage, false, true
+	}
+	var syntax *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	if errors.As(err, &syntax) || errors.As(err, &typ) {
+		return "", false, false
+	}
+	return err.Error(), true, true
 }
 
 // PromptTooLong says the engine refused a request because the prompt alone does not fit the
