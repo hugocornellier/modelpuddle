@@ -1,0 +1,26 @@
+# Carrier rate card, valid from 1 March. Prices in euros, VAT included.
+
+max parcel: 20 kg
+remote surcharge: 2.50
+fragile handling: 1.50
+oversize surcharge: 6.00
+oversize from: 100 cm
+
+[domestic]
+up to 2 kg: 4.90
+up to 5 kg: 6.90
+up to 10 kg: 9.90
+up to 20 kg: 15.90
+
+[eu]
+up to 1 kg: 8.50
+up to 2 kg: 10.50
+up to 5 kg: 15.90
+up to 10 kg: 21.90
+up to 20 kg: 32.90
+
+[world]
+up to 2 kg: 15.00
+up to 5 kg: 27.00
+up to 10 kg: 44.00
+up to 20 kg: 69.00

@@ -30,7 +30,7 @@ func pythonFixture(t *testing.T, id string) string {
 }
 
 func TestPythonChallengeBundles(t *testing.T) {
-	for _, id := range []string{"python-001", "sql-001"} {
+	for _, id := range []string{"python-001", "python-002", "sql-001"} {
 		t.Run(id, func(t *testing.T) {
 			dir := pythonFixture(t, id)
 			meta, err := readChallenge(dir)
@@ -55,6 +55,9 @@ func TestPythonChallengeBundles(t *testing.T) {
 			want := []string{"challenge.yaml", "description.md", "repo/src/files.py", "scripts/run-tests.sh", "tests/public/test_files.py"}
 			if id == "sql-001" {
 				want = []string{"challenge.yaml", "description.md", "repo/schema.sql", "repo/seed.sql", "repo/src/report.sql", "scripts/run-tests.sh", "tests/public/test_report.py"}
+			}
+			if id == "python-002" {
+				want = []string{"challenge.yaml", "description.md", "repo/README.md", "repo/src/larder/__init__.py", "repo/src/larder/__main__.py", "repo/src/larder/catalog.py", "repo/src/larder/checkout.py", "repo/src/larder/cli.py", "repo/src/larder/data/catalog.csv", "repo/src/larder/data/rates.txt", "repo/src/larder/discounts.py", "repo/src/larder/invoice.py", "repo/src/larder/money.py", "repo/src/larder/orders.py", "repo/src/larder/packing.py", "repo/src/larder/rates.py", "repo/src/larder/shipping.py", "repo/src/larder/tax.py", "repo/src/larder/tiers.py", "repo/src/larder/units.py", "repo/src/larder/zones.py", "scripts/run-tests.sh", "tests/public/test_shipping.py"}
 			}
 			if !reflect.DeepEqual(files, want) {
 				t.Fatalf("public allowlist differs: %v, want %v", files, want)
@@ -111,6 +114,9 @@ func (c pythonBuildCapture) Run(_ context.Context, name string, args []string, _
 		if c.id == "sql-001" {
 			file = strings.ReplaceAll(strings.ReplaceAll(file, "test_files.py", "test_report.py"), "files.py", "report.sql")
 		}
+		if c.id == "python-002" {
+			file = strings.ReplaceAll(strings.ReplaceAll(file, "test_files.py", "test_shipping.py"), "src/files.py", "src/larder/shipping.py")
+		}
 		if _, err := os.Stat(filepath.Join(root, file)); err != nil {
 			c.t.Fatal(err)
 		}
@@ -138,7 +144,7 @@ func TestPythonGradingBuild(t *testing.T) {
 			t.Fatalf("grading script lacks %q", want)
 		}
 	}
-	for _, id := range []string{"python-001", "sql-001"} {
+	for _, id := range []string{"python-001", "python-002", "sql-001"} {
 		if err := dockerBuild(context.Background(), pythonFixture(t, id), "python:test", "", pythonBuildCapture{t, id}); err != nil {
 			t.Fatal(err)
 		}
@@ -277,7 +283,7 @@ func TestPythonReporterCountsFailures(t *testing.T) {
 			}
 		})
 	}
-	for _, id := range []string{"python-001", "sql-001"} {
+	for _, id := range []string{"python-001", "python-002", "sql-001"} {
 		body, err := os.ReadFile(filepath.Join("../challenges", id, "scripts/run-tests.sh"))
 		if err != nil || !strings.Contains(string(body), "exec python3 -I -B -") {
 			t.Fatalf("%s wrapper: %v", id, err)
