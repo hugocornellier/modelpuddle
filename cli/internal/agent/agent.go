@@ -45,6 +45,9 @@ type Agent struct {
 	// EditedSinceTest is whether an edit was applied after LastTest's run (or, with no
 	// LastTest, at all), so LastTest no longer says how the workspace does.
 	EditedSinceTest bool
+	// ThinkingCall is whether the reply that ended the last turn had no tool call but wrote
+	// one inside its thinking (see thinkingCall), where the harness does not run it.
+	ThinkingCall bool
 	// ContextUsed is the last request's prompt plus reply, the conversation's size in the
 	// window; ContextPeak is the largest so far.
 	ContextUsed, ContextPeak int
@@ -164,6 +167,9 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		}
 		if cfg.Bench.NudgeEdited != "" {
 			rules["nudge_edited"] = cfg.Bench.NudgeEdited
+		}
+		if cfg.Bench.NudgeThinkingCall != "" {
+			rules["nudge_thinking_call"] = cfg.Bench.NudgeThinkingCall
 		}
 		start["bench_rules"] = rules
 		start["challenge_harness_version"] = c.Meta.HarnessVersion
@@ -304,6 +310,7 @@ func (a *Agent) HarnessTurn(ctx context.Context, kind, input string) error {
 
 // work runs model requests and their tool calls until the model ends its turn.
 func (a *Agent) work(ctx context.Context) error {
+	a.ThinkingCall = false
 	for n := 0; n < a.Config.Caps.MaxModelRequestsPerTurn; n++ {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return &TimeoutError{Limit: "run"}
@@ -408,6 +415,7 @@ func (a *Agent) work(ctx context.Context) error {
 			a.Messages = append(a.Messages, api.Message{Role: "user", Content: notice})
 			continue
 		} else if len(calls) == 0 {
+			a.ThinkingCall = thinkingCall(resp.Message.Thinking, a.Config.Tools)
 			return nil
 		}
 		for _, call := range calls {
@@ -513,6 +521,39 @@ func callJSON(s string) bool {
 	_, args := obj["arguments"]
 	_, params := obj["parameters"]
 	return name && (args || params)
+}
+
+// callObject matches where a JSON object written as text may start with a tool call's keys.
+var callObject = regexp.MustCompile(`\{\s*"(name|arguments|parameters)"\s*:`)
+
+// thinkingCall reports whether a reply's thinking holds a tool call written as text: a JSON
+// object, bare or in a <tool_call> block, whose "name" is one of the run's tools and whose
+// "arguments" or "parameters" is an object. A tool only named in prose does not count.
+func thinkingCall(thinking string, tools api.Tools) bool {
+	if thinking == "" {
+		return false
+	}
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.Function.Name] = true
+	}
+	for _, at := range callObject.FindAllStringIndex(thinking, -1) {
+		var obj map[string]json.RawMessage
+		if json.NewDecoder(strings.NewReader(thinking[at[0]:])).Decode(&obj) != nil {
+			continue
+		}
+		var name string
+		if json.Unmarshal(obj["name"], &name) != nil || !names[name] {
+			continue
+		}
+		for _, key := range []string{"arguments", "parameters"} {
+			var args map[string]any
+			if raw, ok := obj[key]; ok && json.Unmarshal(raw, &args) == nil && args != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 func (a *Agent) Patch() (string, error) {
 	var names []string

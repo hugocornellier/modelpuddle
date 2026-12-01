@@ -413,3 +413,41 @@ func TestRunTestsWithoutReport(t *testing.T) {
 		}
 	}
 }
+
+// A call that leaves out a required argument is told which one, which arguments the tool
+// requires, and what the missing one is, from the harness's own tool descriptions.
+func TestMissingRequiredArgumentNamesToolAndArgument(t *testing.T) {
+	r := fixture(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"edit_file", map[string]any{"old_text": "beta", "new_text": "x"}, `missing path: edit_file requires path, old_text and new_text. path: Relative path under src/.`},
+		{"edit_file", map[string]any{"path": "src/a.ts", "new_text": "x"}, `missing old_text: edit_file requires path, old_text and new_text. old_text: Exact existing text, without the "N: " line numbers read_file shows.`},
+		{"edit_file", map[string]any{"path": "src/a.ts", "old_text": "beta"}, `missing new_text: edit_file requires path, old_text and new_text. new_text: Replacement text.`},
+		{"read_file", map[string]any{}, `missing path: read_file requires path. path: Relative file path.`},
+		{"search", map[string]any{"path": "src"}, `missing text: search requires text. text: Literal text to find.`},
+	} {
+		_, e := r.Call(ctx, tc.tool, tc.args)
+		if e == nil || e.Error() != tc.want {
+			t.Errorf("%s %v: %v", tc.tool, tc.args, e)
+		}
+	}
+	requireFile(t, filepath.Join(r.Workspace, "src", "a.ts"), "alpha\nbeta\nalpha\n")
+	// The bench harness's own descriptions are used, and a tool the config does not
+	// describe keeps the plain error.
+	c, err := harness.ForBench(harness.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Config = c
+	if _, e := r.Call(ctx, "read_file", map[string]any{}); e == nil || e.Error() != "missing path: read_file requires path. path: File path relative to the workspace root." {
+		t.Fatalf("bench read_file: %v", e)
+	}
+	r.Config.Tools = nil
+	if _, e := r.Call(ctx, "read_file", map[string]any{}); e == nil || e.Error() != "missing path" {
+		t.Fatalf("undescribed read_file: %v", e)
+	}
+}

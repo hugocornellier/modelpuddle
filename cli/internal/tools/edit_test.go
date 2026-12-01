@@ -315,3 +315,39 @@ func TestEditDoesNotUseEmptyFallbackMatch(t *testing.T) {
 		})
 	}
 }
+
+// old_text whose every non-empty line starts with read_file's "N: " line number, and that
+// matches 0 times even without them, is told the numbers are not part of the file. The error
+// does not say whether the text would match without them, and the file is left alone.
+func TestEditNoMatchSaysLineNumbersAreNotInTheFile(t *testing.T) {
+	file := "one\n  target\n\nlast\n"
+	r, path := editFixture(t, file)
+	_, err := editText(t, r, "12:   tarjet\n\n13: lost", "12:   revised\n13: last")
+	sentence := `Every line of your old_text starts with a line number like "12: ": those numbers come from read_file's display and are not part of the file.`
+	if err == nil || !strings.Contains(err.Error(), "old_text occurs 0 times") || !strings.Contains(err.Error(), sentence) {
+		t.Fatalf("numbered miss: %v", err)
+	}
+	requireFile(t, path, file)
+	// Only some lines numbered: no sentence.
+	_, err = editText(t, r, "12:   tarjet\nlost", "x")
+	if err == nil || !strings.Contains(err.Error(), "old_text occurs 0 times") || strings.Contains(err.Error(), "Every line of your old_text") {
+		t.Fatalf("partly numbered miss: %v", err)
+	}
+	// Unnumbered old_text: no sentence.
+	_, err = editText(t, r, "tarjet", "x")
+	if err == nil || strings.Contains(err.Error(), "Every line of your old_text") {
+		t.Fatalf("plain miss: %v", err)
+	}
+}
+
+// A file whose own lines start with digits and a colon (YAML "10: x") may hold that text,
+// so a miss there does not say the numbers come from read_file.
+func TestEditNoMatchKeepsDigitColonFileTextAlone(t *testing.T) {
+	file := "codes:\n  10: ten\n  20: twenty\n10: top\n"
+	r, path := editFixture(t, file)
+	_, err := editText(t, r, "10: tin\n20: twinty", "10: x")
+	if err == nil || !strings.Contains(err.Error(), "old_text occurs 0 times") || strings.Contains(err.Error(), "Every line of your old_text") {
+		t.Fatalf("yaml miss: %v", err)
+	}
+	requireFile(t, path, file)
+}

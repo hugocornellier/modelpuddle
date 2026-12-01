@@ -463,3 +463,32 @@ func TestThinkingEstimateCountsToolCalls(t *testing.T) {
 		t.Fatalf("thinking 300 + text 100 = %d, want 750", got)
 	}
 }
+
+func TestThinkingCall(t *testing.T) {
+	cfg, err := harness.ForBench(harness.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		thinking string
+		want     bool
+	}{
+		{"Let me run them.\n<tool_call>\n{\"name\": \"run_tests\", \"arguments\": {}}\n</tool_call>", true},
+		{`I will read it: {"name": "read_file", "arguments": {"path": "src/a.ts"}} and then fix it.`, true},
+		{`{"name": "edit_file", "parameters": {"path": "src/a.ts", "old_text": "a", "new_text": "b"}}`, true},
+		{`{"arguments": {"path": "src"}, "name": "list_files"}`, true},
+		{"", false},
+		{"I should call run_tests, then read_file on src/a.ts and edit_file to fix it.", false},
+		{"Let's run tests.", false},
+		{`{"name": "deploy", "arguments": {}}`, false},
+		{`{"name": "run_tests"}`, false},
+		{`{"name": "run_tests", "arguments": "{}"}`, false},
+		{`The config is {"name": "app", "version": 2}.`, false},
+		{`{"name": "read_file", "arguments": {"path": "src/a.ts"`, false},
+	}
+	for _, tc := range cases {
+		if got := thinkingCall(tc.thinking, cfg.Tools); got != tc.want {
+			t.Errorf("%q: got %v", tc.thinking, got)
+		}
+	}
+}

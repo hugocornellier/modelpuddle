@@ -17,7 +17,7 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := c.Bench
-	if c.Version != "0.2.3-dev" || !c.EnforceContextWindow || !c.ReplyCutNotice {
+	if c.Version != "0.2.4-dev" || !c.EnforceContextWindow || !c.ReplyCutNotice {
 		t.Fatalf("bench harness version %q, enforce_context_window %v, reply_cut_notice %v", c.Version, c.EnforceContextWindow, c.ReplyCutNotice)
 	}
 	want := map[string]string{
@@ -27,7 +27,7 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 	if !reflect.DeepEqual(b.Presets, want) {
 		t.Fatalf("presets changed: %q", b.Presets)
 	}
-	if b.Nudge != "The tests are not passing yet. Keep working until they all pass." || b.NudgeUntested != "The tests have not run yet. Run them and keep working until they all pass." || b.NudgeEdited != "You edited files after the last test run. Run the tests again and keep working until they all pass." || b.MaxNudges != 3 || b.RunTimeoutSeconds != 900 || b.RequestTimeoutSeconds != 600 || b.SamplerSource != "model-defaults" {
+	if b.Nudge != "The tests are not passing yet. Keep working until they all pass." || b.NudgeUntested != "The tests have not run yet. Run them and keep working until they all pass." || b.NudgeEdited != "You edited files after the last test run. Run the tests again and keep working until they all pass." || b.NudgeThinkingCall != "Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking." || b.MaxNudges != 3 || b.RunTimeoutSeconds != 900 || b.RequestTimeoutSeconds != 600 || b.SamplerSource != "model-defaults" {
 		t.Fatalf("bench rules changed: %+v", b)
 	}
 }
@@ -95,6 +95,20 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 	next.Version, next.ReplyCutNotice, next.Bench.NudgeUntested, next.Bench.NudgeEdited = "0.2.2-dev", false, "", ""
 	if !reflect.DeepEqual(prev, next) {
 		t.Fatal("0.2.3-dev must keep 0.2.2-dev's settings and add only the reply cut notice and the state nudges")
+	}
+	// 0.2.4-dev keeps 0.2.3-dev's settings and adds only the nudge opening for a tool call
+	// written inside the thinking.
+	latest, _ := Load("0.2.4-dev")
+	before, _ := Load("0.2.3-dev")
+	if latest.Bench.NudgeThinkingCall == "" || before.Bench.NudgeThinkingCall != "" {
+		t.Fatalf("nudge_thinking_call: 0.2.4-dev %q, 0.2.3-dev %q", latest.Bench.NudgeThinkingCall, before.Bench.NudgeThinkingCall)
+	}
+	latest.Version, latest.Bench.NudgeThinkingCall = "0.2.3-dev", ""
+	if !reflect.DeepEqual(before, latest) {
+		t.Fatal("0.2.4-dev must keep 0.2.3-dev's settings and add only the thinking call nudge")
+	}
+	if before.Bench.AfterThinkingCall(before.Bench.Nudge) != before.Bench.Nudge {
+		t.Fatal("0.2.3-dev must keep its nudges after a tool call in the thinking")
 	}
 	if d, _ := LoadDefault(); d.Bench != nil || d.Version != "0.1.2-dev" {
 		t.Fatalf("play default changed: %s %+v", d.Version, d.Bench)

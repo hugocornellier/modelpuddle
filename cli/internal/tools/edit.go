@@ -149,8 +149,36 @@ func editMatch(file []byte, old, replacement string) ([]byte, string, error) {
 	return nil, "", noEditMatchError(file, old)
 }
 
+// copiedLineNumber is the "N: " read_file line number every non-empty line of old_text starts
+// with, or "" when one does not or when the file has such lines itself (a YAML file's "10: x"),
+// so the numbers could be the file's own text.
+func copiedLineNumber(file []byte, old string) string {
+	first := ""
+	for _, line := range strings.Split(old, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		prefix := readFileLinePrefix.FindString(line)
+		if prefix == "" {
+			return ""
+		}
+		if first == "" {
+			first = prefix
+		}
+	}
+	for _, line := range strings.Split(string(file), "\n") {
+		if readFileLinePrefix.MatchString(line) {
+			return ""
+		}
+	}
+	return first
+}
+
 func noEditMatchError(file []byte, old string) error {
-	const guidance = "old_text occurs 0 times; expected exactly 1.\nold_text must be the file's exact text. read_file's line numbers and the space after ':' are not part of the file."
+	guidance := "old_text occurs 0 times; expected exactly 1.\nold_text must be the file's exact text. read_file's line numbers and the space after ':' are not part of the file."
+	if number := copiedLineNumber(file, old); number != "" {
+		guidance += fmt.Sprintf("\nEvery line of your old_text starts with a line number like %q: those numbers come from read_file's display and are not part of the file.", strings.TrimSpace(number)+" ")
+	}
 	fileLines := strings.Split(strings.TrimSuffix(string(file), "\n"), "\n")
 	oldLines := strings.Split(strings.TrimSuffix(old, "\n"), "\n")
 	firstIndex, anchor := -1, ""

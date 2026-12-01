@@ -186,7 +186,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	evs := events(t, line.RunDir)
 	start, end := evs[1], evs[len(evs)-1]
 	p := start["preset"].(map[string]any)
-	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.3-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
+	if start["bench"] != true || start["seed"] != float64(3) || start["sampler_source"] != "model-defaults" || start["harness_version"] != "0.2.4-dev" || start["challenge_harness_version"] != "TBD" || p["id"] != "minimal" || p["text"] != preset.Text || p["prompt_sha256"] != preset.SHA256 || start["think"] != false || start["think_setting"] != "auto" {
 		t.Fatalf("run.start: %v", start)
 	}
 	s := start["sampler"].(map[string]any)
@@ -833,5 +833,68 @@ func TestNudgeSaysTheTestState(t *testing.T) {
 	old, _ := harness.Load("0.2.2-dev")
 	if old.Bench.NudgeFor(true, false) != old.Bench.Nudge || old.Bench.NudgeFor(false, true) != old.Bench.Nudge {
 		t.Fatal("0.2.2-dev must keep its one nudge")
+	}
+}
+
+// thinkingReply has no tool call but writes one inside its thinking, as qwen3:14b did in
+// run 20261129T002006-0df4790faba6926f.
+func thinkingReply(thinking string) string {
+	b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "thinking": thinking})
+	return string(b)
+}
+
+// A reply whose only tool call is inside its thinking gets the same nudge, counted the same
+// way, opened by a sentence saying that call was not run. The call is never run, and a plain
+// empty reply or a reply that only names a tool keeps the plain nudge.
+func TestNudgeSaysTheToolCallWasInsideTheThinking(t *testing.T) {
+	inThinking := thinkingReply("I should run the tests.\n<tool_call>\n{\"name\": \"run_tests\", \"arguments\": {}}\n</tool_call>")
+	empty := `{"role":"assistant","content":""}`
+	prose := thinkingReply("I should call run_tests next, then read_file on src/useProfile.ts.")
+	f := newFakeOllama(t, func(i int) string {
+		return []string{inThinking, empty, prose, stopReply}[min(i, 4)-1]
+	})
+	a, rules := benchAgent(t, f.URL)
+	nudges, err := Converse(context.Background(), a, minimal(t), rules)
+	if err != nil || nudges != 3 || len(f.messages) != 4 || a.LastTest != nil {
+		t.Fatalf("nudges %d, err %v, requests %d, last test %+v", nudges, err, len(f.messages), a.LastTest)
+	}
+	if _, err := a.EndWith("done", map[string]any{"nudges": nudges}); err != nil {
+		t.Fatal(err)
+	}
+	evs := events(t, a.RunDir)
+	if count(evs, "tool.call") != 0 {
+		t.Fatalf("tool calls %d", count(evs, "tool.call"))
+	}
+	untested := "nudge: The tests have not run yet. Run them and keep working until they all pass."
+	opened := "nudge: Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking. The tests have not run yet. Run them and keep working until they all pass."
+	got := harnessMessages(evs)
+	if len(got) != 4 || got[1] != opened || got[2] != untested || got[3] != untested {
+		t.Fatalf("harness messages %q", got)
+	}
+	if err := trace.CheckBenchSubmission(a.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Before 0.2.4-dev a tool call inside the thinking gets the plain nudge.
+func TestThinkingCallKeepsThePlainNudgeBefore024(t *testing.T) {
+	cfg, err := harness.Load("0.2.3-dev")
+	if err != nil || cfg.Bench.NudgeThinkingCall != "" {
+		t.Fatalf("0.2.3-dev: %q %v", cfg.Bench.NudgeThinkingCall, err)
+	}
+	inThinking := thinkingReply(`{"name": "run_tests", "arguments": {}}`)
+	f := newFakeOllama(t, func(i int) string { return []string{inThinking, stopReply}[min(i, 2)-1] })
+	client, err := ollama.New(f.URL, "fake:latest", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := agent.NewBench(context.Background(), loadABC(t), cfg, client, t.TempDir(), agent.Bench{Preset: minimal(t), Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := *cfg.Bench
+	rules.MaxNudges = 1
+	if nudges, err := Converse(context.Background(), a, minimal(t), rules); err != nil || nudges != 1 || len(f.messages) != 2 || f.messages[1][1] != cfg.Bench.NudgeUntested {
+		t.Fatalf("nudges %d, err %v, messages %q", nudges, err, f.messages)
 	}
 }

@@ -51,8 +51,11 @@ type BenchRules struct {
 	Nudge   string            `json:"nudge"`
 	// NudgeUntested and NudgeEdited replace Nudge when it would not be true (bench harness
 	// 0.2.3-dev on): no test run has finished yet, or files changed after the last one.
-	NudgeUntested         string `json:"nudge_untested,omitempty"`
-	NudgeEdited           string `json:"nudge_edited,omitempty"`
+	NudgeUntested string `json:"nudge_untested,omitempty"`
+	NudgeEdited   string `json:"nudge_edited,omitempty"`
+	// NudgeThinkingCall opens the nudge after a reply whose only tool call was written inside
+	// its thinking, which the harness does not run (bench harness 0.2.4-dev on).
+	NudgeThinkingCall     string `json:"nudge_thinking_call,omitempty"`
 	MaxNudges             int    `json:"max_nudges"`
 	RunTimeoutSeconds     int    `json:"run_timeout_seconds"`
 	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
@@ -72,8 +75,18 @@ func (r BenchRules) NudgeFor(untested, edited bool) string {
 	return r.Nudge
 }
 
+// AfterThinkingCall is the nudge to send when the reply that ended the turn wrote its tool
+// call inside its thinking: NudgeThinkingCall, then the state nudge. A harness without
+// NudgeThinkingCall sends the state nudge alone.
+func (r BenchRules) AfterThinkingCall(nudge string) string {
+	if r.NudgeThinkingCall == "" {
+		return nudge
+	}
+	return r.NudgeThinkingCall + " " + nudge
+}
+
 // BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
-const BenchVersion = "0.2.3-dev"
+const BenchVersion = "0.2.4-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

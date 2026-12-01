@@ -245,7 +245,8 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 
 // Converse sends the preset, then a nudge each time the model ends its turn while the last
 // test run is not all passing, at most rules.MaxNudges times. The nudge says the run's test
-// state (rules.NudgeFor), so it never claims the tests fail when no run has said so.
+// state (rules.NudgeFor), so it never claims the tests fail when no run has said so, and
+// first says so when the model's tool call was inside its thinking (rules.AfterThinkingCall).
 func Converse(ctx context.Context, a *agent.Agent, preset harness.Preset, rules harness.BenchRules) (int, error) {
 	nudges := 0
 	err := a.HarnessTurn(ctx, "preset", preset.Text)
@@ -257,7 +258,11 @@ func Converse(ctx context.Context, a *agent.Agent, preset harness.Preset, rules 
 			break
 		}
 		nudges++
-		err = a.HarnessTurn(ctx, "nudge", rules.NudgeFor(a.LastTest == nil, a.EditedSinceTest))
+		nudge := rules.NudgeFor(a.LastTest == nil, a.EditedSinceTest)
+		if a.ThinkingCall {
+			nudge = rules.AfterThinkingCall(nudge)
+		}
+		err = a.HarnessTurn(ctx, "nudge", nudge)
 	}
 	return nudges, err
 }

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -112,11 +113,44 @@ func (r Runner) ErrorResult(err error) Result {
 	res.Summary = res.Output
 	return res
 }
+
+// missingArg is a required argument the call left out; Call turns it into missingError.
+type missingArg struct{ key string }
+
+func (m *missingArg) Error() string { return "missing " + m.key }
+
+// missingError names the missing argument, every argument the tool requires, and what the
+// missing one is, in the harness's own tool descriptions.
+func (r Runner) missingError(tool, key string) error {
+	for _, t := range r.Config.Tools {
+		if t.Function.Name != tool {
+			continue
+		}
+		required := t.Function.Parameters.Required
+		if !slices.Contains(required, key) {
+			required = append([]string{key}, required...)
+		}
+		msg := fmt.Sprintf("missing %s: %s requires %s.", key, tool, joinAnd(required))
+		if p, ok := t.Function.Parameters.Properties.Get(key); ok && p.Description != "" {
+			msg += fmt.Sprintf(" %s: %s", key, p.Description)
+		}
+		return errors.New(msg)
+	}
+	return &missingArg{key}
+}
+
+// joinAnd lists names as "a", "a and b" or "a, b and c".
+func joinAnd(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
 func argString(a map[string]any, k string, required bool) (string, error) {
 	v, ok := a[k]
 	if !ok {
 		if required {
-			return "", fmt.Errorf("missing %s", k)
+			return "", &missingArg{k}
 		}
 		return "", nil
 	}
@@ -161,6 +195,14 @@ func parseWhole(s string) (float64, bool) {
 	return n, e == nil
 }
 func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Result, error) {
+	res, e := r.call(ctx, name, args)
+	var missing *missingArg
+	if errors.As(e, &missing) {
+		e = r.missingError(name, missing.key)
+	}
+	return res, e
+}
+func (r Runner) call(ctx context.Context, name string, args map[string]any) (Result, error) {
 	switch name {
 	case "list_files":
 		path, e := argString(args, "path", false)
