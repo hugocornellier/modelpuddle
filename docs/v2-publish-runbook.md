@@ -116,6 +116,11 @@ ssh deploy@146.190.218.146 "sudo /usr/local/lib/modelpuddle/grader-selftest.sh /
   `modelpuddle-decompile-base:1` are already on the droplet. webdev-002 needs `node:22.20.0-slim` on the droplet first (`sudo docker pull node:22.20.0-slim`): the grader unit has no network, so publish no longer pulls it (it failed with "failed to fetch anonymous token" on Dec 1). It is
   the same image as webdev-001.
 - dart-002 is kind `flutter`, and sql-002 is kind `python`, like their -001 siblings.
+- dart-002 also needs a pub-ready marker for its pubspec (package `daybook`), which
+  `modelpuddle-flutter-base:1` lacks: its self-test failed with "Vitest JSON report missing or
+  malformed" (run-tests: "prepare these exact locked manifests first"). On Dec 1 the marker was
+  added offline on top of the published image with `server/deploy/dart-002-pub-ready.Dockerfile`
+  (the old image kept as `<tag>-orig`). flutter-002 shares flutter-001's manifests exactly.
 - If a self-test fails, stop. Do not publish the rest. A published challenge never changes, so
   a fix means a new id. While any v2 challenge is missing, the boards stay as they were in step 2.
 
