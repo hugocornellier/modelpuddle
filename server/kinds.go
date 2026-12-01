@@ -37,7 +37,7 @@ var challengeKinds = []challengeKind{
 		ImagePaths:       []string{"*"},
 		BaseImage:        "node:{node_version}-slim",
 		Dockerfile:       "deploy/webdev.Dockerfile",
-		PullBase:         true, // Preserve the existing webdev publish build.
+		PullBase:         false, // node:<version>-slim is pulled on the droplet beforehand: the grader unit has no network (AF_UNIX only).
 		GradingScript:    gradingScript,
 		CheckInvalidFix:  checkSeparatingFix,
 	},

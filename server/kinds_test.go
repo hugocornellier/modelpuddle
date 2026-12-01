@@ -161,11 +161,10 @@ type imageBuildCapture struct {
 func (c imageBuildCapture) LookPath(string) error { return nil }
 func (c imageBuildCapture) Run(_ context.Context, name string, args []string, _ io.Reader, _, _ io.Writer) error {
 	c.t.Helper()
-	wantArgs := []string{"build", "--pull", "-t", "fixture:local"}
+	wantArgs := []string{"build", "-t", "fixture:local"}
 	wantDockerfile := "FROM node:22.20.0-slim\nRUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*\nWORKDIR /work/repo\nCOPY repo/package.json repo/package-lock.json ./\nRUN npm ci && chown -R 10001:10001 /work\nCOPY --chown=10001:10001 repo/ ./\nUSER 10001:10001\n"
 	wantFiles := []string{"Dockerfile", "repo/package-lock.json", "repo/package.json", "repo/src/a.js"}
 	if c.kind == "decompile" {
-		wantArgs = []string{"build", "-t", "fixture:local"}
 		wantDockerfile = "FROM modelpuddle-decompile-base:1\nCOPY --chown=10001:10001 challenge/ /work/\nRUN chmod 755 /work/scripts/run-tests.sh && chown -R 10001:10001 /work\nUSER 10001:10001\nWORKDIR /work/repo\n"
 		wantFiles = []string{"Dockerfile", "challenge/challenge.yaml", "challenge/description.md", "challenge/repo/include/ledger.h", "challenge/repo/reference/listing.asm", "challenge/repo/src/ledger.cpp", "challenge/runner/config.json", "challenge/runner/image.bin", "challenge/runner/image.json", "challenge/runner/puddle_report.py", "challenge/scripts/run-tests.sh", "challenge/tests/public/test_ledger.py"}
 	}

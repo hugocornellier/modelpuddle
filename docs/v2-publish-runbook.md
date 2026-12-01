@@ -113,7 +113,7 @@ ssh deploy@146.190.218.146 "sudo /usr/local/lib/modelpuddle/grader-selftest.sh /
   It is already published, so this step never touches it.
 - Base images: the kinds are the ones already live (go, python, flutter, decompile and webdev).
   `modelpuddle-go-base:1`, `modelpuddle-python-base:1`, `modelpuddle-flutter-base:1` and
-  `modelpuddle-decompile-base:1` are already on the droplet. webdev-002 pulls `node:22.20.0`,
+  `modelpuddle-decompile-base:1` are already on the droplet. webdev-002 needs `node:22.20.0-slim` on the droplet first (`sudo docker pull node:22.20.0-slim`): the grader unit has no network, so publish no longer pulls it (it failed with "failed to fetch anonymous token" on Dec 1). It is
   the same image as webdev-001.
 - dart-002 is kind `flutter`, and sql-002 is kind `python`, like their -001 siblings.
 - If a self-test fails, stop. Do not publish the rest. A published challenge never changes, so
