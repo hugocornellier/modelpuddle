@@ -1066,6 +1066,7 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 				Nudge                 string            `json:"nudge"`
 				NudgeUntested         string            `json:"nudge_untested"`
 				NudgeEdited           string            `json:"nudge_edited"`
+				NudgeThinkingCall     string            `json:"nudge_thinking_call"`
 				MaxNudges             int64             `json:"max_nudges"`
 				RunTimeoutSeconds     int64             `json:"run_timeout_seconds"`
 				RequestTimeoutSeconds int64             `json:"request_timeout_seconds"`
@@ -1084,7 +1085,7 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 			t.Errorf("harness %s: bench harness on one side only", c.Version)
 			continue
 		}
-		if c.Bench != nil && (!reflect.DeepEqual(rules.Presets, c.Bench.Presets) || rules.Nudge != c.Bench.Nudge || rules.NudgeUntested != c.Bench.NudgeUntested || rules.NudgeEdited != c.Bench.NudgeEdited || rules.MaxNudges != c.Bench.MaxNudges || rules.RunTimeoutSeconds != c.Bench.RunTimeoutSeconds || rules.RequestTimeoutSeconds != c.Bench.RequestTimeoutSeconds || c.Bench.SamplerSource != "model-defaults") {
+		if c.Bench != nil && (!reflect.DeepEqual(rules.Presets, c.Bench.Presets) || rules.Nudge != c.Bench.Nudge || rules.NudgeUntested != c.Bench.NudgeUntested || rules.NudgeEdited != c.Bench.NudgeEdited || rules.NudgeThinkingCall != c.Bench.NudgeThinkingCall || rules.MaxNudges != c.Bench.MaxNudges || rules.RunTimeoutSeconds != c.Bench.RunTimeoutSeconds || rules.RequestTimeoutSeconds != c.Bench.RequestTimeoutSeconds || c.Bench.SamplerSource != "model-defaults") {
 			t.Errorf("harness %s: server bench rules %+v, CLI %+v", c.Version, rules, *c.Bench)
 		}
 	}
@@ -1548,6 +1549,63 @@ func TestBenchStateNudgesAndReplyCut(t *testing.T) {
 		{"0.2.3-dev with too many state nudges", benchOpts{harness: "0.2.3-dev", start: map[string]any{"bench_rules": rules023}, nudges: []string{untested, edited, benchNudge, benchNudge}}, "4 nudges, harness 0.2.3-dev allows 3"},
 		{"0.2.2-dev with a state nudge", benchOpts{harness: "0.2.2-dev", nudges: []string{untested}}, "not a frozen nudge"},
 		{"0.2.2-dev reporting state nudges", benchOpts{harness: "0.2.2-dev", start: map[string]any{"bench_rules": rules023}}, "bench_rules do not match"},
+	}
+	for _, tc := range refused {
+		tc.o.patch = patch
+		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), patch, "bench", "1")
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		if status != 400 || !strings.Contains(message, tc.want) {
+			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
+		}
+	}
+}
+
+// Harness 0.2.4-dev opens the nudge with a line saying the tool call was inside the thinking,
+// then sends the usual state nudge; the line exists in 0.2.4-dev only, and never alone.
+func TestBenchThinkingCallNudge(t *testing.T) {
+	env := newBenchEnv(t)
+	patch := []byte(fixPatch)
+	untested := benchRules023.NudgeUntested
+	edited := benchRules023.NudgeEdited
+	thinking := "Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking."
+	rules023 := map[string]any{"nudge": benchNudge, "nudge_untested": untested, "nudge_edited": edited, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}
+	rules024 := map[string]any{"nudge": benchNudge, "nudge_untested": untested, "nudge_edited": edited, "nudge_thinking_call": thinking, "max_nudges": 3, "run_timeout_seconds": 900, "request_timeout_seconds": 600}
+	id := env.bench(env.alice, benchOpts{harness: "0.2.4-dev", patch: patch, start: map[string]any{"bench_rules": rules024}, nudges: []string{thinking + " " + untested, edited, thinking + " " + benchNudge}})
+	run := env.get("/r/" + id)
+	for _, want := range []string{"0.2.4-dev", html.EscapeString(thinking + " " + untested), html.EscapeString(thinking + " " + benchNudge), `<dt>Nudges</dt><dd class="big">3</dd>`} {
+		if !strings.Contains(run, want) {
+			t.Errorf("0.2.4-dev run page lacks %q", want)
+		}
+	}
+	env.bench(env.alice, benchOpts{harness: "0.2.4-dev", patch: patch, start: map[string]any{"bench_rules": rules024}, nudges: []string{untested, thinking + " " + edited}})
+	env.bench(env.alice, benchOpts{harness: "0.2.3-dev", patch: patch, start: map[string]any{"bench_rules": rules023}, nudges: []string{untested, benchNudge, edited}})
+	without := map[string]any{}
+	for k, v := range rules024 {
+		without[k] = v
+	}
+	delete(without, "nudge_thinking_call")
+	changed := map[string]any{}
+	for k, v := range rules024 {
+		changed[k] = v
+	}
+	changed["nudge_thinking_call"] = thinking + " Look in src/a.js."
+	refused := []struct {
+		name string
+		o    benchOpts
+		want string
+	}{
+		{"0.2.4-dev with the thinking line before another text", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": rules024}, nudges: []string{thinking + " Look in src/a.js."}}, "not a frozen nudge"},
+		{"0.2.4-dev with the thinking line alone", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": rules024}, nudges: []string{thinking}}, "not a frozen nudge"},
+		{"0.2.4-dev with the thinking line and no space", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": rules024}, nudges: []string{thinking + untested}}, "not a frozen nudge"},
+		{"0.2.4-dev with the thinking line twice", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": rules024}, nudges: []string{thinking + " " + thinking + " " + untested}}, "not a frozen nudge"},
+		{"0.2.4-dev with the thinking line after the state nudge", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": rules024}, nudges: []string{untested + " " + thinking}}, "not a frozen nudge"},
+		{"0.2.4-dev with too many nudges", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": rules024}, nudges: []string{thinking + " " + untested, edited, benchNudge, thinking + " " + benchNudge}}, "4 nudges, harness 0.2.4-dev allows 3"},
+		{"0.2.4-dev without nudge_thinking_call in bench_rules", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": without}}, "bench_rules do not match"},
+		{"0.2.4-dev with an edited nudge_thinking_call", benchOpts{harness: "0.2.4-dev", start: map[string]any{"bench_rules": changed}}, "bench_rules do not match"},
+		{"0.2.3-dev with a thinking-call nudge", benchOpts{harness: "0.2.3-dev", start: map[string]any{"bench_rules": rules023}, nudges: []string{thinking + " " + untested}}, "not a frozen nudge"},
+		{"0.2.3-dev reporting nudge_thinking_call", benchOpts{harness: "0.2.3-dev", start: map[string]any{"bench_rules": rules024}}, "bench_rules do not match"},
+		{"0.2.2-dev with a thinking-call nudge", benchOpts{harness: "0.2.2-dev", nudges: []string{thinking + " " + benchNudge}}, "not a frozen nudge"},
 	}
 	for _, tc := range refused {
 		tc.o.patch = patch

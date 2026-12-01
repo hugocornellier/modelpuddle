@@ -55,6 +55,7 @@ var harnessBases = map[string]harnessBase{
 	"0.2.1-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.2-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.3-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.2.4-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -73,12 +74,26 @@ type benchRules struct {
 	Nudge   string
 	// NudgeUntested and NudgeEdited are the nudges from harness 0.2.3-dev for a run with no
 	// finished test run yet, or with edits after the last one; older harnesses send only Nudge.
-	NudgeUntested, NudgeEdited                          string
+	NudgeUntested, NudgeEdited string
+	// NudgeThinkingCall, from harness 0.2.4-dev, opens a state nudge (with a space between)
+	// after a reply whose only tool call was written inside its thinking.
+	NudgeThinkingCall                                   string
 	MaxNudges, RunTimeoutSeconds, RequestTimeoutSeconds int64
 }
 
-// isNudge is whether text is one of the harness's frozen nudges.
+// isNudge is whether text is one of the harness's frozen nudges, or from 0.2.4-dev one of
+// them after NudgeThinkingCall.
 func (r benchRules) isNudge(text string) bool {
+	if r.NudgeThinkingCall != "" {
+		if rest, ok := strings.CutPrefix(text, r.NudgeThinkingCall+" "); ok {
+			return r.isStateNudge(rest)
+		}
+	}
+	return r.isStateNudge(text)
+}
+
+// isStateNudge is whether text is one of the harness's frozen state nudges.
+func (r benchRules) isStateNudge(text string) bool {
 	return text == r.Nudge || (r.NudgeUntested != "" && text == r.NudgeUntested) || (r.NudgeEdited != "" && text == r.NudgeEdited)
 }
 
@@ -103,11 +118,20 @@ var benchRules023 = func() benchRules {
 	return r
 }()
 
+// benchRules024 are the rules of 0.2.4-dev: 0.2.3-dev's, plus a line that opens the nudge when
+// the model wrote its tool call inside its thinking, where the harness does not run it.
+var benchRules024 = func() benchRules {
+	r := benchRules023
+	r.NudgeThinkingCall = "Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking."
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
 	"0.2.2-dev": benchRules020,
 	"0.2.3-dev": benchRules023,
+	"0.2.4-dev": benchRules024,
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -233,11 +257,12 @@ func validateBench(s score, pins benchPins) error {
 		Nudge                 *string `json:"nudge"`
 		NudgeUntested         string  `json:"nudge_untested"`
 		NudgeEdited           string  `json:"nudge_edited"`
+		NudgeThinkingCall     string  `json:"nudge_thinking_call"`
 		MaxNudges             *int64  `json:"max_nudges"`
 		RunTimeoutSeconds     *int64  `json:"run_timeout_seconds"`
 		RequestTimeoutSeconds *int64  `json:"request_timeout_seconds"`
 	}
-	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
+	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.NudgeThinkingCall != rules.NudgeThinkingCall || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
 		return fmt.Errorf("bench run: bench_rules do not match harness %s", s.Harness)
 	}
 	if s.Turns != 0 {
