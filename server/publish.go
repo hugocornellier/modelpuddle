@@ -369,6 +369,11 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 	if e != nil {
 		return m, e
 	}
+	// A new challenge that takes an id renamed away earlier replaces that id's alias, so
+	// /c/<id> shows it and a later rename of it can record a fresh alias.
+	if _, e = tx.Exec("DELETE FROM challenge_aliases WHERE old_id=?", m.ID); e != nil {
+		return m, e
+	}
 	if e = tx.Commit(); e != nil {
 		return m, e
 	}

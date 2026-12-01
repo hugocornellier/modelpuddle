@@ -93,10 +93,29 @@ func renameChallenge(ctx context.Context, c config, db *sql.DB, oldID, newID str
 	if e = commands.Run(ctx, "docker", []string{"tag", image, newImage}, nil, &stdout, &stderr); e != nil {
 		return fmt.Errorf("docker tag failed: %w: %s", e, stderr.String())
 	}
+	// Until the transaction commits, a failure undoes every step taken so far: the new
+	// image tag, the new challenge directory and the new bundle. The old ones are untouched.
+	committed, moved, bundlePath := false, false, ""
+	defer func() {
+		if committed {
+			return
+		}
+		if bundlePath != "" {
+			os.Remove(bundlePath)
+		}
+		if moved {
+			os.RemoveAll(newDir)
+		}
+		var o, er strings.Builder
+		if e := commands.Run(context.Background(), "docker", []string{"rmi", newImage}, nil, &o, &er); e != nil {
+			fmt.Fprintf(out, "warning: image tag %s not removed: %v\n", newImage, e)
+		}
+	}()
 	if e = os.Rename(stage, newDir); e != nil {
 		return e
 	}
-	if _, e = storeChallengeBundle(c.dataDir, newID, bundleHash, bundle); e != nil {
+	moved = true
+	if bundlePath, e = storeChallengeBundle(c.dataDir, newID, bundleHash, bundle); e != nil {
 		return e
 	}
 	tx, e := db.BeginTx(ctx, nil)
@@ -118,12 +137,21 @@ func renameChallenge(ctx context.Context, c config, db *sql.DB, oldID, newID str
 	if _, e = tx.Exec("DELETE FROM challenges WHERE id=?", oldID); e != nil {
 		return e
 	}
+	// An alias left by an earlier rename of either id is stale now: oldID becomes the alias
+	// and newID is a real challenge. Older aliases that led to oldID follow it to newID.
+	if _, e = tx.Exec("DELETE FROM challenge_aliases WHERE old_id IN (?,?)", oldID, newID); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("UPDATE challenge_aliases SET new_id=? WHERE new_id=?", newID, oldID); e != nil {
+		return e
+	}
 	if _, e = tx.Exec("INSERT INTO challenge_aliases(old_id,new_id,renamed_at) VALUES(?,?,?)", oldID, newID, time.Now().UnixNano()); e != nil {
 		return e
 	}
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	committed = true
 	if e = os.RemoveAll(oldDir); e != nil {
 		fmt.Fprintf(out, "warning: old challenge directory not removed: %v\n", e)
 	}
