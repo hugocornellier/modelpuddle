@@ -1,0 +1,19 @@
+{
+ "base": 268435456,
+ "code": "image.bin",
+ "size": 464,
+ "symbols": {
+  "track_check": {
+   "address": 268435456,
+   "size": 36
+  },
+  "track_put": {
+   "address": 268435492,
+   "size": 184
+  },
+  "track_get": {
+   "address": 268435676,
+   "size": 244
+  }
+ }
+}
