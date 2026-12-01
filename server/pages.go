@@ -82,7 +82,7 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 			csrf = a.csrf(w, r)
 		}
 	}
-	t := template.Must(template.New("page").Funcs(pageFuncs).Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}{{define "overall"}}` + overallBody + `{{end}}{{define "unranked"}}` + unrankedBody + `{{end}}{{define "pick"}}` + pickBody + `{{end}}` + scoreDefs))
+	t := template.Must(template.New("page").Funcs(pageFuncs).Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}{{define "overall"}}` + overallBody + `{{end}}{{define "unranked"}}` + unrankedBody + `{{end}}{{define "pick"}}` + pickBody + `{{end}}` + scoreDefs + roundNote))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	path := r.URL.Path
 	current := map[string]bool{
@@ -197,7 +197,9 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(board) > homeBoardRows {
+		rounds := overall["Rounds"]
 		overall = topOverall(board, len(in.Challenges), homeBoardRows)
+		overall["Rounds"] = rounds
 	}
 	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "TagFilters": filters, "Overall": overall})
 }
@@ -206,7 +208,26 @@ const fullBoardBody = `<div class="home-layout"><a class="mono" href="/">← bac
 
 // leaderboard is the whole overall board, /leaderboard: the home page shows only its top rows.
 func (a *app) leaderboard(w http.ResponseWriter, r *http.Request) {
-	overall, _, _, e := a.overallBoard("")
+	a.fullBoard(w, r, boardHome, "Leaderboard")
+}
+
+// qualifyingBoard is /leaderboard/qualifying, the whole qualifying round's board, and v2Board
+// /leaderboard/v2, the whole v2 board, also before the home page shows it. With no rounds
+// (PUDDLE_V2_QUALIFYING unset) both go to /leaderboard.
+func (a *app) qualifyingBoard(w http.ResponseWriter, r *http.Request) {
+	a.fullBoard(w, r, boardQualifying, "Qualifying round")
+}
+
+func (a *app) v2Board(w http.ResponseWriter, r *http.Request) {
+	a.fullBoard(w, r, boardV2, "v2 leaderboard")
+}
+
+func (a *app) fullBoard(w http.ResponseWriter, r *http.Request, which, title string) {
+	if which != boardHome && !v2On() {
+		http.Redirect(w, r, "/leaderboard", http.StatusFound)
+		return
+	}
+	overall, _, _, e := a.overallBoardOf(which, "")
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -216,7 +237,7 @@ func (a *app) leaderboard(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	a.renderPage(w, r, "Leaderboard", fullBoardBody, map[string]any{"Overall": overall, "Unranked": unranked})
+	a.renderPage(w, r, title, fullBoardBody, map[string]any{"Overall": overall, "Unranked": unranked})
 }
 
 type privacyPart struct {

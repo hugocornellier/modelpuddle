@@ -1,0 +1,448 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Bench v2 ranks models in two rounds. The qualifying round is the challenges every model runs
+// first (PUDDLE_V2_QUALIFYING, a comma list). Only its top PUDDLE_V2_CUT models (default 20) go
+// on to the v2 round: every published challenge, or the PUDDLE_V2_CHALLENGES list. The v2 Score
+// is the same Score over every v2 challenge, and a model has complete v2 results when it is
+// placed there (overallMinRuns graded runs on each v2 challenge). Until PUDDLE_V2_MIN_MODELS
+// models (default 10) have complete v2 results, the home page and /leaderboard keep ranking the
+// qualifying round; then they rank v2. Models below the cut stay listed with their qualifying
+// results. With PUDDLE_V2_QUALIFYING unset there are no rounds: every board counts every
+// challenge, as before v2.
+var v2Config struct {
+	Qualifying, Challenges []string // sorted; Challenges empty: every published challenge
+	Cut, MinModels         int
+}
+
+const (
+	defaultV2Cut       = 20
+	defaultV2MinModels = 10
+)
+
+// The words for a model's v2 stage, short and lower case like outcomeOf's results.
+const (
+	stageComplete   = "v2 complete"
+	stageInProgress = "v2 in progress"
+	stageOut        = "did not qualify for v2"
+)
+
+func v2On() bool { return len(v2Config.Qualifying) > 0 }
+
+// setV2Rounds checks and sets the v2 settings; an empty qualifying list turns the rounds off.
+func setV2Rounds(qualifying, challenges, cut, minModels string) error {
+	q, e := challengeList("PUDDLE_V2_QUALIFYING", qualifying)
+	if e != nil {
+		return e
+	}
+	c, e := challengeList("PUDDLE_V2_CHALLENGES", challenges)
+	if e != nil {
+		return e
+	}
+	if len(c) > 0 {
+		if len(q) == 0 {
+			return fmt.Errorf("PUDDLE_V2_CHALLENGES needs PUDDLE_V2_QUALIFYING")
+		}
+		for _, id := range q {
+			if !slices.Contains(c, id) {
+				return fmt.Errorf("PUDDLE_V2_CHALLENGES must include the qualifying challenge %s", id)
+			}
+		}
+		if len(c) == len(q) {
+			return fmt.Errorf("PUDDLE_V2_CHALLENGES must add challenges to the qualifying ones")
+		}
+	}
+	n, e := positiveSetting("PUDDLE_V2_CUT", cut, defaultV2Cut)
+	if e != nil {
+		return e
+	}
+	k, e := positiveSetting("PUDDLE_V2_MIN_MODELS", minModels, defaultV2MinModels)
+	if e != nil {
+		return e
+	}
+	v2Config.Qualifying, v2Config.Challenges, v2Config.Cut, v2Config.MinModels = q, c, n, k
+	return nil
+}
+
+// challengeList reads a comma list of challenge ids, sorted as the boards list challenges.
+func challengeList(name, s string) ([]string, error) {
+	var ids []string
+	for _, f := range strings.Split(s, ",") {
+		id := strings.TrimSpace(f)
+		if id == "" {
+			continue
+		}
+		if !safeID.MatchString(id) {
+			return nil, fmt.Errorf("%s: %q is not a challenge id", name, id)
+		}
+		if slices.Contains(ids, id) {
+			return nil, fmt.Errorf("%s lists %s twice", name, id)
+		}
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+func positiveSetting(name, s string, fallback int) (int, error) {
+	if s == "" {
+		return fallback, nil
+	}
+	n, e := strconv.Atoi(s)
+	if e != nil || n < 1 {
+		return 0, fmt.Errorf("%s must be a whole number of at least 1, not %q", name, s)
+	}
+	return n, nil
+}
+
+// challengeIn is the SQL condition (with a leading AND) and its args that keep the runs alias
+// on the challenges ids.
+func challengeIn(alias string, ids []string) (string, []any) {
+	if len(ids) == 0 {
+		return " AND 0", nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return " AND " + alias + ".challenge_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + ")", args
+}
+
+// loadOverallSet is loadOverallWhere over the published challenges among ids, and only the
+// runs on them.
+func (a *app) loadOverallSet(where string, args []any, ids []string) (overallInput, error) {
+	cond, more := challengeIn("r", ids)
+	in, e := a.loadOverallWhere(where+cond, append(append([]any(nil), args...), more...), false)
+	var keep []string
+	for _, id := range in.Challenges {
+		if slices.Contains(ids, id) {
+			keep = append(keep, id)
+		}
+	}
+	in.Challenges = keep
+	return in, e
+}
+
+// rounds is both rounds' boards over the board runs (boardRuns).
+type rounds struct {
+	Qualifying, V2 []string // each round's published challenges
+	New            int      // v2 challenges outside the qualifying round; 0: v2 not started
+	qualIn, v2In   overallInput
+	qual, v2       []overallRow // each round's board as overallScores orders it
+	qualBy, v2By   map[string]int
+	Complete       int  // models with complete v2 results
+	Live           bool // Complete reached PUDDLE_V2_MIN_MODELS: home and /leaderboard rank v2
+}
+
+func (a *app) loadRounds() (*rounds, error) {
+	ids := v2Config.Challenges
+	if len(ids) == 0 {
+		rows, e := a.db.Query("SELECT id FROM challenges ORDER BY id")
+		if e != nil {
+			return nil, e
+		}
+		for rows.Next() {
+			var id string
+			if e = rows.Scan(&id); e != nil {
+				rows.Close()
+				return nil, e
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if e = rows.Err(); e != nil {
+			return nil, e
+		}
+	}
+	r := &rounds{}
+	var e error
+	if r.qualIn, e = a.loadOverallSet(boardRuns("r"), nil, v2Config.Qualifying); e != nil {
+		return nil, e
+	}
+	if r.v2In, e = a.loadOverallSet(boardRuns("r"), nil, ids); e != nil {
+		return nil, e
+	}
+	r.Qualifying, r.V2 = r.qualIn.Challenges, r.v2In.Challenges
+	for _, id := range r.V2 {
+		if !slices.Contains(v2Config.Qualifying, id) {
+			r.New++
+		}
+	}
+	// v2 starts once all its challenges are published (with PUDDLE_V2_CHALLENGES set) and
+	// it adds at least one to the qualifying round; until then nothing is complete.
+	if len(r.V2) < len(ids) {
+		r.New = 0
+	}
+	r.qual, r.v2 = overallScores(r.qualIn), overallScores(r.v2In)
+	r.qualBy, r.v2By = map[string]int{}, map[string]int{}
+	for i, x := range r.qual {
+		r.qualBy[x.Model] = i
+	}
+	for i, x := range r.v2 {
+		r.v2By[x.Model] = i
+		if r.New > 0 && x.Rank > 0 {
+			r.Complete++
+		}
+	}
+	r.Live = r.Complete >= v2Config.MinModels
+	return r, nil
+}
+
+// complete says whether the model has complete v2 results: it is placed on the v2 board.
+func (r *rounds) complete(model string) bool {
+	i, ok := r.v2By[model]
+	return ok && r.New > 0 && r.v2[i].Rank > 0
+}
+
+// inCut says whether the model is in the qualifying round's top PUDDLE_V2_CUT, ties at the
+// cut included.
+func (r *rounds) inCut(model string) bool {
+	i, ok := r.qualBy[model]
+	return ok && r.qual[i].Rank > 0 && r.qual[i].Rank <= v2Config.Cut
+}
+
+// newDone counts the new v2 challenges the model has enough graded runs on.
+func (r *rounds) newDone(model string) int {
+	n := 0
+	for _, id := range r.V2 {
+		if !slices.Contains(r.Qualifying, id) && r.v2In.Counts[model][id].Graded >= overallMinRuns {
+			n++
+		}
+	}
+	return n
+}
+
+// stage is the model's v2 stage, "" while its qualifying results are not complete.
+func (r *rounds) stage(model string) string {
+	switch {
+	case r.complete(model):
+		return stageComplete
+	case r.inCut(model):
+		return stageInProgress
+	case r.qualRanked(model):
+		return stageOut
+	}
+	return ""
+}
+
+func (r *rounds) qualRanked(model string) bool {
+	i, ok := r.qualBy[model]
+	return ok && r.qual[i].Rank > 0
+}
+
+// stageText is the stage as a board row shows it, with the new challenges done while in
+// progress: "v2 in progress, 5 of 8 new challenges done".
+func (r *rounds) stageText(model string) string {
+	s := r.stage(model)
+	if s == stageInProgress && r.New > 0 {
+		s += fmt.Sprintf(", %d of %d new challenges done", r.newDone(model), r.New)
+	}
+	return s
+}
+
+// qualifyingBoard is the qualifying round's board: its places, each placed model's v2 stage
+// under its name, and a divider at the cut.
+func (r *rounds) qualifyingBoard() []overallRow {
+	rows := slices.Clone(r.qual)
+	cut := false
+	for i := range rows {
+		x := &rows[i]
+		x.Stage = r.stageText(x.Model)
+		if x.Rank > v2Config.Cut && !cut {
+			x.Divider, cut = fmt.Sprintf("Below the top %d: did not qualify for v2", v2Config.Cut), true
+		}
+	}
+	return rows
+}
+
+// v2Board is the v2 round's board: the models with complete v2 results in v2 places, then
+// the qualifying round's top PUDDLE_V2_CUT still running v2, then the models below the cut,
+// then the provisional ones, each group in qualifying order with its qualifying results.
+func (r *rounds) v2Board() []overallRow {
+	var placed, running, out, provisional []overallRow
+	for _, x := range r.v2 {
+		if r.complete(x.Model) {
+			placed = append(placed, x)
+		}
+	}
+	for _, x := range r.qual {
+		if r.complete(x.Model) {
+			continue
+		}
+		x.Divider, x.FirstProvisional, x.Qualifying, x.QualPlace = "", false, true, x.Rank
+		x.Stage = r.stageText(x.Model)
+		x.Rank, x.Tied = 0, false
+		switch {
+		case r.inCut(x.Model):
+			running = append(running, x)
+		case x.QualPlace > 0:
+			out = append(out, x)
+		default:
+			provisional = append(provisional, x)
+		}
+	}
+	// A model that has v2 runs but none counted on the qualifying round.
+	for _, x := range r.v2 {
+		if _, ok := r.qualBy[x.Model]; !ok && !r.complete(x.Model) {
+			x.Divider, x.FirstProvisional, x.Rank = "", false, 0
+			provisional = append(provisional, x)
+		}
+	}
+	if len(running) > 0 {
+		running[0].Divider = fmt.Sprintf("v2 in progress: top %d of the qualifying round, not run on every v2 challenge yet", v2Config.Cut)
+	}
+	if len(out) > 0 {
+		out[0].Divider = fmt.Sprintf("Did not qualify for v2: below the top %d of the qualifying round", v2Config.Cut)
+	}
+	if len(provisional) > 0 {
+		provisional[0].Divider, provisional[0].FirstProvisional = provisionalDivider, true
+	}
+	return slices.Concat(placed, running, out, provisional)
+}
+
+// The board each page shows.
+const (
+	boardHome       = "home" // what the home page and /leaderboard show
+	boardQualifying = "qualifying"
+	boardV2         = "v2"
+)
+
+// roundBoard is the overall board's rows, input and notes for one of the boards above.
+func (a *app) roundBoard(which string) ([]overallRow, overallInput, map[string]any, error) {
+	if !v2On() {
+		in, e := a.loadOverall()
+		return overallScores(in), in, nil, e
+	}
+	r, e := a.loadRounds()
+	if e != nil {
+		return nil, overallInput{}, nil, e
+	}
+	asked := which
+	if which == boardHome {
+		which = boardQualifying
+		if r.Live {
+			which = boardV2
+		}
+	}
+	notes := map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "MinModels": v2Config.MinModels, "Complete": r.Complete, "Live": r.Live, "New": r.New, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2)}
+	if which == boardV2 {
+		return r.v2Board(), r.v2In, notes, nil
+	}
+	return r.qualifyingBoard(), r.qualIn, notes, nil
+}
+
+// homeRound is the challenge set the home board ranks, nil with no rounds (every challenge).
+// /bench's minimal-prompt board follows it, so the two agree.
+func (a *app) homeRound() ([]string, error) {
+	if !v2On() {
+		return nil, nil
+	}
+	r, e := a.loadRounds()
+	if e != nil {
+		return nil, e
+	}
+	if r.Live {
+		return r.V2, nil
+	}
+	return r.Qualifying, nil
+}
+
+// roundsModel is one model in GET /api/rounds.
+type roundsModel struct {
+	Model              string   `json:"model"`
+	QualifyingComplete bool     `json:"qualifying_complete"`
+	QualifyingScore    float64  `json:"qualifying_score"`
+	QualifyingPlace    int      `json:"qualifying_place"`
+	InTopN             bool     `json:"in_top_n"`
+	Stage              string   `json:"stage"`
+	V2Done             int      `json:"v2_challenges_done"`
+	V2Complete         bool     `json:"v2_complete"`
+	V2Score            *float64 `json:"v2_score,omitempty"`
+	V2Place            int      `json:"v2_place"`
+}
+
+func (r *rounds) model(name string) (roundsModel, bool) {
+	m := roundsModel{Model: name, Stage: r.stage(name), InTopN: r.inCut(name), V2Complete: r.complete(name)}
+	qi, qok := r.qualBy[name]
+	vi, vok := r.v2By[name]
+	if !qok && !vok {
+		return m, false
+	}
+	if qok {
+		q := r.qual[qi]
+		m.QualifyingComplete, m.QualifyingScore, m.QualifyingPlace = q.Rank > 0, float64(q.Shown)/100, q.Rank
+	}
+	for _, id := range r.V2 {
+		if r.v2In.Counts[name][id].Graded >= overallMinRuns {
+			m.V2Done++
+		}
+	}
+	if vok && m.V2Complete {
+		score := float64(r.v2[vi].Shown) / 100
+		m.V2Score, m.V2Place = &score, r.v2[vi].Rank
+	}
+	return m, true
+}
+
+// roundsAPI is GET /api/rounds: the v2 settings and each model's standing, in qualifying
+// order; ?model=<name> gives that model alone (404 when it has no counted runs on either
+// round). With no rounds it says only {"enabled":false}.
+func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
+	if !v2On() {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]bool{"enabled": false})
+		return
+	}
+	x, e := a.loadRounds()
+	if e != nil {
+		challengeListError(w, 500, "server_error")
+		return
+	}
+	if name := r.URL.Query().Get("model"); name != "" {
+		m, ok := x.model(name)
+		if !ok {
+			challengeListError(w, 404, "model_not_found")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"cut": v2Config.Cut, "model": m})
+		return
+	}
+	models := []roundsModel{}
+	for _, q := range x.qual {
+		m, _ := x.model(q.Model)
+		models = append(models, m)
+	}
+	for _, v := range x.v2 {
+		if _, ok := x.qualBy[v.Model]; !ok {
+			m, _ := x.model(v.Model)
+			models = append(models, m)
+		}
+	}
+	home := boardQualifying
+	if x.Live {
+		home = boardV2
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"enabled": true, "cut": v2Config.Cut, "min_models": v2Config.MinModels,
+		"qualifying_challenges": nonNil(x.Qualifying), "v2_challenges": nonNil(x.V2), "v2_started": x.New > 0,
+		"v2_complete_models": x.Complete, "home_board": home, "models": models,
+	})
+}
+
+func nonNil(ids []string) []string {
+	if ids == nil {
+		return []string{}
+	}
+	return ids
+}

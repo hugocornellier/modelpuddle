@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -866,7 +867,19 @@ func median(values []int64) int64 {
 // parameter count), then more runs.
 // With every the score counts every challenge (as the home page does); otherwise only
 // the challenges the runs cover, so a challenge page's board scores that challenge alone.
+// With v2 rounds (v2board.go), every means the round the home page ranks, and only its runs.
 func (a *app) benchBoard(scope string, args []any, colors modelBadges, every bool) ([]benchRow, error) {
+	var round []string
+	if every {
+		var e error
+		if round, e = a.homeRound(); e != nil {
+			return nil, e
+		}
+		if round != nil {
+			cond, more := challengeIn("r", round)
+			scope, args = scope+cond, append(append([]any(nil), args...), more...)
+		}
+	}
 	scope += harnessCounted("r")
 	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen,r.compute_flops FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
@@ -943,6 +956,9 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 	in, e := a.loadOverallWhere("r.track='benchmark' AND "+scope, args, !every)
 	if e != nil {
 		return nil, e
+	}
+	if round != nil {
+		in.Challenges = slices.DeleteFunc(in.Challenges, func(id string) bool { return !slices.Contains(round, id) })
 	}
 	scores := map[string]overallRow{}
 	for _, x := range overallScores(in) {

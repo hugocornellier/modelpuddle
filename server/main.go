@@ -57,6 +57,9 @@ func main() {
 	if err = setBenchFloor(os.Getenv("PUDDLE_BENCH_MIN_HARNESS"), os.Getenv("PUDDLE_BENCH_MIN_HARNESS_MODE")); err != nil {
 		log.Fatal(err)
 	}
+	if err = setV2Rounds(os.Getenv("PUDDLE_V2_QUALIFYING"), os.Getenv("PUDDLE_V2_CHALLENGES"), os.Getenv("PUDDLE_V2_CUT"), os.Getenv("PUDDLE_V2_MIN_MODELS")); err != nil {
+		log.Fatal(err)
+	}
 	if err = requireDataDir(c.dataDir); err != nil {
 		log.Fatal(err)
 	}
@@ -145,6 +148,9 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /privacy", a.privacy)
 	m.HandleFunc("GET /about", a.about)
 	m.HandleFunc("GET /leaderboard", a.leaderboard)
+	m.HandleFunc("GET /leaderboard/qualifying", a.qualifyingBoard)
+	m.HandleFunc("GET /leaderboard/v2", a.v2Board)
+	m.HandleFunc("GET /api/rounds", a.roundsAPI)
 	m.HandleFunc("GET /install.sh", a.installScript)
 	m.HandleFunc("GET /auth/google/start", a.authStart)
 	m.HandleFunc("GET /auth/google/callback", a.authCallback)

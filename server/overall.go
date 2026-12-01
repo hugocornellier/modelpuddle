@@ -54,6 +54,9 @@ import (
 // on every challenge are ranked; the rest are listed after them as provisional, with their
 // score over the challenges they cover.
 // The same score ranks /bench (benchBoard), over the runs of the prompt it shows.
+// provisionalDivider heads a board's provisional rows.
+const provisionalDivider = "Provisional (not placed)"
+
 const overallMinRuns = 3 // graded runs (seeds) a model needs on each challenge to be ranked
 
 // The efficiency in the score: how much it can weigh, and each metric's weight and log-scale
@@ -108,6 +111,10 @@ type overallRow struct {
 	Provisional             string     // why the model is not ranked, "" when it is
 	ProvisionalDetail       string     // the same, challenge by challenge: "only 2 runs on webdev-001"
 	FirstProvisional        bool       // the first provisional row, under the board's divider
+	Divider                 string     // the divider row above this row, "" for none: provisionalDivider, or a v2 board's section
+	Stage                   string     // the model's v2 stage (v2board.go) under its name, "" with no rounds
+	Qualifying              bool       // a v2 board row that shows the model's qualifying results: not placed on that board
+	QualPlace               int        // with Qualifying, the model's qualifying place; 0: provisional there
 	Badge                   modelBadge // the model's badge, as on /bench
 	Low, High               float64    // the score's 95% interval
 	RankLow, RankHigh       int        // the 95% rank range; 0 when provisional
@@ -126,6 +133,15 @@ func (x overallRow) key(ranked bool) boardKey {
 	return boardKey{Ranked: ranked, Score: x.order, Time: x.TimeShown, Speed: x.SpeedShown, Hidden: x.HiddenShare, Model: x.Model}
 }
 
+// StageLine is the v2 stage under the model's name on a board, with the qualifying place on a
+// v2 board row that is not placed there: "did not qualify for v2 · qualifying place 27".
+func (x overallRow) StageLine() string {
+	if x.Qualifying && x.QualPlace > 0 {
+		return fmt.Sprintf("%s · qualifying place %d", x.Stage, x.QualPlace)
+	}
+	return x.Stage
+}
+
 // PlaceTitle is the place cell's tooltip.
 func (x overallRow) PlaceTitle() string { return placeTitle(x.Tied) }
 
@@ -137,7 +153,11 @@ func (x overallRow) ScoreSummary() string {
 	if x.Provisional != "" {
 		runs += fmt.Sprintf(" on %d of %d challenges", x.Covered, x.Total)
 	}
-	return fmt.Sprintf("Score %s. 95%% range %s over %s.", x.ScoreText, x.IntervalText, runs)
+	score := "Score"
+	if x.Qualifying {
+		score = "Qualifying Score"
+	}
+	return fmt.Sprintf("%s %s. 95%% range %s over %s.", score, x.ScoreText, x.IntervalText, runs)
 }
 
 // RankSummary says where the model ranked in the redraws behind its range, for the profile:
@@ -145,7 +165,7 @@ func (x overallRow) ScoreSummary() string {
 // no rank.
 func (x overallRow) RankSummary() string {
 	switch {
-	case x.RankLow == 0:
+	case x.RankLow == 0 || x.Qualifying:
 		return ""
 	case x.RankLow == x.RankHigh:
 		return fmt.Sprintf("Rerun with other seeds, it would likely place #%d.", x.RankLow)
@@ -520,6 +540,9 @@ func overallScores(in overallInput) []overallRow {
 	for i := range rows {
 		keys[i] = placeRow{Model: rows[i].Model, Shown: rows[i].Shown, Ranked: ranked(rows[i])}
 		rows[i].FirstProvisional = !ranked(rows[i]) && (i == 0 || ranked(rows[i-1]))
+		if rows[i].FirstProvisional {
+			rows[i].Divider = provisionalDivider
+		}
 	}
 	place, shared := scorePlaces(keys)
 	for i := range rows {
@@ -682,9 +705,15 @@ func (a *app) boardOrdersWhere(category ranking, where string, args []any) (map[
 	return boards, rows.Err()
 }
 
-// overallBoard is the overall board for a page; current marks one model's row.
+// overallBoard is the home page's overall board (roundBoard) for a page; current marks one
+// model's row.
 func (a *app) overallBoard(current string) (map[string]any, overallInput, []overallRow, error) {
-	in, e := a.loadOverall()
+	return a.overallBoardOf(boardHome, current)
+}
+
+// overallBoardOf is one of roundBoard's boards, its template data with the round's notes.
+func (a *app) overallBoardOf(which, current string) (map[string]any, overallInput, []overallRow, error) {
+	board, in, notes, e := a.roundBoard(which)
 	if e != nil {
 		return nil, in, nil, e
 	}
@@ -692,7 +721,6 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 	if e != nil {
 		return nil, in, nil, e
 	}
-	board := overallScores(in)
 	for i := range board {
 		board[i].Current = board[i].Model == current
 		board[i].Badge = colors.of(board[i].Model)
@@ -700,7 +728,9 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 			board[i].Peak = &p
 		}
 	}
-	return overallView(board, len(in.Challenges)), in, board, nil
+	view := overallView(board, len(in.Challenges))
+	view["Rounds"] = notes
+	return view, in, board, nil
 }
 
 // overallView is the overall board's template data for the rows shown; the notes under the
