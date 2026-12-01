@@ -254,7 +254,7 @@ func TestV2BoardsSwitchOnceEnoughModelsComplete(t *testing.T) {
 		t.Fatalf("/bench before the switch: %+v", rows)
 	}
 	profile := env.get("/model/gamma")
-	if !strings.Contains(profile, `3 of 3</dd><dd>did not qualify for v2</dd><dd class="score-summary">Score `) {
+	if strings.Contains(profile, "qualifying challenges run") || !strings.Contains(profile, `3 of 3</dd><dd>did not qualify for v2</dd><dd class="score-summary">Score `) {
 		t.Fatalf("gamma's profile: %s", profile[strings.Index(profile, "Overall place"):][:400])
 	}
 
@@ -271,7 +271,7 @@ func TestV2BoardsSwitchOnceEnoughModelsComplete(t *testing.T) {
 		t.Fatalf("/bench after the switch ranks v2: %+v", rows)
 	}
 	profile = env.get("/model/gamma")
-	if !strings.Contains(profile, `<dd class="big">3 <small>in <a href="/leaderboard/qualifying">qualifying</a></small></dd><dd>did not qualify for v2</dd><dd class="score-summary">Qualifying Score `) {
+	if !strings.Contains(profile, ` of runs · 2 of 2 qualifying challenges run</dd>`) || !strings.Contains(profile, `<dd class="big">3 <small>in <a href="/leaderboard/qualifying">qualifying</a></small></dd><dd>did not qualify for v2</dd><dd class="score-summary">Qualifying Score `) {
 		t.Fatalf("gamma's profile after the switch: %s", profile[strings.Index(profile, "Overall place"):][:400])
 	}
 	if about := env.get("/about"); !strings.Contains(about, `<h2 id="rounds">Qualifying and v2</h2>`) || !strings.Contains(about, `<div id="qualifying"><dt>Qualifying round</dt><dd>The challenges every model runs first: q-001, q-002. The top 2`) || !strings.Contains(about, `<div id="v2"><dt>v2</dt>`) {
