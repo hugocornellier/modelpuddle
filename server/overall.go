@@ -113,6 +113,7 @@ type overallRow struct {
 	FirstProvisional        bool       // the first provisional row, under the board's divider
 	Divider                 string     // the divider row above this row, "" for none: provisionalDivider, or a v2 board's section
 	Stage                   string     // the model's v2 stage (v2board.go) under its name, "" with no rounds
+	StageShort              string     // Stage for a narrow screen
 	Qualifying              bool       // a v2 board row that shows the model's qualifying results: not placed on that board
 	QualPlace               int        // with Qualifying, the model's qualifying place; 0: provisional there
 	Badge                   modelBadge // the model's badge, as on /bench
@@ -140,6 +141,14 @@ func (x overallRow) StageLine() string {
 		return fmt.Sprintf("%s · qualifying place %d", x.Stage, x.QualPlace)
 	}
 	return x.Stage
+}
+
+// StageLineShort is StageLine for a phone's narrow name column: "v2: 0 of 8 new done · qualifying #3".
+func (x overallRow) StageLineShort() string {
+	if x.Qualifying && x.QualPlace > 0 {
+		return fmt.Sprintf("%s · qualifying #%d", x.StageShort, x.QualPlace)
+	}
+	return x.StageShort
 }
 
 // PlaceTitle is the place cell's tooltip.
@@ -752,13 +761,20 @@ func overallView(rows []overallRow, challenges int) map[string]any {
 const homeBoardRows = 15
 
 // topOverall cuts an overall board to its first n rows (ranked models come first), with Total,
-// the full board's row count, set when rows were cut, which shows the "View more" link.
+// the full board's row count, set when rows were cut, which shows the "View more" link, and
+// Placed, how many of them have a place.
 func topOverall(board []overallRow, challenges, n int) map[string]any {
 	if len(board) <= n {
 		return overallView(board, challenges)
 	}
 	view := overallView(board[:n], challenges)
-	view["Total"] = len(board)
+	placed := 0
+	for _, row := range board {
+		if row.Rank > 0 {
+			placed++
+		}
+	}
+	view["Total"], view["Placed"] = len(board), placed
 	return view
 }
 

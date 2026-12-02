@@ -1300,7 +1300,7 @@ const customListBody = `<section><div class="record-history">{{range .CustomProm
 
 const promptBody = `{{if .PromptVersions}}<nav class="tabs" aria-label="Prompt version">{{range .PromptVersions}}<a href="{{.URL}}"{{if $.Frame}} data-turbo-frame="leaderboard"{{end}} {{if .Selected}}aria-current="page"{{end}}>{{.Short}} · {{.Date}}</a>{{end}}</nav>{{end}}{{if .PromptText}}<details><summary>{{if eq .Preset "custom"}}Custom prompt{{else}}Prompt{{end}} {{.PromptShort}}</summary><pre>{{.PromptText}}</pre></details>{{end}}`
 
-const benchPageBody = `<div class="run-page"><a class="mono" href="/">← back to home</a><p class="eyebrow">benchmark</p><h1>All challenges</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav>` + benchExplanation + `{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{template "unranked" .Unranked}}{{end}}</div>`
+const benchPageBody = `<div class="run-page"><a class="mono" href="/">← back to home</a><p class="eyebrow">benchmark</p><h1>{{with .Rounds}}{{if eq .Round "v2"}}v2 round{{else}}Qualifying round{{end}}{{else}}All challenges{{end}}</h1><nav class="tabs" aria-label="Preset">{{range .PresetTabs}}<a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav>{{with .Rounds}}{{template "roundNote" .}}{{end}}` + benchExplanation + `{{if .CustomList}}` + customListBody + `{{else}}` + promptBody + benchTableBody + `{{template "unranked" .Unranked}}{{end}}</div>`
 
 func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 	preset, prompt, ok := benchQuery(r)
@@ -1327,6 +1327,13 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		if e == nil && preset == "minimal" {
 			// Models were tested with the minimal prompt, so the list sits under its board only.
 			data["Unranked"], e = a.unrankedModels()
+		}
+		if e == nil && preset == "minimal" && v2On() {
+			// The board ranks the home page's round, so it says which, as the home page does.
+			var r *rounds
+			if r, e = a.loadRounds(); e == nil {
+				data["Rounds"] = r.notes(boardHome)
+			}
 		}
 	}
 	if e != nil {

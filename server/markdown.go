@@ -92,3 +92,18 @@ func mdInline(s string) string {
 	}
 	return b.String()
 }
+
+// codeSpans renders a challenge's description, plain text, with its Markdown code spans
+// (`x`) as <code>. Every character is HTML-escaped and kept, line breaks included; the code
+// tags are the only markup in the result.
+func codeSpans(text string) template.HTML {
+	var b strings.Builder
+	last := 0
+	for _, m := range mdCode.FindAllStringSubmatchIndex(text, -1) {
+		b.WriteString(html.EscapeString(text[last:m[0]]))
+		b.WriteString("<code>" + html.EscapeString(text[m[2]:m[3]]) + "</code>")
+		last = m[1]
+	}
+	b.WriteString(html.EscapeString(text[last:]))
+	return template.HTML(b.String())
+}

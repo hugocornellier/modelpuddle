@@ -105,14 +105,14 @@ func (env *roundsEnv) get(path string) string {
 	return body
 }
 
-// boardLine is one overall board row in short form: "1 alpha", "· beta [v2 in progress, ...]",
+// boardLine is one overall board row in short form: "1 alpha", "- beta [v2 in progress, ...]",
 // "prov. delta", and a divider as "-- text".
 type boardLine string
 
 var (
-	boardPlaceRe = regexp.MustCompile(`^<td>(?:<span class="place(?: tie-place)?" title="[^"]*">(=?\d+)</span>|<span class="muted" title="provisional[^"]*">(prov\.)</span>|<span class="muted" title="not placed on the v2 board[^"]*">(·)</span>)</td>`)
+	boardPlaceRe = regexp.MustCompile(`^<td>(?:<span class="place(?: tie-place)?" title="[^"]*">(=?\d+)</span>|<span class="muted" title="provisional[^"]*">(prov\.)</span>|<span class="muted" title="not placed on the v2 board[^"]*" aria-label="not placed on the v2 board">(-)</span>)</td>`)
 	boardNameRe  = regexp.MustCompile(`<a class="model-link" href="[^"]+"><span>([^<]+)</span></a>`)
-	boardStageRe = regexp.MustCompile(`<small class="stage">([^<]+)</small>`)
+	boardStageRe = regexp.MustCompile(`<small class="stage"><span class="wide-text">([^<]+)</span><span class="narrow-text">([^<]+)</span></small>`)
 	boardNoteRe  = regexp.MustCompile(`<p class="board-note">(.*?)</p>`)
 	tagRe        = regexp.MustCompile(`<[^>]+>`)
 )
@@ -235,19 +235,19 @@ func TestV2BoardsSwitchOnceEnoughModelsComplete(t *testing.T) {
 	home := env.get("/")
 	qualifyingBoard := []string{"1 alpha [v2 complete]", "2 beta [v2 in progress, 1 of 2 new challenges done]", "-- Below the top 2: did not qualify for v2", "3 gamma [did not qualify for v2]", "-- Provisional (not placed)", "prov. delta"}
 	sameLines(t, "home before the switch", boardLines(t, home), qualifyingBoard...)
-	if note := boardNote(home); note != "Ranked on the qualifying round: 2 challenges. The top 2 go on to v2, which adds 2 new challenges. v2 in progress: this board switches to v2 once 2 models have complete v2 results (1 so far). v2 board so far" {
+	if note := boardNote(home); note != "Ranked on the qualifying round: 2 challenges. The top 2 go on to v2, which adds 2 new challenges. This board switches to v2 once 2 models have finished v2 (1 so far). v2 board so far" {
 		t.Fatalf("home note: %q", note)
 	}
 	sameLines(t, "/leaderboard before the switch", boardLines(t, env.get("/leaderboard")), qualifyingBoard...)
 	page := env.get("/leaderboard/qualifying")
 	sameLines(t, "/leaderboard/qualifying", boardLines(t, page), qualifyingBoard...)
-	if note := boardNote(page); !strings.HasSuffix(note, "which adds 2 new challenges. Main leaderboard") || !strings.Contains(page, "<title>Qualifying round · ModelPuddle</title>") {
+	if note := boardNote(page); !strings.HasSuffix(note, "which adds 2 new challenges. Main leaderboard · v2 board") || !strings.Contains(page, "<title>Qualifying round · ModelPuddle</title>") {
 		t.Fatalf("qualifying page note %q", note)
 	}
-	v2Before := []string{"1 alpha", "-- v2 in progress: in the top 2 of the qualifying round", "· beta [v2 in progress, 1 of 2 new challenges done · qualifying place 2] (q)", "-- Did not qualify for v2: below the top 2 of the qualifying round", "· gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)"}
+	v2Before := []string{"1 alpha", "-- v2 in progress: in the top 2 of the qualifying round, shown with their qualifying results", "- beta [v2 in progress, 1 of 2 new challenges done · qualifying place 2] (q)", "-- Did not qualify for v2: below the top 2 of the qualifying round, shown with their qualifying results", "- gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)"}
 	page = env.get("/leaderboard/v2")
 	sameLines(t, "/leaderboard/v2 before the switch", boardLines(t, page), v2Before...)
-	if note := boardNote(page); note != "Ranked on v2: 4 challenges, the 2 qualifying ones and 2 new. Only the top 2 of the qualifying round run the new ones. Not on the home page yet: 1 of the 2 models it needs have complete v2 results." {
+	if note := boardNote(page); note != "Ranked on v2: 4 challenges, the 2 qualifying ones and 2 new. Only the top 2 of the qualifying round run the new ones. Not on the home page until 2 models have finished v2 (1 so far)." {
 		t.Fatalf("v2 page note: %q", note)
 	}
 	// /bench ranks the qualifying round too: gamma is placed, not provisional for lack of n-001.
@@ -256,12 +256,12 @@ func TestV2BoardsSwitchOnceEnoughModelsComplete(t *testing.T) {
 	}
 	profile := env.get("/model/gamma")
 	if strings.Contains(profile, "qualifying challenges run") || !strings.Contains(profile, `3 of 3</dd><dd>did not qualify for v2</dd><dd class="score-summary">Score `) {
-		t.Fatalf("gamma's profile: %s", profile[strings.Index(profile, "Overall place"):][:400])
+		t.Fatalf("gamma's profile: %s", profile[strings.Index(profile, "place</dt>"):][:400])
 	}
 
 	env.runs("beta", "n-002", 2, 2)
 	home = env.get("/")
-	v2After := []string{"1 alpha", "2 beta", "-- Did not qualify for v2: below the top 2 of the qualifying round", "· gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)"}
+	v2After := []string{"1 alpha", "2 beta", "-- Did not qualify for v2: below the top 2 of the qualifying round, shown with their qualifying results", "- gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)"}
 	sameLines(t, "home after the switch", boardLines(t, home), v2After...)
 	if note := boardNote(home); note != "Ranked on v2: 4 challenges, the 2 qualifying ones and 2 new. Only the top 2 of the qualifying round run the new ones." {
 		t.Fatalf("home note after the switch: %q", note)
@@ -273,9 +273,9 @@ func TestV2BoardsSwitchOnceEnoughModelsComplete(t *testing.T) {
 	}
 	profile = env.get("/model/gamma")
 	if !strings.Contains(profile, ` of runs · 2 of 2 qualifying challenges run</dd>`) || !strings.Contains(profile, `<dd class="big">3 <small>in <a href="/leaderboard/qualifying">qualifying</a></small></dd><dd>did not qualify for v2</dd><dd class="score-summary">Qualifying Score `) {
-		t.Fatalf("gamma's profile after the switch: %s", profile[strings.Index(profile, "Overall place"):][:400])
+		t.Fatalf("gamma's profile after the switch: %s", profile[strings.Index(profile, "place</dt>"):][:400])
 	}
-	if about := env.get("/about"); !strings.Contains(about, `<h2 id="rounds">Qualifying and v2</h2>`) || !strings.Contains(about, `<div id="qualifying"><dt>Qualifying round</dt><dd>The challenges every model runs first: q-001, q-002. The top 2`) || !strings.Contains(about, `<div id="v2"><dt>v2</dt>`) {
+	if about := env.get("/about"); !strings.Contains(about, `<h2 id="rounds">Qualifying and v2</h2>`) || !strings.Contains(about, `<div id="qualifying"><dt>Qualifying round</dt><dd>The 2 original challenges, which every model runs first: q-001, q-002. The top 2`) || !strings.Contains(about, `<div id="v2"><dt>v2</dt>`) {
 		t.Fatal("/about must explain the rounds")
 	}
 }

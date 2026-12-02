@@ -249,6 +249,15 @@ func (r *rounds) stageText(model string) string {
 	return s
 }
 
+// stageShort is stageText for a phone's narrow name column: "v2: 5 of 8 new done".
+func (r *rounds) stageShort(model string) string {
+	s := r.stage(model)
+	if s == stageInProgress && r.New > 0 {
+		return fmt.Sprintf("v2: %d of %d new done", r.newDone(model), r.New)
+	}
+	return s
+}
+
 // qualifyingBoard is the qualifying round's board: its places, each placed model's v2 stage
 // under its name, and a divider at the cut.
 func (r *rounds) qualifyingBoard() []overallRow {
@@ -256,7 +265,7 @@ func (r *rounds) qualifyingBoard() []overallRow {
 	cut := false
 	for i := range rows {
 		x := &rows[i]
-		x.Stage = r.stageText(x.Model)
+		x.Stage, x.StageShort = r.stageText(x.Model), r.stageShort(x.Model)
 		if x.Rank > v2Config.Cut && !cut {
 			x.Divider, cut = fmt.Sprintf("Below the top %d: did not qualify for v2", v2Config.Cut), true
 		}
@@ -279,7 +288,7 @@ func (r *rounds) v2Board() []overallRow {
 			continue
 		}
 		x.Divider, x.FirstProvisional, x.Qualifying, x.QualPlace = "", false, true, x.Rank
-		x.Stage = r.stageText(x.Model)
+		x.Stage, x.StageShort = r.stageText(x.Model), r.stageShort(x.Model)
 		x.Rank, x.Tied = 0, false
 		switch {
 		case r.inCut(x.Model):
@@ -298,10 +307,10 @@ func (r *rounds) v2Board() []overallRow {
 		}
 	}
 	if len(running) > 0 {
-		running[0].Divider = fmt.Sprintf("v2 in progress: in the top %d of the qualifying round", v2Config.Cut)
+		running[0].Divider = fmt.Sprintf("v2 in progress: in the top %d of the qualifying round, shown with their qualifying results", v2Config.Cut)
 	}
 	if len(out) > 0 {
-		out[0].Divider = fmt.Sprintf("Did not qualify for v2: below the top %d of the qualifying round", v2Config.Cut)
+		out[0].Divider = fmt.Sprintf("Did not qualify for v2: below the top %d of the qualifying round, shown with their qualifying results", v2Config.Cut)
 	}
 	if len(provisional) > 0 {
 		provisional[0].Divider, provisional[0].FirstProvisional = provisionalDivider, true
@@ -326,18 +335,39 @@ func (a *app) roundBoard(which string) ([]overallRow, overallInput, map[string]a
 	if e != nil {
 		return nil, overallInput{}, nil, e
 	}
-	asked := which
+	notes := r.notes(which)
+	if notes["Round"] == boardV2 {
+		return r.v2Board(), r.v2In, notes, nil
+	}
+	return r.qualifyingBoard(), r.qualIn, notes, nil
+}
+
+// notes is what the pages say about the rounds for one of the boards above: the round it
+// ranks (Round; the home board's is the qualifying round until v2 is live), the board asked
+// for, and how v2 is going.
+func (r *rounds) notes(asked string) map[string]any {
+	which := asked
 	if which == boardHome {
 		which = boardQualifying
 		if r.Live {
 			which = boardV2
 		}
 	}
-	notes := map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "MinModels": v2Config.MinModels, "Complete": r.Complete, "Live": r.Live, "New": r.New, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2)}
-	if which == boardV2 {
-		return r.v2Board(), r.v2In, notes, nil
+	return map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "MinModels": v2Config.MinModels, "Complete": r.Complete, "Live": r.Live, "New": r.New, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2)}
+}
+
+// roundOf is the round a challenge belongs to, as the challenge lists mark it: boardQualifying,
+// boardV2 for a challenge only v2 runs, or "" with no rounds (or outside both).
+func roundOf(id string) string {
+	switch {
+	case !v2On():
+		return ""
+	case slices.Contains(v2Config.Qualifying, id):
+		return boardQualifying
+	case len(v2Config.Challenges) == 0 || slices.Contains(v2Config.Challenges, id):
+		return boardV2
 	}
-	return r.qualifyingBoard(), r.qualIn, notes, nil
+	return ""
 }
 
 // homeRound is the challenge set the home board ranks, nil with no rounds (every challenge).

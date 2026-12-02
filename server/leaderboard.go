@@ -55,7 +55,8 @@ type challengeCard struct {
 	Passed, Submitted                                                                int
 	Best                                                                             string
 	BestDemo, BestEstimate, FastestDemo, LeastComputeDemo                            bool
-	BestBusy                                                                         bool // the Fewest tokens run was on a busy machine, so Fastest leaves it out
+	BestBusy                                                                         bool   // the Fewest tokens run was on a busy machine, so Fastest leaves it out
+	Round                                                                            string // roundOf the challenge
 }
 
 // boardRuns is the SQL condition for the runs the home table and the challenge boards count:
@@ -135,6 +136,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 		if !leanFLOPs.Valid {
 			x.LeastCompute = "none yet"
 		}
+		x.Round = roundOf(x.ID)
 		cards = append(cards, x)
 	}
 	return cards, rows.Err()
@@ -330,7 +332,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if submitted > 0 {
 		acceptance = fmt.Sprintf("%d of %d benchmark runs solved (%.1f%%)", passed, submitted, 100*float64(passed)/float64(submitted))
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "Round": roundOf(id), "Cut": v2Config.Cut}
 	// ?preset= or ?prompt= (the links from /bench and from a run's prompt) opens the challenge's
 	// Benchmark board for that preset and prompt version.
 	if r.URL.Query().Has("preset") || r.URL.Query().Has("prompt") {

@@ -97,8 +97,8 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 			t.Errorf("home row %d is %s, /leaderboard has %s", i+1, homeOrder[i][1], fullOrder[i][1])
 		}
 	}
-	if !strings.Contains(board, `<p class="board-more"><a class="button" href="/leaderboard">View more</a><span class="muted mono">top 15 of 17 models</span></p>`) {
-		t.Error("home needs the View more link under its 15 rows")
+	if !strings.Contains(board, `<p class="board-more"><a class="button" href="/leaderboard">View more</a><span class="muted mono">top 15 of 17 models, 3 placed</span></p>`) {
+		t.Error("home needs the View more link under its 15 rows, with how many of the models are placed")
 	}
 	if strings.Index(board, `class="board-more"`) < strings.Index(board, "</table>") || strings.Index(board, `class="board-more"`) > strings.Index(board, "<summary>How scoring works</summary>") {
 		t.Error("View more goes between the table and the scoring notes")
