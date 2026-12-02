@@ -7,6 +7,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -60,15 +62,59 @@ func validatePatchForKind(b []byte, repo, kind string) error {
 	if !bytes.HasSuffix(b, []byte("\n")) {
 		return errors.New("patch must end in newline")
 	}
+	// oldLeft and newLeft count the body lines the current hunk's header still promises. While
+	// either is above zero every line is a hunk body line, so a removed line "-- x" (written
+	// "--- x") or an added line "++ x" (written "+++ x") is content, never a file header.
 	old, paired, hunks := "", false, 0
+	oldLeft, newLeft, afterBody := 0, 0, false
 	for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
 		if strings.HasSuffix(line, "\r") {
 			return errors.New("CRLF patch rejected")
 		}
+		if oldLeft > 0 || newLeft > 0 {
+			if line == "" {
+				return errors.New("invalid hunk line")
+			}
+			switch line[0] {
+			case ' ':
+				oldLeft--
+				newLeft--
+			case '-':
+				oldLeft--
+			case '+':
+				newLeft--
+			case '\\':
+				// "\ No newline at end of file" counts toward neither side.
+				if !afterBody {
+					return errors.New("invalid hunk line")
+				}
+				afterBody = false
+				continue
+			default:
+				return errors.New("invalid hunk line")
+			}
+			if oldLeft < 0 || newLeft < 0 {
+				return errors.New("hunk longer than its header")
+			}
+			afterBody = true
+			continue
+		}
+		if strings.HasPrefix(line, "\\") {
+			// The marker may also follow a hunk's last line.
+			if !afterBody {
+				return errors.New("invalid hunk line")
+			}
+			afterBody = false
+			continue
+		}
+		afterBody = false
 		if strings.HasPrefix(line, "GIT binary patch") || strings.HasPrefix(line, "Binary files ") || strings.HasPrefix(line, "literal ") || strings.HasPrefix(line, "delta ") || strings.HasPrefix(line, "new file mode ") || strings.HasPrefix(line, "old mode ") || strings.HasPrefix(line, "new mode ") || strings.HasPrefix(line, "deleted file mode ") || strings.HasPrefix(line, "rename ") || strings.HasPrefix(line, "copy ") {
 			return errors.New("binary, mode or link patch rejected")
 		}
 		if strings.HasPrefix(line, "diff --git ") {
+			if paired && hunks == 0 {
+				return errors.New("patch file without hunk")
+			}
 			f := strings.Fields(line)
 			if len(f) != 4 {
 				return errors.New("invalid git patch header")
@@ -87,12 +133,15 @@ func validatePatchForKind(b []byte, repo, kind string) error {
 			continue
 		}
 		if strings.HasPrefix(line, "--- ") {
+			if paired && hunks == 0 {
+				return errors.New("patch file without hunk")
+			}
 			var e error
 			old, e = patchPathWithin(strings.TrimPrefix(line, "--- "), root)
 			if e != nil {
 				return e
 			}
-			paired = false
+			paired, hunks = false, 0
 			continue
 		}
 		if strings.HasPrefix(line, "+++ ") {
@@ -120,23 +169,52 @@ func validatePatchForKind(b []byte, repo, kind string) error {
 			if !paired {
 				return errors.New("hunk without file header")
 			}
+			var e error
+			if oldLeft, newLeft, e = hunkCounts(line); e != nil {
+				return e
+			}
 			hunks++
 			continue
 		}
 		if !paired || hunks == 0 {
 			return fmt.Errorf("invalid patch content")
 		}
-		if line == "\\ No newline at end of file" {
-			continue
-		}
-		if line == "" || !strings.ContainsAny(line[:1], " +-\\") {
-			return errors.New("invalid hunk line")
-		}
+		return errors.New("hunk longer than its header")
+	}
+	if oldLeft > 0 || newLeft > 0 {
+		return errors.New("hunk shorter than its header")
 	}
 	if old == "" || !paired || hunks == 0 {
 		return errors.New("patch has no hunk")
 	}
 	return nil
+}
+
+// hunkHeader matches "@@ -a,b +c,d @@", where a missing count means 1; text after the
+// closing @@ (diff -p's function name) is allowed.
+var hunkHeader = regexp.MustCompile(`^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@`)
+
+// hunkCounts returns the old and new line counts a hunk header promises.
+func hunkCounts(line string) (int, int, error) {
+	m := hunkHeader.FindStringSubmatch(line)
+	if m == nil {
+		return 0, 0, errors.New("invalid hunk header")
+	}
+	counts := [2]int{1, 1}
+	for i, s := range m[1:] {
+		if s == "" {
+			continue
+		}
+		n, e := strconv.Atoi(s)
+		if e != nil || n > maxPatch {
+			return 0, 0, errors.New("invalid hunk header")
+		}
+		counts[i] = n
+	}
+	if counts[0] == 0 && counts[1] == 0 {
+		return 0, 0, errors.New("empty hunk")
+	}
+	return counts[0], counts[1], nil
 }
 func checkPatchTarget(repo, rel string) error {
 	full := filepath.Join(repo, filepath.FromSlash(rel))
