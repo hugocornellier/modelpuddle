@@ -478,13 +478,17 @@ func TestTableMediansAndSolved(t *testing.T) {
 // parseFailures are the stream ends Ollama 0.40.18 sent qwen3.5:4b in the Nov 27 sweep, where
 // its tool-call parser could not read the model's call (dart-001, go-001, decompile-001), and
 // ministral-3:8b in the Dec 1 sweep, where its Ministral parser could not read the call's
-// arguments or did not know the tool it named.
+// arguments or did not know the tool it named, and flint:40b (GLM parser: flutter-002 seed 1,
+// run 20261202T002546) and gpt-oss:20b (harmony parser: go-003 seed 3, run 20261203T075749)
+// in the Dec 2-3 v2 sweep.
 var parseFailures = []string{
 	"XML syntax error on line 3: element <function> closed by </parameter>",
 	"XML syntax error on line 6: element <function> closed by </parameter>",
 	"XML syntax error on line 6: unexpected EOF",
 	"invalid character 'o' looking for beginning of object key string",
 	"tool 'create_directory' not found",
+	"mismatched arg_key and arg_value counts: 0 keys, 1 values",
+	"error parsing tool call: raw='{\"path\":\"src/limit/bucket.go\",\"old_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\tb.last = now\\n\",\"new_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\t// Update last only if tokens were earned. This keeps the \\\"last\\\" timestamp\\n\\t// anchored to the most recent moment tokens were actually increased.\\n\\t// When no tokens were earned, keep the original last value so that\\n\\t// subsequent calculations of wait time are based on the true last\\n\\t// refill moment.\\n\\tif earned > 0 {\\n\\t\\tb.last = now\\n\\t}\\n\"}', err=invalid character '\\t' in string literal",
 }
 
 // malformedStream is how the engine streams such a reply: thinking, any calls it parsed

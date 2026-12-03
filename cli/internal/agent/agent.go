@@ -363,7 +363,8 @@ func (a *Agent) work(ctx context.Context) error {
 				return e
 			}
 			// The engine could not parse the model's tool call, or the call named a tool the
-			// request does not have: the model's mistake, not the harness's. The reply has no
+			// request does not have or left out a required argument: the model's mistake,
+			// not the harness's (ollama.ToolCallParseError lists each form). The reply has no
 			// counts (the stream ended without done); any calls parsed before the bad one
 			// still run, and the model is told and goes on.
 			parseErr = e

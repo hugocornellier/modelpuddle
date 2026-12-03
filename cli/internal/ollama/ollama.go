@@ -42,13 +42,37 @@ func FriendlyError(err error) error {
 //     prefix ("error unmarshalling llama-server response: ..."), and a bare JSON message
 //     counts only as a stream's last line: an error status before any reply can also be
 //     the engine failing to tokenize the prompt.
+//   - Ollama's harmony parser (gpt-oss): arguments that are not JSON, as "error parsing tool
+//     call: raw='{...}', err=invalid character '\t' in string literal" (harmony/
+//     harmonyparser.go). The prefix is the parser's own, so it counts however it came.
+//   - Ollama's GLM parser (glm-4.7 and flint, model/parsers/glm46.go): a call whose
+//     <arg_key> and <arg_value> tags do not pair up ("mismatched arg_key and arg_value
+//     counts: 0 keys, 1 values"), that names no tool or a tool the request does not have,
+//     that has an empty argument name or leaves out a required argument, and any of these
+//     or an XML error in a call cut off by the end of the reply ("incomplete GLM tool call:
+//     ...").
 func ToolCallParseError(err error) bool {
 	msg, streamed, ok := engineMessage(err)
 	if !ok {
 		return false
 	}
-	return strings.Contains(msg, "XML syntax error") || unknownToolMessage.MatchString(msg) || streamed && strings.HasPrefix(msg, "invalid character '")
+	return strings.Contains(msg, "XML syntax error") || unknownToolMessage.MatchString(msg) || streamed && strings.HasPrefix(msg, "invalid character '") ||
+		strings.HasPrefix(msg, harmonyCallPrefix) || glmCallMessage.MatchString(msg)
 }
+
+// harmonyCallPrefix opens the harmony parser's message for tool-call arguments that are
+// not JSON (harmony/harmonyparser.go, HarmonyMessageHandler.Add).
+const harmonyCallPrefix = "error parsing tool call: raw='"
+
+// glmCallMessage is the GLM parser's messages for a call it cannot take
+// (model/parsers/glm46.go: parseGLM46ToolCall, validateFinalGLM46ToolCall, and Add's
+// "incomplete GLM tool call" for a call the reply's end cut off). Each is matched whole.
+var glmCallMessage = regexp.MustCompile(`^(?s:incomplete GLM tool call: .+` +
+	`|mismatched arg_key and arg_value counts: \d+ keys, \d+ values` +
+	`|tool ".*" is not declared` +
+	`|required argument ".*" is missing for tool ".*"` +
+	`|empty function name` +
+	`|empty argument name)$`)
 
 // unknownToolMessage is the Ministral parser's message for a call to a tool that is not in
 // the request (model/parsers/ministral.go, toolByName).

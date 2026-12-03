@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/harness"
 )
 
@@ -93,6 +95,124 @@ func TestToolCallParseErrorMatchesOnlyTheEngineParser(t *testing.T) {
 		if ToolCallParseError(err) {
 			t.Errorf("%v seen as a tool call parse error", err)
 		}
+	}
+}
+
+// engineToolCallErrors are the messages Ollama 0.40.18 ended four Dec 2-3 v2 runs with
+// (testdata, copied from each run's trace): flint:40b's GLM parser could not pair the call's
+// <arg_key> and <arg_value> tags, and gpt-oss:20b's harmony parser could not read the call's
+// arguments as JSON (a raw tab inside a string, a value after the object).
+func engineToolCallErrors(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/engine-tool-call-errors-dec2-3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []struct{ Run, Error string }
+	if err := json.Unmarshal(b, &runs); err != nil || len(runs) != 4 {
+		t.Fatalf("testdata: %d runs, %v", len(runs), err)
+	}
+	var msgs []string
+	for _, r := range runs {
+		msgs = append(msgs, r.Error)
+	}
+	return msgs
+}
+
+// The harmony (gpt-oss) and GLM (glm-4.7, flint) parsers' messages for a call they cannot
+// take are the model's mistake, as the run's own messages and every sibling form of the GLM
+// parser (model/parsers/glm46.go, v0.40.18); anything else with similar words is not.
+func TestToolCallParseErrorTakesHarmonyAndGLMMessages(t *testing.T) {
+	msgs := append(engineToolCallErrors(t),
+		`error parsing tool call: raw='{"path":"a.go",}', err=invalid character '}' looking for beginning of object key string`,
+		"mismatched arg_key and arg_value counts: 2 keys, 1 values",
+		`tool "create_directory" is not declared`,
+		`required argument "path" is missing for tool "read_file"`,
+		"empty function name",
+		"empty argument name",
+		"incomplete GLM tool call: mismatched arg_key and arg_value counts: 1 keys, 0 values",
+		`incomplete GLM tool call: required argument "new_text" is missing for tool "edit_file"`,
+		"incomplete GLM tool call: XML syntax error on line 1: unexpected EOF",
+	)
+	for _, msg := range msgs {
+		if !ToolCallParseError(errors.New(msg)) {
+			t.Errorf("%q not seen as a tool call parse error", msg)
+		}
+		if !ToolCallParseError(api.StatusError{StatusCode: 500, ErrorMessage: msg}) {
+			t.Errorf("%q as an error status not seen as a tool call parse error", msg)
+		}
+	}
+	harmony := msgs[3]
+	for _, err := range []error{
+		// The engine's own failures carry their own prefix, wherever the parser's words appear.
+		errors.New("error unmarshalling llama-server response: " + harmony),
+		errors.New("chat: " + harmony),
+		errors.New("error parsing tool call"),
+		// GLM messages are matched whole.
+		errors.New("mismatched arg_key and arg_value counts: 0 keys, 1 values, retrying"),
+		errors.New("mismatched arg_key and arg_value counts"),
+		errors.New(`tool "read_file" is not declared in the template`),
+		errors.New("empty function name in the chat template"),
+		errors.New("incomplete GLM tool call: "),
+		errors.New("model runner has unexpectedly stopped, this may be due to resource limitations"),
+		&net.OpError{Op: "read", Net: "tcp", Err: errors.New(harmony)},
+		// The client's own decode failure is the harness's, even mid-stream.
+		&json.SyntaxError{Offset: 1},
+		fmt.Errorf("chat: %w", &json.UnmarshalTypeError{Value: "string"}),
+	} {
+		if ToolCallParseError(err) {
+			t.Errorf("%v seen as a tool call parse error", err)
+		}
+	}
+}
+
+// The runs' messages reach ToolCallParseError through the real api client both as a
+// stream's last line and as an error status, and a runner failure with the same words does not.
+func TestHarmonyAndGLMMessagesThroughTheAPIClient(t *testing.T) {
+	msgs := engineToolCallErrors(t)
+	line := func(msg string) string {
+		b, _ := json.Marshal(map[string]string{"error": msg})
+		return string(b)
+	}
+	reply := `{"message":{"role":"assistant","thinking":"I will fix the lease check."},"done":false}` + "\n"
+	type tc struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}
+	var cases []tc
+	for i, msg := range msgs {
+		cases = append(cases,
+			tc{fmt.Sprintf("run %d mid-stream", i), 200, reply + line(msg) + "\n", true},
+			tc{fmt.Sprintf("run %d as first output", i), 500, line(msg), true},
+			tc{fmt.Sprintf("run %d inside a runner failure", i), 200, reply + line("error unmarshalling llama-server response: "+msg) + "\n", false},
+		)
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				w.WriteHeader(c.status)
+				fmt.Fprint(w, c.body)
+			}))
+			defer server.Close()
+			client, err := New(server.URL, "fake:latest", harness.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _, err := client.Request(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, err = client.Chat(context.Background(), req, nil)
+			if err == nil {
+				t.Fatal("chat did not fail")
+			}
+			if got := ToolCallParseError(err); got != c.want {
+				t.Fatalf("ToolCallParseError(%.200v) = %v", err, got)
+			}
+		})
 	}
 }
 
