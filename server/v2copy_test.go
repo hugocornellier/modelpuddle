@@ -9,23 +9,38 @@ import (
 	"testing"
 )
 
-// roundsBeforeSwitch is the rounds of TestV2BoardsSwitchOnceEnoughModelsComplete before the
-// switch: alpha has finished v2, beta is in progress (1 of 2 new done), gamma is below the cut,
-// delta is provisional, and every run is a quiet measured one.
+// roundsBeforeSwitch is the rounds of TestV2BoardsSwitchOnceAModelCompletes before the switch:
+// no model has finished v2 (alpha is one run short on n-002, finishV2 adds it), beta is in
+// progress (1 of 2 new done), gamma is below the cut, delta is provisional, and every run is a
+// quiet measured one.
 func roundsBeforeSwitch(t *testing.T) *roundsEnv {
 	env := newRoundsEnv(t, "q-001", "q-002", "n-001", "n-002")
-	v2Rounds(t, "q-001,q-002", "", "2", "2")
+	v2Rounds(t, "q-001,q-002", "", "2")
 	qualifying, fresh := []string{"q-001", "q-002"}, []string{"n-001", "n-002"}
 	env.each("alpha", 3, 3, qualifying...)
 	env.each("beta", 2, 3, qualifying...)
 	env.each("gamma", 1, 3, qualifying...)
 	env.runs("delta", "q-001", 3, 3)
-	env.each("alpha", 3, 3, fresh...)
+	env.runs("alpha", fresh[0], 3, 3)
+	env.runs("alpha", fresh[1], 2, 2)
 	env.runs("beta", "n-001", 3, 3)
-	if _, e := env.db.Exec("UPDATE runs SET inference_ms=2000,inference_source='measured',machine_quiet=1"); e != nil {
-		t.Fatal(e)
-	}
+	env.quiet()
 	return env
+}
+
+// quiet makes every run a quiet measured one.
+func (env *roundsEnv) quiet() {
+	env.t.Helper()
+	if _, e := env.db.Exec("UPDATE runs SET inference_ms=2000,inference_source='measured',machine_quiet=1"); e != nil {
+		env.t.Fatal(e)
+	}
+}
+
+// finishV2 gives alpha its last n-002 run: alpha has finished v2, and home ranks v2.
+func (env *roundsEnv) finishV2() {
+	env.t.Helper()
+	env.runs("alpha", "n-002", 1, 1)
+	env.quiet()
 }
 
 // Each board says which round it ranks: /bench's minimal board names the home page's round
@@ -53,6 +68,7 @@ func TestV2PagesNameTheirRound(t *testing.T) {
 		t.Error("the guided board counts every challenge, with no rounds note")
 	}
 
+	env.finishV2()
 	v2 := overallSection(env.get("/leaderboard/v2"))
 	beta := v2[strings.Index(v2, "<span>beta</span>"):]
 	beta = beta[:strings.Index(beta, "</tr>")]
@@ -81,17 +97,18 @@ func TestV2PagesNameTheirRound(t *testing.T) {
 // Until a model finishes v2, the v2 board says so above its rows.
 func TestV2BoardSaysWhenNoModelFinished(t *testing.T) {
 	env := newRoundsEnv(t, "q-001", "n-001")
-	v2Rounds(t, "q-001", "", "2", "2")
+	v2Rounds(t, "q-001", "", "2")
 	env.each("alpha", 3, 3, "q-001")
 	sameLines(t, "no one finished", boardLines(t, env.get("/leaderboard/v2")), "-- No model has finished v2 yet.", "-- v2 in progress: in the top 2 of the qualifying round, shown with their qualifying results", "- alpha [v2 in progress, 0 of 1 new challenges done · qualifying place 1] (q)")
-	if note := boardNote(env.get("/leaderboard/v2")); !strings.HasSuffix(note, "Not on the home page until 2 models have finished v2 (0 so far).") {
+	if note := boardNote(env.get("/leaderboard/v2")); !strings.HasSuffix(note, "Not on the home page until a model has finished v2.") {
 		t.Errorf("v2 note: %q", note)
 	}
+	sameLines(t, "home before alpha finishes", boardLines(t, env.get("/")), "1 alpha [v2 in progress, 0 of 1 new challenges done]")
 	env.runs("alpha", "n-001", 3, 3)
 	if board := overallSection(env.get("/leaderboard/v2")); strings.Contains(board, "No model has finished v2 yet.") {
 		t.Error("alpha has finished v2")
 	}
-	sameLines(t, "home keeps the qualifying round", boardLines(t, env.get("/")), "1 alpha [v2 complete]")
+	sameLines(t, "home ranks v2 once alpha finished", boardLines(t, env.get("/")), "1 alpha")
 }
 
 // The challenge lists and pages mark the round: home tags the v2-only challenges and says what
@@ -117,7 +134,7 @@ func TestV2ChallengesMarkTheirRound(t *testing.T) {
 			t.Errorf("/c/%s lacks %q", id, want)
 		}
 	}
-	setV2Rounds("", "", "", "")
+	setV2Rounds("", "", "")
 	if home, page := env.get("/"), env.get("/c/n-001"); strings.Contains(home, `<span class="round-mark">`) || strings.Contains(home, "Marked v2 only") || strings.Contains(page, "How rounds work") {
 		t.Error("no round marks with no rounds")
 	}
@@ -213,7 +230,7 @@ func TestV2ProfileShowsNewChallengesToGo(t *testing.T) {
 		t.Error("gamma did not qualify: no v2 rows")
 	}
 
-	env.runs("beta", "n-002", 3, 3) // two models finish: home ranks v2
+	env.runs("beta", "n-002", 3, 3) // beta finishes: home ranks v2
 	if beta = env.get("/model/beta"); !strings.Contains(beta, "<dt>v2 place</dt>") || strings.Contains(beta, "to go") || strings.Contains(beta, "unranked-note\">v2:") {
 		t.Error("after the switch beta's place is its v2 place, and every challenge is in the home round")
 	}

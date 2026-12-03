@@ -57,7 +57,7 @@ func main() {
 	if err = setBenchFloor(os.Getenv("PUDDLE_BENCH_MIN_HARNESS"), os.Getenv("PUDDLE_BENCH_MIN_HARNESS_MODE")); err != nil {
 		log.Fatal(err)
 	}
-	if err = setV2Rounds(os.Getenv("PUDDLE_V2_QUALIFYING"), os.Getenv("PUDDLE_V2_CHALLENGES"), os.Getenv("PUDDLE_V2_CUT"), os.Getenv("PUDDLE_V2_MIN_MODELS")); err != nil {
+	if err = setV2Rounds(os.Getenv("PUDDLE_V2_QUALIFYING"), os.Getenv("PUDDLE_V2_CHALLENGES"), os.Getenv("PUDDLE_V2_CUT")); err != nil {
 		log.Fatal(err)
 	}
 	if err = requireDataDir(c.dataDir); err != nil {

@@ -14,20 +14,18 @@ import (
 // first (PUDDLE_V2_QUALIFYING, a comma list). Only its top PUDDLE_V2_CUT models (default 20) go
 // on to the v2 round: every published challenge, or the PUDDLE_V2_CHALLENGES list. The v2 Score
 // is the same Score over every v2 challenge, and a model has complete v2 results when it is
-// placed there (overallMinRuns graded runs on each v2 challenge). Until PUDDLE_V2_MIN_MODELS
-// models (default 10) have complete v2 results, the home page and /leaderboard keep ranking the
-// qualifying round; then they rank v2. Models below the cut stay listed with their qualifying
-// results. With PUDDLE_V2_QUALIFYING unset there are no rounds: every board counts every
-// challenge, as before v2.
+// placed there (overallMinRuns graded runs on each v2 challenge). Until a model has complete
+// v2 results, the home page and /leaderboard keep ranking the qualifying round; from then on
+// they rank v2 and list only the models with complete v2 results (homeBoard), so every model
+// there is compared on every challenge. /leaderboard/v2 and /leaderboard/qualifying keep every
+// model, those below the cut with their qualifying results. With PUDDLE_V2_QUALIFYING unset
+// there are no rounds: every board counts every challenge, as before v2.
 var v2Config struct {
 	Qualifying, Challenges []string // sorted; Challenges empty: every published challenge
-	Cut, MinModels         int
+	Cut                    int
 }
 
-const (
-	defaultV2Cut       = 20
-	defaultV2MinModels = 10
-)
+const defaultV2Cut = 20
 
 // The words for a model's v2 stage, short and lower case like outcomeOf's results.
 const (
@@ -39,7 +37,7 @@ const (
 func v2On() bool { return len(v2Config.Qualifying) > 0 }
 
 // setV2Rounds checks and sets the v2 settings; an empty qualifying list turns the rounds off.
-func setV2Rounds(qualifying, challenges, cut, minModels string) error {
+func setV2Rounds(qualifying, challenges, cut string) error {
 	q, e := challengeList("PUDDLE_V2_QUALIFYING", qualifying)
 	if e != nil {
 		return e
@@ -65,11 +63,7 @@ func setV2Rounds(qualifying, challenges, cut, minModels string) error {
 	if e != nil {
 		return e
 	}
-	k, e := positiveSetting("PUDDLE_V2_MIN_MODELS", minModels, defaultV2MinModels)
-	if e != nil {
-		return e
-	}
-	v2Config.Qualifying, v2Config.Challenges, v2Config.Cut, v2Config.MinModels = q, c, n, k
+	v2Config.Qualifying, v2Config.Challenges, v2Config.Cut = q, c, n
 	return nil
 }
 
@@ -140,7 +134,7 @@ type rounds struct {
 	qual, v2       []overallRow // each round's board as overallScores orders it
 	qualBy, v2By   map[string]int
 	Complete       int  // models with complete v2 results
-	Live           bool // Complete reached PUDDLE_V2_MIN_MODELS: home and /leaderboard rank v2
+	Live           bool // a model has complete v2 results: home and /leaderboard rank v2
 }
 
 func (a *app) loadRounds() (*rounds, error) {
@@ -193,7 +187,7 @@ func (a *app) loadRounds() (*rounds, error) {
 			r.Complete++
 		}
 	}
-	r.Live = r.Complete >= v2Config.MinModels
+	r.Live = r.Complete > 0
 	return r, nil
 }
 
@@ -342,6 +336,29 @@ func (a *app) roundBoard(which string) ([]overallRow, overallInput, map[string]a
 	return r.qualifyingBoard(), r.qualIn, notes, nil
 }
 
+// homeBoard is the board the home page and /leaderboard show: the home board (overallBoard),
+// but while it ranks v2 only the models with complete v2 results, placed by their v2 Score.
+// The notes count the models it leaves out (Others), which the line under the board points to
+// /leaderboard/v2 and /leaderboard/qualifying for. A model profile keeps the whole board, so a
+// model still in v2, or below the cut, finds its row there.
+func (a *app) homeBoard() (map[string]any, overallInput, []overallRow, error) {
+	view, in, board, e := a.overallBoard("")
+	notes, _ := view["Rounds"].(map[string]any)
+	if e != nil || notes == nil || notes["Round"] != boardV2 {
+		return view, in, board, e
+	}
+	var placed []overallRow
+	for _, x := range board {
+		if x.Rank > 0 && !x.Qualifying {
+			placed = append(placed, x)
+		}
+	}
+	notes["Others"] = len(board) - len(placed)
+	view = overallView(placed, len(in.Challenges))
+	view["Rounds"] = notes
+	return view, in, placed, nil
+}
+
 // notes is what the pages say about the rounds for one of the boards above: the round it
 // ranks (Round; the home board's is the qualifying round until v2 is live), the board asked
 // for, and how v2 is going.
@@ -353,7 +370,7 @@ func (r *rounds) notes(asked string) map[string]any {
 			which = boardV2
 		}
 	}
-	return map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "MinModels": v2Config.MinModels, "Complete": r.Complete, "Live": r.Live, "New": r.New, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2)}
+	return map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "Complete": r.Complete, "Live": r.Live, "New": r.New, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2)}
 }
 
 // roundOf is the round a challenge belongs to, as the challenge lists mark it: boardQualifying,
@@ -470,9 +487,11 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 	if x.Live {
 		home = boardV2
 	}
+	// min_models is kept for older clients: the home page ranks v2 once one model has complete
+	// v2 results.
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"enabled": true, "bench_harnesses": harnesses, "harness_floor": benchFloor, "cut": v2Config.Cut, "min_models": v2Config.MinModels,
+		"enabled": true, "bench_harnesses": harnesses, "harness_floor": benchFloor, "cut": v2Config.Cut, "min_models": 1,
 		"qualifying_challenges": nonNil(x.Qualifying), "v2_challenges": nonNil(x.V2), "v2_started": x.New > 0,
 		"v2_complete_models": x.Complete, "home_board": home, "models": models,
 	})

@@ -14,7 +14,7 @@ import (
 // the 7 qualifying challenges and the 8 new ones, 32 models with 3 seeds per cell. The top 20 of
 // the qualifying round run the new ones: 12 finish them all, 5 are part way, the rest not started;
 // two models miss a qualifying challenge. Serve it with PUDDLE_V2_QUALIFYING set (see the v2
-// publish runbook); PUDDLE_V2_MIN_MODELS 10 shows the v2 board on home, 13 or more the qualifying one.
+// publish runbook); home then shows the v2 board with the 12 models that finished v2.
 func TestShotsSeedV2(t *testing.T) {
 	out := os.Getenv("PUDDLE_SHOTS_SEED_OUT")
 	if out == "" {

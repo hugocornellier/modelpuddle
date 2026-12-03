@@ -191,7 +191,7 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cards, filters := filterChallengeCards(cards, r.URL.Query().Get("tag"))
-	overall, in, board, e := a.overallBoard("")
+	overall, in, board, e := a.homeBoard()
 	if e != nil {
 		fail(w, 500, "challenges unavailable")
 		return
@@ -227,7 +227,13 @@ func (a *app) fullBoard(w http.ResponseWriter, r *http.Request, which, title str
 		http.Redirect(w, r, "/leaderboard", http.StatusFound)
 		return
 	}
-	overall, _, _, e := a.overallBoardOf(which, "")
+	var overall map[string]any
+	var e error
+	if which == boardHome {
+		overall, _, _, e = a.homeBoard()
+	} else {
+		overall, _, _, e = a.overallBoardOf(which, "")
+	}
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return

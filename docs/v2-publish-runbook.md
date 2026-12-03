@@ -7,8 +7,10 @@ checkout of this branch, by someone allowed to deploy. Host: `deploy@146.190.218
 What changes for visitors:
 - The 7 live challenges become the qualifying round. Its board is the board everyone sees today.
 - The top 20 of the qualifying round (ties at place 20 included) run the 8 new challenges.
-- `/` and `/leaderboard` keep showing the qualifying board, with a note, until 10 models have
-  complete v2 results. From then on they rank v2 over all 15 challenges.
+- `/` and `/leaderboard` keep showing the qualifying board, with a note, until a model has
+  complete v2 results. From then on they rank v2 over all 15 challenges and list only the models
+  with complete v2 results; a line under the board links `/leaderboard/v2` and
+  `/leaderboard/qualifying` for the rest. (`PUDDLE_V2_MIN_MODELS` is no longer read.)
 - `/leaderboard/qualifying` and `/leaderboard/v2` always show their own round.
 - Every model keeps its results. Models below the cut are labeled "did not qualify for v2".
 
@@ -37,7 +39,6 @@ Add to `/etc/modelpuddle/env` (read by both `modelpuddle` and `modelpuddle-grade
 PUDDLE_V2_QUALIFYING=dart-001,decompile-001,flutter-001,go-001,python-001,sql-001,webdev-001
 PUDDLE_V2_CHALLENGES=dart-001,dart-002,decompile-001,decompile-002,flutter-001,flutter-002,go-001,go-002,go-003,python-001,python-002,sql-001,sql-002,webdev-001,webdev-002
 PUDDLE_V2_CUT=20
-PUDDLE_V2_MIN_MODELS=10
 ```
 
 ```
@@ -46,7 +47,6 @@ ssh deploy@146.190.218.146 'sudo sh -c "cat >> /etc/modelpuddle/env"' <<'EOF'
 PUDDLE_V2_QUALIFYING=dart-001,decompile-001,flutter-001,go-001,python-001,sql-001,webdev-001
 PUDDLE_V2_CHALLENGES=dart-001,dart-002,decompile-001,decompile-002,flutter-001,flutter-002,go-001,go-002,go-003,python-001,python-002,sql-001,sql-002,webdev-001,webdev-002
 PUDDLE_V2_CUT=20
-PUDDLE_V2_MIN_MODELS=10
 EOF
 ssh deploy@146.190.218.146 'grep -E "^PUDDLE_(V2|BENCH)" /etc/modelpuddle/env'
 ```
