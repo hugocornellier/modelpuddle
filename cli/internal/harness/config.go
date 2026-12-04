@@ -60,6 +60,44 @@ type BenchRules struct {
 	RunTimeoutSeconds     int    `json:"run_timeout_seconds"`
 	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
 	SamplerSource         string `json:"sampler_source"`
+	// Repair is the repair round (bench harness 0.3.0-dev on): when attempt 1 ends in a way
+	// the rules name and the server's hidden tests fail, the server writes a bug report and
+	// the same conversation goes on once more to fix it. Nil on older harnesses.
+	Repair *RepairRules `json:"repair,omitempty"`
+}
+
+// RepairRules are the frozen settings of the repair round. The server holds the same values
+// (server/bench.go) and builds the report from Template; the CLI only sends the report the
+// server returned, so every model gets the same round.
+type RepairRules struct {
+	// TriggerReasons are the end reasons of attempt 1 that may earn a repair (e.g. "done");
+	// a timeout, cap hit or error never does unless it is listed here.
+	TriggerReasons []string `json:"trigger_reasons"`
+	// RequirePublicPass: attempt 1's own final public test run must have passed in full.
+	RequirePublicPass bool `json:"require_public_pass"`
+	// Template is the bug report; the server puts the failing hidden tests at {{failures}}.
+	Template string `json:"template"`
+	// ReportMaxBytes caps the failure list in the report.
+	ReportMaxBytes int `json:"report_max_bytes"`
+	// WallSeconds is the repair's own wall clock budget.
+	WallSeconds int `json:"wall_seconds"`
+	// MaxNudges is how many nudges the repair may send while the public tests fail.
+	MaxNudges int `json:"max_nudges"`
+	// TokenCapPercent is the repair's token budget, in percent of the run's max_total_tokens,
+	// on top of what attempt 1 used.
+	TokenCapPercent int `json:"token_cap_percent"`
+	// GradeWaitSeconds is how long the CLI waits for the server to grade attempt 1.
+	GradeWaitSeconds int `json:"grade_wait_seconds"`
+}
+
+// Triggers says whether attempt 1's end reason may earn a repair.
+func (r RepairRules) Triggers(reason string) bool {
+	for _, x := range r.TriggerReasons {
+		if x == reason {
+			return true
+		}
+	}
+	return false
 }
 
 // NudgeFor is the nudge for a run's test state: untested when no test run has finished, edited
@@ -88,7 +126,8 @@ func (r BenchRules) AfterThinkingCall(nudge string) string {
 // BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
 // 0.2.5-dev has 0.2.4-dev's settings unchanged; it marks the runs made on the managed
 // engine Ollama v0.40.21 (0.2.4-dev ran on v0.40.18), so a board can tell them apart.
-const BenchVersion = "0.2.5-dev"
+// 0.3.0-dev adds the repair round (RepairRules) on the same engine.
+const BenchVersion = "0.3.0-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {
@@ -105,6 +144,9 @@ func ForBench(o Overrides) (Config, error) {
 	}
 	if c.Bench == nil || c.Bench.Nudge == "" || c.Bench.MaxNudges < 0 || c.Bench.RunTimeoutSeconds <= 0 || c.Bench.RequestTimeoutSeconds <= 0 {
 		return Config{}, fmt.Errorf("harness %s has no complete bench rules", c.Version)
+	}
+	if r := c.Bench.Repair; r != nil && (len(r.TriggerReasons) == 0 || !strings.Contains(r.Template, "{{failures}}") || r.ReportMaxBytes <= 0 || r.WallSeconds <= 0 || r.MaxNudges < 0 || r.TokenCapPercent <= 0 || r.GradeWaitSeconds <= 0) {
+		return Config{}, fmt.Errorf("harness %s has incomplete repair rules", c.Version)
 	}
 	return c, nil
 }

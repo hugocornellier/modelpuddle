@@ -48,6 +48,34 @@ func (w *Writer) Event(kind string, fields map[string]any) error {
 	_, e = w.f.Write(append(b, '\n'))
 	return e
 }
+
+// Append reopens the closed trace at path for a bench repair round (harness 0.3.0-dev on):
+// the file keeps attempt 1's events, its run.end included, and the new events go after them,
+// from repair.start up to the run's final run.end.
+func Append(path string) (*Writer, error) {
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return nil, e
+	}
+	if !bytes.HasSuffix(b, []byte("\n")) || !bytes.Contains(lastLine(b), []byte(`"event":"run.end"`)) {
+		return nil, errors.New("trace does not end with run.end")
+	}
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if e != nil {
+		return nil, e
+	}
+	return &Writer{f: f, started: true}, nil
+}
+
+// lastLine is the last newline-terminated line of b, without its newline.
+func lastLine(b []byte) []byte {
+	b = bytes.TrimSuffix(b, []byte("\n"))
+	if i := bytes.LastIndexByte(b, '\n'); i >= 0 {
+		return b[i+1:]
+	}
+	return b
+}
+
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

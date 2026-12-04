@@ -190,7 +190,7 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 		}
 		lines = append(lines, l)
 		out.printf("[%d/%d] %s %s seed %d: %s\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, describe(l))
-		if o.Submit != nil && l.Finished() {
+		if o.Submit != nil && l.Finished() && !l.Submitted {
 			uploads <- l
 		}
 		if l.Reason == "abandoned" {
@@ -230,6 +230,16 @@ func describe(l Line) string {
 		}
 		s += ")"
 	}
+	if f := l.FirstTry; f != nil {
+		s += fmt.Sprintf(" (first try %s", f.Status)
+		if f.HiddenTotal > 0 {
+			s += fmt.Sprintf(", hidden %d/%d", f.HiddenPassed, f.HiddenTotal)
+		}
+		s += ")"
+	}
+	if l.Repair != "" && l.Repair != "not eligible" {
+		s += " (repair: " + l.Repair + ")"
+	}
 	if l.RunDir != "" {
 		s += "\n    run: " + l.RunDir
 	}
@@ -257,6 +267,20 @@ const QueueFullBackoff = 60 * time.Second
 // seed is already on the server, so the run counts as submitted.
 var DuplicateVerdict = account.Verdict{Status: account.CodeDuplicateRun}
 
+// gradeFirst uploads attempt 1 of a run with a repair round and waits for its grade (see
+// RunOneGraded). The upload is recorded as submitted; a run that then gets its repair round
+// stays listed by Unsubmitted until attempt 2 is uploaded too.
+func (o *Options) gradeFirst(ctx context.Context, runDir string) (account.Verdict, error) {
+	v, err := o.Submit(ctx, runDir)
+	if err != nil {
+		return v, err
+	}
+	if err := MarkSubmitted(o.Home, o.Server, filepath.Base(runDir), v); err != nil {
+		return v, err
+	}
+	return v, nil
+}
+
 // upload sends one finished run and reports whether the server's bench queue was full.
 func (o *Options) upload(ctx context.Context, out *lockedWriter, l Line) (queueFull bool) {
 	v, err := o.Submit(ctx, l.RunDir)
@@ -266,6 +290,12 @@ func (o *Options) upload(ctx context.Context, out *lockedWriter, l Line) (queueF
 			out.printf("upload of %s: %v\n", l.RunID, err)
 		}
 		out.printf("upload of %s: this seed is already on the server (duplicate_run); marked submitted\n", l.RunID)
+		return false
+	case account.IsRepairClosed(err):
+		if err := MarkSubmitted(o.Home, o.Server, l.RunID, account.Verdict{Status: account.CodeRepairClosed, Attempt: 2}); err != nil {
+			out.printf("upload of %s: %v\n", l.RunID, err)
+		}
+		out.printf("upload of %s: the server has no open repair for this run (repair_closed); attempt 1 stands, marked submitted\n", l.RunID)
 		return false
 	case account.IsBenchQueueFull(err):
 		out.printf("upload of %s: the server's benchmark queue is full (bench_queue_full); kept for puddle submit --bench --all-unsubmitted, next upload in %s\n", l.RunID, QueueFullBackoff)
@@ -350,7 +380,11 @@ func (o *Options) defaults() {
 	}
 	if o.Run == nil {
 		o.Run = func(ctx context.Context, job Job, w *Watch) (Line, error) {
-			return RunOne(ctx, o.Home, o.OllamaURL, job, o.Preset, w)
+			var grade Grade
+			if o.Submit != nil {
+				grade = o.gradeFirst
+			}
+			return RunOneGraded(ctx, o.Home, o.OllamaURL, job, o.Preset, w, grade)
 		}
 	}
 	if o.WatchInterval <= 0 {
@@ -448,17 +482,21 @@ type Submission struct {
 	Status      string `json:"status"`
 	Permalink   string `json:"permalink,omitempty"`
 	SubmittedAt string `json:"submitted_at"`
+	// Attempt is the server's attempt number for runs with a repair round (2 for the
+	// repaired upload).
+	Attempt int `json:"attempt,omitempty"`
 }
 
 func submittedPath(home string) string { return filepath.Join(Dir(home), "submitted.jsonl") }
 
 // MarkSubmitted records an upload so --all-unsubmitted skips it.
 func MarkSubmitted(home, server, runID string, v account.Verdict) error {
-	return appendLine(submittedPath(home), Submission{RunID: runID, Server: server, RemoteRunID: v.RunID, Status: v.Status, Permalink: v.Permalink, SubmittedAt: time.Now().UTC().Format(time.RFC3339)})
+	return appendLine(submittedPath(home), Submission{RunID: runID, Server: server, RemoteRunID: v.RunID, Status: v.Status, Permalink: v.Permalink, SubmittedAt: time.Now().UTC().Format(time.RFC3339), Attempt: v.Attempt})
 }
 
 // Unsubmitted lists the finished runs in the summary not yet uploaded to server, oldest
-// first, once each.
+// first, once each. A run whose folder has a repair round (account.RepairFile) is listed
+// until its attempt 2 is uploaded.
 func Unsubmitted(home, server string) ([]Line, error) {
 	lines, err := ReadSummary(home)
 	if err != nil {
@@ -468,15 +506,24 @@ func Unsubmitted(home, server string) ([]Line, error) {
 	if err != nil {
 		return nil, err
 	}
-	sent := map[string]bool{}
+	sent, repaired := map[string]bool{}, map[string]bool{}
 	for _, s := range subs {
 		if s.Server == server {
 			sent[s.RunID] = true
+			repaired[s.RunID] = repaired[s.RunID] || s.Attempt == 2
 		}
 	}
 	var out []Line
 	for _, l := range lines {
-		if l.Finished() && l.RunID != "" && !sent[l.RunID] {
+		if !l.Finished() || l.RunID == "" {
+			continue
+		}
+		if sent[l.RunID] && !repaired[l.RunID] && l.RunDir != "" {
+			if _, ok, _ := account.ReadRepair(l.RunDir); ok {
+				sent[l.RunID] = false
+			}
+		}
+		if !sent[l.RunID] {
 			sent[l.RunID] = true
 			out = append(out, l)
 		}

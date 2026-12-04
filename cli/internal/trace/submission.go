@@ -67,7 +67,8 @@ func checkSubmission(runDir string, bench bool) error {
 }
 
 // checkBenchOrder holds a benchmark trace to the server's bench rules: schema, run.start
-// first and run.end last; the preset harness.msg before any model request or reply; a
+// first and run.end last (with at most one inner run.end, attempt 1's, right before a
+// repair.start); the preset harness.msg before any model request or reply; a
 // non-empty sampler whose seed is run.start's and which leaves num_ctx and num_predict to the
 // pins; and user.interrupt only in a run that ended on a timeout.
 func checkBenchOrder(lines [][]byte) error {
@@ -102,9 +103,17 @@ func checkBenchOrder(lines [][]byte) error {
 	if len(kinds) < 3 || kinds[0] != "schema" || kinds[1] != "run.start" || kinds[len(kinds)-1] != "run.end" {
 		return errors.New("benchmark trace must run schema, run.start, ..., run.end")
 	}
-	for i, kind := range kinds[2 : len(kinds)-1] {
-		if kind == "schema" || kind == "run.start" || kind == "run.end" {
-			return fmt.Errorf("trace line %d: %s inside the run", i+3, kind)
+	// A repair round (harness 0.3.0-dev on) keeps attempt 1's run.end inside the trace: it is
+	// allowed once, directly followed by repair.start, and repair.start only there.
+	repairs := 0
+	for i := 2; i < len(kinds)-1; i++ {
+		kind := kinds[i]
+		switch {
+		case kind == "run.end" && kinds[i+1] == "repair.start" && repairs == 0:
+			repairs++
+		case kind == "repair.start" && kinds[i-1] == "run.end":
+		case kind == "schema" || kind == "run.start" || kind == "run.end" || kind == "repair.start":
+			return fmt.Errorf("trace line %d: %s inside the run", i+1, kind)
 		}
 	}
 	var reason string

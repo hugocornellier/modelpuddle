@@ -262,6 +262,8 @@ func runBench(ctx context.Context, args []string, home string, calls accountCall
 		opts.Submit = func(ctx context.Context, runDir string) (account.Verdict, error) {
 			return submitBenchRun(ctx, calls, server, runDir)
 		}
+	} else if rules.Bench.Repair != nil {
+		fmt.Printf("Note: harness %s has a repair round, which runs only with --submit (the server grades attempt 1 during the run). Runs made without it never get one.\n", harness.BenchVersion)
 	}
 	lines, sweepErr := bench.Sweep(ctx, opts)
 	fmt.Println()
@@ -333,6 +335,13 @@ func submitBench(ctx context.Context, calls accountCalls, home, server, runID st
 				fmt.Fprintln(os.Stderr, err)
 			}
 			fmt.Printf("%s: this seed is already on the server (duplicate_run); marked submitted\n", id)
+			continue
+		}
+		if account.IsRepairClosed(err) {
+			if err := bench.MarkSubmitted(home, server, id, account.Verdict{Status: account.CodeRepairClosed, Attempt: 2}); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			fmt.Printf("%s: the server has no open repair for this run (repair_closed); attempt 1 stands, marked submitted\n", id)
 			continue
 		}
 		if account.IsBenchQueueFull(err) && all {

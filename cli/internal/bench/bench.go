@@ -5,6 +5,8 @@ package bench
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/agent"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
@@ -73,7 +76,40 @@ type Line struct {
 	QuietGate      *Gate         `json:"quiet_gate,omitempty"`
 	EngineMemory   *EngineMemory `json:"engine_memory,omitempty"`
 	FinishedAt     string        `json:"finished_at"`
+	// Repair says what came of the repair round (harness 0.3.0-dev on): "not eligible"
+	// (attempt 1 did not end the way the rules name), "none" (the server offered none: the
+	// hidden tests passed, or attempt 1 failed in a way that earns none), "done" (the round
+	// ran; the line's other fields are the final, post-repair state), "abandoned" or
+	// "error: ..." (the round did not finish, so attempt 1 stands), or "grade failed: ..."
+	// (attempt 1's grade did not come back in time). Empty without a repair round.
+	Repair string `json:"repair,omitempty"`
+	// RepairNudges is how many of Nudges the repair round sent.
+	RepairNudges int `json:"repair_nudges,omitempty"`
+	// FirstTry is attempt 1 when the server graded it during the run.
+	FirstTry *FirstTry `json:"first_try,omitempty"`
+	// Submitted is set when the run's final upload already happened during the run (the
+	// server graded attempt 1 and offered no repair), so the sweep does not upload it again.
+	Submitted bool `json:"-"`
 }
+
+// FirstTry is attempt 1 of a run with a repair round: its local end and the server's grade.
+type FirstTry struct {
+	Reason       string `json:"reason"`
+	Passed       int    `json:"passed"`
+	Total        int    `json:"total"`
+	TotalTokens  int    `json:"total_tokens"`
+	InferenceMS  int64  `json:"inference_ms"`
+	WallMS       int64  `json:"wall_ms"`
+	Nudges       int    `json:"nudges"`
+	Status       string `json:"status"`
+	HiddenPassed int    `json:"hidden_passed"`
+	HiddenTotal  int    `json:"hidden_total"`
+	RemoteRunID  string `json:"remote_run_id"`
+}
+
+// Grade uploads attempt 1 of a bench run and waits for the server's verdict, which may
+// carry a repair offer.
+type Grade func(ctx context.Context, runDir string) (account.Verdict, error)
 
 // Key identifies a combination for --resume. The harness version is part of it, so a sweep on
 // a new bench harness reruns combinations finished on an older one.
@@ -184,6 +220,15 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 // model works and records it as run.end "machine". The engine's memory for the model is
 // polled throughout and its peak recorded as run.end "engine_memory".
 func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness.Preset, watch *Watch) (Line, error) {
+	return RunOneGraded(ctx, home, ollamaURL, job, preset, watch, nil)
+}
+
+// RunOneGraded is RunOne with a repair round (harness 0.3.0-dev on): when attempt 1 ends the
+// way the repair rules name, grade uploads it and waits for the server; a repair offer is
+// sent to the model once, in the same conversation, and the run ends again with the final
+// state, which the caller uploads as attempt 2 of the same server run. A nil grade, or a
+// harness without repair rules, runs attempt 1 alone.
+func RunOneGraded(ctx context.Context, home, ollamaURL string, job Job, preset harness.Preset, watch *Watch, grade Grade) (Line, error) {
 	c := job.Challenge
 	line := Line{Model: job.Model, ChallengeID: c.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}
 	cfg, err := harness.ForBench(c.Meta.HarnessOverrides())
@@ -211,6 +256,86 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 	line.Nudges = nudges
 	reason, extra := EndReason(ctx, turnErr)
 	extra["nudges"] = nudges
+	if err := endRun(a, &line, reason, extra, machine, memory); err != nil {
+		return line, err
+	}
+	rr := rules.Repair
+	if rr == nil || grade == nil {
+		return line, nil
+	}
+	if !rr.Triggers(reason) || rr.RequirePublicPass && !(a.LastTest != nil && a.LastTest.AllPassed()) {
+		line.Repair = "not eligible"
+		return line, nil
+	}
+	waited := time.Now()
+	gradeCtx, cancelGrade := context.WithTimeout(ctx, time.Duration(rr.GradeWaitSeconds)*time.Second)
+	v, err := grade(gradeCtx, a.RunDir)
+	cancelGrade()
+	a.Paused += time.Since(waited)
+	if err != nil {
+		line.Repair = "grade failed: " + err.Error()
+		return line, nil
+	}
+	first := &FirstTry{Reason: line.Reason, Passed: line.Passed, Total: line.Total, TotalTokens: line.TotalTokens, InferenceMS: line.InferenceMS, WallMS: line.WallMS, Nudges: line.Nudges, Status: v.Status, RemoteRunID: v.RunID}
+	if v.HiddenResult != nil {
+		first.HiddenPassed, first.HiddenTotal = v.HiddenResult.Passed, v.HiddenResult.Total
+	}
+	line.FirstTry = first
+	if v.Repair == nil {
+		line.Repair, line.Submitted = "none", true
+		return line, nil
+	}
+	reportHash := sha256.Sum256([]byte(v.Repair.Report))
+	if err := a.BeginRepair(map[string]any{"remote_run_id": v.RunID, "repair_id": v.Repair.ID, "report_sha256": hex.EncodeToString(reportHash[:]), "wall_seconds": rr.WallSeconds, "first_try": map[string]any{"status": v.Status, "public_result": v.PublicResult, "hidden_result": v.HiddenResult}}); err != nil {
+		// Attempt 1 is on the server and stands.
+		line.Repair, line.Submitted = "error: "+err.Error(), true
+		return line, nil
+	}
+	// The round's own budgets: its wall clock, and a token budget on top of what attempt 1
+	// used. The turn cap and the per-turn request cap stay the run's.
+	a.Config.Caps.MaxTotalTokens = a.Total() + a.Config.Caps.MaxTotalTokens*rr.TokenCapPercent/100
+	repairCtx, cancelRepair := context.WithTimeout(ctx, time.Duration(rr.WallSeconds)*time.Second)
+	defer cancelRepair()
+	stopMemory = watchMemory(ctx, MemoryInterval, client.LoadedMemory)
+	stopWatch = watch.Start(ctx)
+	repairNudges, turnErr := Repair(repairCtx, a, v.Repair.Report, *rr, rules)
+	machine = mergeMachine(line.Machine, stopWatch())
+	memory = mergeMemory(line.EngineMemory, stopMemory())
+	reason2, extra2 := EndReason(ctx, turnErr)
+	if t, ok := extra2["timeout"].(string); ok && t == "run" {
+		extra2["timeout"] = "repair"
+	}
+	extra2["nudges"] = nudges + repairNudges
+	extra2["repair_nudges"] = repairNudges
+	extra2["attempt"] = 2
+	attempt1 := line
+	line.Timeout, line.Cap, line.Error = "", "", ""
+	line.Nudges, line.RepairNudges = nudges+repairNudges, repairNudges
+	if err := endRun(a, &line, reason2, extra2, machine, memory); err != nil || !line.Finished() {
+		// The round did not finish (an error, or the sweep was stopped): its trace cannot be
+		// uploaded, so attempt 1, already on the server, stands.
+		why := reason2
+		if err != nil {
+			why = err.Error()
+		} else if line.Error != "" {
+			why = line.Error
+		}
+		attempt1.FirstTry, attempt1.Submitted = first, true
+		attempt1.Repair = "error: " + why
+		if reason2 == "abandoned" {
+			attempt1.Repair = "abandoned"
+		}
+		return attempt1, nil
+	}
+	line.Repair = "done"
+	if err := account.WriteRepair(a.RunDir, account.RepairRecord{RemoteRunID: v.RunID, RepairID: v.Repair.ID}); err != nil {
+		return line, err
+	}
+	return line, nil
+}
+
+// endRun ends the run (or its repair round) with reason and fills line from the result.
+func endRun(a *agent.Agent, line *Line, reason string, extra map[string]any, machine *Machine, memory *EngineMemory) error {
 	if machine != nil {
 		extra["machine"] = machine
 		extra["quiet_gate"] = machine.Gate
@@ -231,16 +356,16 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 		line.Error = e
 	}
 	if _, err := a.EndWith(reason, extra); err != nil {
-		return line, err
+		return err
 	}
 	if a.LastTest != nil {
 		line.Passed, line.Total = a.LastTest.Passed, a.LastTest.Total
 	}
 	line.Solved = reason == "done" && a.LastTest != nil && a.LastTest.AllPassed()
 	line.TotalTokens, line.InferenceMS = a.Total(), a.InferenceMS
-	line.WallMS = time.Since(a.Start).Milliseconds()
+	line.WallMS = a.Wall().Milliseconds()
 	line.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	return line, nil
+	return nil
 }
 
 // Converse sends the preset, then a nudge each time the model ends its turn while the last
@@ -265,6 +390,68 @@ func Converse(ctx context.Context, a *agent.Agent, preset harness.Preset, rules 
 		err = a.HarnessTurn(ctx, "nudge", nudge)
 	}
 	return nudges, err
+}
+
+// Repair runs the repair round: the server's report as one harness turn, then the repair's
+// own nudges while the public tests fail or files changed after the last test run. It
+// returns how many nudges it sent.
+func Repair(ctx context.Context, a *agent.Agent, report string, rr harness.RepairRules, rules harness.BenchRules) (int, error) {
+	nudges := 0
+	err := a.HarnessTurn(ctx, "repair", report)
+	for err == nil {
+		if a.LastTest != nil && a.LastTest.AllPassed() && !a.EditedSinceTest {
+			break
+		}
+		if nudges >= rr.MaxNudges {
+			break
+		}
+		nudges++
+		nudge := rules.NudgeFor(a.LastTest == nil, a.EditedSinceTest)
+		if a.ThinkingCall {
+			nudge = rules.AfterThinkingCall(nudge)
+		}
+		err = a.HarnessTurn(ctx, "nudge", nudge)
+	}
+	return nudges, err
+}
+
+// mergeMachine is the machine record of a run with a repair round: the busier reading of
+// its two parts, quiet only when both were.
+func mergeMachine(a, b *Machine) *Machine {
+	if a == nil || b == nil {
+		if a == nil {
+			return b
+		}
+		return a
+	}
+	m := *a
+	m.LoadMax = max(a.LoadMax, b.LoadMax)
+	m.LoadMedian = max(a.LoadMedian, b.LoadMedian)
+	m.OtherCPUMax = max(a.OtherCPUMax, b.OtherCPUMax)
+	m.OtherCPUMedian = max(a.OtherCPUMedian, b.OtherCPUMedian)
+	m.Samples = a.Samples + b.Samples
+	m.ForeignGPUProcs = max(a.ForeignGPUProcs, b.ForeignGPUProcs)
+	m.ForeignIdleProcs = max(a.ForeignIdleProcs, b.ForeignIdleProcs)
+	m.Quiet = a.Quiet && b.Quiet
+	return &m
+}
+
+// mergeMemory is the larger engine memory reading of a run's two parts.
+func mergeMemory(a, b *EngineMemory) *EngineMemory {
+	if a == nil || b != nil && b.SizeBytes > a.SizeBytes {
+		if b != nil && a != nil {
+			m := *b
+			m.Samples += a.Samples
+			return &m
+		}
+		return b
+	}
+	if b != nil {
+		m := *a
+		m.Samples += b.Samples
+		return &m
+	}
+	return a
 }
 
 // EndReason maps the conversation's error to the run's end reason and the extra run.end

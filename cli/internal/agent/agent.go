@@ -66,6 +66,9 @@ type Agent struct {
 	RequestTimeout time.Duration
 	// Bench is set on autonomous benchmark runs.
 	Bench *Bench
+	// Paused is time the run spent waiting outside the model and its tools (a bench run
+	// waiting for the server to grade attempt 1); run.end's wall_ms leaves it out.
+	Paused time.Duration
 }
 
 // Bench describes an autonomous benchmark run: the harness sends every message, so every
@@ -170,6 +173,9 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		}
 		if cfg.Bench.NudgeThinkingCall != "" {
 			rules["nudge_thinking_call"] = cfg.Bench.NudgeThinkingCall
+		}
+		if cfg.Bench.Repair != nil {
+			rules["repair"] = cfg.Bench.Repair
 		}
 		start["bench_rules"] = rules
 		start["challenge_harness_version"] = c.Meta.HarnessVersion
@@ -298,6 +304,27 @@ func (a *Agent) Turn(ctx context.Context, input string) error {
 
 // HarnessTurn opens a turn with a message the harness sends itself (kind "preset" or
 // "nudge"); it is recorded as harness.msg and never counts as a human turn.
+// Wall is the run's wall clock so far, without Paused.
+func (a *Agent) Wall() time.Duration { return time.Since(a.Start) - a.Paused }
+
+// BeginRepair reopens the finished trace of a bench run for its repair round (harness
+// 0.3.0-dev on) and records repair.start with fields; the round then goes on with
+// HarnessTurn("repair", report) in the same conversation, and ends with EndWith.
+func (a *Agent) BeginRepair(fields map[string]any) error {
+	if a.Bench == nil || a.Config.Bench == nil || a.Config.Bench.Repair == nil {
+		return errors.New("this run has no repair round")
+	}
+	tw, e := trace.Append(filepath.Join(a.RunDir, "trace.jsonl"))
+	if e != nil {
+		return e
+	}
+	a.Trace = tw
+	if e = tw.Event("repair.start", fields); e != nil {
+		tw.Close()
+	}
+	return e
+}
+
 func (a *Agent) HarnessTurn(ctx context.Context, kind, input string) error {
 	if a.Turns+a.HarnessTurns >= a.Config.Caps.MaxTurns {
 		return fmt.Errorf("turn cap reached")
@@ -609,6 +636,7 @@ func (a *Agent) EndWith(reason string, extra map[string]any) (string, error) {
 			fmt.Fprintln(os.Stderr, e)
 		} else {
 			a.LastTest = &sum
+			a.EditedSinceTest = false
 			a.Trace.Event("test.run", map[string]any{"summary": sum.String(), "passed": sum.Passed, "failed": sum.Failed, "total": sum.Total})
 		}
 	}
@@ -625,7 +653,7 @@ func (a *Agent) EndWith(reason string, extra map[string]any) (string, error) {
 	end := map[string]any{"reason": reason, "totals": totals, "final_patch_sha256": hex.EncodeToString(h[:])}
 	if a.Bench != nil {
 		totals["harness_turns"] = a.HarnessTurns
-		end["wall_ms"] = time.Since(a.Start).Milliseconds()
+		end["wall_ms"] = a.Wall().Milliseconds()
 	}
 	for k, v := range extra {
 		end[k] = v

@@ -55,7 +55,67 @@ type Verdict struct {
 		Code    string `json:"code"`
 		Message string `json:"message,omitempty"`
 	} `json:"error,omitempty"`
-	Score Score `json:"-"`
+	// Attempt is 1 or 2 on runs of a harness with a repair round (0.3.0-dev on): which
+	// upload of the run the status describes.
+	Attempt int `json:"attempt,omitempty"`
+	// Repair is the server's offer of a repair round: attempt 1 passed its public tests but
+	// failed hidden ones. Report is the bug report to send the model; ID goes back with the
+	// repaired upload. Only the run's owner gets it.
+	Repair *RepairOffer `json:"repair,omitempty"`
+	// RepairState is none, offered, submitted, graded or expired (repair harnesses only).
+	RepairState string `json:"repair_state,omitempty"`
+	// FirstTry is attempt 1's grade on a run that had a repair round.
+	FirstTry *FirstTry `json:"first_try,omitempty"`
+	Score    Score     `json:"-"`
+}
+
+// RepairOffer is the server's bug report for a repair round.
+type RepairOffer struct {
+	ID     string `json:"id"`
+	Report string `json:"report"`
+}
+
+// FirstTry is the grade of a run's attempt 1, kept after its repair.
+type FirstTry struct {
+	Status       string  `json:"status"`
+	PublicResult *Counts `json:"public_result,omitempty"`
+	HiddenResult *Counts `json:"hidden_result,omitempty"`
+}
+
+// RepairFile is the file in a run's folder that marks its trace as attempt 2: the repair
+// round of the server run RemoteRunID, answering the report RepairID.
+const RepairFile = "repair.json"
+
+// RepairRecord is the content of RepairFile. Server is informational: the server itself
+// refuses a repair of a run that is not the uploader's.
+type RepairRecord struct {
+	Server      string `json:"server,omitempty"`
+	RemoteRunID string `json:"remote_run_id"`
+	RepairID    string `json:"repair_id"`
+}
+
+// ReadRepair reads a run's RepairFile; ok is false when the run had no repair round.
+func ReadRepair(runDir string) (r RepairRecord, ok bool, err error) {
+	b, err := os.ReadFile(filepath.Join(runDir, RepairFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return r, false, nil
+	}
+	if err != nil {
+		return r, false, err
+	}
+	if err = json.Unmarshal(b, &r); err != nil || r.RemoteRunID == "" || r.RepairID == "" {
+		return r, false, fmt.Errorf("invalid %s in %s", RepairFile, runDir)
+	}
+	return r, true, nil
+}
+
+// WriteRepair records that runDir's trace is the repair round of a server run.
+func WriteRepair(runDir string, r RepairRecord) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(runDir, RepairFile), append(b, '\n'), 0o644)
 }
 
 // Submit uploads a completed local run and waits for a final server verdict.
@@ -207,7 +267,15 @@ func (c *Client) Submit(ctx context.Context, server, runDir string, mode Submiss
 const (
 	CodeDuplicateRun   = "duplicate_run"
 	CodeBenchQueueFull = "bench_queue_full"
+	// CodeRepairClosed answers a repaired upload whose run has no open repair offer: it was
+	// already repaired, never offered one, or the offer expired.
+	CodeRepairClosed = "repair_closed"
 )
+
+// IsRepairClosed reports a 409 repair_closed (see CodeRepairClosed).
+func IsRepairClosed(err error) bool {
+	return serverCode(err, http.StatusConflict, CodeRepairClosed)
+}
 
 // IsDuplicateRun reports a 409 duplicate_run: this seed was already submitted, so the run
 // counts as submitted and is not sent again.
@@ -258,9 +326,22 @@ func (c *Client) submit(ctx context.Context, server, runDir string, mode Submiss
 	if err := writer.WriteField("mode", string(mode)); err != nil {
 		return Verdict{}, err
 	}
+	var repair RepairRecord
 	if bench {
 		if err := writer.WriteField("bench", "1"); err != nil {
 			return Verdict{}, err
+		}
+		var repaired bool
+		if repair, repaired, err = ReadRepair(runDir); err != nil {
+			return Verdict{}, err
+		}
+		if repaired {
+			if err := writer.WriteField("repair_of", repair.RemoteRunID); err != nil {
+				return Verdict{}, err
+			}
+			if err := writer.WriteField("repair_id", repair.RepairID); err != nil {
+				return Verdict{}, err
+			}
 		}
 	}
 	for _, file := range []struct {
@@ -287,7 +368,7 @@ func (c *Client) submit(ctx context.Context, server, runDir string, mode Submiss
 	}
 	// The server fails a bench upload with an empty patch at once (error no_patch, nothing to
 	// grade); the poll below reads that verdict like any other.
-	if verdict.RunID == "" || (verdict.Status != "queued" && !(bench && verdict.Status == "failed")) {
+	if verdict.RunID == "" || (verdict.Status != "queued" && !(bench && verdict.Status == "failed")) || repair.RemoteRunID != "" && verdict.RunID != repair.RemoteRunID {
 		return Verdict{}, errors.New("invalid submission response")
 	}
 	verdict.Score = score
@@ -362,6 +443,16 @@ func FormatVerdict(v Verdict) string {
 	lines := []string{strings.ToUpper(v.Status) + " · " + modeLabel + " · " + result}
 	if v.Status == "failed" && v.PublicResult != nil && v.PublicResult.Total > 0 && v.PublicResult.Passed == v.PublicResult.Total {
 		lines = append(lines, "Passed the included tests, but not the full suite.")
+	}
+	if f := v.FirstTry; f != nil && v.Attempt == 2 {
+		first := strings.ToUpper(f.Status)
+		if f.HiddenResult != nil && f.HiddenResult.Total > 0 {
+			first += fmt.Sprintf(", %d of %d tests", f.HiddenResult.Passed, f.HiddenResult.Total)
+		}
+		lines = append(lines, "After one repair round; first try: "+first+".")
+	}
+	if v.Repair != nil && v.RepairState == "offered" {
+		lines = append(lines, "Repair offered: the bench sends the model the reviewer's report once.")
 	}
 	lines = append(lines, fmt.Sprintf("Score: %s tokens (%s in / %s out), %d %s, %s", grouped(v.Score.TotalTokens), grouped(v.Score.PromptTokens), grouped(v.Score.CompletionTokens), v.Score.HumanTurns, turnWord, inferenceTime), v.Permalink)
 	return strings.Join(lines, "\n")
