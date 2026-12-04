@@ -17,7 +17,7 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := c.Bench
-	if c.Version != "0.2.4-dev" || !c.EnforceContextWindow || !c.ReplyCutNotice {
+	if c.Version != "0.2.5-dev" || !c.EnforceContextWindow || !c.ReplyCutNotice {
 		t.Fatalf("bench harness version %q, enforce_context_window %v, reply_cut_notice %v", c.Version, c.EnforceContextWindow, c.ReplyCutNotice)
 	}
 	want := map[string]string{
@@ -109,6 +109,20 @@ func TestBenchHarnessOnlyAddsBenchRules(t *testing.T) {
 	}
 	if before.Bench.AfterThinkingCall(before.Bench.Nudge) != before.Bench.Nudge {
 		t.Fatal("0.2.3-dev must keep its nudges after a tool call in the thinking")
+	}
+	// 0.2.5-dev keeps 0.2.4-dev's settings exactly; only the version (and the engine the
+	// runs use) differs.
+	engine, err := Load("0.2.5-dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, _ := Load("0.2.4-dev")
+	if engine.Version != "0.2.5-dev" {
+		t.Fatalf("0.2.5-dev config version %q", engine.Version)
+	}
+	engine.Version = "0.2.4-dev"
+	if !reflect.DeepEqual(was, engine) {
+		t.Fatal("0.2.5-dev must keep 0.2.4-dev's settings")
 	}
 	if d, _ := LoadDefault(); d.Bench != nil || d.Version != "0.1.2-dev" {
 		t.Fatalf("play default changed: %s %+v", d.Version, d.Bench)

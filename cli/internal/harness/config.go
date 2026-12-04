@@ -86,7 +86,9 @@ func (r BenchRules) AfterThinkingCall(nudge string) string {
 }
 
 // BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
-const BenchVersion = "0.2.4-dev"
+// 0.2.5-dev has 0.2.4-dev's settings unchanged; it marks the runs made on the managed
+// engine Ollama v0.40.21 (0.2.4-dev ran on v0.40.18), so a board can tell them apart.
+const BenchVersion = "0.2.5-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

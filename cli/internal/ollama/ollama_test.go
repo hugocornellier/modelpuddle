@@ -166,6 +166,82 @@ func TestToolCallParseErrorTakesHarmonyAndGLMMessages(t *testing.T) {
 	}
 }
 
+// gemma4Messages are the Gemma 4 parser's messages for a call it cannot take, built the way
+// engine v0.40.21's parseGemma4ToolCall builds them (model/parsers/gemma4.go): the arguments
+// error is fmt.Errorf("invalid arguments in call to tool %q: %w", name, errors.Join(jsonErr,
+// repairErr)), with encoding/json's own error.
+func gemma4Messages(t *testing.T) []string {
+	t.Helper()
+	repair := errors.New("repair failed to produce valid JSON arguments")
+	var msgs []string
+	for _, c := range []struct{ name, args string }{
+		{"edit_file", `{"path":"lib/a.dart" "old_text":"x"}`},
+		{"run_tests", `{"args":`},
+		{`odd "name"`, `{1}`},
+	} {
+		jsonErr := json.Unmarshal([]byte(c.args), new(map[string]any))
+		if jsonErr == nil {
+			t.Fatalf("%s parsed", c.args)
+		}
+		msgs = append(msgs, fmt.Errorf("invalid arguments in call to tool %q: %w", c.name, errors.Join(jsonErr, repair)).Error())
+	}
+	if want := "invalid arguments in call to tool \"run_tests\": unexpected end of JSON input\nrepair failed to produce valid JSON arguments"; msgs[1] != want {
+		t.Fatalf("message %q, want %q", msgs[1], want)
+	}
+	return append(msgs, "expected 'call:' prefix", "expected '{' in tool call")
+}
+
+// Engine v0.40.19 on ends a Gemma 4 run's stream with the parser's error (older engines
+// dropped the bad call); it is the model's malformed call, as a stream's last line or as an
+// error status, and only the parser's whole message counts.
+func TestToolCallParseErrorTakesGemma4Messages(t *testing.T) {
+	msgs := gemma4Messages(t)
+	line := func(msg string) string {
+		b, _ := json.Marshal(map[string]string{"error": msg})
+		return string(b)
+	}
+	reply := `{"message":{"role":"assistant","thinking":"I will edit the file."},"done":false}` + "\n"
+	for _, msg := range msgs {
+		if !ToolCallParseError(errors.New(msg)) || !ToolCallParseError(api.StatusError{StatusCode: 500, ErrorMessage: msg}) {
+			t.Errorf("%q not seen as a tool call parse error", msg)
+		}
+		for _, body := range []struct {
+			status int
+			text   string
+		}{{200, reply + line(msg) + "\n"}, {500, line(msg)}} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				w.WriteHeader(body.status)
+				fmt.Fprint(w, body.text)
+			}))
+			client, err := New(server.URL, "gemma4:31b", harness.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _, _ := client.Request(nil)
+			_, _, _, err = client.Chat(context.Background(), req, nil)
+			server.Close()
+			if err == nil || !ToolCallParseError(err) {
+				t.Errorf("%q with status %d through the client: %v", msg, body.status, err)
+			}
+		}
+	}
+	for _, err := range []error{
+		// Without the repair's line, or with anything around the message, it is not the parser's.
+		errors.New(`invalid arguments in call to tool "edit_file": unexpected end of JSON input`),
+		errors.New(`invalid arguments in call to tool "edit_file": unexpected end of JSON input` + "\nrepair failed to produce valid JSON arguments, retrying"),
+		errors.New("error unmarshalling llama-server response: " + msgs[0]),
+		errors.New("chat: expected 'call:' prefix"),
+		errors.New("expected '{' in tool call arguments"),
+		errors.New("repair failed to produce valid JSON arguments"),
+		&net.OpError{Op: "read", Net: "tcp", Err: errors.New(msgs[3])},
+	} {
+		if ToolCallParseError(err) {
+			t.Errorf("%q seen as a tool call parse error", err)
+		}
+	}
+}
+
 // The runs' messages reach ToolCallParseError through the real api client both as a
 // stream's last line and as an error status, and a runner failure with the same words does not.
 func TestHarmonyAndGLMMessagesThroughTheAPIClient(t *testing.T) {

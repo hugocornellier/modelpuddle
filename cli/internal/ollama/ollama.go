@@ -51,14 +51,27 @@ func FriendlyError(err error) error {
 //     that has an empty argument name or leaves out a required argument, and any of these
 //     or an XML error in a call cut off by the end of the reply ("incomplete GLM tool call:
 //     ...").
+//   - Ollama's Gemma 4 parser (gemma4, model/parsers/gemma4.go, engine v0.40.19 on, which ends
+//     the stream with the error where older engines dropped the call): arguments it cannot
+//     read even after its repair ("invalid arguments in call to tool \"edit_file\": invalid
+//     character 'x' after object key:value pair" and, on the next line, "repair failed to
+//     produce valid JSON arguments"), or a call with no "call:" prefix or no '{'. Each is
+//     matched whole and is the parser's own, so it counts however it came.
 func ToolCallParseError(err error) bool {
 	msg, streamed, ok := engineMessage(err)
 	if !ok {
 		return false
 	}
 	return strings.Contains(msg, "XML syntax error") || unknownToolMessage.MatchString(msg) || streamed && strings.HasPrefix(msg, "invalid character '") ||
-		strings.HasPrefix(msg, harmonyCallPrefix) || glmCallMessage.MatchString(msg)
+		strings.HasPrefix(msg, harmonyCallPrefix) || glmCallMessage.MatchString(msg) || gemma4CallMessage.MatchString(msg)
 }
+
+// gemma4CallMessage is the Gemma 4 parser's messages for a call it cannot take
+// (model/parsers/gemma4.go, parseGemma4ToolCall): the tool name is Go-quoted (%q), and the
+// arguments error joins encoding/json's error and the repair's with a newline (errors.Join).
+var gemma4CallMessage = regexp.MustCompile(`^(?s:invalid arguments in call to tool "(?:[^"\\\n]|\\.)*": .+\nrepair failed to produce valid JSON arguments` +
+	`|expected 'call:' prefix` +
+	`|expected '\{' in tool call)$`)
 
 // harmonyCallPrefix opens the harmony parser's message for tool-call arguments that are
 // not JSON (harmony/harmonyparser.go, HarmonyMessageHandler.Add).
@@ -105,7 +118,7 @@ func engineMessage(err error) (msg string, streamed, ok bool) {
 
 // PromptTooLong says the engine refused a request because the prompt alone does not fit the
 // context window. With shift:false Ollama answers HTTP 400 "the prompt is longer than the
-// context length currently available to the model; ..." (llm/llama_server.go, v0.40.18).
+// context length currently available to the model; ..." (llm/llama_server.go, v0.40.18 and v0.40.21).
 func PromptTooLong(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "the prompt is longer than the context length")
 }
