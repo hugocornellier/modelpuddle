@@ -122,7 +122,8 @@ ssh deploy@146.190.218.146 "sudo /usr/local/lib/modelpuddle/grader-selftest.sh /
   added offline on top of the published image with `server/deploy/dart-002-pub-ready.Dockerfile`
   (the old image kept as `<tag>-orig`). flutter-002 shares flutter-001's manifests exactly.
 - If a self-test fails, stop. Do not publish the rest. A published challenge never changes, so
-  a fix means a new id. While any v2 challenge is missing, the boards stay as they were in step 2.
+  a fix means a new id (a fix to `scripts/run-tests.sh` alone can use `admin update-runner`, see
+  Notes). While any v2 challenge is missing, the boards stay as they were in step 2.
 
 Tags: give each new challenge its -001 sibling's set. Read the sibling's set first, then set it:
 
@@ -219,3 +220,11 @@ From the least to the most drastic:
 - decompile-001 stays as published. The runner isolation fix (`fix/decompile-runner-isolation`)
   changes a model-visible file, so it would need a new revision and would drop every model's
   decompile-001 runs. It is not on this branch.
+- `admin update-runner <id> <challenge-dir> [--yes]` swaps only `scripts/run-tests.sh` of a
+  published challenge and keeps its id and runs. It refuses a source that differs anywhere
+  else, and refuses while a run of that id is grading. It rebuilds the image under the new
+  content hash and the bundle, and CLIs fetch the new bundle by its sha. Use it only for a
+  runner change that cannot change any grade, such as how a failure is worded. Stop the grader
+  first, run it through `admin.sh grader` (it needs docker), dry run first, then run the
+  self-test. It rebuilds the image from the kind's Dockerfile, so dart-002 would lose the
+  pub-ready layer added on Dec 1: re-add it after, or do not use it on dart-002.
