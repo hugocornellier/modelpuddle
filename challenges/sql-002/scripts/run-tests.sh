@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import traceback
 import unittest
 
 root, mode, workspace, output = sys.argv[1:]
@@ -55,11 +56,27 @@ class Report(unittest.TextTestResult):
             self.rows[test.id()]["failureMessages"] = [str(err[1]) or err[0].__name__]
             # unittest does not call addSuccess after a failing subtest.
 
+    # A failure's message is the exception as Python prints it ("AssertionError: Lists
+    # differ: ..." and the diff after it), not the traceback's last line, which for an
+    # assertEqual diff is only a "?   ^" marker line.
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self.detail(test, err)
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self.detail(test, err)
+
+    def detail(self, test, err):
+        if test.id() in self.rows:
+            text = "".join(traceback.format_exception_only(err[0], err[1])).strip()
+            self.rows[test.id()]["failureMessages"] = [text or err[0].__name__]
+
 with contextlib.redirect_stdout(sys.stderr):
     suite = unittest.defaultTestLoader.discover(str(tests), pattern="test_*.py")
     result = unittest.TextTestRunner(stream=sys.stderr, resultclass=Report, verbosity=1).run(suite)
 for test, message in result.failures + result.errors + result.expectedFailures + result.skipped:
-    if test.id() in result.rows:
+    if test.id() in result.rows and not result.rows[test.id()]["failureMessages"]:
         result.rows[test.id()]["failureMessages"] = [message.strip().splitlines()[-1] if message.strip() else "Test did not pass"]
 for test in result.unexpectedSuccesses:
     result.rows[test.id()]["failureMessages"] = ["Unexpected success for an expected failure"]

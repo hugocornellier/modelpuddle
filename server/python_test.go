@@ -227,16 +227,21 @@ func TestPythonReporterCountsFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, test    string
 		passed, total int
+		message       string // the first failure message starts with this, when set
 	}{
-		{"pass", "def test_ok(self): pass", 1, 1},
-		{"failure", "def test_bad(self): self.fail('bad')", 0, 1},
-		{"error", "def test_error(self): raise RuntimeError('bad')", 0, 1},
-		{"skip", "@unittest.skip('skip')\n    def test_skip(self): pass", 0, 1},
-		{"expected-failure", "@unittest.expectedFailure\n    def test_expected(self): self.fail('expected')", 0, 1},
-		{"unexpected-success", "@unittest.expectedFailure\n    def test_expected(self): pass", 0, 1},
-		{"subtest", "def test_sub(self):\n        with self.subTest(case=1): self.fail('bad')", 0, 1},
-		{"zero", "pass", 0, 1},
-		{"load-error", "def test_bad(self): pass\nthis is invalid syntax", 0, 1},
+		{"pass", "def test_ok(self): pass", 1, 1, ""},
+		// An assertEqual diff ends in a "?   ^" marker line: the message is the exception
+		// text, which says what differed, not the traceback's last line.
+		{"assert-diff", "def test_diff(self): self.assertEqual([('Ana', 0, None)], [('Ana', 0, 0)])", 0, 1, "AssertionError: Lists differ: [('Ana', 0, None)] != [('Ana', 0, 0)]"},
+		{"error-message", "def test_error(self): raise KeyError('missing')", 0, 1, "KeyError: 'missing'"},
+		{"failure", "def test_bad(self): self.fail('bad')", 0, 1, ""},
+		{"error", "def test_error(self): raise RuntimeError('bad')", 0, 1, ""},
+		{"skip", "@unittest.skip('skip')\n    def test_skip(self): pass", 0, 1, ""},
+		{"expected-failure", "@unittest.expectedFailure\n    def test_expected(self): self.fail('expected')", 0, 1, ""},
+		{"unexpected-success", "@unittest.expectedFailure\n    def test_expected(self): pass", 0, 1, ""},
+		{"subtest", "def test_sub(self):\n        with self.subTest(case=1): self.fail('bad')", 0, 1, ""},
+		{"zero", "pass", 0, 1, ""},
+		{"load-error", "def test_bad(self): pass\nthis is invalid syntax", 0, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -278,6 +283,9 @@ func TestPythonReporterCountsFailures(t *testing.T) {
 				for _, row := range suite.AssertionResults {
 					if row.Status == "failed" && len(row.FailureMessages) == 0 {
 						t.Fatalf("failed test has no model-facing diagnostic: %s", raw)
+					}
+					if tc.message != "" && row.Status == "failed" && !strings.HasPrefix(row.FailureMessages[0], tc.message) {
+						t.Fatalf("failure message %q, want it to start %q", row.FailureMessages[0], tc.message)
 					}
 				}
 			}
