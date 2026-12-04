@@ -16,6 +16,7 @@ import (
 
 type traceBlock struct {
 	Kind, Text, Detail, Tool, Path, In, Out, Running string
+	New                                              string        // under token_count "new", the reply's prompt tokens not counted before
 	HTML                                             template.HTML // a model message as safe Markdown
 	ThinkingHTML                                     template.HTML // its thinking, as the same safe Markdown
 	Inference                                        string
@@ -28,9 +29,20 @@ type traceBlock struct {
 	TimedOut                                         bool // an empty last reply of a run that ended on the time limit
 }
 
-func traceBlocks(b []byte) []traceBlock {
+// reportHidden stands in for the reviewer's report on the run page for anyone but the run's
+// owner: the report names the failing hidden tests and quotes their messages, which would
+// teach the hidden suite to anyone who reads it.
+const reportHidden = "The reviewer's report names the failing hidden tests, so only the run's owner can see it."
+
+// traceBlocks is the run page's conversation. showReport is whether the viewer may read the
+// reviewer's report (the run's owner); for anyone else its harness message is reportHidden.
+func traceBlocks(b []byte, showReport bool) []traceBlock {
 	var blocks []traceBlock
 	var running int64
+	// Under the bench rule token_count "new" (harness 0.3.0-dev on) the ledger counts each
+	// prompt token once, as the run's totals do: the last counted reply's counts, if any.
+	countNew, counted := false, false
+	var lastPrompt, lastEval int64
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		if len(line) == 0 {
 			continue
@@ -43,6 +55,12 @@ func traceBlocks(b []byte) []traceBlock {
 		case "run.start":
 			// The system prompt holds the challenge's ticket (its description) and the file
 			// list: show what the model was given, the file list folded.
+			var rules struct {
+				TokenCount string `json:"token_count"`
+			}
+			if json.Unmarshal(v["bench_rules"], &rules) == nil && rules.TokenCount == tokenCountNew {
+				countNew = true
+			}
 			if prompt := field(v, "system_prompt"); prompt != "" {
 				text, files, _ := strings.Cut(prompt, "\n\nFiles:\n")
 				blocks = append(blocks, traceBlock{Kind: "❯ SYSTEM PROMPT · THE TICKET", Text: text, Detail: files, User: true})
@@ -50,7 +68,11 @@ func traceBlocks(b []byte) []traceBlock {
 		case "user.msg":
 			blocks = append(blocks, traceBlock{Kind: "❯ YOU", Text: field(v, "text"), User: true})
 		case "harness.msg":
-			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · " + strings.ToUpper(field(v, "kind")), Text: field(v, "text"), User: true})
+			text := field(v, "text")
+			if field(v, "kind") == "repair" && !showReport {
+				text = reportHidden
+			}
+			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · " + strings.ToUpper(field(v, "kind")), Text: text, User: true})
 		case "llm.reply_cut":
 			// Harness 0.2.3-dev on: the reply cap cut a reply before any tool call, and the
 			// harness told the model so instead of ending its turn.
@@ -63,7 +85,16 @@ func traceBlocks(b []byte) []traceBlock {
 			block.Inference, block.Estimate = formatInference(timing.MS, timing.Source)
 			var in, out int64
 			if json.Unmarshal(v["prompt_eval_count"], &in) == nil && json.Unmarshal(v["eval_count"], &out) == nil {
-				running += in + out
+				if countNew {
+					if !jsonNull(v["prompt_eval_count"]) && !jsonNull(v["eval_count"]) {
+						fresh := newPromptTokens(!counted, in, lastPrompt, lastEval)
+						running += fresh + out
+						block.New = formatCount(fresh)
+						lastPrompt, lastEval, counted = in, out, true
+					}
+				} else {
+					running += in + out
+				}
 				block.In, block.Out, block.Running = formatCount(in), formatCount(out), formatCount(running)
 				block.HasLedger = true
 				var calls []json.RawMessage
@@ -170,12 +201,15 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "run unavailable")
 		return
 	}
-	if status == "queued" || status == "grading" || status == "rejected" {
-		viewer, ok := a.session(r)
-		if !ok || viewer.ID != owner {
-			a.notFound(w, r)
-			return
-		}
+	viewer, signedIn := a.session(r)
+	isOwner := signedIn && viewer.ID == owner
+	if isOwner {
+		// The owner's page can hold the reviewer's report; no shared cache may keep it.
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
+	if !isOwner && (status == "queued" || status == "grading" || status == "rejected") {
+		a.notFound(w, r)
+		return
 	}
 	trace, e := os.ReadFile(filepath.Join(a.c.dataDir, "runs", id, "trace.jsonl"))
 	if e != nil {
@@ -303,7 +337,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	if badges, e := a.modelBadges(); e == nil {
 		badge = badges.of(model)
 	}
-	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Badge": badge, "Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL, "Repair": a.repairFacts(rep, harness, status, challengeID, edits)})
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Badge": badge, "Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace, isOwner), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL, "Repair": a.repairFacts(rep, harness, status, challengeID, edits, isOwner)})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with

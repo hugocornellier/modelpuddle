@@ -440,13 +440,15 @@ type repairColumns struct {
 type runRepairFacts struct {
 	FirstTry, FirstDetail, State, StateDetail string
 	Report                                    string
+	ReportHidden                              bool // the report exists but the viewer is not the run's owner
 	Attempt1Tokens, Attempt1Inference         string
 }
 
 // repairFacts is the Repair round section of a run on a repair harness (nil otherwise). The
-// report shows once the repaired trace (which holds it anyway) is in; while the offer is open
-// only the run's owner can read it, through the API.
-func (a *app) repairFacts(r repairColumns, harness, status, challengeID string, edits editTally) *runRepairFacts {
+// report shows once the repaired trace is in, and only to the run's owner (showReport): it
+// names the failing hidden tests and quotes their messages. While the offer is open the owner
+// reads it through the API.
+func (a *app) repairFacts(r repairColumns, harness, status, challengeID string, edits editTally, showReport bool) *runRepairFacts {
 	state := repairStateNow(harness, r.state, r.offeredAt, status)
 	if state == "" {
 		return nil
@@ -469,7 +471,11 @@ func (a *app) repairFacts(r repairColumns, harness, status, challengeID string, 
 		f.State, f.StateDetail = "used", "the result above is the repaired run's: the Score counts a run solved after at most one repair round"
 	}
 	if state == "submitted" || state == "graded" {
-		f.Report = r.report.String
+		if showReport {
+			f.Report = r.report.String
+		} else {
+			f.ReportHidden = r.report.String != ""
+		}
 		if r.tokens.Valid {
 			f.Attempt1Tokens = formatCount(r.tokens.Int64)
 			f.Attempt1Inference, _ = formatInference(r.inferenceMS, sql.NullString{String: "measured", Valid: r.inferenceMS.Valid})

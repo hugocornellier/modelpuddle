@@ -88,6 +88,42 @@ type benchRules struct {
 	// tests fail, the server writes a bug report from Template (its {{failures}} list at most
 	// ReportMaxBytes) and the CLI sends it to the model once, in the same conversation.
 	Repair *repairRules
+	// TokenCount, from harness 0.3.0-dev, is "new": the run's prompt_tokens count each prompt
+	// token once (newPromptTokens), not every reply's whole prompt again. Older harnesses
+	// leave it empty and add up prompt_eval_count.
+	TokenCount string
+	// ReplyCutThinkingChars, from harness 0.3.0-dev, is how many characters of a cut reply's
+	// thinking the reply-cut notice quotes back to the model.
+	ReplyCutThinkingChars int64
+}
+
+// tokenCountNew is the bench rule token_count "new" (the CLI's harness.TokenCountNew).
+const tokenCountNew = "new"
+
+// newPromptTokens is the CLI's harness.NewPromptTokens: a counted reply's prompt tokens that
+// were not counted before. The first counted reply's whole prompt is new; after that, the
+// prompt is the previous counted reply's prompt and reply plus what came since (tool results,
+// nudges), so that much is new. Templates that drop earlier thinking can make it negative,
+// which counts 0.
+func newPromptTokens(first bool, prompt, prevPrompt, prevEval int64) int64 {
+	if first {
+		return prompt
+	}
+	return max(0, prompt-prevPrompt-prevEval)
+}
+
+// countedTokens recounts a run's prompt and reply tokens from its counted replies under
+// token_count "new".
+func countedTokens(replies []replyWindow) (in, out int64) {
+	for i, r := range replies {
+		if i == 0 {
+			in += newPromptTokens(true, r.Prompt, 0, 0)
+		} else {
+			in += newPromptTokens(false, r.Prompt, replies[i-1].Prompt, replies[i-1].Eval)
+		}
+		out += r.Eval
+	}
+	return in, out
 }
 
 // repairRules mirror the CLI config's bench.repair block (harness.RepairRules). The CLI uses
@@ -159,9 +195,13 @@ var benchRules024 = func() benchRules {
 	return r
 }()
 
-// benchRules030 are the rules of 0.3.0-dev: 0.2.4-dev's, plus the repair round.
+// benchRules030 are the rules of 0.3.0-dev: 0.2.4-dev's, plus the repair round, prompt
+// tokens counted once (token_count "new") and cut thinking quoted back in the reply-cut
+// notice (reply_cut_thinking_chars).
 var benchRules030 = func() benchRules {
 	r := benchRules024
+	r.TokenCount = tokenCountNew
+	r.ReplyCutThinkingChars = 4000
 	r.Repair = &repairRules{
 		TriggerReasons:    []string{"done"},
 		RequirePublicPass: true,
@@ -350,12 +390,22 @@ func validateBench(s score, pins benchPins) error {
 		MaxNudges             *int64  `json:"max_nudges"`
 		RunTimeoutSeconds     *int64  `json:"run_timeout_seconds"`
 		RequestTimeoutSeconds *int64  `json:"request_timeout_seconds"`
+		TokenCount            string  `json:"token_count"`
+		ReplyCutThinkingChars int64   `json:"reply_cut_thinking_chars"`
 	}
 	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.NudgeThinkingCall != rules.NudgeThinkingCall || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
 		return fmt.Errorf("bench run: bench_rules do not match harness %s", s.Harness)
 	}
+	if reported.TokenCount != rules.TokenCount || reported.ReplyCutThinkingChars != rules.ReplyCutThinkingChars {
+		return fmt.Errorf("bench run: bench_rules token_count or reply_cut_thinking_chars do not match harness %s", s.Harness)
+	}
 	if e := checkRepairRules(s, rules); e != nil {
 		return e
+	}
+	if rules.TokenCount == tokenCountNew {
+		if in, out := countedTokens(s.Replies); s.In != in || s.Out != out {
+			return fmt.Errorf("bench run: totals prompt_tokens %d and completion_tokens %d do not match the replies' counted tokens %d and %d (token_count %q)", s.In, s.Out, in, out, rules.TokenCount)
+		}
 	}
 	if s.Turns != 0 {
 		return fmt.Errorf("bench run: human_turns must be 0, got %d", s.Turns)

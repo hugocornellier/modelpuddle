@@ -267,7 +267,7 @@ func TestEmptyResponseLabel(t *testing.T) {
 {"event":"llm.response","text":"","prompt_eval_count":10,"eval_count":0,"tool_calls":[{"function":{"name":"read","arguments":{}}}]}
 {"event":"llm.response","text":"done","prompt_eval_count":10,"eval_count":2}
 `)
-	blocks := traceBlocks(trace)
+	blocks := traceBlocks(trace, true)
 	if len(blocks) != 3 || !blocks[0].Empty || blocks[1].Empty || blocks[2].Empty {
 		t.Fatalf("only the first reply is empty: %+v", blocks)
 	}

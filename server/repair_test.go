@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,11 +30,41 @@ func repairRulesJSON() map[string]any {
 }
 
 // on030 is a 0.3.0-dev run of o: 0.2.5-dev's rules and engine plus the repair round.
-func on030(o benchOpts) benchOpts {
-	o.harness = "0.3.0-dev"
+// getAs fetches path signed in to the site as name (alice or bob), and returns the page and
+// its Cache-Control header.
+func (env *benchEnv) getAs(name, path string) (string, string) {
+	env.t.Helper()
+	session := "session-" + name
+	if _, e := env.db.Exec("INSERT OR IGNORE INTO sessions(id_hash,user_id,expires_at) VALUES(?,?,?)", hash(session), hash("dev:"+name), now()+3600); e != nil {
+		env.t.Fatal(e)
+	}
+	req, _ := http.NewRequest(http.MethodGet, env.srv.URL+path, nil)
+	req.AddCookie(&http.Cookie{Name: "puddle_session", Value: session})
+	res, e := http.DefaultClient.Do(req)
+	if e != nil {
+		env.t.Fatal(e)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 {
+		env.t.Fatalf("%s as %s: %d %s", path, name, res.StatusCode, b)
+	}
+	return string(b), res.Header.Get("Cache-Control")
+}
+
+// rules030 are 0.3.0-dev's bench_rules: 0.2.5-dev's plus repair, token_count and
+// reply_cut_thinking_chars.
+func rules030() map[string]any {
 	rules := rules025()
 	rules["repair"] = repairRulesJSON()
-	start := map[string]any{"bench_rules": rules, "engine_version": "0.40.21"}
+	rules["token_count"] = "new"
+	rules["reply_cut_thinking_chars"] = 4000
+	return rules
+}
+
+func on030(o benchOpts) benchOpts {
+	o.harness = "0.3.0-dev"
+	start := map[string]any{"bench_rules": rules030(), "engine_version": "0.40.21"}
 	for k, v := range o.start {
 		start[k] = v
 	}
@@ -113,8 +144,10 @@ func repairTrace(attempt1 []byte, runID, repairID, report string, patch []byte, 
 	for i, n := range nudges {
 		add(map[string]any{"event": "harness.msg", "kind": "nudge", "text": n, "turn": 3 + i})
 	}
+	// Under token_count "new", attempt 1's one reply (900 in, 100 out) plus this one's 400
+	// new prompt tokens (1400 - 900 - 100) and 100 out: 1300 in, 200 out.
 	add(map[string]any{"event": "llm.response", "text": "Fixed.", "prompt_eval_count": 1400, "eval_count": 100, "prompt_eval_duration_ms": 500, "eval_duration_ms": 500})
-	add(map[string]any{"event": "run.end", "reason": "done", "totals": map[string]any{"prompt_tokens": 2300, "completion_tokens": 200, "total_tokens": 2500, "human_turns": 0, "inference_ms": 3000}, "final_patch_sha256": hex.EncodeToString(patchSum[:])})
+	add(map[string]any{"event": "run.end", "reason": "done", "totals": map[string]any{"prompt_tokens": 1300, "completion_tokens": 200, "total_tokens": 1500, "human_turns": 0, "inference_ms": 3000}, "final_patch_sha256": hex.EncodeToString(patchSum[:])})
 	return out.Bytes()
 }
 
@@ -342,21 +375,39 @@ func TestRepairRoundEndToEnd(t *testing.T) {
 	var tokens, a1tokens int64
 	var a1end string
 	env.db.QueryRow("SELECT tokens_total,attempt1_tokens_total,attempt1_end_reason FROM runs WHERE id=?", id).Scan(&tokens, &a1tokens, &a1end)
-	if tokens != 2500 || a1tokens != 1000 || a1end != "done" {
+	if tokens != 1500 || a1tokens != 1000 || a1end != "done" {
 		t.Fatalf("totals: run %d, attempt 1 %d (%s)", tokens, a1tokens, a1end)
 	}
 	// The Score counts the post-repair result; the first try is logged.
 	if rate := rateOf(benchRows(t, env.get("/c/abc-001?preset=minimal")), "worker"); rate != "1/1" {
 		t.Fatalf("board after the repair: %q", rate)
 	}
-	page = env.get("/r/" + id)
-	for _, want := range []string{"Attempt 2, the repair round.", "HARNESS · REPAIR", html.EscapeString("- dates > keeps leap days: AssertionError: expected undefined to be '2024-02-29'"), "Repair round", "<dt>First try</dt><dd class=\"big\">FAILED", ">used<", "1,000 tokens"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("run page lacks %q", want)
+	// The report names the failing hidden tests: only the run's owner sees it, on the run
+	// page section and in the conversation; anyone else sees that it is hidden.
+	failing := html.EscapeString("- dates > keeps leap days: AssertionError: expected undefined to be '2024-02-29'")
+	owner, cache := env.getAs("alice", "/r/"+id)
+	for _, want := range []string{"Attempt 2, the repair round.", "HARNESS · REPAIR", failing, "Reviewer's report, as sent to the model", "Repair round", "<dt>First try</dt><dd class=\"big\">FAILED", ">used<", "1,000 tokens"} {
+		if !strings.Contains(owner, want) {
+			t.Errorf("owner's run page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, html.EscapeString(hiddenSecret)) || strings.Contains(page, hiddenSecret) {
-		t.Error("run page leaks the hidden source")
+	if cache != "private, no-store" {
+		t.Errorf("owner's run page Cache-Control %q", cache)
+	}
+	for viewer, page := range map[string]string{"signed out": env.get("/r/" + id), "bob": func() string { p, _ := env.getAs("bob", "/r/"+id); return p }()} {
+		if strings.Contains(page, failing) || strings.Contains(page, "keeps leap days") || strings.Contains(page, "rejects 30 February") || strings.Contains(page, "as sent to the model") {
+			t.Errorf("%s: run page shows the reviewer's report", viewer)
+		}
+		for _, want := range []string{"Attempt 2, the repair round.", "HARNESS · REPAIR", html.EscapeString(reportHidden), "only the run&#39;s owner can see it", ">used<", "1,000 tokens"} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s: run page lacks %q", viewer, want)
+			}
+		}
+	}
+	for _, page := range []string{owner, env.get("/r/" + id)} {
+		if strings.Contains(page, html.EscapeString(hiddenSecret)) || strings.Contains(page, hiddenSecret) {
+			t.Error("run page leaks the hidden source")
+		}
 	}
 	profile := env.get("/model/worker")
 	if !strings.Contains(profile, `First try</a></dt><dd class="big">0/1</dd>`) || !strings.Contains(profile, "1 run repaired") {
@@ -473,16 +524,27 @@ func TestRepairRulesChecked(t *testing.T) {
 	changed["wall_seconds"] = 900
 	extra := repairRulesJSON()
 	extra["hint"] = "x"
-	without := rules025()
+	without := rules030()
+	delete(without, "repair")
+	noCount := rules030()
+	delete(noCount, "token_count")
+	rawCount := rules030()
+	rawCount["token_count"] = "reported"
+	noQuote := rules030()
+	delete(noQuote, "reply_cut_thinking_chars")
 	for _, tc := range []struct {
 		name string
 		o    benchOpts
 	}{
 		{"0.3.0-dev without repair", benchOpts{harness: "0.3.0-dev", start: map[string]any{"bench_rules": without, "engine_version": "0.40.21"}}},
-		{"0.3.0-dev with a longer repair", on030(benchOpts{start: map[string]any{"bench_rules": func() map[string]any { r := rules025(); r["repair"] = changed; return r }()}})},
-		{"0.3.0-dev with an unknown repair field", on030(benchOpts{start: map[string]any{"bench_rules": func() map[string]any { r := rules025(); r["repair"] = extra; return r }()}})},
+		{"0.3.0-dev with a longer repair", on030(benchOpts{start: map[string]any{"bench_rules": func() map[string]any { r := rules030(); r["repair"] = changed; return r }()}})},
+		{"0.3.0-dev with an unknown repair field", on030(benchOpts{start: map[string]any{"bench_rules": func() map[string]any { r := rules030(); r["repair"] = extra; return r }()}})},
 		{"0.2.5-dev with repair", benchOpts{harness: "0.2.5-dev", start: map[string]any{"bench_rules": func() map[string]any { r := rules025(); r["repair"] = repairRulesJSON(); return r }(), "engine_version": "0.40.21"}}},
 		{"0.3.0-dev on another engine", on030(benchOpts{start: map[string]any{"engine_version": "0.40.18"}})},
+		{"0.3.0-dev without token_count", on030(benchOpts{start: map[string]any{"bench_rules": noCount}})},
+		{"0.3.0-dev with another token_count", on030(benchOpts{start: map[string]any{"bench_rules": rawCount}})},
+		{"0.3.0-dev without reply_cut_thinking_chars", on030(benchOpts{start: map[string]any{"bench_rules": noQuote}})},
+		{"0.2.5-dev with token_count", benchOpts{harness: "0.2.5-dev", start: map[string]any{"bench_rules": func() map[string]any { r := rules025(); r["token_count"] = "new"; return r }(), "engine_version": "0.40.21"}}},
 	} {
 		tc.o.patch = []byte(fixPatch)
 		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), tc.o.patch, "bench", "1")

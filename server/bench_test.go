@@ -1083,6 +1083,8 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 				RequestTimeoutSeconds int64             `json:"request_timeout_seconds"`
 				SamplerSource         string            `json:"sampler_source"`
 				Repair                *repairRules      `json:"repair"`
+				TokenCount            string            `json:"token_count"`
+				ReplyCutThinkingChars int64             `json:"reply_cut_thinking_chars"`
 			} `json:"bench"`
 		}
 		if e = json.Unmarshal(b, &c); e != nil {
@@ -1099,6 +1101,9 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 		}
 		if c.Bench != nil && (!reflect.DeepEqual(rules.Presets, c.Bench.Presets) || rules.Nudge != c.Bench.Nudge || rules.NudgeUntested != c.Bench.NudgeUntested || rules.NudgeEdited != c.Bench.NudgeEdited || rules.NudgeThinkingCall != c.Bench.NudgeThinkingCall || rules.MaxNudges != c.Bench.MaxNudges || rules.RunTimeoutSeconds != c.Bench.RunTimeoutSeconds || rules.RequestTimeoutSeconds != c.Bench.RequestTimeoutSeconds || c.Bench.SamplerSource != "model-defaults") {
 			t.Errorf("harness %s: server bench rules %+v, CLI %+v", c.Version, rules, *c.Bench)
+		}
+		if c.Bench != nil && (rules.TokenCount != c.Bench.TokenCount || rules.ReplyCutThinkingChars != c.Bench.ReplyCutThinkingChars) {
+			t.Errorf("harness %s: server token_count %q and reply_cut_thinking_chars %d, CLI %q and %d", c.Version, rules.TokenCount, rules.ReplyCutThinkingChars, c.Bench.TokenCount, c.Bench.ReplyCutThinkingChars)
 		}
 		if c.Bench != nil && !reflect.DeepEqual(rules.Repair, c.Bench.Repair) {
 			t.Errorf("harness %s: server repair rules %+v, CLI %+v", c.Version, rules.Repair, c.Bench.Repair)

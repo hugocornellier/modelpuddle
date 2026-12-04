@@ -60,7 +60,7 @@ func TestUnreportedTokensLabel(t *testing.T) {
 	blocks := traceBlocks([]byte(`{"event":"llm.response","text":"Now let me run the tests:","prompt_eval_count":0,"eval_count":0}
 {"event":"llm.response","text":"","prompt_eval_count":0,"eval_count":0}
 {"event":"llm.response","text":"done","prompt_eval_count":10,"eval_count":2}
-`))
+`), true)
 	if len(blocks) != 3 || !blocks[0].Unreported || blocks[0].Empty || blocks[1].Unreported || !blocks[1].Empty || blocks[2].Unreported {
 		t.Fatalf("only the first reply has content and no tokens: %+v", blocks)
 	}
