@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -58,6 +59,7 @@ var harnessBases = map[string]harnessBase{
 	"0.2.3-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.4-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.5-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.3.0-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -81,6 +83,35 @@ type benchRules struct {
 	// after a reply whose only tool call was written inside its thinking.
 	NudgeThinkingCall                                   string
 	MaxNudges, RunTimeoutSeconds, RequestTimeoutSeconds int64
+	// Repair, from harness 0.3.0-dev, is the repair round: when attempt 1 ends for one of
+	// TriggerReasons (with its public tests passing when RequirePublicPass) and the hidden
+	// tests fail, the server writes a bug report from Template (its {{failures}} list at most
+	// ReportMaxBytes) and the CLI sends it to the model once, in the same conversation.
+	Repair *repairRules
+}
+
+// repairRules mirror the CLI config's bench.repair block (harness.RepairRules). The CLI uses
+// WallSeconds, MaxNudges, TokenCapPercent and GradeWaitSeconds for its budget; the server
+// checks they match and uses the rest to decide and write the report.
+type repairRules struct {
+	TriggerReasons    []string `json:"trigger_reasons"`
+	RequirePublicPass bool     `json:"require_public_pass"`
+	Template          string   `json:"template"`
+	ReportMaxBytes    int64    `json:"report_max_bytes"`
+	WallSeconds       int64    `json:"wall_seconds"`
+	MaxNudges         int64    `json:"max_nudges"`
+	TokenCapPercent   int64    `json:"token_cap_percent"`
+	GradeWaitSeconds  int64    `json:"grade_wait_seconds"`
+}
+
+// triggers is whether a run that ended for reason may get a repair round.
+func (r repairRules) triggers(reason string) bool {
+	for _, t := range r.TriggerReasons {
+		if t == reason {
+			return true
+		}
+	}
+	return false
 }
 
 // isNudge is whether text is one of the harness's frozen nudges, or from 0.2.4-dev one of
@@ -128,6 +159,22 @@ var benchRules024 = func() benchRules {
 	return r
 }()
 
+// benchRules030 are the rules of 0.3.0-dev: 0.2.4-dev's, plus the repair round.
+var benchRules030 = func() benchRules {
+	r := benchRules024
+	r.Repair = &repairRules{
+		TriggerReasons:    []string{"done"},
+		RequirePublicPass: true,
+		Template:          "A reviewer ran more tests on your work. These failed:\n{{failures}}\nFix the code so they pass. You cannot see these tests.",
+		ReportMaxBytes:    2048,
+		WallSeconds:       450,
+		MaxNudges:         3,
+		TokenCapPercent:   50,
+		GradeWaitSeconds:  900,
+	}
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
@@ -135,6 +182,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.2.3-dev": benchRules023,
 	"0.2.4-dev": benchRules024,
 	"0.2.5-dev": benchRules024,
+	"0.3.0-dev": benchRules030,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -145,6 +193,7 @@ var benchHarnesses = map[string]benchRules{
 // right when the newer harness really is the newer engine.
 var benchEngines = map[string]string{
 	"0.2.5-dev": "0.40.21",
+	"0.3.0-dev": "0.40.21",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -212,6 +261,28 @@ type benchPreset struct {
 	ID     string `json:"id"`
 	SHA256 string `json:"prompt_sha256"`
 	Text   string `json:"text"`
+}
+
+// checkRepairRules checks run.start bench_rules.repair against the harness's repair rules:
+// exactly equal on a repair harness, and absent on the others.
+func checkRepairRules(s score, rules benchRules) error {
+	var reported struct {
+		Repair json.RawMessage `json:"repair"`
+	}
+	json.Unmarshal(s.Start["bench_rules"], &reported)
+	if rules.Repair == nil {
+		if len(reported.Repair) != 0 || s.RepairReport != "" {
+			return fmt.Errorf("bench run: harness %s has no repair round", s.Harness)
+		}
+		return nil
+	}
+	var got repairRules
+	dec := json.NewDecoder(bytes.NewReader(reported.Repair))
+	dec.DisallowUnknownFields()
+	if len(reported.Repair) == 0 || dec.Decode(&got) != nil || !reflect.DeepEqual(got, *rules.Repair) {
+		return fmt.Errorf("bench run: bench_rules.repair does not match harness %s", s.Harness)
+	}
+	return nil
 }
 
 func startPreset(s score) (benchPreset, error) {
@@ -283,6 +354,9 @@ func validateBench(s score, pins benchPins) error {
 	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.NudgeThinkingCall != rules.NudgeThinkingCall || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
 		return fmt.Errorf("bench run: bench_rules do not match harness %s", s.Harness)
 	}
+	if e := checkRepairRules(s, rules); e != nil {
+		return e
+	}
 	if s.Turns != 0 {
 		return fmt.Errorf("bench run: human_turns must be 0, got %d", s.Turns)
 	}
@@ -301,11 +375,28 @@ func validateBench(s score, pins benchPins) error {
 	if s.FirstReply != 0 && s.HarnessMessages[0].Line > s.FirstReply {
 		return errors.New("bench run: the preset message must come before the first model reply")
 	}
-	nudges := s.HarnessMessages[1:]
+	nudges, repairNudges := s.HarnessMessages[1:], []harnessMessage(nil)
+	if s.RepairReport != "" {
+		// A repair upload: attempt 1's nudges, the stored report once, then the repair's.
+		at := -1
+		for i, m := range nudges {
+			if m.Kind == "repair" {
+				at = i
+				break
+			}
+		}
+		if at < 0 || nudges[at].Text != s.RepairReport {
+			return errors.New("bench run: the repair round does not open with the server's report")
+		}
+		nudges, repairNudges = nudges[:at], nudges[at+1:]
+		if int64(len(repairNudges)) > rules.Repair.MaxNudges {
+			return fmt.Errorf("bench run: %d repair nudges, harness %s allows %d", len(repairNudges), s.Harness, rules.Repair.MaxNudges)
+		}
+	}
 	if int64(len(nudges)) > rules.MaxNudges {
 		return fmt.Errorf("bench run: %d nudges, harness %s allows %d", len(nudges), s.Harness, rules.MaxNudges)
 	}
-	for _, m := range nudges {
+	for _, m := range append(append([]harnessMessage(nil), nudges...), repairNudges...) {
 		if m.Kind != "nudge" || !rules.isNudge(m.Text) {
 			return errors.New("bench run: a later harness message is not a frozen nudge")
 		}

@@ -68,6 +68,9 @@ type score struct {
 	// and Memory its run.end engine_memory (nil when the CLI sent none).
 	Machine *benchRecord
 	Memory  *engineMemory
+	// RepairReport is, on a repair upload (attempt 2), the report the server sent for attempt
+	// 1, which the trace must send the model exactly once (validateBench); "" otherwise.
+	RepairReport string
 }
 
 // replyWindow is one counted reply at trace line Line: its prompt and reply token counts.
@@ -302,9 +305,10 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 	return result, nil
 }
 
-func readSubmission(r *http.Request, mode *string, bench *bool) (string, []byte, []byte, error) {
+func readSubmission(r *http.Request, mode *string, bench *bool, repair *repairUpload) (string, []byte, []byte, error) {
 	*mode = "informed"
 	*bench = false
+	*repair = repairUpload{}
 	media, params, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if e != nil || media != "multipart/form-data" {
 		return "", nil, nil, errors.New("multipart/form-data required")
@@ -322,7 +326,7 @@ func readSubmission(r *http.Request, mode *string, bench *bool) (string, []byte,
 			return "", nil, nil, e
 		}
 		name := part.FormName()
-		if seen[name] || (name != "challenge_id" && name != "trace.jsonl" && name != "final.patch" && name != "mode" && name != "bench") {
+		if seen[name] || (name != "challenge_id" && name != "trace.jsonl" && name != "final.patch" && name != "mode" && name != "bench" && name != "repair_of" && name != "repair_id") {
 			part.Close()
 			return "", nil, nil, errors.New("duplicate or unknown multipart field")
 		}
@@ -352,6 +356,10 @@ func readSubmission(r *http.Request, mode *string, bench *bool) (string, []byte,
 				return "", nil, nil, errors.New("invalid bench field")
 			}
 			*bench = true
+		case "repair_of":
+			repair.RunID = string(b)
+		case "repair_id":
+			repair.RepairID = string(b)
 		case "trace.jsonl":
 			trace = b
 		case "final.patch":
@@ -364,6 +372,9 @@ func readSubmission(r *http.Request, mode *string, bench *bool) (string, []byte,
 			return "", nil, nil, errors.New("bench runs are blind")
 		}
 		*mode = "blind"
+	}
+	if seen["repair_of"] != seen["repair_id"] || (seen["repair_of"] && (!*bench || repair.RunID == "" || repair.RepairID == "")) {
+		return "", nil, nil, errors.New("invalid repair fields: a bench repair upload sends both repair_of and repair_id")
 	}
 	if !seen["challenge_id"] || !seen["trace.jsonl"] || !seen["final.patch"] || !safeID.MatchString(id) || (*mode != "blind" && *mode != "informed") {
 		return "", nil, nil, errors.New("missing or invalid submission field")
@@ -488,7 +499,8 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxMultipart)
 	var mode string
 	var bench bool
-	id, trace, patch, e := readSubmission(r, &mode, &bench)
+	var repair repairUpload
+	id, trace, patch, e := readSubmission(r, &mode, &bench, &repair)
 	if e != nil {
 		if strings.Contains(e.Error(), "too_large") || strings.Contains(e.Error(), "request body too large") {
 			apiError(w, 413, "too_large")
@@ -505,7 +517,16 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 		apiErrorMessage(w, http.StatusGone, "freestyle_closed", freestyleClosed)
 		return
 	}
-	runID, e := submitValidatedTrack(a.c, a.db, u.ID, id, mode, trace, patch, bench)
+	var runID string
+	if repair.RunID != "" {
+		if len(trace) > maxTrace || len(patch) > maxPatch {
+			e = submissionError{code: "too_large", err: errors.New("submission file exceeds size limit")}
+		} else if e = submitRepair(a.c, a.db, u.ID, id, trace, patch, repair); e == nil {
+			runID = repair.RunID
+		}
+	} else {
+		runID, e = submitValidatedTrack(a.c, a.db, u.ID, id, mode, trace, patch, bench)
+	}
 	if e != nil {
 		var se submissionError
 		if !errors.As(e, &se) {
@@ -514,8 +535,10 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch se.code {
-		case "challenge_not_found":
+		case "challenge_not_found", "run_not_found":
 			apiError(w, 404, se.code)
+		case "repair_closed":
+			apiErrorMessage(w, 409, se.code, se.message)
 		case "too_large":
 			apiError(w, 413, se.code)
 		case "duplicate_run":
@@ -541,6 +564,9 @@ func (a *app) submitRun(w http.ResponseWriter, r *http.Request) {
 			reply["status"] = "failed"
 		}
 	}
+	if repair.RunID != "" {
+		reply["attempt"] = 2
+	}
 	jsonReply(w, 202, reply)
 }
 
@@ -552,6 +578,11 @@ type runResult struct {
 	TotalParams, ActiveParams, ComputeFLOPs, ModelBytes  sql.NullInt64
 	Track                                                string
 	EndReason                                            sql.NullString
+	Harness                                              string
+	RepairState, RepairID, RepairReport, Attempt1Status  sql.NullString
+	RepairOfferedAt                                      sql.NullInt64
+	A1PublicPassed, A1PublicTotal                        sql.NullInt64
+	A1HiddenPassed, A1HiddenTotal                        sql.NullInt64
 }
 
 func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
@@ -562,7 +593,7 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var result runResult
-	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total,inference_ms,inference_source,total_params,active_params,compute_flops,model_bytes,track,end_reason FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal, &result.InferenceMS, &result.InferenceSource, &result.TotalParams, &result.ActiveParams, &result.ComputeFLOPs, &result.ModelBytes, &result.Track, &result.EndReason)
+	e := a.db.QueryRow("SELECT id,status,mode,COALESCE(error_code,''),public_passed,public_total,hidden_passed,hidden_total,inference_ms,inference_source,total_params,active_params,compute_flops,model_bytes,track,end_reason,COALESCE(harness_version,''),repair_state,repair_id,repair_report,repair_offered_at,attempt1_status,attempt1_public_passed,attempt1_public_total,attempt1_hidden_passed,attempt1_hidden_total FROM runs WHERE id=? AND user_id=?", id, u.ID).Scan(&result.ID, &result.Status, &result.Mode, &result.ErrorCode, &result.PublicPassed, &result.PublicTotal, &result.HiddenPassed, &result.HiddenTotal, &result.InferenceMS, &result.InferenceSource, &result.TotalParams, &result.ActiveParams, &result.ComputeFLOPs, &result.ModelBytes, &result.Track, &result.EndReason, &result.Harness, &result.RepairState, &result.RepairID, &result.RepairReport, &result.RepairOfferedAt, &result.Attempt1Status, &result.A1PublicPassed, &result.A1PublicTotal, &result.A1HiddenPassed, &result.A1HiddenTotal)
 	if e == sql.ErrNoRows {
 		apiError(w, 404, "run_not_found")
 		return
@@ -600,5 +631,6 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	if result.HiddenTotal.Valid {
 		response["hidden_result"] = map[string]any{"passed": result.HiddenPassed.Int64, "total": result.HiddenTotal.Int64}
 	}
+	addRepairFields(response, result)
 	jsonReply(w, 200, response)
 }

@@ -415,6 +415,16 @@ type roundsModel struct {
 	V2Complete         bool     `json:"v2_complete"`
 	V2Score            *float64 `json:"v2_score,omitempty"`
 	V2Place            int      `json:"v2_place,omitempty"`
+	// The first-try record over the model's board runs (every round): logged, never scored.
+	// On harnesses without a repair round attempt 1 is the result.
+	FirstTrySolved int     `json:"first_try_solved"`
+	FirstTryRuns   int     `json:"first_try_runs"`
+	FirstTryRate   float64 `json:"first_try_solve_rate"`
+	RepairedRuns   int     `json:"repaired_runs"`
+}
+
+func (m *roundsModel) setFirstTry(f firstTry) {
+	m.FirstTrySolved, m.FirstTryRuns, m.FirstTryRate, m.RepairedRuns = f.Solved, f.Graded, f.Percent()/100, f.Repaired
 }
 
 func (r *rounds) model(name string) (roundsModel, bool) {
@@ -462,12 +472,18 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 		challengeListError(w, 500, "server_error")
 		return
 	}
+	first, e := firstTryCounts(a.db)
+	if e != nil {
+		challengeListError(w, 500, "server_error")
+		return
+	}
 	if name := r.URL.Query().Get("model"); name != "" {
 		m, ok := x.model(name)
 		if !ok {
 			challengeListError(w, 404, "model_not_found")
 			return
 		}
+		m.setFirstTry(first[name])
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"cut": v2Config.Cut, "model": m})
 		return
@@ -475,11 +491,13 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 	models := []roundsModel{}
 	for _, q := range x.qual {
 		m, _ := x.model(q.Model)
+		m.setFirstTry(first[q.Model])
 		models = append(models, m)
 	}
 	for _, v := range x.v2 {
 		if _, ok := x.qualBy[v.Model]; !ok {
 			m, _ := x.model(v.Model)
+			m.setFirstTry(first[v.Model])
 			models = append(models, m)
 		}
 	}

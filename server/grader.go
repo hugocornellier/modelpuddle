@@ -25,6 +25,13 @@ func (g gradingResult) passed() bool {
 }
 
 type graderFunc func(context.Context, string, string, []byte) (gradingResult, error)
+
+// graderDetailFunc is a graderFunc that also returns the hidden tests that failed.
+type graderDetailFunc func(context.Context, string, string, []byte) (gradingResult, []testFailure, error)
+
+// testFailure is one hidden test that did not pass: its full name and its failure message
+// as the test runner wrote it (buildRepairReport cleans it before a model sees it).
+type testFailure struct{ Name, Message string }
 type gradeError struct {
 	code string
 	err  error
@@ -134,6 +141,21 @@ func writeGradeDiagnostics(dir string, output []byte) error {
 }
 
 func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, commands commandRunner, diagnosticsDir string, script string) (gradingResult, error) {
+	result, _, e := dockerGradeDetail(ctx, challengeDir, image, patch, commands, diagnosticsDir, script)
+	return result, e
+}
+
+// dockerGradeDetail is dockerGrade, plus the hidden tests that failed.
+func dockerGradeDetail(ctx context.Context, challengeDir, image string, patch []byte, commands commandRunner, diagnosticsDir string, script string) (gradingResult, []testFailure, error) {
+	var failures []testFailure
+	result, e := dockerGradeCore(ctx, challengeDir, image, patch, commands, diagnosticsDir, script, &failures)
+	if e != nil {
+		return gradingResult{}, nil, e
+	}
+	return result, failures, nil
+}
+
+func dockerGradeCore(ctx context.Context, challengeDir, image string, patch []byte, commands commandRunner, diagnosticsDir string, script string, hiddenFailures *[]testFailure) (gradingResult, error) {
 	if e := commands.LookPath("docker"); e != nil {
 		return gradingResult{}, gradeError{"docker_unavailable", errors.New("Docker executable is unavailable")}
 	}
@@ -214,6 +236,7 @@ func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, 
 	if e != nil {
 		return internalError("invalid_test_report", fmt.Errorf("hidden report: %w", e))
 	}
+	*hiddenFailures = hidden.failures
 	result := gradingResult{public.passed, public.total, hidden.passed, hidden.total, len(public.notLoaded) + len(hidden.notLoaded)}
 	if result.NotLoaded > 0 && diagnosticsDir != "" {
 		var notes bytes.Buffer
@@ -232,6 +255,8 @@ func dockerGrade(ctx context.Context, challengeDir, image string, patch []byte, 
 type reportCounts struct {
 	passed, total int
 	notLoaded     []string // "name: message" for each test file that loaded no tests
+	// failures are the tests that did not pass, and each file that loaded no tests.
+	failures []testFailure
 }
 
 // countReport counts one set's Vitest-style report. A test file that loaded no tests (Vitest
@@ -247,7 +272,10 @@ func countReport(raw json.RawMessage) (reportCounts, error) {
 			Status           string `json:"status"`
 			Message          string `json:"message"`
 			AssertionResults []struct {
-				Status string `json:"status"`
+				Status          string   `json:"status"`
+				FullName        string   `json:"fullName"`
+				Title           string   `json:"title"`
+				FailureMessages []string `json:"failureMessages"`
 			} `json:"assertionResults"`
 		} `json:"testResults"`
 	}
@@ -265,6 +293,7 @@ func countReport(raw json.RawMessage) (reportCounts, error) {
 				message = message[:500]
 			}
 			counts.notLoaded = append(counts.notLoaded, filepath.Base(suite.Name)+": "+message)
+			counts.failures = append(counts.failures, testFailure{filepath.Base(suite.Name), "the test file did not load: " + message})
 			counts.total++
 			continue
 		}
@@ -272,7 +301,17 @@ func countReport(raw json.RawMessage) (reportCounts, error) {
 			counts.total++
 			if test.Status == "passed" {
 				counts.passed++
+				continue
 			}
+			name := test.FullName
+			if name == "" {
+				name = test.Title
+			}
+			message := strings.Join(test.FailureMessages, "\n")
+			if message == "" {
+				message = "test " + test.Status
+			}
+			counts.failures = append(counts.failures, testFailure{name, message})
 		}
 	}
 	if len(counts.notLoaded) == len(report.TestResults) && report.NumTotalTests > counts.total {
@@ -299,21 +338,28 @@ type grader struct {
 	db       *sql.DB
 	commands commandRunner
 	grade    graderFunc
+	// gradeDetail, when set (tests), grades instead of grade and Docker, with failures.
+	gradeDetail graderDetailFunc
 }
 type claimedRun struct {
 	id, challengeID, track string
 	at                     int64
+	// harness, endReason and repairState pick the repair round's step (repair.go).
+	harness                string
+	endReason, repairState sql.NullString
 }
 
 var safeRunID = regexp.MustCompile(`^[A-Za-z0-9_-]{24}$`)
 
-// claimNext claims the next queued run. Freestyle runs go before benchmark runs, and within a
-// track users take turns: the next run is the oldest one of the user whose last claim on that
-// track is the oldest, so one benchmark sweep does not hold up everyone else's runs for hours.
+// claimNext claims the next queued run. Freestyle runs go before benchmark runs, then the
+// runs of a harness with a repair round (their CLI waits for the grade before it goes on),
+// and within that users take turns: the next run is the oldest one of the user whose last
+// claim on that track is the oldest, so one benchmark sweep does not hold up everyone else's
+// runs for hours.
 func (g *grader) claimNext() (claimedRun, bool, error) {
 	var job claimedRun
 	job.at = time.Now().UnixNano()
-	e := g.db.QueryRow(`UPDATE runs SET status='grading',claimed_at=? WHERE id=(SELECT r.id FROM runs r WHERE r.status='queued' ORDER BY r.track='benchmark',COALESCE((SELECT MAX(q.claimed_at) FROM runs q WHERE q.user_id=r.user_id AND q.track=r.track),0),r.submitted_at,r.id LIMIT 1) AND status='queued' RETURNING id,challenge_id,track`, job.at).Scan(&job.id, &job.challengeID, &job.track)
+	e := g.db.QueryRow(`UPDATE runs SET status='grading',claimed_at=? WHERE id=(SELECT r.id FROM runs r WHERE r.status='queued' ORDER BY r.track='benchmark',r.harness_version NOT IN `+repairHarnesses()+`,COALESCE((SELECT MAX(q.claimed_at) FROM runs q WHERE q.user_id=r.user_id AND q.track=r.track),0),r.submitted_at,r.id LIMIT 1) AND status='queued' RETURNING id,challenge_id,track,COALESCE(harness_version,''),end_reason,repair_state`, job.at).Scan(&job.id, &job.challengeID, &job.track, &job.harness, &job.endReason, &job.repairState)
 	if e == sql.ErrNoRows {
 		return claimedRun{}, false, nil
 	}
@@ -370,6 +416,21 @@ func readQueuedPatch(root, id string) ([]byte, error) {
 	return b, nil
 }
 func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult, error) {
+	result, _, e := g.gradeClaimDetail(ctx, job)
+	return result, e
+}
+
+// gradeClaimDetail is gradeClaim, plus the hidden tests that failed (nil from a plain g.grade).
+func (g *grader) gradeClaimDetail(ctx context.Context, job claimedRun) (gradingResult, []testFailure, error) {
+	var failures []testFailure
+	result, e := g.gradeClaimInner(ctx, job, &failures)
+	if e != nil {
+		return result, nil, e
+	}
+	return result, failures, nil
+}
+
+func (g *grader) gradeClaimInner(ctx context.Context, job claimedRun, failures *[]testFailure) (gradingResult, error) {
 	if !safeID.MatchString(job.challengeID) {
 		return gradingResult{}, gradeError{"invalid_job", errors.New("invalid challenge id")}
 	}
@@ -409,6 +470,11 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 	if e = validatePatchForKind(patch, filepath.Join(dir, "repo"), kind); e != nil {
 		return gradingResult{}, gradeError{"invalid_patch", e}
 	}
+	if g.gradeDetail != nil {
+		result, found, e := g.gradeDetail(ctx, dir, image, patch)
+		*failures = found
+		return result, e
+	}
 	if g.grade != nil {
 		return g.grade(ctx, dir, image, patch)
 	}
@@ -416,7 +482,7 @@ func (g *grader) gradeClaim(ctx context.Context, job claimedRun) (gradingResult,
 	if e != nil {
 		return gradingResult{}, gradeError{"invalid_job", e}
 	}
-	return dockerGrade(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id), definition.GradingScript)
+	return dockerGradeCore(ctx, dir, image, patch, g.commands, filepath.Join(g.c.dataDir, "runs", job.id), definition.GradingScript, failures)
 }
 
 // patchGradeErrors are the grading errors the patch itself causes: the tests hung, flooded the
@@ -445,7 +511,7 @@ func (g *grader) processNext(ctx context.Context) (bool, error) {
 	if e != nil || !ok {
 		return false, e
 	}
-	result, gradeErr := g.gradeClaim(ctx, job)
+	result, failures, gradeErr := g.gradeClaimDetail(ctx, job)
 	if gradeErr != nil && ctx.Err() != nil {
 		// The grader is stopping, so the run was cut short, not graded: queue it again.
 		_, e = g.db.Exec("UPDATE runs SET status='queued',claimed_at=NULL WHERE id=? AND status='grading' AND claimed_at=?", job.id, job.at)
@@ -480,6 +546,9 @@ func (g *grader) processNext(ctx context.Context) (bool, error) {
 	var pp, pt, hp, ht any = result.PublicPassed, result.PublicTotal, result.HiddenPassed, result.HiddenTotal
 	if gradeErr != nil {
 		pp, pt, hp, ht = nil, nil, nil, nil
+	}
+	if rules := benchHarnesses[job.harness]; job.track == "benchmark" && rules.Repair != nil {
+		return true, g.finishRepairStep(job, *rules.Repair, status, code, result, failures, gradeErr)
 	}
 	_, e = g.db.Exec("UPDATE runs SET status=?,error_code=?,public_passed=?,public_total=?,hidden_passed=?,hidden_total=?,completed_at=? WHERE id=? AND status='grading' AND claimed_at=?", status, code, pp, pt, hp, ht, time.Now().UnixNano(), job.id, job.at)
 	return true, e

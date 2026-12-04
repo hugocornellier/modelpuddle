@@ -44,6 +44,12 @@ type benchEnv struct {
 // (harness defaults), with a fake grader: fixPatch passes, almostPatch fails.
 func newBenchEnv(t *testing.T) *benchEnv {
 	t.Helper()
+	return newBenchEnvWith(t, nil)
+}
+
+// newBenchEnvWith is newBenchEnv with extra files (path: content) in abc-001 as published.
+func newBenchEnvWith(t *testing.T, extra map[string]string) *benchEnv {
+	t.Helper()
 	c := config{env: "dev", baseURL: "http://example.test", dataDir: t.TempDir()}
 	db, e := openDB(c.dataDir)
 	if e != nil {
@@ -56,6 +62,11 @@ func newBenchEnv(t *testing.T) *benchEnv {
 		yaml := "id: " + id + "\ntitle: Fix it " + id + "\ndifficulty: easy\ndescription: description.md\nnode_version: 22.20.0\nallowed_paths: [src/]\nfeatured_model: qwen3:4b-instruct\nharness_version: 0.1.0-dev\n"
 		if id == "abc-001" {
 			yaml += "context_window: 65536\nmax_requests_per_turn: 60\n"
+			for name, content := range extra {
+				if e = os.WriteFile(filepath.Join(source, name), []byte(content), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
 		}
 		if e = os.WriteFile(filepath.Join(source, "challenge.yaml"), []byte(yaml), 0600); e != nil {
 			t.Fatal(e)
@@ -1071,6 +1082,7 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 				RunTimeoutSeconds     int64             `json:"run_timeout_seconds"`
 				RequestTimeoutSeconds int64             `json:"request_timeout_seconds"`
 				SamplerSource         string            `json:"sampler_source"`
+				Repair                *repairRules      `json:"repair"`
 			} `json:"bench"`
 		}
 		if e = json.Unmarshal(b, &c); e != nil {
@@ -1087,6 +1099,9 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 		}
 		if c.Bench != nil && (!reflect.DeepEqual(rules.Presets, c.Bench.Presets) || rules.Nudge != c.Bench.Nudge || rules.NudgeUntested != c.Bench.NudgeUntested || rules.NudgeEdited != c.Bench.NudgeEdited || rules.NudgeThinkingCall != c.Bench.NudgeThinkingCall || rules.MaxNudges != c.Bench.MaxNudges || rules.RunTimeoutSeconds != c.Bench.RunTimeoutSeconds || rules.RequestTimeoutSeconds != c.Bench.RequestTimeoutSeconds || c.Bench.SamplerSource != "model-defaults") {
 			t.Errorf("harness %s: server bench rules %+v, CLI %+v", c.Version, rules, *c.Bench)
+		}
+		if c.Bench != nil && !reflect.DeepEqual(rules.Repair, c.Bench.Repair) {
+			t.Errorf("harness %s: server repair rules %+v, CLI %+v", c.Version, rules.Repair, c.Bench.Repair)
 		}
 	}
 }

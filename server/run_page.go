@@ -93,6 +93,10 @@ func traceBlocks(b []byte) []traceBlock {
 			}
 		case "test.run":
 			blocks = append(blocks, traceBlock{Kind: "TEST RESULT", Text: "Included tests ran", Test: true})
+		case "repair.start":
+			// Harness 0.3.0-dev on: attempt 1 ended, the server graded it, and its hidden tests
+			// failed, so the conversation goes on with the reviewer's report (the next block).
+			blocks = append(blocks, traceBlock{Kind: "ATTEMPT 2 · REPAIR", Text: "Attempt 2, the repair round. Attempt 1 ended here and was graded: its included tests passed, but the reviewer's hidden tests failed. The harness sends the model the reviewer's report once, and the model goes on in the same conversation.", Test: true})
 		case "run.end":
 			// A run cut off by the time limit while the model was still working ends on an
 			// empty reply: say so where the reply would be.
@@ -156,7 +160,8 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var machineQuiet sql.NullBool
 	var thinkUsed bool // thinking text seen; runs from before that was recorded fall back to the think flag
 	var seed sql.NullInt64
-	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine,COALESCE(r.thinking_seen,r.think) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine, &thinkUsed)
+	var rep repairColumns
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine,COALESCE(r.thinking_seen,r.think),r.repair_state,r.repair_report,r.repair_offered_at,r.attempt1_status,COALESCE(r.attempt1_error_code,''),r.attempt1_public_passed,r.attempt1_public_total,r.attempt1_hidden_passed,r.attempt1_hidden_total,r.attempt1_tokens_total,r.attempt1_inference_ms FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine, &thinkUsed, &rep.state, &rep.report, &rep.offeredAt, &rep.status, &rep.errorCode, &rep.pp, &rep.pt, &rep.hp, &rep.ht, &rep.tokens, &rep.inferenceMS)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -298,7 +303,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	if badges, e := a.modelBadges(); e == nil {
 		badge = badges.of(model)
 	}
-	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Badge": badge, "Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL})
+	a.renderPage(w, r, model+" · "+challengeID, runBody, map[string]any{"Badge": badge, "Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL, "Repair": a.repairFacts(rep, harness, status, challengeID, edits)})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with
