@@ -166,7 +166,10 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line.Reason != "done" || !line.Solved || line.Nudges != 0 || line.Passed != 3 || line.Total != 3 || line.TotalTokens != 48 || line.Preset != "minimal" || line.Seed != 3 {
+	// The fake engine reports 10 prompt and 2 reply tokens on each of the 4 replies. Under
+	// 0.3.0-dev's token_count "new" the first reply counts 12 and each later one only its 2
+	// reply tokens, since its prompt is no longer than the previous prompt and reply.
+	if line.Reason != "done" || !line.Solved || line.Nudges != 0 || line.Passed != 3 || line.Total != 3 || line.TotalTokens != 18 || line.Preset != "minimal" || line.Seed != 3 {
 		t.Fatalf("line: %+v", line)
 	}
 	want := map[string]any{"seed": float64(3), "temperature": 0.7, "top_k": float64(20), "top_p": 0.8, "min_p": float64(0), "repeat_penalty": 1.05}
@@ -515,7 +518,7 @@ func TestMalformedToolCallFromEngineParserContinuesTheRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if line.Reason != "done" || !line.Solved || line.Error != "" || line.TotalTokens != 36 || line.InferenceMS != 15 {
+			if line.Reason != "done" || !line.Solved || line.Error != "" || line.TotalTokens != 16 || line.InferenceMS != 15 {
 				t.Fatalf("line: %+v", line)
 			}
 			notice := f.messages[1][len(f.messages[1])-1]

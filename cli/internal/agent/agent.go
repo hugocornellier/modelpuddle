@@ -29,19 +29,28 @@ import (
 var CLIVersion = "dev"
 
 type Agent struct {
-	Challenge                                 challenge.Challenge
-	Config                                    harness.Config
-	Client                                    *ollama.Client
-	Tools                                     tools.Runner
-	Trace                                     *trace.Writer
-	RunDir                                    string
-	Workspace                                 string
-	Messages                                  []api.Message
-	Start                                     time.Time
+	Challenge challenge.Challenge
+	Config    harness.Config
+	Client    *ollama.Client
+	Tools     tools.Runner
+	Trace     *trace.Writer
+	RunDir    string
+	Workspace string
+	Messages  []api.Message
+	Start     time.Time
+	// PromptTokens and EvalTokens are the run's counted prompt and generated tokens: with
+	// the bench rule token_count "new", each prompt token once (harness.NewPromptTokens),
+	// else every reply's whole prompt_eval_count. PromptTokensReported always adds up
+	// prompt_eval_count, the prompt tokens the engine reported.
 	Turns, Requests, PromptTokens, EvalTokens int
-	InferenceMS                               int64
-	ThinkingTokens                            int // estimated thinking tokens over the run (see thinkingEstimate)
-	LastTest                                  *tools.TestSummary
+	PromptTokensReported                      int
+	// lastPrompt and lastEval are the last counted reply's counts; counted is whether there
+	// was one.
+	lastPrompt, lastEval int
+	counted              bool
+	InferenceMS          int64
+	ThinkingTokens       int // estimated thinking tokens over the run (see thinkingEstimate)
+	LastTest             *tools.TestSummary
 	// EditedSinceTest is whether an edit was applied after LastTest's run (or, with no
 	// LastTest, at all), so LastTest no longer says how the workspace does.
 	EditedSinceTest bool
@@ -165,6 +174,12 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		start["seed"] = bench.Seed
 		start["sampler_source"] = cfg.Bench.SamplerSource
 		rules := map[string]any{"nudge": cfg.Bench.Nudge, "max_nudges": cfg.Bench.MaxNudges, "run_timeout_seconds": cfg.Bench.RunTimeoutSeconds, "request_timeout_seconds": cfg.Bench.RequestTimeoutSeconds}
+		if cfg.Bench.TokenCount != "" {
+			rules["token_count"] = cfg.Bench.TokenCount
+		}
+		if cfg.Bench.ReplyCutThinkingChars > 0 {
+			rules["reply_cut_thinking_chars"] = cfg.Bench.ReplyCutThinkingChars
+		}
 		if cfg.Bench.NudgeUntested != "" {
 			rules["nudge_untested"] = cfg.Bench.NudgeUntested
 		}
@@ -184,6 +199,28 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 	return a, e
 }
 func (a *Agent) Total() int { return a.PromptTokens + a.EvalTokens }
+
+// countNew is whether the run counts each prompt token once (bench rule token_count "new").
+func (a *Agent) countNew() bool {
+	return a.Config.Bench != nil && a.Config.Bench.TokenCount == harness.TokenCountNew
+}
+
+// countReply adds a reply's token counts to the run's totals. Under token_count "new" only a
+// reply with both counts (the trace records 0 as null) is counted, as the server recounts.
+func (a *Agent) countReply(prompt, eval int) {
+	a.PromptTokensReported += prompt
+	if !a.countNew() {
+		a.PromptTokens += prompt
+		a.EvalTokens += eval
+		return
+	}
+	if prompt <= 0 || eval <= 0 {
+		return
+	}
+	a.PromptTokens += harness.NewPromptTokens(!a.counted, prompt, a.lastPrompt, a.lastEval)
+	a.EvalTokens += eval
+	a.lastPrompt, a.lastEval, a.counted = prompt, eval, true
+}
 
 // thinkingEstimate splits a reply's generated tokens between its thinking and its answer in
 // proportion to their text lengths: Ollama reports one token count for both, and the
@@ -292,6 +329,23 @@ func (a *Agent) replyCap() int {
 func ReplyCutText(replyCap int) string {
 	return fmt.Sprintf("Your reply reached the %d-token limit before any tool call. Call a tool now.", replyCap)
 }
+
+// ReplyCutThinkingText is the reply-cut notice under the bench rule reply_cut_thinking_chars,
+// for a reply that had no text: it quotes the last chars characters of the reply's thinking
+// ("..." first when that is not all of it), so the model can go on from where it was cut. The
+// chat template drops that thinking once this user message follows it, so without the quote
+// the model starts its thinking over. With no thinking it is ReplyCutText.
+func ReplyCutThinkingText(replyCap int, thinking string, chars int) string {
+	tail := []rune(strings.TrimSpace(thinking))
+	if len(tail) == 0 || chars <= 0 {
+		return ReplyCutText(replyCap)
+	}
+	quote := string(tail)
+	if len(tail) > chars {
+		quote = "..." + strings.TrimLeft(string(tail[len(tail)-chars:]), " \t\n")
+	}
+	return fmt.Sprintf("Your reply reached the %d-token limit before any tool call, so it was cut off. Your thinking ended with:\n\n%s\n\nGo on from there, keep it short, and call a tool now.", replyCap, quote)
+}
 func (a *Agent) Turn(ctx context.Context, input string) error {
 	if a.Turns+a.HarnessTurns >= a.Config.Caps.MaxTurns {
 		return fmt.Errorf("turn cap reached")
@@ -399,8 +453,7 @@ func (a *Agent) work(ctx context.Context) error {
 		for i := range resp.Message.ToolCalls {
 			resp.Message.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", a.Requests, i+1)
 		}
-		a.PromptTokens += resp.PromptEvalCount
-		a.EvalTokens += resp.EvalCount
+		a.countReply(resp.PromptEvalCount, resp.EvalCount)
 		a.InferenceMS += countedDurationMS(resp.PromptEvalDuration) + countedDurationMS(resp.EvalDuration)
 		thinking := thinkingEstimate(resp)
 		a.ThinkingTokens += thinking
@@ -439,6 +492,9 @@ func (a *Agent) work(ctx context.Context) error {
 			// The reply cap stopped the model mid-reply (often mid-thought): it did not choose
 			// to end its turn, so tell it and let the turn go on, within the request cap.
 			notice := ReplyCutText(a.replyCap())
+			if a.Config.Bench != nil && a.Config.Bench.ReplyCutThinkingChars > 0 && strings.TrimSpace(resp.Message.Content) == "" {
+				notice = ReplyCutThinkingText(a.replyCap(), resp.Message.Thinking, a.Config.Bench.ReplyCutThinkingChars)
+			}
 			a.Trace.Event("llm.reply_cut", map[string]any{"text": notice, "reply_cap": a.replyCap()})
 			a.Messages = append(a.Messages, api.Message{Role: "user", Content: notice})
 			continue
@@ -651,6 +707,9 @@ func (a *Agent) EndWith(reason string, extra map[string]any) (string, error) {
 	h := sha256.Sum256([]byte(patch))
 	totals := map[string]any{"prompt_tokens": a.PromptTokens, "completion_tokens": a.EvalTokens, "total_tokens": a.Total(), "human_turns": a.Turns, "inference_ms": a.InferenceMS}
 	end := map[string]any{"reason": reason, "totals": totals, "final_patch_sha256": hex.EncodeToString(h[:])}
+	if a.countNew() {
+		totals["prompt_tokens_reported"] = a.PromptTokensReported
+	}
 	if a.Bench != nil {
 		totals["harness_turns"] = a.HarnessTurns
 		end["wall_ms"] = a.Wall().Milliseconds()

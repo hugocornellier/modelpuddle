@@ -60,6 +60,16 @@ type BenchRules struct {
 	RunTimeoutSeconds     int    `json:"run_timeout_seconds"`
 	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
 	SamplerSource         string `json:"sampler_source"`
+	// TokenCount is how the run counts its tokens for the token cap, the repair round's
+	// budget and run.end's totals (bench harness 0.3.0-dev on). "" (older harnesses) adds up
+	// every reply's prompt_eval_count and eval_count, so the whole conversation is counted
+	// again on every request. TokenCountNew counts each prompt token once: see NewPromptTokens.
+	TokenCount string `json:"token_count,omitempty"`
+	// ReplyCutThinkingChars, when above 0 (bench harness 0.3.0-dev on), makes the reply-cut
+	// notice after a reply that was all thinking quote the last this many characters of that
+	// thinking, so the model can go on from where it was cut instead of thinking again from
+	// the start (chat templates drop a reply's thinking once a user message follows it).
+	ReplyCutThinkingChars int `json:"reply_cut_thinking_chars,omitempty"`
 	// Repair is the repair round (bench harness 0.3.0-dev on): when attempt 1 ends in a way
 	// the rules name and the server's hidden tests fail, the server writes a bug report and
 	// the same conversation goes on once more to fix it. Nil on older harnesses.
@@ -123,10 +133,31 @@ func (r BenchRules) AfterThinkingCall(nudge string) string {
 	return r.NudgeThinkingCall + " " + nudge
 }
 
+// TokenCountNew is BenchRules.TokenCount's rule that counts each prompt token once.
+const TokenCountNew = "new"
+
+// NewPromptTokens is how many of a reply's prompt tokens the TokenCountNew rule counts: the
+// whole prompt for the run's first counted reply (first is true), else the part of the prompt
+// beyond the previous counted reply's prompt and generated tokens (prevPrompt + prevEval),
+// never below 0. The engine reports the whole prompt on every request (prompt_eval_count), so
+// adding those up counts the conversation again each time; this counts what the harness added
+// since (tool results, nudges, the chat template's turn markers) once. When a chat template
+// drops an earlier reply's thinking, the prompt grows by less than the reply was, and the
+// tokens it did add can be counted as 0: the count never goes over the true new tokens.
+func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
+	if first {
+		return prompt
+	}
+	return max(0, prompt-prevPrompt-prevEval)
+}
+
 // BenchVersion is the harness every benchmark run uses, whatever version its challenge pins.
 // 0.2.5-dev has 0.2.4-dev's settings unchanged; it marks the runs made on the managed
 // engine Ollama v0.40.21 (0.2.4-dev ran on v0.40.18), so a board can tell them apart.
-// 0.3.0-dev adds the repair round (RepairRules) on the same engine.
+// 0.3.0-dev adds the repair round (RepairRules) on the same engine, counts each prompt token
+// once (TokenCount), quotes the end of a cut reply's thinking back to the model
+// (ReplyCutThinkingChars), says the test files are not in the workspace, and says search
+// takes plain text.
 const BenchVersion = "0.3.0-dev"
 
 // Preset is the opening message of a benchmark run.
@@ -144,6 +175,9 @@ func ForBench(o Overrides) (Config, error) {
 	}
 	if c.Bench == nil || c.Bench.Nudge == "" || c.Bench.MaxNudges < 0 || c.Bench.RunTimeoutSeconds <= 0 || c.Bench.RequestTimeoutSeconds <= 0 {
 		return Config{}, fmt.Errorf("harness %s has no complete bench rules", c.Version)
+	}
+	if (c.Bench.TokenCount != "" && c.Bench.TokenCount != TokenCountNew) || c.Bench.ReplyCutThinkingChars < 0 {
+		return Config{}, fmt.Errorf("harness %s has invalid token_count or reply_cut_thinking_chars", c.Version)
 	}
 	if r := c.Bench.Repair; r != nil && (len(r.TriggerReasons) == 0 || !strings.Contains(r.Template, "{{failures}}") || r.ReportMaxBytes <= 0 || r.WallSeconds <= 0 || r.MaxNudges < 0 || r.TokenCapPercent <= 0 || r.GradeWaitSeconds <= 0) {
 		return Config{}, fmt.Errorf("harness %s has incomplete repair rules", c.Version)

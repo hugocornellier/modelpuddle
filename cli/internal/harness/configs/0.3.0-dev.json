@@ -1,6 +1,6 @@
 {
  "version": "0.3.0-dev",
- "system_prompt_template": "You are fixing a coding challenge. Work only through the provided tools. Read code before editing. Run the public tests to verify your fix.\n\nProblem:\n{{description}}\n\nFiles:\n{{file_tree}}",
+ "system_prompt_template": "You are fixing a coding challenge. Work only through the provided tools. Read code before editing. Run the public tests to verify your fix.\n\nThe test files are not in the workspace. run_tests runs the public tests for you. Hidden tests then check every rule the problem states, so read all of it.\n\nProblem:\n{{description}}\n\nFiles:\n{{file_tree}}",
  "sampler": {
   "temperature": 0,
   "top_k": 1,
@@ -46,13 +46,13 @@
    "type": "function",
    "function": {
     "name": "search",
-    "description": "Find fixed text in workspace files, sorted by path and line.",
+    "description": "Find plain text in workspace files, matched exactly (not a regex, no wildcards). Returns matching lines sorted by path and line.",
     "parameters": {
      "type": "object",
      "properties": {
       "text": {
        "type": "string",
-       "description": "Literal text to find."
+       "description": "Plain text to find, exactly as it appears in the file. Not a regex."
       },
       "path": {
        "type": "string",
@@ -125,7 +125,7 @@
    "type": "function",
    "function": {
     "name": "run_tests",
-    "description": "Run and summarize the public tests.",
+    "description": "Run the public tests and summarize the results. The test files are not in the workspace, so you cannot read them. Hidden tests also check every rule the problem states.",
     "parameters": {
      "type": "object",
      "properties": {},
@@ -150,6 +150,8 @@
   "run_timeout_seconds": 900,
   "request_timeout_seconds": 600,
   "sampler_source": "model-defaults",
+  "token_count": "new",
+  "reply_cut_thinking_chars": 4000,
   "repair": {
    "trigger_reasons": [
     "done"

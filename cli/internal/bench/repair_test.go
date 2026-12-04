@@ -71,10 +71,10 @@ func TestRepairRoundRunsInTheSameConversation(t *testing.T) {
 		t.Fatalf("line: %+v", line)
 	}
 	ft := line.FirstTry
-	if ft == nil || ft.Status != "failed" || ft.RemoteRunID != "srvrun" || ft.HiddenPassed != 1 || ft.HiddenTotal != 3 || ft.Reason != "done" || ft.Passed != 3 || ft.TotalTokens != 48 {
+	if ft == nil || ft.Status != "failed" || ft.RemoteRunID != "srvrun" || ft.HiddenPassed != 1 || ft.HiddenTotal != 3 || ft.Reason != "done" || ft.Passed != 3 || ft.TotalTokens != 18 {
 		t.Fatalf("first try: %+v", ft)
 	}
-	if line.TotalTokens != 48+2*12 || line.TotalTokens <= ft.TotalTokens {
+	if line.TotalTokens != 18+2*2 || line.TotalTokens <= ft.TotalTokens {
 		t.Fatalf("the totals count both attempts: %d (attempt 1 %d)", line.TotalTokens, ft.TotalTokens)
 	}
 	if line.WallMS > elapsed.Milliseconds()-900 {
@@ -220,7 +220,7 @@ func TestAbandonedRepairRoundLeavesAttemptOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line.Repair != "abandoned" || !line.Submitted || line.Reason != "done" || !line.Solved || line.FirstTry == nil || line.TotalTokens != 48 {
+	if line.Repair != "abandoned" || !line.Submitted || line.Reason != "done" || !line.Solved || line.FirstTry == nil || line.TotalTokens != 18 {
 		t.Fatalf("line: %+v", line)
 	}
 	if _, ok, _ := account.ReadRepair(line.RunDir); ok {
