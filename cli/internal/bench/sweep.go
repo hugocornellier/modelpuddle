@@ -44,6 +44,10 @@ type Options struct {
 	Sample        func(ctx context.Context) (Reading, error)
 	MaxWait       time.Duration
 	WatchInterval time.Duration
+	// Stop, when it closes, ends the sweep gracefully: the run going on finishes (with its
+	// repair round) and is uploaded, no new run starts, and Sweep returns ErrStopped. A quiet
+	// wait before a run ends at once. Cancelling ctx still stops everything at once.
+	Stop <-chan struct{}
 
 	// Test hooks; nil uses Ollama, the filesystem and the clock.
 	Run       func(ctx context.Context, job Job, w *Watch) (Line, error)
@@ -67,6 +71,33 @@ func (l *lockedWriter) printf(format string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	fmt.Fprintf(l.w, format, args...)
+}
+
+// ErrStopped is Sweep's error when Options.Stop closed.
+var ErrStopped = errors.New("sweep stopped after the current run; rerun with --resume to go on")
+
+func stopped(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// stopContext is ctx, also cancelled when stop closes.
+func stopContext(ctx context.Context, stop <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if stop != nil {
+		go func() {
+			select {
+			case <-stop:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return ctx, cancel
 }
 
 // Sweep runs the jobs in order and returns the lines of this sweep (with --resume, the
@@ -127,6 +158,10 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 			sweepErr = ctx.Err()
 			break
 		}
+		if stopped(o.Stop) {
+			sweepErr = ErrStopped
+			break
+		}
 		key := Line{Model: job.Model, ChallengeID: job.Challenge.Meta.ID, Preset: o.Preset.ID, PromptSHA256: o.Preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}.Key()
 		if l, ok := finished[key]; ok {
 			out.printf("[%d/%d] %s %s seed %d: already done (%s), skipped\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, l.Reason)
@@ -171,12 +206,21 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 		label := fmt.Sprintf("[%d/%d] %s %s seed %d", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed)
 		var watch *Watch
 		if o.Sample != nil {
-			gate, err := o.waitQuiet(ctx, out, label)
+			gateCtx, cancelGate := stopContext(ctx, o.Stop)
+			gate, err := o.waitQuiet(gateCtx, out, label)
+			cancelGate()
+			if err != nil && ctx.Err() == nil && stopped(o.Stop) {
+				err = ErrStopped
+			}
 			if err != nil {
 				sweepErr = err
 				break
 			}
 			watch = &Watch{Sample: o.Sample, Interval: o.WatchInterval, Gate: gate, clock: o.clock, now: o.Now}
+		}
+		if stopped(o.Stop) {
+			sweepErr = ErrStopped
+			break
 		}
 		out.printf("%s: running\n", label)
 		l, err := o.Run(ctx, job, watch)

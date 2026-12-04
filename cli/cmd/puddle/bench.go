@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"modelpuddle.com/puddle/internal/account"
@@ -222,11 +226,62 @@ func modelStore(home string) string {
 	return home
 }
 
+// benchSignals delivers the signals puddle bench handles itself; tests replace it.
+var benchSignals = func() (<-chan os.Signal, func()) {
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	return ch, func() { signal.Stop(ch) }
+}
+
+// benchStop handles stop signals for puddle bench. The first one (INT, TERM or HUP) closes
+// drain, so the sweep finishes the run it is in (with its repair round and upload) and then
+// stops; the second cancels the returned context, which stops everything at once. The
+// returned context ignores parent's cancellation, which main ties to the first signal.
+func benchStop(parent context.Context, out io.Writer) (context.Context, <-chan struct{}, func()) {
+	hard, cancel := context.WithCancel(context.WithoutCancel(parent))
+	sigs, release := benchSignals()
+	drain := make(chan struct{})
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		first := true
+		for {
+			select {
+			case <-sigs:
+				if first {
+					first = false
+					fmt.Fprintln(out, "\nStopping after the current run, its repair round and its upload. Send the signal again to stop now.")
+					close(drain)
+					continue
+				}
+				fmt.Fprintln(out, "\nStopping now.")
+				cancel()
+				return
+			case <-done:
+				return
+			}
+		}
+	}()
+	return hard, drain, func() {
+		once.Do(func() {
+			close(done)
+			release()
+			cancel()
+		})
+	}
+}
+
 func runBench(ctx context.Context, args []string, home string, calls accountCalls) error {
 	b, err := parseBenchArgs(args)
 	if err != nil {
 		return err
 	}
+	// A signal that came before benchStop was set up stops at once.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	ctx, drain, release := benchStop(ctx, os.Stdout)
+	defer release()
 	server, err := account.ResolveServer(b.server)
 	if err != nil {
 		return err
@@ -257,7 +312,7 @@ func runBench(ctx context.Context, args []string, home string, calls accountCall
 	}
 	jobs := bench.Plan(models, challenges, b.runs, b.seedStart, b.order)
 	fmt.Printf("Bench: preset %s (%s) · harness %s · %d models x %d challenges x %d seeds = %d runs · order %s\n", preset.ID, preset.SHA256[:12], harness.BenchVersion, len(models), len(challenges), b.runs, len(jobs), b.order)
-	opts := bench.Options{Home: home, OllamaURL: session.URL, Preset: preset, Jobs: jobs, Resume: b.resume, Download: b.download, ModelDir: modelStore(home), Server: server, Out: os.Stdout, Sample: bench.MachineSampler(session.URL), MaxWait: b.maxWait}
+	opts := bench.Options{Home: home, OllamaURL: session.URL, Preset: preset, Jobs: jobs, Resume: b.resume, Download: b.download, ModelDir: modelStore(home), Server: server, Out: os.Stdout, Sample: bench.MachineSampler(session.URL), MaxWait: b.maxWait, Stop: drain}
 	if b.submit {
 		opts.Submit = func(ctx context.Context, runDir string) (account.Verdict, error) {
 			return submitBenchRun(ctx, calls, server, runDir)
