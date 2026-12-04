@@ -491,7 +491,7 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 	// v2 results.
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"enabled": true, "bench_harnesses": harnesses, "harness_floor": benchFloor, "cut": v2Config.Cut, "min_models": 1,
+		"enabled": true, "bench_harnesses": harnesses, "harness_floor": benchFloor, "v2_min_harness": v2Floor, "cut": v2Config.Cut, "min_models": 1,
 		"qualifying_challenges": nonNil(x.Qualifying), "v2_challenges": nonNil(x.V2), "v2_started": x.New > 0,
 		"v2_complete_models": x.Complete, "home_board": home, "models": models,
 	})

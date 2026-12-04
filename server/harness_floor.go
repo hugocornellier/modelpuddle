@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
@@ -52,33 +53,143 @@ func floorHarnesses() string {
 	return "(" + strings.Join(in, ",") + ")"
 }
 
-// harnessCounted is the SQL condition (with a leading AND, or empty with no floor) for the
-// bench runs alias the harness floor lets the boards count.
+// harnessCounted is the SQL condition (with a leading AND, or empty with no floor and no v2
+// floor) for the bench runs alias the harness floors let the boards count.
+//
+// With a floor set, one seed of a cell is counted once, on its newest harness: a graded run
+// is left out when the same model ran the same seed of the same challenge and prompt again,
+// graded, on a newer harness (newerSeedRun). A rerun on a new harness therefore replaces the
+// old run seed by seed: never both, and never a hole while the rerun is under way. In switch
+// mode the newest run is picked on each side of the floor, and the switch picks the side.
+//
+// The v2 floor (PUDDLE_V2_MIN_HARNESS) adds, for the v2 challenges outside the qualifying
+// round, that only runs on it or newer count there.
 func harnessCounted(alias string) string {
-	if benchFloor == "" {
-		return ""
+	var c string
+	if benchFloor != "" {
+		newer := alias + ".harness_version IN " + floorHarnesses()
+		if benchFloorMode == "strict" {
+			c = " AND " + newer
+		} else {
+			// A cell counts its newer runs (1) or its older ones (0), each side counted with
+			// one run per seed.
+			cell := fmt.Sprintf("(SELECT COALESCE(sum(q.harness_version IN %[2]s)>=max(1,min(%[3]d,sum(q.harness_version NOT IN %[2]s))),0) FROM runs q WHERE q.track='benchmark' AND q.status IN ('passed','failed') AND q.challenge_id=%[1]s.challenge_id AND q.model_name=%[1]s.model_name AND q.preset_id=%[1]s.preset_id AND q.preset_sha256=%[1]s.preset_sha256 AND NOT %[4]s)", alias, floorHarnesses(), switchRuns, newerSeedRun("q"))
+			c = " AND (" + newer + ")=" + cell
+		}
+		c += " AND NOT " + newerSeedRun(alias)
 	}
-	newer := alias + ".harness_version IN " + floorHarnesses()
-	if benchFloorMode == "strict" {
-		return " AND " + newer
+	if cond := v2FloorCond(alias); cond != "" {
+		c += " AND " + cond
 	}
-	// A cell counts its newer runs (1) or its older ones (0).
-	cell := fmt.Sprintf("(SELECT COALESCE(sum(q.harness_version IN %[2]s)>=max(1,min(%[3]d,sum(q.harness_version NOT IN %[2]s))),0) FROM runs q WHERE q.track='benchmark' AND q.status IN ('passed','failed') AND q.challenge_id=%[1]s.challenge_id AND q.model_name=%[1]s.model_name AND q.preset_id=%[1]s.preset_id AND q.preset_sha256=%[1]s.preset_sha256)", alias, floorHarnesses(), switchRuns)
-	return " AND (" + newer + ")=" + cell
+	return c
 }
 
-// harnessNote says why the harness floor leaves a graded bench run out of the boards, or ""
+// harnessRank is the SQL rank of the harness in column col among the bench harnesses the
+// server knows, oldest 1, unknown 0. Version strings do not sort as text (0.2.10 after 0.2.9).
+func harnessRank(col string) string {
+	versions := make([]string, 0, len(benchHarnesses))
+	for version := range benchHarnesses {
+		versions = append(versions, version)
+	}
+	sort.Slice(versions, func(i, j int) bool { return versionLess(versions[i], versions[j]) })
+	var b strings.Builder
+	b.WriteString("(CASE " + col)
+	for i, version := range versions {
+		fmt.Fprintf(&b, " WHEN '%s' THEN %d", version, i+1)
+	}
+	b.WriteString(" ELSE 0 END)")
+	return b.String()
+}
+
+// newerSeedRun is the SQL condition that alias has a graded successor: a graded bench run of
+// the same model, challenge, prompt (id and text) and seed on a newer harness, on the same
+// side of the floor in switch mode.
+func newerSeedRun(alias string) string {
+	side := ""
+	if benchFloorMode == "switch" {
+		side = fmt.Sprintf(" AND (seed_rerun.harness_version IN %[2]s)=(%[1]s.harness_version IN %[2]s)", alias, floorHarnesses())
+	}
+	return fmt.Sprintf("EXISTS(SELECT 1 FROM runs seed_rerun WHERE %s)", sameSeedNewer("seed_rerun", alias)+side)
+}
+
+// sameSeedNewer is the SQL condition that the runs alias n is a graded bench run of the same
+// model, challenge, prompt and seed as alias r, on a newer harness.
+func sameSeedNewer(n, r string) string {
+	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.status IN ('passed','failed') AND %[1]s.challenge_id=%[2]s.challenge_id AND %[1]s.model_name=%[2]s.model_name AND %[1]s.preset_id=%[2]s.preset_id AND %[1]s.preset_sha256=%[2]s.preset_sha256 AND %[1]s.seed IS %[2]s.seed AND %[3]s>%[4]s", n, r, harnessRank(n+".harness_version"), harnessRank(r+".harness_version"))
+}
+
+// The v2 floor (PUDDLE_V2_MIN_HARNESS, unset by default) is the oldest bench harness whose runs
+// count on the v2 challenges outside the qualifying round. The qualifying challenges keep the
+// global floor. It is for after a rerun of the v2 challenges on a new harness: set to that
+// harness, it drops the older runs there that newerSeedRun still counts for a model or seed
+// not rerun yet (such a model is then in progress on v2 again).
+var v2Floor string
+
+// setV2Floor checks and sets the v2 floor; it needs the v2 rounds (setV2Rounds first).
+func setV2Floor(version string) error {
+	if version == "" {
+		v2Floor = ""
+		return nil
+	}
+	if _, ok := benchHarnesses[version]; !ok {
+		return fmt.Errorf("PUDDLE_V2_MIN_HARNESS %q is not a benchmark harness the server knows", version)
+	}
+	if !v2On() {
+		return fmt.Errorf("PUDDLE_V2_MIN_HARNESS needs PUDDLE_V2_QUALIFYING")
+	}
+	v2Floor = version
+	return nil
+}
+
+// v2FloorCond is the SQL condition that alias is on a qualifying challenge or on the v2 floor
+// harness or newer, or "" with no v2 floor. The challenge ids passed safeID and the versions
+// are the server's own constants.
+func v2FloorCond(alias string) string {
+	if v2Floor == "" || !v2On() {
+		return ""
+	}
+	var in []string
+	for version := range benchHarnesses {
+		if !versionLess(version, v2Floor) {
+			in = append(in, "'"+version+"'")
+		}
+	}
+	sort.Strings(in)
+	return "(" + alias + ".challenge_id IN ('" + strings.Join(v2Config.Qualifying, "','") + "') OR " + alias + ".harness_version IN (" + strings.Join(in, ",") + "))"
+}
+
+// harnessNote says why the harness floors leave a graded bench run out of the boards, or ""
 // when it counts.
 func (a *app) harnessNote(id, harness string) (string, error) {
-	if benchFloor == "" {
+	if benchFloor == "" && v2Floor == "" {
 		return "", nil
 	}
 	var counted bool
 	if e := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM runs r WHERE r.id=?"+harnessCounted("r")+")", id).Scan(&counted); e != nil || counted {
 		return "", e
 	}
-	if versionLess(harness, benchFloor) {
+	if benchFloor != "" && versionLess(harness, benchFloor) {
 		return fmt.Sprintf("not counted: older harness (%s); the boards count harness %s and newer", harness, benchFloor), nil
+	}
+	if v2Floor != "" && versionLess(harness, v2Floor) {
+		var passes bool // a qualifying challenge, which the v2 floor leaves alone
+		if e := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM runs r WHERE r.id=? AND "+v2FloorCond("r")+")", id).Scan(&passes); e != nil {
+			return "", e
+		}
+		if !passes {
+			return fmt.Sprintf("not counted: older harness (%s); the v2 challenges count harness %s and newer", harness, v2Floor), nil
+		}
+	}
+	if benchFloor != "" {
+		// The newest counted run of the same seed on a newer harness, if any.
+		var newest string
+		e := a.db.QueryRow("SELECT n.harness_version FROM runs r JOIN runs n ON "+sameSeedNewer("n", "r")+harnessCounted("n")+" WHERE r.id=? ORDER BY "+harnessRank("n.harness_version")+" DESC LIMIT 1", id).Scan(&newest)
+		if e == nil {
+			return fmt.Sprintf("not counted: this seed was run again on harness %s, and the boards count that run instead", newest), nil
+		}
+		if e != sql.ErrNoRows {
+			return "", e
+		}
 	}
 	return fmt.Sprintf("not counted yet: this model's older-harness runs on this challenge count until it has as many harness %s runs, up to %d", benchFloor, switchRuns), nil
 }

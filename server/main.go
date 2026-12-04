@@ -60,6 +60,9 @@ func main() {
 	if err = setV2Rounds(os.Getenv("PUDDLE_V2_QUALIFYING"), os.Getenv("PUDDLE_V2_CHALLENGES"), os.Getenv("PUDDLE_V2_CUT")); err != nil {
 		log.Fatal(err)
 	}
+	if err = setV2Floor(os.Getenv("PUDDLE_V2_MIN_HARNESS")); err != nil {
+		log.Fatal(err)
+	}
 	if err = requireDataDir(c.dataDir); err != nil {
 		log.Fatal(err)
 	}

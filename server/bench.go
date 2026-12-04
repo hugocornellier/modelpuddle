@@ -57,6 +57,7 @@ var harnessBases = map[string]harnessBase{
 	"0.2.2-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.3-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.4-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.2.5-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -133,6 +134,17 @@ var benchHarnesses = map[string]benchRules{
 	"0.2.2-dev": benchRules020,
 	"0.2.3-dev": benchRules023,
 	"0.2.4-dev": benchRules024,
+	"0.2.5-dev": benchRules024,
+}
+
+// benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
+// an engine change. 0.2.5-dev has 0.2.4-dev's rules; what it changes is the managed engine,
+// Ollama v0.40.21 (the 0.2.4-dev runs used v0.40.18), so a 0.2.5-dev run must say it ran
+// there (run.start engine_version, as the engine's /api/version gives it). The boards count a
+// newer harness's run of a seed instead of an older one's (harness_floor.go), which is only
+// right when the newer harness really is the newer engine.
+var benchEngines = map[string]string{
+	"0.2.5-dev": "0.40.21",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -250,6 +262,11 @@ func validateBench(s score, pins benchPins) error {
 	}
 	if preset.ID != "custom" && preset.Text != rules.Presets[preset.ID] {
 		return fmt.Errorf("bench run: preset text is not harness %s's %s preset", s.Harness, preset.ID)
+	}
+	if want, pinned := benchEngines[s.Harness]; pinned {
+		if got := field(s.Start, "engine_version"); got != want {
+			return fmt.Errorf("bench run: harness %s runs on engine %s, but engine_version is %q", s.Harness, want, got)
+		}
 	}
 	if got := field(s.Start, "challenge_harness_version"); got != pins.ChallengeHarness {
 		return fmt.Errorf("bench run: challenge_harness_version %q does not match the challenge's %q", got, pins.ChallengeHarness)
