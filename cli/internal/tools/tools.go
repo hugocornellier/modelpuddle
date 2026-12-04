@@ -119,9 +119,10 @@ type missingArg struct{ key string }
 
 func (m *missingArg) Error() string { return "missing " + m.key }
 
-// missingError names the missing argument, every argument the tool requires, and what the
-// missing one is, in the harness's own tool descriptions.
-func (r Runner) missingError(tool, key string) error {
+// missingError names the missing argument, every argument the tool requires, what the
+// missing one is (in the harness's own tool descriptions), and the arguments the call sent
+// that the tool does not have, which models often send in place of the missing one.
+func (r Runner) missingError(tool, key string, args map[string]any) error {
 	for _, t := range r.Config.Tools {
 		if t.Function.Name != tool {
 			continue
@@ -134,9 +135,39 @@ func (r Runner) missingError(tool, key string) error {
 		if p, ok := t.Function.Parameters.Properties.Get(key); ok && p.Description != "" {
 			msg += fmt.Sprintf(" %s: %s", key, p.Description)
 		}
+		var unknown []string
+		for name := range args {
+			if _, ok := t.Function.Parameters.Properties.Get(name); !ok {
+				unknown = append(unknown, name)
+			}
+		}
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			noun := "argument"
+			if len(unknown) > 1 {
+				noun = "arguments"
+			}
+			msg += fmt.Sprintf(" %s has no %s named %s; send %s instead.", tool, noun, joinOr(quoteAll(unknown)), key)
+		}
 		return errors.New(msg)
 	}
 	return &missingArg{key}
+}
+
+func quoteAll(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = strconv.Quote(n)
+	}
+	return out
+}
+
+// joinOr lists names as "a", "a or b" or "a, b or c".
+func joinOr(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
 // joinAnd lists names as "a", "a and b" or "a, b and c".
@@ -198,7 +229,7 @@ func (r Runner) Call(ctx context.Context, name string, args map[string]any) (Res
 	res, e := r.call(ctx, name, args)
 	var missing *missingArg
 	if errors.As(e, &missing) {
-		e = r.missingError(name, missing.key)
+		e = r.missingError(name, missing.key, args)
 	}
 	return res, e
 }

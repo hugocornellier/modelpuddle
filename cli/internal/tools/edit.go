@@ -146,6 +146,9 @@ func editMatch(file []byte, old, replacement string) ([]byte, string, error) {
 	if duplicateCount > 1 {
 		return nil, "", fmt.Errorf("old_text occurs %d times after %s; include more surrounding lines to make it unique", duplicateCount, duplicateLabel)
 	}
+	if updated, label, ok, e := indentEdit(file, old, replacement); e != nil || ok {
+		return updated, label, e
+	}
 	return nil, "", noEditMatchError(file, old)
 }
 
@@ -178,6 +181,9 @@ func noEditMatchError(file []byte, old string) error {
 	guidance := "old_text occurs 0 times; expected exactly 1.\nold_text must be the file's exact text. read_file's line numbers and the space after ':' are not part of the file."
 	if number := copiedLineNumber(file, old); number != "" {
 		guidance += fmt.Sprintf("\nEvery line of your old_text starts with a line number like %q: those numbers come from read_file's display and are not part of the file.", strings.TrimSpace(number)+" ")
+	}
+	if hint := indentHint(file, old); hint != "" {
+		guidance += "\n" + hint
 	}
 	fileLines := strings.Split(strings.TrimSuffix(string(file), "\n"), "\n")
 	oldLines := strings.Split(strings.TrimSuffix(old, "\n"), "\n")
