@@ -53,12 +53,15 @@ class Report(unittest.TextTestResult):
         super().addSubTest(test, subtest, err)
         if err is not None:
             self.rows[test.id()]["status"] = "failed"
-            self.rows[test.id()]["failureMessages"] = [str(err[1]) or err[0].__name__]
+            self.rows[test.id()]["failureMessages"] = [self.message(test, err)]
             # unittest does not call addSuccess after a failing subtest.
 
     # A failure's message is the exception as Python prints it ("AssertionError: Lists
     # differ: ..." and the diff after it), not the traceback's last line, which for an
-    # assertEqual diff is only a "?   ^" marker line.
+    # assertEqual diff is only a "?   ^" marker line. A test module that did not import
+    # (unittest's _FailedTest) raises an ImportError holding the whole import traceback,
+    # hidden test source included: its message is the first line and the error at the end.
+    # Messages stop at 2000 characters, as the other runners' do.
     def addFailure(self, test, err):
         super().addFailure(test, err)
         self.detail(test, err)
@@ -69,8 +72,14 @@ class Report(unittest.TextTestResult):
 
     def detail(self, test, err):
         if test.id() in self.rows:
-            text = "".join(traceback.format_exception_only(err[0], err[1])).strip()
-            self.rows[test.id()]["failureMessages"] = [text or err[0].__name__]
+            self.rows[test.id()]["failureMessages"] = [self.message(test, err)]
+
+    def message(self, test, err):
+        text = "".join(traceback.format_exception_only(err[0], err[1])).strip()
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if test.id().startswith("unittest.loader._FailedTest.") and len(lines) > 1:
+            text = lines[0] + ": " + lines[-1]
+        return text[:2000] or err[0].__name__
 
 with contextlib.redirect_stdout(sys.stderr):
     suite = unittest.defaultTestLoader.discover(str(tests), pattern="test_*.py")

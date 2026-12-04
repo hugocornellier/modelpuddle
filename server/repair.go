@@ -68,6 +68,25 @@ var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 // location. Dropped, so the report carries the assertion and not the hidden test's source.
 var stackLine = regexp.MustCompile(`^\s*(at |❯|→|>|\^|\d+\s*\||\|\s|File "|package:|[^\s]*\.(test|spec)\.[a-z]+:\d+)`)
 
+// noiseLine is a runner's framing that says nothing about the failure and would use up the
+// message's bytes before the assertion: Python's ndiff marker lines ("?   ^^") and its
+// "Traceback (most recent call last):", Go's test event lines ("=== RUN", "--- FAIL:"), Dart
+// stack frames ("#4  main...", "test/x_test.dart 12:5  main", "<asynchronous suspension>",
+// "(elided 2 frames from ...)"), file URLs, and Flutter's boilerplate ("Test failed. See
+// exception logs above.", "The test description was: ...", the "══╡ EXCEPTION CAUGHT BY ...
+// ╞══" banner and its rules).
+var noiseLine = regexp.MustCompile(`^(\?(\s[\s^+-]*)?$|=== (RUN|PAUSE|CONT|NAME)\b|--- (FAIL|PASS|SKIP):|#\d+\s+\S.*\(.*\)$|<asynchronous suspension>$|\(elided .*\)$|file://|[^\s]+\.dart \d+:\d+(\s|$)|Traceback \(most recent call last\):$|Test failed\. See exception logs above\.$|The test description was: |The following TestFailure (object )?was thrown running a test:?$|═*╡.*╞═*$)`)
+
+// ruleLine ends a Flutter error block; tailStart starts the part of one that only says where
+// it was thrown (the stack, the expectation's file and line, the test's name again), which is
+// dropped up to the block's closing rule.
+var ruleLine = regexp.MustCompile(`^[═─━]+$`)
+var tailStart = regexp.MustCompile(`^(When the exception was thrown, this was the stack|This was caught by the test expectation|The test description was:?$)`)
+
+// goLocation is the "x_test.go:52: " a Go test's log line starts with: where in the hidden
+// test it failed, cut so the message starts with what failed.
+var goLocation = regexp.MustCompile(`^[\w.-]+_test\.go:\d+: `)
+
 // hiddenSourceLines are the lines of the challenge's hidden tests (secret/tests/grade) that
 // are long enough to identify (16 bytes or more, trimmed). A report line that contains one is
 // dropped: the model may see what failed, never the test code.
@@ -93,15 +112,23 @@ func hiddenSourceLines(challengeDir string) []string {
 }
 
 // cleanFailure is one failure message as the report shows it: ANSI colours, stack and code
-// frames and any line holding hidden test source removed, the rest on one line, capped.
+// frames, runner noise and any line holding hidden test source removed, the rest on one line
+// with runs of spaces collapsed, capped.
 func cleanFailure(message string, hidden []string) string {
 	var kept []string
+	inTail := false
 	for _, line := range strings.Split(ansiEscape.ReplaceAllString(message, ""), "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || stackLine.MatchString(line) || containsAny(line, hidden) {
+		if ruleLine.MatchString(line) || tailStart.MatchString(line) {
+			inTail = !ruleLine.MatchString(line)
 			continue
 		}
-		kept = append(kept, line)
+		if inTail || line == "" || stackLine.MatchString(line) || noiseLine.MatchString(line) || containsAny(line, hidden) {
+			continue
+		}
+		if line = goLocation.ReplaceAllString(line, ""); line != "" {
+			kept = append(kept, strings.Join(strings.Fields(line), " "))
+		}
 	}
 	if len(kept) == 0 {
 		return "failed"

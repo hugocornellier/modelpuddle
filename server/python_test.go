@@ -211,9 +211,11 @@ func TestPythonReporterCountsFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := os.ReadFile("../challenges/sql-001/scripts/run-tests.sh")
-	if err != nil || !bytes.Equal(wrapper, other) {
-		t.Fatalf("reporters differ: %v", err)
+	for _, id := range []string{"python-002", "sql-001", "sql-002"} {
+		other, err := os.ReadFile("../challenges/" + id + "/scripts/run-tests.sh")
+		if err != nil || !bytes.Equal(wrapper, other) {
+			t.Fatalf("python-001 and %s reporters differ: %v", id, err)
+		}
 	}
 	_, code, ok := strings.Cut(string(wrapper), "<<'PY'\n")
 	if !ok {
@@ -233,15 +235,19 @@ func TestPythonReporterCountsFailures(t *testing.T) {
 		// An assertEqual diff ends in a "?   ^" marker line: the message is the exception
 		// text, which says what differed, not the traceback's last line.
 		{"assert-diff", "def test_diff(self): self.assertEqual([('Ana', 0, None)], [('Ana', 0, 0)])", 0, 1, "AssertionError: Lists differ: [('Ana', 0, None)] != [('Ana', 0, 0)]"},
+		{"tuple-diff", "def test_diff(self): self.assertEqual((1, 13950), (1, 4650))", 0, 1, "AssertionError: Tuples differ: (1, 13950) != (1, 4650)"},
 		{"error-message", "def test_error(self): raise KeyError('missing')", 0, 1, "KeyError: 'missing'"},
+		{"long-message", "def test_long(self): self.fail('x' * 5000)", 0, 1, "AssertionError: xxx"},
 		{"failure", "def test_bad(self): self.fail('bad')", 0, 1, ""},
 		{"error", "def test_error(self): raise RuntimeError('bad')", 0, 1, ""},
 		{"skip", "@unittest.skip('skip')\n    def test_skip(self): pass", 0, 1, ""},
 		{"expected-failure", "@unittest.expectedFailure\n    def test_expected(self): self.fail('expected')", 0, 1, ""},
 		{"unexpected-success", "@unittest.expectedFailure\n    def test_expected(self): pass", 0, 1, ""},
-		{"subtest", "def test_sub(self):\n        with self.subTest(case=1): self.fail('bad')", 0, 1, ""},
+		{"subtest", "def test_sub(self):\n        with self.subTest(case=1): self.fail('bad')", 0, 1, "AssertionError: bad"},
 		{"zero", "pass", 0, 1, ""},
-		{"load-error", "def test_bad(self): pass\nthis is invalid syntax", 0, 1, ""},
+		// A module that does not import fails as unittest's _FailedTest, whose ImportError
+		// holds the whole import traceback: the message is its first line and the error.
+		{"load-error", "def test_bad(self): pass\nthis is invalid syntax", 0, 1, "ImportError: Failed to import test module: test_example: SyntaxError: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -286,6 +292,11 @@ func TestPythonReporterCountsFailures(t *testing.T) {
 					}
 					if tc.message != "" && row.Status == "failed" && !strings.HasPrefix(row.FailureMessages[0], tc.message) {
 						t.Fatalf("failure message %q, want it to start %q", row.FailureMessages[0], tc.message)
+					}
+					for _, message := range row.FailureMessages {
+						if len(message) > 2000 || strings.Contains(message, "Traceback") {
+							t.Fatalf("failure message of %d bytes, or with a traceback: %q", len(message), message)
+						}
 					}
 				}
 			}

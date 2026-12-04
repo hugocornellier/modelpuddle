@@ -631,3 +631,54 @@ func TestRepairBoardsMixedHarnesses(t *testing.T) {
 		t.Fatalf("no floor: %q", rate)
 	}
 }
+
+// Failure messages as the challenge runners really print them (taken from graded workspaces
+// on Dec 4) and the line each one becomes in the repair report.
+func TestCleanFailureRunnerOutput(t *testing.T) {
+	flutter := "Test failed. See exception logs above.\nThe test description was: added item appears in the list\n" +
+		"══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞════════════════════════════════════════════════════\n" +
+		"The following TestFailure was thrown running a test:\nExpected: exactly one matching candidate\n" +
+		"  Actual: _AncestorWidgetFinder:<Found 0 widgets with type \"ListTile\" that are ancestors of widgets\nwith text \"milk\": []>\n" +
+		"   Which: means none were found but one was expected\n\nWhen the exception was thrown, this was the stack:\n" +
+		"#4      main.<anonymous closure> (file:///tmp/puddle-flutter.cgM7L7kn/repo/test/challenge_test.dart:15:5)\n<asynchronous suspension>\n" +
+		"#5      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:15)\n<asynchronous suspension>\n" +
+		"#6      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1953:5)\n<asynchronous suspension>\n<asynchronous suspension>\n" +
+		"(elided one frame from package:stack_trace)\n\nThis was caught by the test expectation on the following line:\n" +
+		"  file:///tmp/puddle-flutter.cgM7L7kn/repo/test/challenge_test.dart line 15\nThe test description was:\n  added item appears in the list\n" +
+		"════════════════════════════════════════════════════════════════════════════════════════════════════\n"
+	cases := []struct {
+		name, message, want string
+		hidden              []string
+	}{
+		// sql-001 test_zero_total, from the runner before this fix: the traceback's last line
+		// is the ndiff marker, which says nothing.
+		{"python-old-marker", "?             ^", "failed", nil},
+		// The same test with the fixed runner: the "?" marker lines of the diff are dropped.
+		{"python-lists-differ", "AssertionError: Lists differ: [('Ana', 1, None)] != [('Ana', 0, 0)]\n\nFirst differing element 0:\n('Ana', 1, None)\n('Ana', 0, 0)\n\n- [('Ana', 1, None)]\n?          ^  ^^^^\n\n+ [('Ana', 0, 0)]\n?          ^  ^",
+			"AssertionError: Lists differ: [('Ana', 1, None)] != [('Ana', 0, 0)] First differing element 0: ('Ana', 1, None) ('Ana', 0, 0) - [('Ana', 1, None)] + [('Ana', 0, 0)]", nil},
+		{"python-tuples-msg", "AssertionError: Tuples differ: (1, 3, 8000) != (1, 3, 4000)\n\nFirst differing element 2:\n8000\n4000\n\n- (1, 3, 8000)\n?        ^\n\n+ (1, 3, 4000)\n?        ^\n : ('Lisbon', '2026-03-03')",
+			"AssertionError: Tuples differ: (1, 3, 8000) != (1, 3, 4000) First differing element 2: 8000 4000 - (1, 3, 8000) + (1, 3, 4000) : ('Lisbon', '2026-03-03')", nil},
+		{"python-import-error", "ImportError: Failed to import test module: test_files: SyntaxError: invalid syntax",
+			"ImportError: Failed to import test module: test_files: SyntaxError: invalid syntax", nil},
+		// An old-runner import failure quoted the hidden test's source; that line stays out.
+		{"python-hidden-source", "ImportError: Failed to import test module: test_files\nTraceback (most recent call last):\n  File \"/tmp/x/secret/tests/grade/test_files.py\", line 3, in <module>\n    from files import resolve\nImportError: cannot import name 'resolve' from 'files'",
+			"ImportError: Failed to import test module: test_files ImportError: cannot import name 'resolve' from 'files'", []string{"from files import resolve"}},
+		{"go-test-failure", "=== RUN   TestEveryItemOnce\n    todos_test.go:52: size 1: all pages = [{1 one} {1 one} {2 two}], want each item exactly once\n--- FAIL: TestEveryItemOnce (0.00s)",
+			"size 1: all pages = [{1 one} {1 one} {2 two}], want each item exactly once", nil},
+		{"go-build-failure", "No tests discovered or go test failed: # example.com/todos/src [example.com/todos/src.test]\nsrc/todos.go:59:28: cannot use \"x\" (untyped string constant) as int value in return statement\nFAIL\texample.com/todos/src [build failed]",
+			"No tests discovered or go test failed: # example.com/todos/src [example.com/todos/src.test] src/todos.go:59:28: cannot use \"x\" (untyped string constant) as int value in return statement FAIL example.com/todos/src [build failed]", nil},
+		{"flutter-test-failure", flutter,
+			"Expected: exactly one matching candidate Actual: _AncestorWidgetFinder:<Found 0 widgets with type \"ListTile\" that are ancestors of widgets with text \"milk\": []> Which: means none were found but one was expected", nil},
+		{"dart-expect", "Expected: '1:05:09'\n  Actual: '1:65:9'\n   Which: is different.\n          Expected: 1:05:09\n            Actual: 1:65:9\n                      ^\n           Differ at offset 2\n\n",
+			"Expected: '1:05:09' Actual: '1:65:9' Which: is different. Expected: 1:05:09 Actual: 1:65:9 Differ at offset 2", nil},
+		{"vitest", "AssertionError: expected \"vi.fn()\" to be called 2 times, but got 6 times",
+			"AssertionError: expected \"vi.fn()\" to be called 2 times, but got 6 times", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cleanFailure(tc.message, tc.hidden); got != tc.want {
+				t.Fatalf("cleanFailure:\n got %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
