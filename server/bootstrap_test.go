@@ -12,9 +12,9 @@ import (
 func bootstrapBoard() ([]string, map[string]map[string]overallCount, map[string]bool) {
 	challenges := []string{"c1", "c2", "c3", "c4", "c5"}
 	counts := map[string]map[string]overallCount{
-		"a": {"c1": {3, 3}, "c2": {3, 2}, "c3": {3, 3}, "c4": {5, 4}, "c5": {3, 1}},
-		"b": {"c1": {3, 2}, "c2": {3, 2}, "c3": {3, 1}, "c4": {3, 3}, "c5": {3, 0}},
-		"p": {"c1": {3, 2}, "c2": {1, 1}}, // provisional
+		"a": {"c1": {3, 3, 0}, "c2": {3, 2, 0}, "c3": {3, 3, 0}, "c4": {5, 4, 0}, "c5": {3, 1, 0}},
+		"b": {"c1": {3, 2, 0}, "c2": {3, 2, 0}, "c3": {3, 1, 0}, "c4": {3, 3, 0}, "c5": {3, 0, 0}},
+		"p": {"c1": {3, 2, 0}, "c2": {1, 1, 0}}, // provisional
 	}
 	return challenges, counts, map[string]bool{"a": true, "b": true}
 }
@@ -36,7 +36,7 @@ func TestBootstrapDeterministic(t *testing.T) {
 			t.Errorf("%s: rank range %d to %d", m, s.RankLow, s.RankHigh)
 		}
 	}
-	counts["z"] = map[string]overallCount{"c1": {3, 1}, "c2": {3, 1}, "c3": {3, 1}, "c4": {3, 1}, "c5": {3, 1}}
+	counts["z"] = map[string]overallCount{"c1": {3, 1, 0}, "c2": {3, 1, 0}, "c3": {3, 1, 0}, "c4": {3, 1, 0}, "c5": {3, 1, 0}}
 	ranked["z"] = true
 	more := bootstrapScores(challenges, counts, ranked, nil)
 	for _, m := range []string{"a", "b", "p"} {
@@ -49,7 +49,7 @@ func TestBootstrapDeterministic(t *testing.T) {
 	if again := cachedBootstrapScores(challenges, counts, ranked, nil); !reflect.DeepEqual(cached, more) || reflect.ValueOf(again).Pointer() != reflect.ValueOf(cached).Pointer() {
 		t.Error("the cache must return the stored result for the same board")
 	}
-	counts["z"]["c1"] = overallCount{3, 3}
+	counts["z"]["c1"] = overallCount{3, 3, 0}
 	if changed := cachedBootstrapScores(challenges, counts, ranked, nil); reflect.ValueOf(changed).Pointer() == reflect.ValueOf(cached).Pointer() || reflect.DeepEqual(changed["z"], cached["z"]) {
 		t.Error("a changed count must recompute")
 	}
@@ -67,9 +67,9 @@ func TestBootstrapDeterministic(t *testing.T) {
 func TestBootstrapKnownCases(t *testing.T) {
 	challenges := []string{"c1", "c2", "c3"}
 	counts := map[string]map[string]overallCount{
-		"all":   {"c1": {3, 3}, "c2": {4, 4}, "c3": {3, 3}},
-		"none":  {"c1": {3, 0}, "c2": {3, 0}, "c3": {5, 0}},
-		"none2": {"c1": {3, 0}, "c2": {3, 0}, "c3": {3, 0}},
+		"all":   {"c1": {3, 3, 0}, "c2": {4, 4, 0}, "c3": {3, 3, 0}},
+		"none":  {"c1": {3, 0, 0}, "c2": {3, 0, 0}, "c3": {5, 0, 0}},
+		"none2": {"c1": {3, 0, 0}, "c2": {3, 0, 0}, "c3": {3, 0, 0}},
 	}
 	stats := bootstrapScores(challenges, counts, map[string]bool{"all": true, "none": true, "none2": true}, nil)
 	want := map[string]scoreStats{"all": {100, 100, 1, 1}, "none": {0, 0, 2, 2}, "none2": {0, 0, 2, 2}}
@@ -80,7 +80,7 @@ func TestBootstrapKnownCases(t *testing.T) {
 		t.Error("interval or rank range text")
 	}
 	// Each challenge weighs the same, whatever its seed count: 10/10 and 0/2 make 50, not 83.
-	if score, n := passRateScore(map[string]overallCount{"c1": {10, 10}, "c2": {2, 0}}, []string{"c1", "c2", "c3"}); score != 50 || n != 2 {
+	if score, n := passRateScore(map[string]overallCount{"c1": {10, 10, 0}, "c2": {2, 0, 0}}, []string{"c1", "c2", "c3"}); score != 50 || n != 2 {
 		t.Errorf("score %v over %d challenges", score, n)
 	}
 }
@@ -243,7 +243,7 @@ func liveBoardInput() overallInput {
 			if m == "nemotron-cascade-2:30b" && c == "webdev-001" {
 				graded = 2
 			}
-			in.Counts[m][c] = overallCount{graded, s[i]}
+			in.Counts[m][c] = overallCount{graded, s[i], 0}
 		}
 	}
 	return in

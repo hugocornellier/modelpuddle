@@ -41,7 +41,7 @@ func effBoard(models ...effModel) overallInput {
 			c := challenges[i]
 			fail := min(missing, 3)
 			missing -= fail
-			in.Counts[m.name][c] = overallCount{3, 3 - fail}
+			in.Counts[m.name][c] = overallCount{3, 3 - fail, 0}
 			if 3-fail == 0 {
 				continue
 			}
@@ -216,7 +216,7 @@ func TestEffScoreExactTieFasterFirst(t *testing.T) {
 func TestEffScoreOneChallenge(t *testing.T) {
 	in := overallInput{
 		Challenges: []string{"c1"},
-		Counts:     map[string]map[string]overallCount{"p": {"c1": {4, 3}}, "q": {"c1": {4, 4}}, "r": {"c1": {4, 3}}},
+		Counts:     map[string]map[string]overallCount{"p": {"c1": {4, 3, 0}}, "q": {"c1": {4, 4, 0}}, "r": {"c1": {4, 3, 0}}},
 		Boards:     map[string]map[string][]string{},
 		QuietMS:    map[string]map[string][]int64{"p": {"c1": {20000, 60000, 300000}}, "q": {"c1": {3600000, 3600000, 7200000, 3600000}}, "r": {"c1": {500, 1000, 900}}},
 		SolvedCompute: map[string]map[string][]int64{

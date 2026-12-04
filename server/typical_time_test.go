@@ -69,12 +69,12 @@ func TestTypicalTimeFasterOnMostChallenges(t *testing.T) {
 	for _, c := range []string{"c1", "c2", "c3", "c4", "c5", "c6"} {
 		challenges = append(challenges, c)
 		quiet["fast"][c], quiet["slow"][c] = []int64{10000}, []int64{20000, 20000, 20000}
-		counts["fast"][c], counts["slow"][c] = overallCount{3, 3}, overallCount{3, 3}
+		counts["fast"][c], counts["slow"][c] = overallCount{3, 3, 0}, overallCount{3, 3, 0}
 	}
 	challenges = append(challenges, "c7")
 	quiet["fast"]["c7"] = []int64{300000, 300000, 300000, 300000, 300000, 300000, 300000}
 	quiet["slow"]["c7"] = []int64{300000}
-	counts["fast"]["c7"], counts["slow"]["c7"] = overallCount{7, 7}, overallCount{3, 3}
+	counts["fast"]["c7"], counts["slow"]["c7"] = overallCount{7, 7, 0}, overallCount{3, 3, 0}
 	pooled := func(model string) int64 {
 		var all []int64
 		for _, ms := range quiet[model] {

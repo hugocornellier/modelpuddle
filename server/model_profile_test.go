@@ -16,10 +16,10 @@ func TestOverallProvisionalUnderMinRuns(t *testing.T) {
 	rows := overallScores(overallInput{
 		Challenges: []string{"c1", "c2"},
 		Counts: map[string]map[string]overallCount{
-			"few":   {"c1": {3, 3}, "c2": {2, 2}},
-			"fewer": {"c1": {1, 1}, "c2": {1, 1}},
-			"ok":    {"c1": {3, 1}, "c2": {3, 0}},
-			"gap":   {"c1": {5, 5}},
+			"few":   {"c1": {3, 3, 0}, "c2": {2, 2, 0}},
+			"fewer": {"c1": {1, 1, 0}, "c2": {1, 1, 0}},
+			"ok":    {"c1": {3, 1, 0}, "c2": {3, 0, 0}},
+			"gap":   {"c1": {5, 5, 0}},
 		},
 		Boards: map[string]map[string][]string{"tokens": {"c1": {"few", "fewer", "gap", "ok"}, "c2": {"few", "fewer"}}},
 	})
@@ -42,9 +42,9 @@ func TestOverallScores(t *testing.T) {
 	in := overallInput{
 		Challenges: []string{"c1", "c2"},
 		Counts: map[string]map[string]overallCount{
-			"a": {"c1": {3, 3}, "c2": {3, 2}},
-			"b": {"c1": {4, 1}, "c2": {3, 0}},
-			"c": {"c1": {3, 3}},
+			"a": {"c1": {3, 3, 0}, "c2": {3, 2, 0}},
+			"b": {"c1": {4, 1, 0}, "c2": {3, 0, 0}},
+			"c": {"c1": {3, 3, 0}},
 		},
 		Boards: map[string]map[string][]string{
 			"tokens":  {"c1": {"b", "a", "c"}, "c2": {"a"}},
@@ -105,7 +105,7 @@ func TestOverallScores(t *testing.T) {
 	// Equal scores order by name, and share the place.
 	tie := overallScores(overallInput{
 		Challenges: []string{"c1"},
-		Counts:     map[string]map[string]overallCount{"y": {"c1": {3, 0}}, "x": {"c1": {3, 0}}},
+		Counts:     map[string]map[string]overallCount{"y": {"c1": {3, 0, 0}}, "x": {"c1": {3, 0, 0}}},
 		Boards:     map[string]map[string][]string{},
 	})
 	if len(tie) != 2 || tie[0].Model != "x" || tie[0].Rank != 1 || tie[1].Rank != 1 || !tie[0].Tied || !tie[1].Tied || tie[0].ScoreText != "0.00" || tie[0].IntervalText != "0.00 to 0.00" {
@@ -117,7 +117,7 @@ func TestOverallScores(t *testing.T) {
 	// 1 and t and u share =2, whatever their intervals.
 	first := overallScores(overallInput{
 		Challenges: []string{"c1"},
-		Counts:     map[string]map[string]overallCount{"s": {"c1": {4, 4}}, "t": {"c1": {4, 3}}, "u": {"c1": {4, 3}}},
+		Counts:     map[string]map[string]overallCount{"s": {"c1": {4, 4, 0}}, "t": {"c1": {4, 3, 0}}, "u": {"c1": {4, 3, 0}}},
 		Boards: map[string]map[string][]string{
 			"tokens":  {"c1": {"t", "u", "s"}},
 			"compute": {"c1": {"t", "u", "s"}},
@@ -132,7 +132,7 @@ func TestOverallScores(t *testing.T) {
 	// 0, not n/a.
 	mixed := overallScores(overallInput{
 		Challenges: []string{"c1", "c2", "c3"},
-		Counts:     map[string]map[string]overallCount{"m": {"c1": {1, 1}, "c2": {1, 1}, "c3": {1, 0}}, "z": {"c1": {1, 0}, "c2": {1, 0}, "c3": {1, 0}}},
+		Counts:     map[string]map[string]overallCount{"m": {"c1": {1, 1, 0}, "c2": {1, 1, 0}, "c3": {1, 0, 0}}, "z": {"c1": {1, 0, 0}, "c2": {1, 0, 0}, "c3": {1, 0, 0}}},
 		HasParams:  map[string]bool{"z": true},
 		Boards: map[string]map[string][]string{
 			"tokens":  {"c1": {"m"}, "c2": {"m"}},
@@ -178,7 +178,7 @@ func TestModelProfilePage(t *testing.T) {
 		// Under 3 runs on each challenge, so not ranked yet. Solve rate 75, efficiency from 2.0 s
 		// and 19.6 TFLOP (no peak memory): 0.828, so 75 × 0.9828 = 73.71.
 		// abc-001 1/1 and abc-002 1/2: (1 + 0.5)/2 = 75.
-		`<dt>Overall place</dt><dd><a href="/about#provisional">provisional</a>: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 73.71. 95% range 24.57 to 98.28 over 3 runs on 2 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 10%; max 99.99">how the score works</a></dd></div>`,
+		`<dt>Overall place</dt><dd><a href="/about#provisional">provisional</a>: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 73.71. 95% range 24.57 to 98.28 over 3 runs on 2 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same; a solve after the repair round counts 0.75) first; speed, compute and peak memory move it by up to 10%; max 99.99">how the score works</a></dd></div>`,
 		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-badge c4" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></small>`,
 		`<td class="model-name"><span class="model-line"><span class="model-badge c12 monogram" title="m (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`,
 		`<dd class="big">2/3</dd>`,
@@ -187,7 +187,7 @@ func TestModelProfilePage(t *testing.T) {
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
 		"<p>Provisional models are not yet run on every challenge, or have fewer than 3 runs on one. They come after the ranked models.</p>",
-		"<p>Score: the share of runs solved, averaged over the challenges, comes first. Each challenge counts the same.</p>",
+		"<p>Score: the share of runs solved, averaged over the challenges, comes first. Each challenge counts the same. A task solved on the first try counts 1, solved after the one repair counts 0.75.</p>",
 		"<p>Then speed, compute and peak memory move it by up to 10%, each counting a third. So models that solve as much are ordered by how efficient they are. The top Score is 99.99.</p>",
 		`<p class="info-more"><a href="/about#scoring">Full details</a></p>`,
 		`<dt>Strongest</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd><dd>1/1 solved, its highest solve rate</dd>`,
@@ -196,7 +196,7 @@ func TestModelProfilePage(t *testing.T) {
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", `<p>Least compute: the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.</p>`,
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
-		`<th title="solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 10%; max 99.99">Score</th><th>Solved</th><th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run (part of the Score&#39;s efficiency)">Speed</th><th title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens; part of the Score&#39;s efficiency)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
+		`<th title="solve rate (per-challenge average, each challenge weighs the same; a solve after the repair round counts 0.75) first; speed, compute and peak memory move it by up to 10%; max 99.99">Score</th><th>Solved</th><th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run (part of the Score&#39;s efficiency)">Speed</th><th title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens; part of the Score&#39;s efficiency)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
 		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, typical 19.6 TFLOP shown as 20,
 		// with no "~" and no rating line. hf.co/org/m:q4 has no parameter count.
 		`<td class="mono"><span class="token-value" title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run">avg per solve</small></td><td class="mono"><span class="token-value" title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run">20 TFLOP</span><small title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run">avg per solve</small></td>`,

@@ -14,7 +14,7 @@ func TestComputeScoreIgnoresTokens(t *testing.T) {
 	in := func(tokens []string) overallInput {
 		return overallInput{
 			Challenges: []string{"c1"},
-			Counts:     map[string]map[string]overallCount{"a": {"c1": {3, 3}}, "b": {"c1": {3, 3}}},
+			Counts:     map[string]map[string]overallCount{"a": {"c1": {3, 3, 0}}, "b": {"c1": {3, 3, 0}}},
 			Boards: map[string]map[string][]string{
 				"tokens":  {"c1": tokens},
 				"compute": {"c1": {"a", "b"}},
@@ -37,7 +37,7 @@ func TestComputeScoreIgnoresTokens(t *testing.T) {
 func TestComputeScoreSizeUnknown(t *testing.T) {
 	rows := overallScores(overallInput{
 		Challenges: []string{"c1", "c2"},
-		Counts:     map[string]map[string]overallCount{"solver": {"c1": {3, 1}, "c2": {3, 0}}, "none": {"c1": {3, 0}, "c2": {3, 0}}},
+		Counts:     map[string]map[string]overallCount{"solver": {"c1": {3, 1, 0}, "c2": {3, 0, 0}}, "none": {"c1": {3, 0, 0}, "c2": {3, 0, 0}}},
 		Boards:     map[string]map[string][]string{"tokens": {"c1": {"solver"}}, "time": {"c1": {"solver"}}},
 	})
 	got := map[string]overallRow{}

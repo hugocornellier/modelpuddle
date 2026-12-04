@@ -415,16 +415,20 @@ type roundsModel struct {
 	V2Complete         bool     `json:"v2_complete"`
 	V2Score            *float64 `json:"v2_score,omitempty"`
 	V2Place            int      `json:"v2_place,omitempty"`
-	// The first-try record over the model's board runs (every round): logged, never scored.
-	// On harnesses without a repair round attempt 1 is the result.
+	// The first-try record over the model's board runs (every round). On harnesses without a
+	// repair round attempt 1 is the result. RepairedSolves are the runs solved only after the
+	// repair round; each counts RepairCredit in the Score (a first-try solve counts 1).
 	FirstTrySolved int     `json:"first_try_solved"`
 	FirstTryRuns   int     `json:"first_try_runs"`
 	FirstTryRate   float64 `json:"first_try_solve_rate"`
 	RepairedRuns   int     `json:"repaired_runs"`
+	RepairedSolves int     `json:"repaired_solves"`
+	RepairCredit   float64 `json:"repair_credit"`
 }
 
 func (m *roundsModel) setFirstTry(f firstTry) {
 	m.FirstTrySolved, m.FirstTryRuns, m.FirstTryRate, m.RepairedRuns = f.Solved, f.Graded, f.Percent()/100, f.Repaired
+	m.RepairedSolves, m.RepairCredit = f.RepairedSolved, repairCredit
 }
 
 func (r *rounds) model(name string) (roundsModel, bool) {

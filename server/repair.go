@@ -15,7 +15,8 @@ package main
 //	        trace prefix (attempt 1 as stored) and the report; the same row is requeued
 //	        (repair_state submitted) and graded again (repair_state graded).
 //
-// The Score and boards read the row's status, which after a repair is attempt 2's grade.
+// The Score and boards read the row's status, which after a repair is attempt 2's grade; a run
+// solved only after the repair counts repairCredit in the Score instead of 1 (repairedSolve).
 // Attempt 1's grade stays in the attempt1_* columns (first-try solve rate). A repair that
 // never comes back leaves the run failed, as attempt 1 was graded; after repairWindow the
 // offer is closed (repair_state reads expired).
@@ -408,6 +409,7 @@ func addRepairFields(response map[string]any, r runResult) {
 		return
 	}
 	response["repair_state"] = state
+	response["repaired_solve"] = state == "graded" && r.Status == "passed"
 	response["attempt"] = 1
 	if state == "submitted" || state == "graded" {
 		response["attempt"] = 2
@@ -468,7 +470,10 @@ func (a *app) repairFacts(r repairColumns, harness, status, challengeID string, 
 	case "submitted":
 		f.State, f.StateDetail = "waiting for the grader", "the repaired run is queued; its grade will be the result"
 	case "graded":
-		f.State, f.StateDetail = "used", "the result above is the repaired run's: the Score counts a run solved after at most one repair round"
+		f.State, f.StateDetail = "used", "the result above is the repaired run's: still failing after the repair, so it counts 0 in the Score"
+		if status == "passed" {
+			f.StateDetail = repairedSolveText + ": the result above is the repaired run's"
+		}
 	}
 	if state == "submitted" || state == "graded" {
 		if showReport {
@@ -484,18 +489,21 @@ func (a *app) repairFacts(r repairColumns, harness, status, challengeID string, 
 	return f
 }
 
+// repairedSolveText is what a run page says about a run solved only after the repair round.
+var repairedSolveText = "solved after one repair (counts " + creditText(repairCredit) + ")"
+
 // firstTry is a model's first-try record over its board runs: the runs solved on attempt 1
-// (a run on a harness without a repair round has only attempt 1) and how many of its runs
-// went through a repair round. It is logged on the profile and in /api/rounds; the Score
-// uses the post-repair result only.
+// (a run on a harness without a repair round has only attempt 1), how many of its runs went
+// through a repair round, and how many were solved only after it (RepairedSolved, each counting
+// repairCredit in the Score). It is shown on the profile and in /api/rounds.
 type firstTry struct {
-	Solved, Graded, Repaired int
+	Solved, Graded, Repaired, RepairedSolved int
 }
 
 // firstTryCounts reads every model's first-try record over the board runs (whose result is
 // in: a run waiting for its repair's grade is not counted yet).
 func firstTryCounts(db *sql.DB) (map[string]firstTry, error) {
-	rows, e := db.Query(`SELECT r.model_name,count(*),COALESCE(sum(COALESCE(r.attempt1_status,r.status)='passed'),0),COALESCE(sum(r.repair_state='graded'),0) FROM runs r WHERE r.status IN ('passed','failed') AND ` + boardRuns("r") + ` GROUP BY r.model_name`)
+	rows, e := db.Query(`SELECT r.model_name,count(*),COALESCE(sum(COALESCE(r.attempt1_status,r.status)='passed'),0),COALESCE(sum(r.repair_state='graded'),0),COALESCE(sum(` + repairedSolve + `),0) FROM runs r WHERE r.status IN ('passed','failed') AND ` + boardRuns("r") + ` GROUP BY r.model_name`)
 	if e != nil {
 		return nil, e
 	}
@@ -504,7 +512,7 @@ func firstTryCounts(db *sql.DB) (map[string]firstTry, error) {
 	for rows.Next() {
 		var name string
 		var f firstTry
-		if e = rows.Scan(&name, &f.Graded, &f.Solved, &f.Repaired); e != nil {
+		if e = rows.Scan(&name, &f.Graded, &f.Solved, &f.Repaired, &f.RepairedSolved); e != nil {
 			return nil, e
 		}
 		out[name] = f

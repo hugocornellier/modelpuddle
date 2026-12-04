@@ -310,6 +310,9 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	outcomeWords := outcomeOf(status, errorCode, pp, pt, hp, ht, suiteSize(a.db, challengeID), edits)
 	result, resultDetail := outcomeWords.Result, outcomeWords.Detail
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
+	if status == "passed" && rep.state.String == "graded" && rep.status.String != "passed" && benchHarnesses[harness].Repair != nil {
+		verdict += " · " + repairedSolveText
+	}
 	// The headline: which model, on which challenge, and how it went.
 	outcome := status
 	if (status == "passed" || status == "failed") && inferenceMS.Valid {

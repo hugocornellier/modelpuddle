@@ -631,6 +631,11 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	if result.HiddenTotal.Valid {
 		response["hidden_result"] = map[string]any{"passed": result.HiddenPassed.Int64, "total": result.HiddenTotal.Int64}
 	}
+	if result.Track == "benchmark" && (status == "passed" || status == "failed") {
+		// What the run counts in the Score: 1 solved on the first try, repairCredit solved after
+		// the repair round, 0 not solved (an open repair offer counts its failed first try).
+		response["credit"] = runCredit(status == "passed", result.RepairState.String == "graded" && result.Attempt1Status.String != "passed")
+	}
 	addRepairFields(response, result)
 	jsonReply(w, 200, response)
 }

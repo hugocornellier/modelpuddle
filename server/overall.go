@@ -17,8 +17,10 @@ import (
 //
 //	score = 100 × S × (1 - efficiencyShare + efficiencyShare × E)
 //
-// S is the solve rate, the mean over challenges of the model's pass rate on each
-// (passRateScore / 100). Each challenge weighs the same, whatever its seed count. Only graded
+// S is the solve rate, the mean over challenges of the model's mean credit per run on each
+// (passRateScore / 100): a run solved on the first try counts 1, a run solved only after the
+// repair round (harness 0.3.0 on) repairCredit, an unsolved run 0; on an older harness that is
+// the pass rate. Each challenge weighs the same, whatever its seed count. Only graded
 // runs count: passed or failed, which a benchmark run is only when it ended done, cap_hit or
 // timeout (benchEndReasons); a run that ended in an error is never uploaded, and one the grader
 // could not grade is not passed or failed. E is the efficiency, 0 to 1 (efficiency): the
@@ -70,8 +72,46 @@ const (
 	maxShownHundredths                  = 9999                 // 99.99: a score never shows 100.00
 )
 
-// overallCount is one model's graded and solved board runs on one challenge.
-type overallCount struct{ Graded, Solved int }
+// overallCount is one model's graded and solved board runs on one challenge, and how many of
+// the solved ones were solved only after the repair round (Repaired, part of Solved).
+type overallCount struct{ Graded, Solved, Repaired int }
+
+// repairCredit is what a run solved only after the repair round counts in the Score, where a
+// run solved on the first try counts 1 and an unsolved run 0. A harness without a repair round
+// has no repaired runs, so its runs count 1 or 0 as before.
+const repairCredit = 0.75
+
+// repairedSolve is the SQL test for a board run solved only after the repair round: it passed,
+// its repair was graded, and its first try had not passed (a repair is only offered on a
+// failed first try, so the last part only guards the data).
+const repairedSolve = `(r.status='passed' AND r.repair_state='graded' AND COALESCE(r.attempt1_status,'')<>'passed')`
+
+// runCredit is one graded run's credit: 1 solved on the first try, repairCredit solved after
+// the repair round, 0 not solved.
+func runCredit(passed, repaired bool) float64 {
+	switch {
+	case !passed:
+		return 0
+	case repaired:
+		return repairCredit
+	}
+	return 1
+}
+
+// Credit is the summed credit of the runs: each first-try solve 1, each repaired solve
+// repairCredit.
+func (x overallCount) Credit() float64 {
+	return float64(x.Solved-x.Repaired) + repairCredit*float64(x.Repaired)
+}
+
+// CreditRate is the mean credit per graded run, 0 to 1 (0 with none): the challenge's share of
+// the Score's base.
+func (x overallCount) CreditRate() float64 {
+	if x.Graded == 0 {
+		return 0
+	}
+	return x.Credit() / float64(x.Graded)
+}
 
 // overallInput is what the score needs: the challenges, every model's run counts per
 // challenge, and each challenge board's ranked models in order, per ranking key
@@ -95,6 +135,7 @@ type overallRow struct {
 	Model, URL              string
 	Think, Current          bool
 	Solved, Graded, Covered int
+	Repaired                int // of Solved, the runs solved only after the repair round (each counts repairCredit)
 	Total                   int // challenges in the scope
 	SolveRate               float64
 	Compute, Speed, Score   float64 // compute and speed are the ratings, 0 to 1
@@ -229,10 +270,10 @@ func efficiency(seconds, tflop, gb float64) float64 {
 func efficiencyFactor(e float64) float64 { return 1 - efficiencyShare + efficiencyShare*e }
 
 // scoreMeaning says what an overall score is, in the score's tooltip and on the profile.
-const scoreMeaning = "solve rate (per-challenge average, each challenge weighs the same) first; speed, compute and peak memory move it by up to 10%; max 99.99"
+var scoreMeaning = "solve rate (per-challenge average, each challenge weighs the same; a solve after the repair round counts " + creditText(repairCredit) + ") first; speed, compute and peak memory move it by up to 10%; max 99.99"
 
 // challengeScoreMeaning says what the score is on one challenge's bench board.
-const challengeScoreMeaning = "solve rate on this challenge first; its speed, compute and peak memory there move it by up to 10%; max 99.99"
+var challengeScoreMeaning = "solve rate on this challenge (a solve after the repair round counts " + creditText(repairCredit) + ") first; its speed, compute and peak memory there move it by up to 10%; max 99.99"
 
 // placeTitle explains a place in its tooltip.
 func placeTitle(tied bool) string {
@@ -401,6 +442,22 @@ func typicalTitle(n, total int) string {
 // TimeTitle is the typical time's tooltip.
 func (x overallRow) TimeTitle() string { return typicalTitle(x.TimeChallenges, x.Total) }
 
+// RepairNote is the Solved cell's tooltip when some solves needed the repair round, "" when
+// none did.
+func (x overallRow) RepairNote() string { return repairNote(x.Repaired) }
+
+// repairNote says how many of a count's solves came after the repair round and what they
+// count: "2 solved after the repair round, each counting 0.75 in the Score".
+func repairNote(repaired int) string {
+	if repaired == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d solved after the repair round, each counting %s in the Score", repaired, creditText(repairCredit))
+}
+
+// creditText shows a credit without trailing zeros: 1, 0.75, 0.
+func creditText(c float64) string { return strconv.FormatFloat(c, 'f', -1, 64) }
+
 // computeMeaning is the Compute column's header tooltip on the overall boards.
 const computeMeaning = "typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge's median solved run, in nominal compute (2 × active parameters × tokens; part of the Score's efficiency)"
 
@@ -460,6 +517,7 @@ func overallScores(in overallInput) []overallRow {
 			}
 			x.Graded += n.Graded
 			x.Solved += n.Solved
+			x.Repaired += n.Repaired
 			if n.Solved == 0 { // not solved: 0 for both
 				computeN++
 				speedN++
@@ -625,7 +683,7 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 	}
 	// The thinking tag follows what the runs showed (thinking_seen), as on the boards. The hidden
 	// tests passed (hiddenCredit) order equal scores.
-	rows, e = a.db.Query(`SELECT r.challenge_id,r.model_name,count(*),COALESCE(sum(r.status='passed'),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL),`+hiddenCredit+`,COALESCE(max(s.size),0) FROM runs r LEFT JOIN (SELECT challenge_id,max(hidden_total) AS size FROM runs WHERE hidden_total>0 GROUP BY challenge_id) s ON s.challenge_id=r.challenge_id WHERE r.status IN ('passed','failed') AND `+where+` GROUP BY r.challenge_id,r.model_name`, args...)
+	rows, e = a.db.Query(`SELECT r.challenge_id,r.model_name,count(*),COALESCE(sum(r.status='passed'),0),COALESCE(sum(`+repairedSolve+`),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL),`+hiddenCredit+`,COALESCE(max(s.size),0) FROM runs r LEFT JOIN (SELECT challenge_id,max(hidden_total) AS size FROM runs WHERE hidden_total>0 GROUP BY challenge_id) s ON s.challenge_id=r.challenge_id WHERE r.status IN ('passed','failed') AND `+where+` GROUP BY r.challenge_id,r.model_name`, args...)
 	if e != nil {
 		return in, e
 	}
@@ -634,7 +692,7 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 		var n overallCount
 		var think, params bool
 		var credit, suite int64
-		if e = rows.Scan(&challenge, &model, &n.Graded, &n.Solved, &think, &params, &credit, &suite); e != nil {
+		if e = rows.Scan(&challenge, &model, &n.Graded, &n.Solved, &n.Repaired, &think, &params, &credit, &suite); e != nil {
 			rows.Close()
 			return in, e
 		}

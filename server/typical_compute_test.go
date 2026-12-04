@@ -45,7 +45,7 @@ func TestTypicalComputeGeometricMean(t *testing.T) {
 	// shows n/a, size unknown), and one that solved only some challenges is over those.
 	rows := overallScores(overallInput{
 		Challenges:    []string{"c1", "c2"},
-		Counts:        map[string]map[string]overallCount{"part": {"c1": {3, 3}, "c2": {3, 0}}, "mystery": {"c1": {3, 3}, "c2": {3, 3}}},
+		Counts:        map[string]map[string]overallCount{"part": {"c1": {3, 3, 0}, "c2": {3, 0, 0}}, "mystery": {"c1": {3, 3, 0}, "c2": {3, 3, 0}}},
 		Boards:        map[string]map[string][]string{"compute": {"c1": {"part"}}},
 		HasParams:     map[string]bool{"part": true},
 		SolvedCompute: map[string]map[string][]int64{"part": {"c1": {8e12, 9e12, 7e12}}},
@@ -74,12 +74,12 @@ func TestTypicalComputeLeanerOnMostChallenges(t *testing.T) {
 	for _, c := range []string{"c1", "c2", "c3", "c4", "c5", "c6"} {
 		challenges = append(challenges, c)
 		flops["lean"][c], flops["heavy"][c] = []int64{10e12}, []int64{20e12, 20e12, 20e12}
-		counts["lean"][c], counts["heavy"][c] = overallCount{3, 3}, overallCount{3, 3}
+		counts["lean"][c], counts["heavy"][c] = overallCount{3, 3, 0}, overallCount{3, 3, 0}
 	}
 	challenges = append(challenges, "c7")
 	flops["lean"]["c7"] = []int64{300e12, 300e12, 300e12, 300e12, 300e12, 300e12, 300e12}
 	flops["heavy"]["c7"] = []int64{300e12}
-	counts["lean"]["c7"], counts["heavy"]["c7"] = overallCount{7, 7}, overallCount{3, 3}
+	counts["lean"]["c7"], counts["heavy"]["c7"] = overallCount{7, 7, 0}, overallCount{3, 3, 0}
 	pooled := func(model string) int64 {
 		var all []int64
 		for _, f := range flops[model] {

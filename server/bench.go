@@ -948,6 +948,7 @@ type benchRun struct {
 	quiet                                             sql.NullBool
 	sampler, samplerSHA                               sql.NullString
 	thinkingSeen                                      sql.NullBool
+	repaired                                          bool // solved only after the repair round (repairedSolve)
 }
 
 type benchRow struct {
@@ -958,6 +959,7 @@ type benchRow struct {
 	ThinkingSeen                      bool // a run in the row has thinking text: a challenge page shows the thinking tag (/bench leaves it out)
 	Solved, Runs, Players, Challenges int
 	RowCoverage                       string // "this setup ran 5 of 7 challenges" when the row covers fewer than its model
+	Repaired                          int    // of Solved, the runs solved only after the repair round (each counts repairCredit)
 	Rate, Percent                     string
 	ScoreText, Provisional            string // the model's overall score, and why it is not ranked
 	ProvisionalDetail                 string // the same, challenge by challenge, as on the profile
@@ -983,6 +985,9 @@ type benchRow struct {
 	typicalCompute, tokensPerSolve    int64 // -1: no solves (compute: none with a parameter count)
 	bestTokens                        int64
 }
+
+// RepairNote is the solved cell's tooltip when some of the row's solves needed the repair round.
+func (x benchRow) RepairNote() string { return repairNote(x.Repaired) }
 
 // PlaceTitle words the place cell's tooltip as on the home page.
 func (x benchRow) PlaceTitle() string { return placeTitle(x.Tied) }
@@ -1039,7 +1044,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 		}
 	}
 	scope += harnessCounted("r")
-	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen,r.compute_flops FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
+	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen,r.compute_flops,COALESCE(`+repairedSolve+`,0) FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -1059,7 +1064,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 	var order []string
 	for rows.Next() {
 		var x benchRun
-		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet, &x.sampler, &x.samplerSHA, &x.thinkingSeen, &x.flops); e != nil {
+		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet, &x.sampler, &x.samplerSHA, &x.thinkingSeen, &x.flops, &x.repaired); e != nil {
 			return nil, e
 		}
 		if !x.samplerSHA.Valid && x.sampler.Valid { // a run stored before migration 020
@@ -1079,6 +1084,9 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 		g.row.Runs++
 		if x.status == "passed" {
 			g.row.Solved++
+			if x.repaired {
+				g.row.Repaired++
+			}
 			g.tokens = append(g.tokens, x.tokens)
 			if x.flops.Valid {
 				g.flops[x.challenge] = append(g.flops[x.challenge], x.flops.Int64)
@@ -1452,7 +1460,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 var errBadBenchQuery = errors.New("invalid preset")
 
 const benchTableBody = `{{if and (not .BenchBoard) (eq .Preset "guided")}}<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands"><span class="ps">$ </span>puddle bench --preset guided \
-  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{if .Overall}}{{scoreMeaning}}{{else}}{{challengeScoreMeaning}}{{end}}">Score</th><th>Solved</th><th title="{{if .Overall}}{{typicalMeaning}}{{else}}median inference of a quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score){{end}}">Speed</th><th title="{{if .Overall}}{{computeMeaning}}{{else}}median nominal compute of a solved run (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score){{end}}">Compute</th><th title="{{peakMeaning}}">Peak memory</th><th>Quant</th>{{if not .BenchHardware}}<th>Hardware</th>{{end}}</tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{$.BenchColumns}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line">{{badge .Badge}}<a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if and (not $.Overall) .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{cids .ProvisionalDetail}}</small>{{end}}{{with .RowCoverage}}<small class="row-coverage">{{.}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{if not $.Overall}}{{.TypicalTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating {{.SpeedText}}</small>{{else if .TimeChallenges}}<span title="{{.TimeTitle}}">{{.TypicalTime}}</span><small title="{{.TimeTitle}}">avg per solve</small>{{else}}{{.TypicalTime}}{{end}}</td><td class="mono">{{if eq .TypicalCompute "n/a, size unknown"}}<span class="muted" title="{{noActiveParams}}, so the model's compute cannot be worked out">{{.TypicalCompute}}</span>{{else if eq .TypicalCompute "no solves"}}{{.TypicalCompute}}{{else if $.Overall}}<span title="{{.ComputeTitle}}">{{.TypicalCompute}}</span><small title="{{.ComputeTitle}}">avg per solve</small>{{else}}~{{.TypicalCompute}}<small>per solve</small>{{end}}{{if $.Overall}}{{else if .ComputeText}}<small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating {{.ComputeText}}</small>{{else}}<small class="size-unknown" title="{{noActiveParams}}">no compute rating</small>{{end}}</td><td class="mono">{{template "peak" .Peak}}</td><td class="quant mono">{{.Quant}}</td>{{if not $.BenchHardware}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{$.BenchColumns}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div>{{with .BenchHardware}}<p class="board-explanation board-common">All runs on {{.}}.</p>{{end}}{{end}}`
+  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{if .Overall}}{{scoreMeaning}}{{else}}{{challengeScoreMeaning}}{{end}}">Score</th><th>Solved</th><th title="{{if .Overall}}{{typicalMeaning}}{{else}}median inference of a quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score){{end}}">Speed</th><th title="{{if .Overall}}{{computeMeaning}}{{else}}median nominal compute of a solved run (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score){{end}}">Compute</th><th title="{{peakMeaning}}">Peak memory</th><th>Quant</th>{{if not .BenchHardware}}<th>Hardware</th>{{end}}</tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{$.BenchColumns}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line">{{badge .Badge}}<a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if and (not $.Overall) .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{cids .ProvisionalDetail}}</small>{{end}}{{with .RowCoverage}}<small class="row-coverage">{{.}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary"{{with .RepairNote}} title="{{.}}"{{end}}>{{.Percent}} solved</span></td><td class="mono">{{if not $.Overall}}{{.TypicalTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating {{.SpeedText}}</small>{{else if .TimeChallenges}}<span title="{{.TimeTitle}}">{{.TypicalTime}}</span><small title="{{.TimeTitle}}">avg per solve</small>{{else}}{{.TypicalTime}}{{end}}</td><td class="mono">{{if eq .TypicalCompute "n/a, size unknown"}}<span class="muted" title="{{noActiveParams}}, so the model's compute cannot be worked out">{{.TypicalCompute}}</span>{{else if eq .TypicalCompute "no solves"}}{{.TypicalCompute}}{{else if $.Overall}}<span title="{{.ComputeTitle}}">{{.TypicalCompute}}</span><small title="{{.ComputeTitle}}">avg per solve</small>{{else}}~{{.TypicalCompute}}<small>per solve</small>{{end}}{{if $.Overall}}{{else if .ComputeText}}<small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating {{.ComputeText}}</small>{{else}}<small class="size-unknown" title="{{noActiveParams}}">no compute rating</small>{{end}}</td><td class="mono">{{template "peak" .Peak}}</td><td class="quant mono">{{.Quant}}</td>{{if not $.BenchHardware}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{$.BenchColumns}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div>{{with .BenchHardware}}<p class="board-explanation board-common">All runs on {{.}}.</p>{{end}}{{end}}`
 
 const customListBody = `<section><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a class="cid" href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet.</p>{{end}}</div></section>`
 

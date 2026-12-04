@@ -20,7 +20,8 @@ import (
 // narrow: challenge-to-challenge variation is the larger noise source.
 //
 // Resampling the seeds of a challenge where the model passed s of n is the same as counting
-// the passes in n draws of a seed index below n, so the counts are all the bootstrap needs.
+// the passes in n draws of a seed index below n, so the counts are all the bootstrap needs; a
+// solve after the repair round is drawn the same way and counts repairCredit (passRateScore).
 // The RNG seeds are fixed, so a page shows the same interval until its runs change, and each
 // model draws its seeds from its own stream, so adding a model leaves the others' intervals.
 // The efficiency is not redrawn: each resampled solve rate is multiplied by the model's
@@ -36,14 +37,16 @@ type scoreStats struct {
 	RankLow, RankHigh int     // 95% range of its rank among the ranked models; 0 when not ranked
 }
 
-// passRateScore is the Score: 100 × the mean over the challenges the model has graded runs on
-// of its pass rate there, each challenge weighing the same whatever its seed count, and how
-// many challenges that is.
+// passRateScore is the Score's base: 100 × the mean over the challenges the model has graded
+// runs on of its mean credit per run there (overallCount.CreditRate: a first-try solve 1, a
+// solve after the repair round repairCredit, no solve 0), each challenge weighing the same
+// whatever its seed count, and how many challenges that is. On a harness without a repair
+// round the credit rate is the pass rate.
 func passRateScore(counts map[string]overallCount, challenges []string) (float64, int) {
 	sum, n := 0.0, 0
 	for _, c := range challenges {
 		if x := counts[c]; x.Graded > 0 {
-			sum += float64(x.Solved) / float64(x.Graded)
+			sum += x.CreditRate()
 			n++
 		}
 	}
@@ -53,18 +56,25 @@ func passRateScore(counts map[string]overallCount, challenges []string) (float64
 	return 100 * sum / float64(n), n
 }
 
-// resampledRate draws n seeds with replacement from s passes in n and returns the pass rate.
+// resampledRate draws n seeds with replacement from the n graded runs and returns their mean
+// credit: seeds below Solved-Repaired are first-try solves (1), the next Repaired are solves
+// after the repair round (repairCredit), the rest unsolved (0). A run set of one kind only
+// always resamples to itself, so it draws nothing.
 func resampledRate(rng *rand.Rand, x overallCount) float64 {
-	if x.Solved == 0 || x.Solved == x.Graded {
-		return float64(x.Solved) / float64(x.Graded)
+	first := x.Solved - x.Repaired
+	if first == x.Graded || x.Repaired == x.Graded || x.Solved == 0 {
+		return x.CreditRate()
 	}
-	passed := 0
+	sum := 0.0
 	for range x.Graded {
-		if rng.IntN(x.Graded) < x.Solved {
-			passed++
+		switch i := rng.IntN(x.Graded); {
+		case i < first:
+			sum++
+		case i < x.Solved:
+			sum += repairCredit
 		}
 	}
-	return float64(passed) / float64(x.Graded)
+	return sum / float64(x.Graded)
 }
 
 // percentile is the nearest-rank q-th percentile of sorted values.
@@ -187,7 +197,7 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 		fmt.Fprintf(&key, "\x00%q %t %t %v", m, ranked[m], ok, f)
 		for _, c := range challenges {
 			x := counts[m][c]
-			fmt.Fprintf(&key, " %d/%d", x.Solved, x.Graded)
+			fmt.Fprintf(&key, " %d/%d/%d", x.Solved, x.Repaired, x.Graded)
 		}
 	}
 	k := key.String()

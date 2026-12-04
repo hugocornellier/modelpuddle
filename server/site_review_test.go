@@ -17,7 +17,7 @@ func TestAboutPageAndLeaderboardPage(t *testing.T) {
 			t.Errorf("/about lacks #%s", id)
 		}
 	}
-	if !strings.Contains(page, "<title>About · ModelPuddle</title>") || !strings.Contains(page, "Score puts solving first: its base is the percentage of runs solved, averaged over the challenges so each counts the same. Efficiency then moves it by at most 10% of its value: the least efficient model keeps 90% of its solve rate") {
+	if !strings.Contains(page, "<title>About · ModelPuddle</title>") || !strings.Contains(page, "Score puts solving first: its base is the percentage of runs solved, averaged over the challenges so each counts the same. A task solved on the first try counts 1, solved after the one <a href=\"#repair\">repair</a> counts 0.75, and not solved 0. Efficiency then moves it by at most 10% of its value: the least efficient model keeps 90% of its solve rate") {
 		t.Error("/about needs its title and the score formula")
 	}
 	if !strings.Contains(page, `<a href="/about" aria-current="page">About</a>`) || !strings.Contains(env.get("/"), `<a href="/about" >About</a>`) {
