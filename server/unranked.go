@@ -150,7 +150,7 @@ func importUnranked(db *sql.DB, path string, yes bool, out io.Writer) error {
 			action = "update"
 		}
 		var benched int
-		if e = tx.QueryRow("SELECT count(*) FROM runs r WHERE r.model_name=? AND r.status IN ('passed','failed') AND "+boardRuns("r"), u.Model).Scan(&benched); e != nil {
+		if e = tx.QueryRow("SELECT count(*) FROM runs r WHERE r.model_name=? AND r.status IN ('passed','failed') AND "+boardRunsAll("r"), u.Model).Scan(&benched); e != nil {
 			return e
 		}
 		note := ""
@@ -194,7 +194,7 @@ func importUnranked(db *sql.DB, path string, yes bool, out io.Writer) error {
 // unrankedModels lists the tested, not ranked models, newest test first. A model with a graded
 // run on the minimal benchmark board is left out: once it is benched it is on the board instead.
 func (a *app) unrankedModels() ([]unrankedModel, error) {
-	rows, e := a.db.Query("SELECT u.model,u.quant,u.tested,u.reason,u.status,u.detail FROM unranked_models u WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.model_name=u.model AND r.status IN ('passed','failed') AND " + boardRuns("r") + ") ORDER BY u.tested DESC,u.model")
+	rows, e := a.db.Query("SELECT u.model,u.quant,u.tested,u.reason,u.status,u.detail FROM unranked_models u WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.model_name=u.model AND r.status IN ('passed','failed') AND " + boardRunsAll("r") + ") ORDER BY u.tested DESC,u.model")
 	if e != nil {
 		return nil, e
 	}

@@ -170,7 +170,7 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Best results: the player's fewest-token passing run on each challenge's board.
-	bestRows, err := a.db.Query(`WITH ranked AS (SELECT r.id,r.challenge_id,c.title,r.model_name,r.tokens_total,r.inference_ms,r.inference_source,ROW_NUMBER() OVER (PARTITION BY r.challenge_id ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS n FROM runs r JOIN challenges c ON c.id=r.challenge_id WHERE r.user_id=? AND r.status='passed' AND `+boardRuns("r")+`) SELECT id,challenge_id,title,model_name,tokens_total,inference_ms,inference_source FROM ranked WHERE n=1 ORDER BY challenge_id`, id)
+	bestRows, err := a.db.Query(`WITH ranked AS (SELECT r.id,r.challenge_id,c.title,r.model_name,r.tokens_total,r.inference_ms,r.inference_source,ROW_NUMBER() OVER (PARTITION BY r.challenge_id ORDER BY r.tokens_total,r.human_turns,r.submitted_at,r.id) AS n FROM runs r JOIN challenges c ON c.id=r.challenge_id WHERE r.user_id=? AND r.status='passed' AND `+a.boardRuns("r")+`) SELECT id,challenge_id,title,model_name,tokens_total,inference_ms,inference_source FROM ranked WHERE n=1 ORDER BY challenge_id`, id)
 	if err != nil {
 		fail(w, 500, "profile unavailable")
 		return

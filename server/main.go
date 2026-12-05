@@ -40,6 +40,7 @@ type app struct {
 	pending  map[string]authPending
 	limits   map[string]bucket
 	commands commandRunner
+	effort   effortCache // the reasoning effort picks (effort.go), under mu
 }
 
 func main() {

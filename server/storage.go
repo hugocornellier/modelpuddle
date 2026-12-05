@@ -39,8 +39,9 @@ func mkdirSharedTemp(parent, prefix string) (string, error) {
 	return "", errors.New("could not allocate unique shared directory")
 }
 
-// errDuplicateRun is a bench run whose user, challenge, model, thinking, prompt, seed and harness
-// match a run already stored and not rejected (the runs_bench_seed index).
+// errDuplicateRun is a bench run whose user, challenge, model, thinking, prompt, seed, harness
+// and reasoning effort match a run already stored and not rejected (the runs_bench_seed index).
+// Since the index has an expression (migration 030), SQLite names the index, not the columns.
 var errDuplicateRun = errors.New("duplicate bench run")
 
 // errBenchQueueFull is a queued bench run whose user already has maxQueuedBench benchmark runs
@@ -99,8 +100,8 @@ func storeRun(c config, db *sql.DB, challengeID, userID, status, mode string, tr
 	if s.EndReason != "" {
 		endReason = s.EndReason
 	}
-	result, e := tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,sampler_sha256,completed_at,error_code,machine_quiet,machine,thinking_seen,peak_mem_bytes,peak_mem_vram_bytes,peak_mem_context,peak_mem_num_ctx) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT ? OR (SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued')<?", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, b.samplerSHA, completed, errorCode, b.machineQuiet, b.machine, s.ThinkingSeen, peakSize, peakVRAM, peakContext, peakNumCtx, s.Bench && status == "queued", userID, maxQueuedBench)
-	if e != nil && s.Bench && strings.Contains(e.Error(), "UNIQUE constraint failed: runs.user_id") {
+	result, e := tx.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,inference_ms,inference_source,hardware,think,total_params,active_params,model_bytes,track,bench,preset_id,preset_sha256,seed,end_reason,engine_version,cli_version,think_setting,sampler,sampler_sha256,completed_at,error_code,machine_quiet,machine,thinking_seen,peak_mem_bytes,peak_mem_vram_bytes,peak_mem_context,peak_mem_num_ctx,think_effort,think_default) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT ? OR (SELECT COUNT(*) FROM runs WHERE user_id=? AND track='benchmark' AND status='queued')<?", runID, challengeID, userID, status, mode, s.In, s.Out, s.Total, s.Turns, s.Model, s.Quant, s.Digest, s.Harness, submitted, s.Inference.MS, s.Inference.Source, s.Hardware, s.Think, s.TotalParams, s.ActiveParams, s.ModelBytes, b.track, s.Bench, b.presetID, b.presetSHA, b.seed, endReason, b.engine, b.cli, s.ThinkSetting, b.sampler, b.samplerSHA, completed, errorCode, b.machineQuiet, b.machine, s.ThinkingSeen, peakSize, peakVRAM, peakContext, peakNumCtx, s.ThinkEffort, s.ThinkDefault, s.Bench && status == "queued", userID, maxQueuedBench)
+	if e != nil && s.Bench && strings.Contains(e.Error(), "UNIQUE constraint failed") && (strings.Contains(e.Error(), "runs_bench_seed") || strings.Contains(e.Error(), "runs.user_id")) {
 		return "", errDuplicateRun
 	}
 	if e != nil {

@@ -410,6 +410,7 @@ func submitRepair(c config, db *sql.DB, userID, id string, trace, patch []byte, 
 		return submissionError{code: "server_error", stage: "repair commit", err: e}
 	}
 	runNudges.Delete(c.dataDir + "\x00" + up.RunID) // the trace changed
+	runThinking.Delete(c.dataDir + "\x00" + up.RunID)
 	return nil
 }
 
@@ -529,8 +530,8 @@ type firstTry struct {
 
 // firstTryCounts reads every model's first-try record over the board runs (whose result is
 // in: a run waiting for its repair's grade is not counted yet).
-func firstTryCounts(db *sql.DB) (map[string]firstTry, error) {
-	rows, e := db.Query(`SELECT r.model_name,count(*),COALESCE(sum(COALESCE(r.attempt1_status,r.status)='passed'),0),COALESCE(sum(r.repair_state='graded'),0),COALESCE(sum(` + repairedSolve + `),0) FROM runs r WHERE r.status IN ('passed','failed') AND ` + boardRuns("r") + ` GROUP BY r.model_name`)
+func (a *app) firstTryCounts() (map[string]firstTry, error) {
+	rows, e := a.db.Query(`SELECT r.model_name,count(*),COALESCE(sum(COALESCE(r.attempt1_status,r.status)='passed'),0),COALESCE(sum(r.repair_state='graded'),0),COALESCE(sum(` + repairedSolve + `),0) FROM runs r WHERE r.status IN ('passed','failed') AND ` + a.boardRuns("r") + ` GROUP BY r.model_name`)
 	if e != nil {
 		return nil, e
 	}

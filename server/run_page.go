@@ -159,7 +159,7 @@ func (a *app) runRank(challengeID, runID, order string) (int, error) {
 	if !ok {
 		return 0, fmt.Errorf("unknown ranking %q", order)
 	}
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+category.Filter+`) SELECT id FROM best WHERE model_rank=1 ORDER BY `+category.Order, challengeID)
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND `+a.boardRuns("r")+category.Filter+`) SELECT id FROM best WHERE model_rank=1 ORDER BY `+category.Order, challengeID)
 	if e != nil {
 		return 0, e
 	}
@@ -187,12 +187,12 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	var inferenceSource, hardware sql.NullString
 	var think bool
 	var track, errorCode string
-	var presetID, presetSHA, endReason, engine, cliVersion, thinkSetting, sampler, machine sql.NullString
+	var presetID, presetSHA, endReason, engine, cliVersion, thinkSetting, sampler, machine, thinkEffort, thinkDefault sql.NullString
 	var machineQuiet sql.NullBool
 	var thinkUsed bool // thinking text seen; runs from before that was recorded fall back to the think flag
 	var seed sql.NullInt64
 	var rep repairColumns
-	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine,COALESCE(r.thinking_seen,r.think),r.repair_state,r.repair_report,r.repair_offered_at,r.attempt1_status,COALESCE(r.attempt1_error_code,''),r.attempt1_public_passed,r.attempt1_public_total,r.attempt1_hidden_passed,r.attempt1_hidden_total,r.attempt1_tokens_total,r.attempt1_inference_ms FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine, &thinkUsed, &rep.state, &rep.report, &rep.offeredAt, &rep.status, &rep.errorCode, &rep.pp, &rep.pt, &rep.hp, &rep.ht, &rep.tokens, &rep.inferenceMS)
+	e := a.db.QueryRow(`SELECT u.name,u.demo,r.user_id,r.challenge_id,r.model_name,r.model_quant,r.status,r.mode,r.harness_version,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,r.inference_ms,r.inference_source,r.hardware,r.think,r.total_params,r.active_params,r.compute_flops,r.model_bytes,r.track,COALESCE(r.error_code,''),r.preset_id,r.preset_sha256,r.seed,r.end_reason,r.engine_version,r.cli_version,r.think_setting,r.sampler,r.machine_quiet,r.machine,COALESCE(r.thinking_seen,r.think),r.repair_state,r.repair_report,r.repair_offered_at,r.attempt1_status,COALESCE(r.attempt1_error_code,''),r.attempt1_public_passed,r.attempt1_public_total,r.attempt1_hidden_passed,r.attempt1_hidden_total,r.attempt1_tokens_total,r.attempt1_inference_ms,r.think_effort,r.think_default FROM runs r JOIN users u ON u.id=r.user_id WHERE r.id=?`, id).Scan(&name, &demo, &owner, &challengeID, &model, &quant, &status, &mode, &harness, &in, &out, &total, &turns, &submitted, &pp, &pt, &hp, &ht, &inferenceMS, &inferenceSource, &hardware, &think, &totalParams, &activeParams, &flops, &modelBytes, &track, &errorCode, &presetID, &presetSHA, &seed, &endReason, &engine, &cliVersion, &thinkSetting, &sampler, &machineQuiet, &machine, &thinkUsed, &rep.state, &rep.report, &rep.offeredAt, &rep.status, &rep.errorCode, &rep.pp, &rep.pt, &rep.hp, &rep.ht, &rep.tokens, &rep.inferenceMS, &thinkEffort, &thinkDefault)
 	if e == sql.ErrNoRows {
 		a.notFound(w, r)
 		return
@@ -247,6 +247,13 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		if seed.Valid {
 			bench.Seed = fmt.Sprint(seed.Int64)
 		}
+		if thinkEffort.String != "" {
+			bench.Effort = thinkEffort.String
+			bench.EffortDetail = "set with --think-effort"
+			if thinkDefault.String != "" {
+				bench.EffortDetail += "; the model's default is " + thinkDefault.String
+			}
+		}
 		if len(presetSHA.String) == 64 {
 			bench.PresetShort = presetSHA.String[:12]
 			bench.PresetURL = benchURL(challengeID, presetID.String, presetSHA.String)
@@ -272,6 +279,8 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		rankLines = []rankLine{{Label: "not ranked: the run did not pass"}}
 	case !boardRun:
 		rankLines = []rankLine{{Label: "not ranked: the boards count the current minimal prompt only"}}
+	case a.effortShown(challengeID, model) != thinkEffort.String:
+		rankLines = []rankLine{{Label: "not ranked: the boards show this model at " + effortName(a.effortShown(challengeID, model))}}
 	default:
 		for _, category := range rankings {
 			n, e := a.runRank(challengeID, id, category.Key)
