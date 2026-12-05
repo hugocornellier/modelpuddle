@@ -570,7 +570,7 @@ func TestRepairRunsGradedFirst(t *testing.T) {
 	if e != nil || !ok || job.id != v["run_id"] || job.harness != "0.3.0-dev" {
 		t.Fatalf("claimed %+v %v %v, want the 0.3.0-dev run %v", job, ok, e, v["run_id"])
 	}
-	if repairHarnesses() != "('','0.3.0-dev')" {
+	if repairHarnesses() != "('','0.3.0-dev','0.3.1-dev')" {
 		t.Fatalf("repair harnesses: %s", repairHarnesses())
 	}
 }

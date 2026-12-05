@@ -75,6 +75,9 @@ type score struct {
 	// RepairReport is, on a repair upload (attempt 2), the report the server sent for attempt
 	// 1, which the trace must send the model exactly once (validateBench); "" otherwise.
 	RepairReport string
+	// Tools are a bench run's tool.call and tool.result events in trace order, for the
+	// repeated-failure and error_kind checks of harness 0.3.1-dev on (run_records.go).
+	Tools []toolEvent
 }
 
 // replyWindow is one counted reply at trace line Line: its prompt and reply token counts.
@@ -293,6 +296,13 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			}
 		} else if event == "tool.result" {
 			result.LastToolResult = i
+			if bench {
+				result.Tools = append(result.Tools, toolResultEvent(v, i))
+			}
+		} else if event == "tool.call" {
+			if bench {
+				result.Tools = append(result.Tools, toolEvent{Line: i, Call: true, Name: field(v, "name"), Args: v["arguments"]})
+			}
 		} else if event == "user.interrupt" {
 			result.Interrupts++
 		} else if event == "schema" || event == "" {

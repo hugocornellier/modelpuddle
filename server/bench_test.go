@@ -974,8 +974,8 @@ func TestPresetDroppedByNewestHarness(t *testing.T) {
 	env.bench(env.alice, benchOpts{preset: "guided", text: guidedPrompt, patch: []byte(fixPatch)})
 	rules := benchHarnesses["0.2.0-dev"]
 	rules.Presets = map[string]string{"minimal": rules.Presets["minimal"]}
-	benchHarnesses["0.3.0-test"] = rules
-	defer delete(benchHarnesses, "0.3.0-test")
+	benchHarnesses["9.9.9-test"] = rules
+	defer delete(benchHarnesses, "9.9.9-test")
 	a := &app{db: env.db}
 	versions, e := a.presetVersions("abc-001", "guided")
 	if e != nil {
@@ -1068,23 +1068,26 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 			t.Fatal(e)
 		}
 		var c struct {
-			Version    string           `json:"version"`
-			NumCtx     int64            `json:"num_ctx"`
-			NumPredict int64            `json:"num_predict"`
-			Caps       map[string]int64 `json:"caps"`
-			Bench      *struct {
-				Presets               map[string]string `json:"presets"`
-				Nudge                 string            `json:"nudge"`
-				NudgeUntested         string            `json:"nudge_untested"`
-				NudgeEdited           string            `json:"nudge_edited"`
-				NudgeThinkingCall     string            `json:"nudge_thinking_call"`
-				MaxNudges             int64             `json:"max_nudges"`
-				RunTimeoutSeconds     int64             `json:"run_timeout_seconds"`
-				RequestTimeoutSeconds int64             `json:"request_timeout_seconds"`
-				SamplerSource         string            `json:"sampler_source"`
-				Repair                *repairRules      `json:"repair"`
-				TokenCount            string            `json:"token_count"`
-				ReplyCutThinkingChars int64             `json:"reply_cut_thinking_chars"`
+			Version        string           `json:"version"`
+			NumCtx         int64            `json:"num_ctx"`
+			NumPredict     int64            `json:"num_predict"`
+			Caps           map[string]int64 `json:"caps"`
+			WorkspaceAlias string           `json:"workspace_alias"`
+			RunRecords     bool             `json:"run_records"`
+			Bench          *struct {
+				Presets               map[string]string   `json:"presets"`
+				Nudge                 string              `json:"nudge"`
+				NudgeUntested         string              `json:"nudge_untested"`
+				NudgeEdited           string              `json:"nudge_edited"`
+				NudgeThinkingCall     string              `json:"nudge_thinking_call"`
+				MaxNudges             int64               `json:"max_nudges"`
+				RunTimeoutSeconds     int64               `json:"run_timeout_seconds"`
+				RequestTimeoutSeconds int64               `json:"request_timeout_seconds"`
+				SamplerSource         string              `json:"sampler_source"`
+				Repair                *repairRules        `json:"repair"`
+				TokenCount            string              `json:"token_count"`
+				ReplyCutThinkingChars int64               `json:"reply_cut_thinking_chars"`
+				RepeatFailure         *repeatFailureRules `json:"repeat_failure"`
 			} `json:"bench"`
 		}
 		if e = json.Unmarshal(b, &c); e != nil {
@@ -1107,6 +1110,9 @@ func TestHarnessBasesMatchCLIConfigs(t *testing.T) {
 		}
 		if c.Bench != nil && !reflect.DeepEqual(rules.Repair, c.Bench.Repair) {
 			t.Errorf("harness %s: server repair rules %+v, CLI %+v", c.Version, rules.Repair, c.Bench.Repair)
+		}
+		if c.Bench != nil && (!reflect.DeepEqual(rules.RepeatFailure, c.Bench.RepeatFailure) || rules.WorkspaceAlias != c.WorkspaceAlias || rules.RunRecords != c.RunRecords) {
+			t.Errorf("harness %s: server repeat_failure %+v, workspace_alias %q, run_records %v; CLI %+v, %q, %v", c.Version, rules.RepeatFailure, rules.WorkspaceAlias, rules.RunRecords, c.Bench.RepeatFailure, c.WorkspaceAlias, c.RunRecords)
 		}
 	}
 }

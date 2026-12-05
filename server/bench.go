@@ -60,6 +60,7 @@ var harnessBases = map[string]harnessBase{
 	"0.2.4-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.2.5-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.0-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.3.1-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -95,6 +96,16 @@ type benchRules struct {
 	// ReplyCutThinkingChars, from harness 0.3.0-dev, is how many characters of a cut reply's
 	// thinking the reply-cut notice quotes back to the model.
 	ReplyCutThinkingChars int64
+	// RepeatFailure, from harness 0.3.1-dev, is the repeated-failure notice: the Count-th
+	// identical failed tool call in a row gets one sentence added to its result
+	// (run_records.go checks every tool result against it).
+	RepeatFailure *repeatFailureRules
+	// WorkspaceAlias, from harness 0.3.1-dev, is the absolute path the tools read as the
+	// workspace root (run.start workspace_alias); "" on older harnesses.
+	WorkspaceAlias string
+	// RunRecords, from harness 0.3.1-dev, is whether the run records error_kind on every
+	// failed tool.result and engine_managed and runner in run.start (run_records.go).
+	RunRecords bool
 }
 
 // tokenCountNew is the bench rule token_count "new" (the CLI's harness.TokenCountNew).
@@ -215,6 +226,20 @@ var benchRules030 = func() benchRules {
 	return r
 }()
 
+// benchRules031 are the rules of 0.3.1-dev: 0.3.0-dev's, plus the repeated-failure notice,
+// the /workspace alias and the run records (error_kind, engine_managed, runner).
+var benchRules031 = func() benchRules {
+	r := benchRules030
+	r.RepeatFailure = &repeatFailureRules{
+		Count:            3,
+		Notice:           "This exact call has now failed 3 times in a row with the same error and will fail again, so you must change the call.",
+		NoticeMissingArg: "This exact call has now failed 3 times in a row with the same error and will fail again, so you must change the call and include the {{arg}} argument.",
+	}
+	r.WorkspaceAlias = "/workspace"
+	r.RunRecords = true
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
@@ -223,6 +248,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.2.4-dev": benchRules024,
 	"0.2.5-dev": benchRules024,
 	"0.3.0-dev": benchRules030,
+	"0.3.1-dev": benchRules031,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -234,6 +260,7 @@ var benchHarnesses = map[string]benchRules{
 var benchEngines = map[string]string{
 	"0.2.5-dev": "0.40.21",
 	"0.3.0-dev": "0.40.21",
+	"0.3.1-dev": "0.40.21",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -400,6 +427,9 @@ func validateBench(s score, pins benchPins) error {
 		return fmt.Errorf("bench run: bench_rules token_count or reply_cut_thinking_chars do not match harness %s", s.Harness)
 	}
 	if e := checkRepairRules(s, rules); e != nil {
+		return e
+	}
+	if e := checkRunRecords(s, rules); e != nil {
 		return e
 	}
 	if rules.TokenCount == tokenCountNew {
@@ -927,6 +957,7 @@ type benchStored struct {
 	sampler, samplerSHA                    any
 	presetText                             string
 	machineQuiet, machine                  any // null when the run has no machine record
+	runner, engineManaged                  any // null before harness 0.3.1-dev (run_records.go)
 }
 
 func benchColumns(s score) benchStored {
@@ -959,6 +990,7 @@ func benchColumns(s score) benchStored {
 	if s.Machine != nil {
 		b.machineQuiet, b.machine = s.Machine.quiet(), s.Machine.Stored
 	}
+	b.runner, b.engineManaged = runRecordColumns(s)
 	return b
 }
 
