@@ -16,6 +16,7 @@ import (
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/provider"
 )
 
@@ -48,6 +49,10 @@ type Options struct {
 	// repair round) and is uploaded, no new run starts, and Sweep returns ErrStopped. A quiet
 	// wait before a run ends at once. Cancelling ctx still stops everything at once.
 	Stop <-chan struct{}
+	// ThinkEffort is --think-effort: every run asks for this reasoning effort level ("" for
+	// each model's default). Each model's levels are read once before its first run, and a
+	// model that does not offer the level (ollama.Thinking.CheckEffort) is skipped.
+	ThinkEffort string
 
 	// Test hooks; nil uses Ollama, the filesystem and the clock.
 	Run       func(ctx context.Context, job Job, w *Watch) (Line, error)
@@ -55,6 +60,7 @@ type Options struct {
 	Installed func(ctx context.Context, model string) (bool, error)
 	Pull      func(ctx context.Context, model string, progress func(api.ProgressResponse)) error
 	Unload    func(ctx context.Context, model string) error
+	Thinking  func(ctx context.Context, model string) (ollama.Thinking, error)
 	FreeBytes func(path string) (uint64, error)
 	Sleep     func(ctx context.Context, d time.Duration) error
 	Now       func() time.Time
@@ -153,7 +159,9 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 	current, unavailable := "", map[string]error{}
 	broken := map[string]error{}
 	var sweepErr error
+	refused := map[string]error{}
 	for i, job := range o.Jobs {
+		job.Effort = o.ThinkEffort
 		if ctx.Err() != nil {
 			sweepErr = ctx.Err()
 			break
@@ -162,7 +170,7 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 			sweepErr = ErrStopped
 			break
 		}
-		key := Line{Model: job.Model, ChallengeID: job.Challenge.Meta.ID, Preset: o.Preset.ID, PromptSHA256: o.Preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}.Key()
+		key := Line{Model: job.Model, ChallengeID: job.Challenge.Meta.ID, Preset: o.Preset.ID, PromptSHA256: o.Preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion, ThinkEffort: job.Effort}.Key()
 		if l, ok := finished[key]; ok {
 			out.printf("[%d/%d] %s %s seed %d: already done (%s), skipped\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, l.Reason)
 			lines = append(lines, l)
@@ -200,7 +208,21 @@ func Sweep(ctx context.Context, o Options) ([]Line, error) {
 			out.printf("[%d/%d] %s %s seed %d: skipped, model unavailable: %v\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, err)
 			continue
 		}
-		if next := nextModel(o.Jobs, i, finished, o.Preset); next != "" && o.Download {
+		if job.Effort != "" {
+			err, checked := refused[job.Model]
+			if !checked {
+				var t ollama.Thinking
+				if t, err = o.Thinking(ctx, job.Model); err == nil {
+					err = t.CheckEffort(job.Model, job.Effort)
+				}
+				refused[job.Model] = err
+			}
+			if err != nil {
+				out.printf("[%d/%d] %s %s seed %d: skipped, reasoning effort refused: %v\n", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed, err)
+				continue
+			}
+		}
+		if next := nextModel(o.Jobs, i, finished, o.Preset, o.ThinkEffort); next != "" && o.Download {
 			fetch(next, true)
 		}
 		label := fmt.Sprintf("[%d/%d] %s %s seed %d", i+1, len(o.Jobs), job.Model, job.Challenge.Meta.ID, job.Seed)
@@ -291,12 +313,12 @@ func describe(l Line) string {
 }
 
 // nextModel is the first model after job i, other than job i's own, that still has a run.
-func nextModel(jobs []Job, i int, finished map[string]Line, preset harness.Preset) string {
+func nextModel(jobs []Job, i int, finished map[string]Line, preset harness.Preset, effort string) string {
 	for _, j := range jobs[i+1:] {
 		if j.Model == jobs[i].Model {
 			continue
 		}
-		key := Line{Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed, HarnessVersion: harness.BenchVersion}.Key()
+		key := Line{Model: j.Model, ChallengeID: j.Challenge.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: j.Seed, HarnessVersion: harness.BenchVersion, ThinkEffort: effort}.Key()
 		if _, done := finished[key]; !done {
 			return j.Model
 		}
@@ -450,6 +472,11 @@ func (o *Options) defaults() {
 		}
 	}
 	o.clock = &quietClock{}
+	if o.Thinking == nil {
+		o.Thinking = func(ctx context.Context, model string) (ollama.Thinking, error) {
+			return ollama.FetchThinking(ctx, o.OllamaURL, model)
+		}
+	}
 	if o.Check == nil {
 		o.Check = func(ctx context.Context, c challenge.Challenge) error {
 			return CheckEnvironment(ctx, o.Home, c)

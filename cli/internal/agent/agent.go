@@ -145,6 +145,10 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		tw.Close()
 		return nil, e
 	}
+	if e = client.ResolveEffort(ctx); e != nil {
+		tw.Close()
+		return nil, e
+	}
 	if bench != nil {
 		client.Sampler = ollama.ModelDefaults(client.Parameters, bench.Seed)
 		a.Bench = bench
@@ -167,7 +171,15 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		nodeVersion = strings.TrimSpace(string(node))
 	}
 	promptHash := sha256.Sum256([]byte(makePrompt))
-	start := map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": client.EffectiveSampler(), "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware(), "engine_version": client.EngineVersion(ctx), "cli_version": CLIVersion}
+	start := map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": client.EffectiveSampler(), "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "think_effort": client.Effort, "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware(), "engine_version": client.EngineVersion(ctx), "cli_version": CLIVersion}
+	if client.Effort != "" {
+		// The level as sent stands for the player's choice, and the model's own default
+		// lets the server tell a run at the default level from one at another level.
+		start["think_setting"] = client.Effort
+		if client.EffortDefault != "" {
+			start["think_default"] = client.EffortDefault
+		}
+	}
 	if bench != nil {
 		start["bench"] = true
 		start["preset"] = bench.Preset
@@ -274,8 +286,9 @@ func (a *Agent) Status() string {
 	return fmt.Sprintf("prompt %d / completion %d / total %d tokens | inference %s | %d %s | %s | context %s | %s", a.PromptTokens, a.EvalTokens, a.Total(), inference.Format(a.InferenceMS), a.Turns, turnWord, time.Since(a.Start).Round(time.Second), a.ContextLabel(), test)
 }
 
-// ThinkLabel is the run's thinking for status lines: "on", "off", or "on (auto)" when the
-// player left the choice to the model's capabilities.
+// ThinkLabel is the run's thinking for status lines: "on", "off", "on (auto)" when the
+// player left the choice to the model's capabilities, or "on (effort xhigh)" for a run at a
+// reasoning effort level.
 func (a *Agent) ThinkLabel() string {
 	if a.Client == nil {
 		return "off"
@@ -283,6 +296,9 @@ func (a *Agent) ThinkLabel() string {
 	label := "off"
 	if a.Client.Think {
 		label = "on"
+	}
+	if a.Client.Effort != "" {
+		return label + " (effort " + a.Client.Effort + ")"
 	}
 	if a.Client.Setting == "" || a.Client.Setting == harness.ThinkAuto {
 		return label + " (auto)"

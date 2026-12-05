@@ -16,6 +16,7 @@ import (
 	"modelpuddle.com/puddle/internal/account"
 	"modelpuddle.com/puddle/internal/challenge"
 	"modelpuddle.com/puddle/internal/harness"
+	"modelpuddle.com/puddle/internal/ollama"
 )
 
 func chal(id string) challenge.Challenge {
@@ -357,5 +358,77 @@ func TestSweepSkipsChallengeWhoseEnvironmentIsBroken(t *testing.T) {
 	}
 	if summary, _ := ReadSummary(home); len(summary) != 2 {
 		t.Fatalf("skipped runs must not reach the summary: %+v", summary)
+	}
+}
+
+func TestSweepThinkEffortRefusesModelsAndKeysResume(t *testing.T) {
+	home := t.TempDir()
+	jobs := Plan([]string{"a", "b"}, []challenge.Challenge{chal("x")}, 2, 1, RunsFirst)
+	log := &sweepLog{}
+	asked := map[string]int{}
+	effortSweep := func(effort string) Options {
+		opts := fakeSweep(home, log, jobs, func(Job) string { return "done" })
+		run := opts.Run
+		opts.Run = func(ctx context.Context, j Job, w *Watch) (Line, error) {
+			l, err := run(ctx, j, w)
+			l.ThinkEffort = j.Effort
+			log.add("effort:%q", j.Effort)
+			return l, err
+		}
+		opts.ThinkEffort = effort
+		opts.Resume = true
+		opts.Thinking = func(ctx context.Context, model string) (ollama.Thinking, error) {
+			asked[model]++
+			if model == "b" {
+				return ollama.Thinking{Levels: []string{"low", "medium", "high"}, Default: "medium"}, nil
+			}
+			return ollama.Thinking{Levels: []string{"off", "low", "high", "xhigh"}, Default: "high"}, nil
+		}
+		return opts
+	}
+	var out strings.Builder
+	opts := effortSweep("xhigh")
+	opts.Out = &out
+	lines, err := Sweep(context.Background(), opts)
+	if err != nil || len(lines) != 2 || lines[0].ThinkEffort != "xhigh" {
+		t.Fatalf("xhigh sweep: %+v %v", lines, err)
+	}
+	if got := log.String(); got != `run:a/1 effort:"xhigh" unload:a unload:b run:a/2 effort:"xhigh" unload:a unload:b` {
+		t.Fatalf("xhigh sweep ran %s; b does not offer xhigh", got)
+	}
+	if asked["a"] != 1 || asked["b"] != 1 || strings.Count(out.String(), "reasoning effort refused") != 2 {
+		t.Fatalf("levels read %v times; output:\n%s", asked, out.String())
+	}
+	// The default level's runs are not done by the xhigh runs, and the xhigh runs are done.
+	log = &sweepLog{}
+	if _, err := Sweep(context.Background(), effortSweep("")); err != nil || strings.Count(log.String(), `effort:""`) != 4 {
+		t.Fatalf("default sweep after xhigh ran %s (%v)", log.String(), err)
+	}
+	log = &sweepLog{}
+	if _, err := Sweep(context.Background(), effortSweep("xhigh")); err != nil || strings.Contains(log.String(), "run:") {
+		t.Fatalf("xhigh resume reran %s (%v)", log.String(), err)
+	}
+	log = &sweepLog{}
+	if _, err := Sweep(context.Background(), effortSweep("low")); err != nil || strings.Count(log.String(), `effort:"low"`) != 4 {
+		t.Fatalf("low sweep ran %s (%v)", log.String(), err)
+	}
+}
+
+func TestLineKeyAddsTheEffortLevelOnlyWhenSet(t *testing.T) {
+	l := Line{Model: "m", ChallengeID: "c", Preset: "minimal", PromptSHA256: "abc", Seed: 2, HarnessVersion: "0.3.0-dev"}
+	if got := l.Key(); got != "m\x00c\x00minimal\x00abc\x002\x000.3.0-dev" {
+		t.Fatalf("key without a level changed: %q", got)
+	}
+	keys := map[string]bool{l.Key(): true}
+	for _, level := range ollama.EffortLevels {
+		l.ThinkEffort = level
+		if keys[l.Key()] {
+			t.Fatalf("level %s shares a key", level)
+		}
+		keys[l.Key()] = true
+	}
+	raw, _ := json.Marshal(Line{Model: "m"})
+	if strings.Contains(string(raw), "think_effort") {
+		t.Fatalf("a line without a level writes think_effort: %s", raw)
 	}
 }
