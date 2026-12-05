@@ -483,7 +483,8 @@ func TestTableMediansAndSolved(t *testing.T) {
 // ministral-3:8b in the Dec 1 sweep, where its Ministral parser could not read the call's
 // arguments or did not know the tool it named, and flint:40b (GLM parser: flutter-002 seed 1,
 // run 20261202T002546) and gpt-oss:20b (harmony parser: go-003 seed 3, run 20261203T075749)
-// in the Dec 2-3 v2 sweep.
+// in the Dec 2-3 v2 sweep, and qwen3:4b-instruct (the llama-server runner, engine v0.40.21:
+// webdev-001 seed 2, run 20261205T031017) in the Dec 4-5 rerun.
 var parseFailures = []string{
 	"XML syntax error on line 3: element <function> closed by </parameter>",
 	"XML syntax error on line 6: element <function> closed by </parameter>",
@@ -492,6 +493,7 @@ var parseFailures = []string{
 	"tool 'create_directory' not found",
 	"mismatched arg_key and arg_value counts: 0 keys, 1 values",
 	"error parsing tool call: raw='{\"path\":\"src/limit/bucket.go\",\"old_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\tb.last = now\\n\",\"new_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\t// Update last only if tokens were earned. This keeps the \\\"last\\\" timestamp\\n\\t// anchored to the most recent moment tokens were actually increased.\\n\\t// When no tokens were earned, keep the original last value so that\\n\\t// subsequent calculations of wait time are based on the true last\\n\\t// refill moment.\\n\\tif earned > 0 {\\n\\t\\tb.last = now\\n\\t}\\n\"}', err=invalid character '\\t' in string literal",
+	`llama-server returned invalid tool call arguments for "edit_file": unexpected end of JSON input`,
 }
 
 // malformedStream is how the engine streams such a reply: thinking, any calls it parsed
@@ -679,6 +681,33 @@ func promptTooLongEndsTheRun(t *testing.T, refusal string) {
 	}
 	if end["event"] != "run.end" || end["reason"] != "cap_hit" || end["cap"] != "context window full" {
 		t.Fatalf("run.end: %v", end)
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A call the full window cut off reaches the client only as the llama-server runner's message,
+// with no counts (qwen3:4b-instruct webdev-001 seed 2, Dec 5): the model is told, and when the
+// next prompt no longer fits the run ends on the context cap, as an uploadable run.
+func TestCutLlamaServerCallThenFullWindowEndsOnACap(t *testing.T) {
+	cut := `llama-server returned invalid tool call arguments for "edit_file": unexpected end of JSON input`
+	f := newFakeOllama(t, func(i int) string {
+		return []string{readCall, malformedStream("", cut), "400:" + promptTooLong}[min(i, 3)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Error != "" || len(f.requests) != 3 {
+		t.Fatalf("line %+v after %d requests", line, len(f.requests))
+	}
+	if notice := f.messages[2][len(f.messages[2])-1]; !strings.HasPrefix(notice, "Malformed tool call") || !strings.Contains(notice, cut) {
+		t.Fatalf("third request did not tell the model: %q", f.messages[2])
+	}
+	evs := events(t, line.RunDir)
+	if count(evs, "llm.malformed") != 1 {
+		t.Fatalf("%d llm.malformed events", count(evs, "llm.malformed"))
 	}
 	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
 		t.Fatal(err)

@@ -1,0 +1,20 @@
+[
+ {
+  "run": "lfm2.5:24b decompile-001 seed 3",
+  "run_id": "20261128T170853-1ec4a93635c30d77",
+  "engine": "0.40.18",
+  "error": "llama-server returned invalid tool call arguments for \"edit_file\": unexpected end of JSON input"
+ },
+ {
+  "run": "qwen3:4b-instruct webdev-001 seed 2",
+  "run_id": "20261205T031017-fe6a73500b22d82c",
+  "engine": "0.40.21",
+  "error": "llama-server returned invalid tool call arguments for \"edit_file\": unexpected end of JSON input"
+ },
+ {
+  "run": "qwen3:4b-instruct webdev-001 seed 2 (rerun)",
+  "run_id": "20261205T055042-1fc0ca7292b76b52",
+  "engine": "0.40.21",
+  "error": "llama-server returned invalid tool call arguments for \"edit_file\": unexpected end of JSON input"
+ }
+]
