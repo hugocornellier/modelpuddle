@@ -160,6 +160,15 @@ type Client struct {
 	// Think is false (a model can think whatever the request says); the run then counts as
 	// a thinking run, with the thinking reply cap from then on.
 	ThinkingSeen bool
+	// Effort is the run's reasoning effort level (puddle bench --think-effort, one of
+	// EffortLevels), "" to leave the model's default; ResolveEffort checks it and
+	// EffortDefault is then the model's own default level. With an Effort, requests send
+	// EffortValue(Effort) as think instead of the bool.
+	Effort, EffortDefault string
+	// URL is the engine's base URL (New), for the show request the api client cannot read
+	// (FetchThinking); FetchThinking, when set, replaces that request (tests).
+	URL           string
+	FetchThinking func(ctx context.Context, model string) (Thinking, error)
 }
 
 func New(raw, model string, c harness.Config) (*Client, error) {
@@ -167,7 +176,7 @@ func New(raw, model string, c harness.Config) (*Client, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Client{API: api.NewClient(u, http.DefaultClient), Model: model, Config: c}, nil
+	return &Client{API: api.NewClient(u, http.DefaultClient), Model: model, Config: c, URL: raw}, nil
 }
 func (c *Client) Identity(ctx context.Context) (map[string]any, error) {
 	list, e := c.API.List(ctx)
@@ -283,6 +292,16 @@ func nullable(s string) any {
 	}
 	return s
 }
+
+// thinkValue is the request's think: the bool Think, or the level's EffortValue when the run
+// has an Effort.
+func (c *Client) thinkValue() *api.ThinkValue {
+	if c.Effort != "" {
+		return &api.ThinkValue{Value: EffortValue(c.Effort)}
+	}
+	return &api.ThinkValue{Value: c.Think}
+}
+
 func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, error) {
 	opts := map[string]any{}
 	for k, v := range c.EffectiveSampler() {
@@ -291,7 +310,7 @@ func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, erro
 	opts["num_ctx"] = c.Config.NumCtx
 	opts["num_predict"] = c.ReplyCap()
 	stream := true
-	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: c.Config.Tools, Options: opts, Think: &api.ThinkValue{Value: c.Think}}
+	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: c.Config.Tools, Options: opts, Think: c.thinkValue()}
 	if c.Config.EnforceContextWindow {
 		// The engine must neither drop old messages nor shift the window mid-reply: a full
 		// window ends the run instead (see agent.ErrContextFull).

@@ -45,6 +45,26 @@ func TestParseBenchArgs(t *testing.T) {
 	}
 }
 
+func TestParseBenchArgsThinkEffort(t *testing.T) {
+	base := []string{"--preset", "minimal", "--challenge", "a"}
+	if b, err := parseBenchArgs(base); err != nil || b.thinkEffort != "" {
+		t.Fatalf("no flag: %+v %v", b, err)
+	}
+	for _, level := range []string{"off", "low", "medium", "high", "xhigh", "max"} {
+		if b, err := parseBenchArgs(append(append([]string{}, base...), "--think-effort", level)); err != nil || b.thinkEffort != level {
+			t.Fatalf("--think-effort %s: %+v %v", level, b, err)
+		}
+	}
+	for _, bad := range [][]string{{"--think-effort"}, {"--think-effort", ""}, {"--think-effort", "OFF"}, {"--think-effort", "false"}, {"--think-effort", "minimal"}, {"--think-effort", "on"}} {
+		if _, err := parseBenchArgs(append(append([]string{}, base...), bad...)); err == nil {
+			t.Errorf("%q must fail", bad)
+		}
+	}
+	if !strings.Contains(benchUsage, "--think-effort") {
+		t.Fatal("usage does not name --think-effort")
+	}
+}
+
 func writeBenchRun(t *testing.T, home, id string) bench.Line {
 	t.Helper()
 	dir := filepath.Join(home, "runs", id)

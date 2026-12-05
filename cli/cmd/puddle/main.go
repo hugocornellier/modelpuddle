@@ -102,13 +102,14 @@ func usage() string {
 		"  puddle whoami [--server <url>]\n" +
 		"  puddle submit [--last | <run-id>] (--blind | --informed) [--server <url>]\n" +
 		"  puddle bench --preset <minimal|guided|file.txt> (--challenge <id> | --challenges all) [--models <a,b>|all] [--runs N] [--seed-start N]\n" +
-		"               [--order runs-first|model-first] [--resume] [--submit] [--no-download] [--ollama-url <url>]  (autonomous model comparison)\n" +
+		"               [--order runs-first|model-first] [--think-effort <level>] [--resume] [--submit] [--no-download] [--ollama-url <url>]  (autonomous model comparison)\n" +
 		"  puddle submit --bench [--last | <run-id> | --all-unsubmitted] [--server <url>]  (benchmark runs, always blind)\n" +
 		"  puddle update [--check] [--server <url>]\n" +
 		"  puddle --update [--check] [--server <url>]\n" +
 		"  puddle version | --version\n\n" +
 		"Server: --server, then PUDDLE_SERVER, then https://modelpuddle.com.\n" +
 		"Thinking: your choice per run (--think, --no-think, or t on the challenge screen); by default on when the model supports it. Shown on the board.\n" +
+		"Reasoning effort: puddle bench --think-effort off|low|medium|high|xhigh|max runs at that level; only the levels the model lists are taken (default: the model's own).\n" +
 		"Runs: $PUDDLE_HOME/runs (default ~/.puddle).\n" +
 		"Challenges: --challenges or PUDDLE_CHALLENGES for local files; otherwise the server catalog and ready offline copies.\n"
 }

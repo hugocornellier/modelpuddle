@@ -40,6 +40,7 @@ type fakeOllama struct {
 	messages [][]string
 	requests []map[string]any // every chat request body
 	ps       string           // the /api/ps reply; "" answers 404, as old engines do
+	show     string           // the /api/show reply; "" answers the default below
 }
 
 func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
@@ -60,6 +61,13 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			}
 			fmt.Fprint(w, ps)
 		case "/api/show":
+			f.mu.Lock()
+			show := f.show
+			f.mu.Unlock()
+			if show != "" {
+				fmt.Fprint(w, show)
+				return
+			}
 			fmt.Fprint(w, `{"details":{"family":"fake"},"capabilities":["completion","tools"],"parameters":"temperature 0.7\ntop_k 20\ntop_p 0.8\nmin_p 0\nrepeat_penalty 1.05\nstop \"<|im_end|>\"\nnum_ctx 4096\nnum_predict 64\nseed 9"}`)
 		case "/api/chat":
 			req, err := testutil.ValidateChatRequest(r.Body)
@@ -256,6 +264,57 @@ func TestBenchRunThatThinksAnywayRecordsThinkTrue(t *testing.T) {
 	assertBenchOrder(t, evs)
 	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// thinkingShow is a show reply for a model with thinking and reasoning effort levels.
+const thinkingShow = `{"details":{"family":"fake"},"capabilities":["completion","tools","thinking"],"parameters":"temperature 0.7\ntop_k 20\ntop_p 0.8\nmin_p 0\nrepeat_penalty 1.05\nseed 9","thinking":{"values":[false,"low","high"],"default":"high"}}`
+
+func TestBenchRunAtAnEffortLevel(t *testing.T) {
+	for _, c := range []struct {
+		effort, think, setting, def string
+		on                          bool
+		cap                         float64
+	}{
+		{"low", `"low"`, "low", "high", true, harness.ThinkReplyCap},
+		{"high", `"high"`, "high", "high", true, harness.ThinkReplyCap},
+		{"off", `false`, "off", "high", false, 2048},
+		{"", `true`, "auto", "", true, harness.ThinkReplyCap},
+	} {
+		f := newFakeOllama(t, func(i int) string {
+			return []string{readCall, fixCall, testCall, stopReply}[min(i, 4)-1]
+		})
+		f.show = thinkingShow
+		line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 3, Effort: c.effort}, minimal(t), nil)
+		if err != nil {
+			t.Fatalf("effort %q: %v", c.effort, err)
+		}
+		if line.Reason != "done" || line.ThinkEffort != c.effort {
+			t.Fatalf("effort %q line: %+v", c.effort, line)
+		}
+		for _, req := range f.requests {
+			got, _ := json.Marshal(req["think"])
+			if string(got) != c.think {
+				t.Fatalf("effort %q sent think %s, want %s", c.effort, got, c.think)
+			}
+		}
+		if got := f.options[0]["num_predict"]; got != c.cap {
+			t.Fatalf("effort %q num_predict %v, want %v", c.effort, got, c.cap)
+		}
+		start := events(t, line.RunDir)[1]
+		def, hasDefault := start["think_default"]
+		if start["think"] != c.on || start["think_effort"] != c.effort || start["think_setting"] != c.setting || start["reply_cap"] != c.cap || hasDefault != (c.def != "") || hasDefault && def != c.def {
+			t.Fatalf("effort %q run.start: %v", c.effort, start)
+		}
+		if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+			t.Fatalf("effort %q: %v", c.effort, err)
+		}
+	}
+	f := newFakeOllama(t, func(int) string { return stopReply })
+	f.show = thinkingShow
+	_, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 3, Effort: "xhigh"}, minimal(t), nil)
+	if err == nil || !strings.Contains(err.Error(), "does not offer") || len(f.requests) != 0 {
+		t.Fatalf("a level the model does not list must be refused before any request: %v, %d requests", err, len(f.requests))
 	}
 }
 

@@ -61,6 +61,7 @@ type Line struct {
 	PromptSHA256   string        `json:"prompt_sha256"`
 	Seed           int           `json:"seed"`
 	HarnessVersion string        `json:"harness_version"`
+	ThinkEffort    string        `json:"think_effort,omitempty"` // --think-effort, "" for the model's default
 	Reason         string        `json:"reason"`
 	Timeout        string        `json:"timeout,omitempty"`
 	Cap            string        `json:"cap,omitempty"`
@@ -112,9 +113,15 @@ type FirstTry struct {
 type Grade func(ctx context.Context, runDir string) (account.Verdict, error)
 
 // Key identifies a combination for --resume. The harness version is part of it, so a sweep on
-// a new bench harness reruns combinations finished on an older one.
+// a new bench harness reruns combinations finished on an older one, and so is the reasoning
+// effort level when there is one, so a sweep at another level reruns them too. A line
+// without a level keeps the key it had before levels existed.
 func (l Line) Key() string {
-	return strings.Join([]string{l.Model, l.ChallengeID, l.Preset, l.PromptSHA256, fmt.Sprint(l.Seed), l.HarnessVersion}, "\x00")
+	parts := []string{l.Model, l.ChallengeID, l.Preset, l.PromptSHA256, fmt.Sprint(l.Seed), l.HarnessVersion}
+	if l.ThinkEffort != "" {
+		parts = append(parts, "effort="+l.ThinkEffort)
+	}
+	return strings.Join(parts, "\x00")
 }
 
 // Finished reports whether the run is a result of the model (any end reason except an
@@ -176,11 +183,13 @@ func appendLine(path string, v any) error {
 	return err
 }
 
-// Job is one run of a sweep: one model on one challenge with one seed.
+// Job is one run of a sweep: one model on one challenge with one seed, at the reasoning
+// effort level Effort ("" for the model's default; Sweep sets it from Options.ThinkEffort).
 type Job struct {
 	Model     string
 	Challenge challenge.Challenge
 	Seed      int
+	Effort    string
 }
 
 // Orders of a sweep. RunsFirst (the default) is seed-major: every model and challenge gets
@@ -199,7 +208,7 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 		for _, m := range models {
 			for _, c := range challenges {
 				for s := 0; s < runs; s++ {
-					jobs = append(jobs, Job{m, c, seedStart + s})
+					jobs = append(jobs, Job{Model: m, Challenge: c, Seed: seedStart + s})
 				}
 			}
 		}
@@ -208,7 +217,7 @@ func Plan(models []string, challenges []challenge.Challenge, runs, seedStart int
 	for s := 0; s < runs; s++ {
 		for _, m := range models {
 			for _, c := range challenges {
-				jobs = append(jobs, Job{m, c, seedStart + s})
+				jobs = append(jobs, Job{Model: m, Challenge: c, Seed: seedStart + s})
 			}
 		}
 	}
@@ -230,7 +239,7 @@ func RunOne(ctx context.Context, home, ollamaURL string, job Job, preset harness
 // harness without repair rules, runs attempt 1 alone.
 func RunOneGraded(ctx context.Context, home, ollamaURL string, job Job, preset harness.Preset, watch *Watch, grade Grade) (Line, error) {
 	c := job.Challenge
-	line := Line{Model: job.Model, ChallengeID: c.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion}
+	line := Line{Model: job.Model, ChallengeID: c.Meta.ID, Preset: preset.ID, PromptSHA256: preset.SHA256, Seed: job.Seed, HarnessVersion: harness.BenchVersion, ThinkEffort: job.Effort}
 	cfg, err := harness.ForBench(c.Meta.HarnessOverrides())
 	if err != nil {
 		return line, err
@@ -240,6 +249,7 @@ func RunOneGraded(ctx context.Context, home, ollamaURL string, job Job, preset h
 		return line, err
 	}
 	client.Setting = harness.ThinkAuto
+	client.Effort = job.Effort
 	a, err := agent.NewBench(ctx, c, cfg, client, home, agent.Bench{Preset: preset, Seed: job.Seed})
 	if err != nil {
 		return line, ollama.FriendlyError(err)
