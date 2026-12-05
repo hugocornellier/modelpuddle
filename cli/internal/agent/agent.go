@@ -619,11 +619,22 @@ func repeatCounts(kind string) bool {
 }
 
 // RepeatStreakKey is the key two tool calls share when they are the same call with the same
-// error: the tool's name, its arguments as JSON (keys sorted) and the error output the model
-// saw before any notice. The server derives the same key from the trace.
+// error: the tool's name, its arguments and the error output the model saw before any
+// notice, each as canonical JSON. The server derives the same key from the trace.
 func RepeatStreakKey(name string, args map[string]any, output string) string {
-	b, _ := json.Marshal(args)
-	return name + "\x00" + string(b) + "\x00" + output
+	return name + "\x00" + canonicalJSON(args) + "\x00" + canonicalJSON(output)
+}
+
+// canonicalJSON is v as the server reads it back from the trace and writes it again: JSON
+// with every object's keys sorted, numbers as float64 and invalid UTF-8 replaced, so two
+// calls are the same call on both sides exactly when their trace records match.
+func canonicalJSON(v any) string {
+	b, _ := json.Marshal(v)
+	var back any
+	if json.Unmarshal(b, &back) == nil {
+		b, _ = json.Marshal(back)
+	}
+	return string(b)
 }
 
 // repeatFailure tracks the bench rule repeat_failure (harness 0.3.1-dev on) over every tool

@@ -89,3 +89,16 @@ func TestRepeatFailureOffBefore031(t *testing.T) {
 		}
 	}
 }
+
+// The streak key is the trace's own record read back: nested argument objects in any key
+// order, a number written as 1.0 or 1, and invalid UTF-8 in the output give the key the
+// server derives from the trace line.
+func TestRepeatStreakKeyIsCanonical(t *testing.T) {
+	ordered := map[string]any{"path": map[string]any{"b": 1.0, "a": "x"}}
+	if RepeatStreakKey("edit_file", ordered, "error: bad \xff byte") != "edit_file\x00"+`{"path":{"a":"x","b":1}}`+"\x00"+"\"error: bad � byte\"" {
+		t.Fatalf("key: %q", RepeatStreakKey("edit_file", ordered, "error: bad \xff byte"))
+	}
+	if RepeatStreakKey("x", nil, "") != "x\x00null\x00\"\"" {
+		t.Fatalf("nil args: %q", RepeatStreakKey("x", nil, ""))
+	}
+}
