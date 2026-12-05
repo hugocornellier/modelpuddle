@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -319,5 +320,43 @@ func TestEffortNoLevelsLeavesBoardsAsBefore(t *testing.T) {
 	}
 	if strings.Contains(env.get("/model/alpha"), `id="effort"`) {
 		t.Fatal("the model page has the section with no levels")
+	}
+}
+
+// The pick compares the same Score the boards show, with a solve after the repair round
+// counting repairCredit: levels that solve the same runs differ by where the solves came.
+func TestEffortPickUsesTheRepairCredit(t *testing.T) {
+	env := newRoundsEnv(t, "c-001", "c-002")
+	both := []string{"c-001", "c-002"}
+	// alpha solves every run at both levels, but at its default only after the repair round.
+	env.levelEach("alpha", "", "", 3, 3, both...)
+	env.levelEach("alpha", "xhigh", "high", 3, 3, both...)
+	// beta is the other way round: xhigh needs the repair round, the default does not.
+	env.levelEach("beta", "", "", 3, 3, both...)
+	env.levelEach("beta", "xhigh", "high", 3, 3, both...)
+	repaired := func(model, level string) {
+		t.Helper()
+		if _, e := env.db.Exec(`UPDATE runs SET repair_state='graded',attempt1_status='failed' WHERE model_name=? AND COALESCE(think_effort,'')=? AND status='passed'`, model, level); e != nil {
+			t.Fatal(e)
+		}
+	}
+	repaired("alpha", "")
+	repaired("beta", "xhigh")
+	home := env.get("/")
+	sameLines(t, "home", boardLines(t, home), "=1 alpha", "=1 beta")
+	sameLines(t, "labels", effortTags(home), "alpha: effort: xhigh", "beta: effort: high (default)")
+	picks, e := (&app{c: config{dataDir: env.dir}, db: env.db}).loadEffortPicks()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, r := range picks.Scored[effortAll] {
+		name, level := splitEffortKey(r.Model)
+		credited := (name == "alpha") == (level == "")
+		if base := r.Score / efficiencyFactor(r.Efficiency); credited && math.Abs(base-100*repairCredit) > 1e-9 || !credited && math.Abs(base-100) > 1e-9 {
+			t.Errorf("%s at %q: score base %v", name, level, base)
+		}
+	}
+	if s := env.get("/model/alpha"); !strings.Contains(s, `<section id="effort">`) || !strings.Contains(s, "<b>xhigh</b>") {
+		t.Fatal("alpha's model page has no effort section")
 	}
 }
