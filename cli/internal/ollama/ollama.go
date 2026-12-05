@@ -57,14 +57,33 @@ func FriendlyError(err error) error {
 //     character 'x' after object key:value pair" and, on the next line, "repair failed to
 //     produce valid JSON arguments"), or a call with no "call:" prefix or no '{'. Each is
 //     matched whole and is the parser's own, so it counts however it came.
+//   - The engine's llama-server runner (llm/llama_server.go, accumulatedToolCalls; the same
+//     message in engines v0.40.18 and v0.40.21): llama-server streams each call's arguments as
+//     text, and once the reply is done the runner reads them as JSON; when the model's
+//     arguments are not JSON it ends the stream with "llama-server returned invalid tool call
+//     arguments for \"edit_file\": unexpected end of JSON input" (a call cut off by the
+//     reply cap or the full window) or encoding/json's "invalid character ..." message. The runner reads the arguments only
+//     after llama-server finished the reply (a finish_reason), so a dropped connection or a
+//     crashed runner never gets here. Matched whole, with only encoding/json's syntax
+//     messages after the name, so it counts however it came.
 func ToolCallParseError(err error) bool {
 	msg, streamed, ok := engineMessage(err)
 	if !ok {
 		return false
 	}
 	return strings.Contains(msg, "XML syntax error") || unknownToolMessage.MatchString(msg) || streamed && strings.HasPrefix(msg, "invalid character '") ||
-		strings.HasPrefix(msg, harmonyCallPrefix) || glmCallMessage.MatchString(msg) || gemma4CallMessage.MatchString(msg)
+		strings.HasPrefix(msg, harmonyCallPrefix) || glmCallMessage.MatchString(msg) || gemma4CallMessage.MatchString(msg) ||
+		llamaServerCallMessage.MatchString(msg)
 }
+
+// llamaServerCallMessage is the llama-server runner's message for a call whose arguments are
+// not JSON (llm/llama_server.go, accumulatedToolCalls: fmt.Errorf("llama-server returned
+// invalid tool call arguments for %q: %w", name, err)). The tool name is Go-quoted (%q), and
+// the error is encoding/json's syntax error: "unexpected end of JSON input" for arguments
+// cut short, "invalid character 'x' ..." for any other malformed text. Anything else after
+// the name is not the model's JSON and does not count.
+var llamaServerCallMessage = regexp.MustCompile(`^llama-server returned invalid tool call arguments for "(?:[^"\\\n]|\\.)*": ` +
+	`(?:unexpected end of JSON input|invalid character '(?:[^'\n]+|\\')' [^\n]+)$`)
 
 // gemma4CallMessage is the Gemma 4 parser's messages for a call it cannot take
 // (model/parsers/gemma4.go, parseGemma4ToolCall): the tool name is Go-quoted (%q), and the

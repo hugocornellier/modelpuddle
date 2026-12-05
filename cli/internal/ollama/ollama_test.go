@@ -242,6 +242,108 @@ func TestToolCallParseErrorTakesGemma4Messages(t *testing.T) {
 	}
 }
 
+// llamaServerToolCallErrors are the messages the engine's llama-server runner ended three runs
+// with (testdata, copied from each run's trace: lfm2.5:24b decompile-001 seed 3 on v0.40.18,
+// and qwen3:4b-instruct webdev-001 seed 2 twice on v0.40.21), then the same message built the
+// way the runner builds it (llm/llama_server.go, accumulatedToolCalls) for other malformed
+// arguments, with encoding/json's own errors through api.ToolCallFunctionArguments.
+func llamaServerToolCallErrors(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/engine-tool-call-errors-llama-server.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []struct{ Run, Error string }
+	if err := json.Unmarshal(b, &runs); err != nil || len(runs) != 3 {
+		t.Fatalf("testdata: %d runs, %v", len(runs), err)
+	}
+	var msgs []string
+	for _, r := range runs {
+		msgs = append(msgs, r.Error)
+	}
+	for _, c := range []struct{ name, args string }{
+		{"edit_file", `{"path":"src/useProfile.ts","old_text":"const options = {`},
+		{"edit_file", "{\"path\":\"a.go\",\"old_text\":\"\tif x {\"}"},
+		{"write_file", `{"path":"a.ts","content":"x"}}`},
+		{"read_file", `{path:"a.ts"}`},
+		{"read_file", `{'path':'a.ts'}`},
+		{`odd "name"`, `{"path" "a.ts"}`},
+	} {
+		var args api.ToolCallFunctionArguments
+		jsonErr := json.Unmarshal([]byte(c.args), &args)
+		if jsonErr == nil {
+			t.Fatalf("%s parsed", c.args)
+		}
+		msgs = append(msgs, fmt.Errorf("llama-server returned invalid tool call arguments for %q: %w", c.name, jsonErr).Error())
+	}
+	if want := `llama-server returned invalid tool call arguments for "read_file": invalid character '\'' looking for beginning of object key string`; msgs[7] != want {
+		t.Fatalf("message %q, want %q", msgs[7], want)
+	}
+	return msgs
+}
+
+// The llama-server runner's message for a call whose arguments are not JSON is the model's
+// malformed call, as a stream's last line or as an error status; only the whole message with
+// encoding/json's syntax error after the tool name counts, never the runner's own failures.
+func TestToolCallParseErrorTakesLlamaServerMessages(t *testing.T) {
+	msgs := llamaServerToolCallErrors(t)
+	line := func(msg string) string {
+		b, _ := json.Marshal(map[string]string{"error": msg})
+		return string(b)
+	}
+	reply := `{"message":{"role":"assistant","content":"Let me fix the hook."},"done":false}` + "\n"
+	for _, msg := range msgs {
+		if !ToolCallParseError(errors.New(msg)) || !ToolCallParseError(api.StatusError{StatusCode: 500, ErrorMessage: msg}) {
+			t.Errorf("%q not seen as a tool call parse error", msg)
+		}
+		for _, body := range []struct {
+			status int
+			text   string
+		}{{200, reply + line(msg) + "\n"}, {500, line(msg)}} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				w.WriteHeader(body.status)
+				fmt.Fprint(w, body.text)
+			}))
+			client, err := New(server.URL, "qwen3:4b-instruct", harness.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _, _ := client.Request(nil)
+			_, _, _, err = client.Chat(context.Background(), req, nil)
+			server.Close()
+			if err == nil || !ToolCallParseError(err) {
+				t.Errorf("%q with status %d through the client: %v", msg, body.status, err)
+			}
+		}
+	}
+	run := msgs[1]
+	for _, err := range []error{
+		// Infrastructure-style text after the name is not the model's JSON.
+		errors.New(`llama-server returned invalid tool call arguments for "edit_file": read tcp 127.0.0.1:52144->127.0.0.1:52101: read: connection reset by peer`),
+		errors.New(`llama-server returned invalid tool call arguments for "edit_file": `),
+		errors.New(`llama-server returned invalid tool call arguments for edit_file: unexpected end of JSON input`),
+		// The runner's own failures reading llama-server's stream, whatever words follow.
+		errors.New("error unmarshalling llama-server chat response: unexpected end of JSON input"),
+		errors.New("error unmarshalling llama-server response: " + run),
+		errors.New("llama-server chat error: map[code:500 message:" + run + "]"),
+		errors.New("an error was encountered while running the model: unexpected EOF"),
+		errors.New("error reading llama-server chat response: unexpected EOF"),
+		errors.New("llama-server returned no grammar for the schema"),
+		// The message is matched whole.
+		errors.New("chat: " + run),
+		errors.New(run + ", retrying"),
+		errors.New(run + "\nunexpected end of JSON input"),
+		&net.OpError{Op: "read", Net: "tcp", Err: errors.New(run)},
+		// The client's own decode failure is the harness's.
+		&json.SyntaxError{Offset: 1},
+	} {
+		if ToolCallParseError(err) {
+			t.Errorf("%q seen as a tool call parse error", err)
+		}
+	}
+}
+
 // The runs' messages reach ToolCallParseError through the real api client both as a
 // stream's last line and as an error status, and a runner failure with the same words does not.
 func TestHarmonyAndGLMMessagesThroughTheAPIClient(t *testing.T) {
