@@ -59,11 +59,12 @@ type challengeCard struct {
 	Round                                                                            string // roundOf the challenge
 }
 
-// boardRuns is the SQL condition for the runs the home table and the challenge boards count:
-// benchmark runs of the minimal preset at its current prompt version (the default Benchmark
-// board of /bench) that the harness floor counts (harnessCounted). The hash is hex, so it is
-// safe to inline.
-func boardRuns(alias string) string {
+// boardRunsAll is the SQL condition for the runs the home table and the challenge boards count,
+// at every reasoning effort level: benchmark runs of the minimal preset at its current prompt
+// version (the default Benchmark board of /bench) that the harness floor counts
+// (harnessCounted). The boards keep one level of each model (boardRuns, effort.go). The hash
+// is hex, so it is safe to inline.
+func boardRunsAll(alias string) string {
 	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.preset_id='minimal' AND %[1]s.preset_sha256='%[2]s'", alias, currentPresetSHA("minimal")) + harnessCounted(alias)
 }
 
@@ -79,8 +80,8 @@ const (
 
 // challengeCardsQuery reads the home page's cards: acceptance is passed of graded board runs,
 // and the best, fastest and least-compute runs come from the board's passing runs.
-func challengeCardsQuery() string {
-	scope := boardRuns("r")
+func (a *app) challengeCardsQuery() string {
+	scope := a.boardRuns("r")
 	pick := func(filter, order string) string {
 		return `(SELECT r.id FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + filter + ` ORDER BY ` + prefixed(order, "r") + ` LIMIT 1)`
 	}
@@ -95,7 +96,7 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 	if e != nil {
 		return nil, e
 	}
-	rows, e := a.db.Query(challengeCardsQuery())
+	rows, e := a.db.Query(a.challengeCardsQuery())
 	if e != nil {
 		return nil, e
 	}
@@ -154,6 +155,7 @@ type boardRow struct {
 	TimeText, Hardware             string
 	TimeEstimate                   bool
 	Think                          bool   // the run used thinking
+	Effort                         string // the reasoning effort level the row shows (effortPick.Label), "" when the model has only its default
 	ComputeText, ActiveText        string // nominal compute and the active parameter count, "·" when unknown
 }
 
@@ -237,7 +239,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 		args = append(args, model)
 	}
 	filter += modelSizeFilter(size)
-	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0),COALESCE(`+ranked+`,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
+	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0),COALESCE(`+ranked+`,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+a.boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +326,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		difficultyClass = "other"
 	}
 	var passed, submitted int
-	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN r.status='passed' THEN 1 ELSE 0 END),0) FROM runs r WHERE r.challenge_id=? AND r.status IN ('passed','failed') AND "+boardRuns("r"), id).Scan(&submitted, &passed); e != nil {
+	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN r.status='passed' THEN 1 ELSE 0 END),0) FROM runs r WHERE r.challenge_id=? AND r.status IN ('passed','failed') AND "+a.boardRuns("r"), id).Scan(&submitted, &passed); e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
@@ -389,7 +391,12 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	// A model's ranked run beats its unranked ones, and unranked rows come last. The thinking
 	// tag follows what the run showed (thinking_seen); runs from before that was recorded
 	// fall back to the thinking setting.
-	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,COALESCE(r.thinking_seen,r.think) AS thinking,r.active_params,r.compute_flops,r.model_bytes,(` + ranked + `) AS ranked,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY (` + ranked + `) DESC,` + modelOrder + `) AS model_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND ` + boardRuns("r") + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,thinking,active_params,compute_flops,model_bytes,ranked FROM ranked WHERE model_rank=1 ORDER BY ranked DESC,` + boardOrder
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,COALESCE(r.thinking_seen,r.think) AS thinking,r.active_params,r.compute_flops,r.model_bytes,(` + ranked + `) AS ranked,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY (` + ranked + `) DESC,` + modelOrder + `) AS model_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND ` + a.boardRuns("r") + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,thinking,active_params,compute_flops,model_bytes,ranked FROM ranked WHERE model_rank=1 ORDER BY ranked DESC,` + boardOrder
+	picks, e := a.loadEffortPicks() // read before the query: the database has one connection
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
 	rows, e := a.db.Query(boardQuery, args...)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -421,6 +428,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		}
 		x.InText, x.OutText, x.TotalText = formatCount(x.In), formatCount(x.Out), formatCount(x.Total)
 		x.Badge = colors.of(x.Model)
+		x.Effort = picks.pick(effortByChallenge, id, x.Model).Label()
 		x.Date = time.Unix(0, ts).UTC().Format("2006-01-02")
 		x.TimeText, x.TimeEstimate = formatInference(ms, source)
 		x.ComputeText, x.ActiveText = formatCompute(flops), "·"
@@ -461,7 +469,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if order == "time" && sameHardware == "" {
 		columns++
 	}
-	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND "+boardRuns("r")+shown+modelSizeFilter(size)+" ORDER BY r.model_name", id)
+	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND "+a.boardRuns("r")+shown+modelSizeFilter(size)+" ORDER BY r.model_name", id)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return

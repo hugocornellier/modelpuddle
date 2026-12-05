@@ -58,7 +58,9 @@ func floorHarnesses() string {
 //
 // With a floor set, one seed of a cell is counted once, on its newest harness: a graded run
 // is left out when the same model ran the same seed of the same challenge and prompt again,
-// graded, on a newer harness (newerSeedRun). A rerun on a new harness therefore replaces the
+// graded, on a newer harness (newerSeedRun), at the same reasoning effort level (each level is
+// a cell of its own, so a run at another level never replaces a default-level seed). A rerun on
+// a new harness therefore replaces the
 // old run seed by seed: never both, and never a hole while the rerun is under way. In switch
 // mode the newest run is picked on each side of the floor, and the switch picks the side.
 //
@@ -73,7 +75,7 @@ func harnessCounted(alias string) string {
 		} else {
 			// A cell counts its newer runs (1) or its older ones (0), each side counted with
 			// one run per seed.
-			cell := fmt.Sprintf("(SELECT COALESCE(sum(q.harness_version IN %[2]s)>=max(1,min(%[3]d,sum(q.harness_version NOT IN %[2]s))),0) FROM runs q WHERE q.track='benchmark' AND q.status IN ('passed','failed') AND q.challenge_id=%[1]s.challenge_id AND q.model_name=%[1]s.model_name AND q.preset_id=%[1]s.preset_id AND q.preset_sha256=%[1]s.preset_sha256 AND NOT %[4]s)", alias, floorHarnesses(), switchRuns, newerSeedRun("q"))
+			cell := fmt.Sprintf("(SELECT COALESCE(sum(q.harness_version IN %[2]s)>=max(1,min(%[3]d,sum(q.harness_version NOT IN %[2]s))),0) FROM runs q WHERE q.track='benchmark' AND q.status IN ('passed','failed') AND q.challenge_id=%[1]s.challenge_id AND q.model_name=%[1]s.model_name AND COALESCE(q.think_effort,'')=COALESCE(%[1]s.think_effort,'') AND q.preset_id=%[1]s.preset_id AND q.preset_sha256=%[1]s.preset_sha256 AND NOT %[4]s)", alias, floorHarnesses(), switchRuns, newerSeedRun("q"))
 			c = " AND (" + newer + ")=" + cell
 		}
 		c += " AND NOT " + newerSeedRun(alias)
@@ -113,9 +115,9 @@ func newerSeedRun(alias string) string {
 }
 
 // sameSeedNewer is the SQL condition that the runs alias n is a graded bench run of the same
-// model, challenge, prompt and seed as alias r, on a newer harness.
+// model, reasoning effort level, challenge, prompt and seed as alias r, on a newer harness.
 func sameSeedNewer(n, r string) string {
-	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.status IN ('passed','failed') AND %[1]s.challenge_id=%[2]s.challenge_id AND %[1]s.model_name=%[2]s.model_name AND %[1]s.preset_id=%[2]s.preset_id AND %[1]s.preset_sha256=%[2]s.preset_sha256 AND %[1]s.seed IS %[2]s.seed AND %[3]s>%[4]s", n, r, harnessRank(n+".harness_version"), harnessRank(r+".harness_version"))
+	return fmt.Sprintf("%[1]s.track='benchmark' AND %[1]s.status IN ('passed','failed') AND %[1]s.challenge_id=%[2]s.challenge_id AND %[1]s.model_name=%[2]s.model_name AND COALESCE(%[1]s.think_effort,'')=COALESCE(%[2]s.think_effort,'') AND %[1]s.preset_id=%[2]s.preset_id AND %[1]s.preset_sha256=%[2]s.preset_sha256 AND %[1]s.seed IS %[2]s.seed AND %[3]s>%[4]s", n, r, harnessRank(n+".harness_version"), harnessRank(r+".harness_version"))
 }
 
 // The v2 floor (PUDDLE_V2_MIN_HARNESS, unset by default) is the oldest bench harness whose runs

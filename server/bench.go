@@ -521,8 +521,50 @@ func validateBench(s score, pins benchPins) error {
 	if !s.Think && s.ThinkingSeen {
 		return errors.New("bench run: think is false but a reply has thinking or reasoning")
 	}
+	if e := checkThinkEffort(s); e != nil {
+		return e
+	}
 	if s.Digest == "" || s.Quant == "" {
 		return errors.New("bench run: model_identity needs digest and quantization_level")
+	}
+	return nil
+}
+
+// effortLevels are the reasoning effort levels a bench run's run.start think_effort may name
+// (puddle bench --think-effort): short lowercase tokens, "off" the bool false the CLI sends.
+var effortLevels = []string{"off", "low", "medium", "high", "xhigh", "max"}
+
+// checkThinkEffort checks run.start think_effort and think_default. Both are optional strings
+// (missing or "" is the model's default). A level must be one of effortLevels and match
+// think_setting, which the CLI sets to it; "off" sends think false, so think is false unless
+// a reply thought anyway (the CLI then records think true, as without a level); any other
+// level sends a level string, so think is true.
+func checkThinkEffort(s score) error {
+	for _, key := range []string{"think_effort", "think_default"} {
+		raw, present := s.Start[key]
+		if !present {
+			continue
+		}
+		var level string
+		if json.Unmarshal(raw, &level) != nil {
+			return fmt.Errorf("bench run: run.start %s must be a JSON string, not %s", key, raw)
+		}
+		if level != "" && !slices.Contains(effortLevels, level) {
+			return fmt.Errorf("bench run: run.start %s %q is not one of %s", key, level, strings.Join(effortLevels, ", "))
+		}
+	}
+	level := s.ThinkEffort.String
+	switch {
+	case level == "":
+		if s.ThinkDefault.Valid {
+			return errors.New("bench run: run.start think_default needs think_effort")
+		}
+	case s.ThinkSetting.String != level:
+		return fmt.Errorf("bench run: run.start think_setting %q does not match think_effort %q", s.ThinkSetting.String, level)
+	case level == "off" && s.Think && !s.ThinkingSeen:
+		return errors.New("bench run: think_effort off sends think false, but run.start think is true")
+	case level != "off" && !s.Think:
+		return fmt.Errorf("bench run: think_effort %q sends thinking, but run.start think is false", level)
 	}
 	return nil
 }
@@ -958,6 +1000,7 @@ type benchRow struct {
 	ThinkingSeen                      bool // a run in the row has thinking text: a challenge page shows the thinking tag (/bench leaves it out)
 	Solved, Runs, Players, Challenges int
 	RowCoverage                       string // "this setup ran 5 of 7 challenges" when the row covers fewer than its model
+	Effort                            string // the reasoning effort level the row shows (effortPick.Label), "" when the model has only its default
 	Rate, Percent                     string
 	ScoreText, Provisional            string // the model's overall score, and why it is not ranked
 	ProvisionalDetail                 string // the same, challenge by challenge, as on the profile
@@ -1026,19 +1069,38 @@ func median(values []int64) int64 {
 // With every the score counts every challenge (as the home page does); otherwise only
 // the challenges the runs cover, so a challenge page's board scores that challenge alone.
 // With v2 rounds (v2board.go), every means the round the home page ranks, and only its runs.
-func (a *app) benchBoard(scope string, args []any, colors modelBadges, every bool) ([]benchRow, error) {
+//
+// A model shows once, at one reasoning effort level (effort.go). On the current minimal prompt
+// (board) that is the level the home board shows (every) or the challenge's round shows; on
+// any other prompt it is the best level over the board's own runs (scopeEffort).
+func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, onBoard bool) ([]benchRow, error) {
 	var round []string
-	if every {
+	label := func(model, challenge string) string { return "" }
+	switch {
+	case every:
+		var which string
 		var e error
-		if round, e = a.homeRound(); e != nil {
+		if round, which, e = a.homeRound(); e != nil {
 			return nil, e
 		}
 		if round != nil {
 			cond, more := challengeIn("r", round)
 			scope, args = scope+cond, append(append([]any(nil), args...), more...)
 		}
+		scope += harnessCounted("r") + a.effortCond("r", which)
+		label = func(model, _ string) string { return a.effortLabel(which, "", model) }
+	case onBoard:
+		scope += harnessCounted("r") + a.effortCond("r", effortByChallenge)
+		label = func(model, challenge string) string { return a.effortLabel(effortByChallenge, challenge, model) }
+	default:
+		scope += harnessCounted("r")
+		cond, picks, e := a.scopeEffort(scope, args, !every)
+		if e != nil {
+			return nil, e
+		}
+		scope += cond
+		label = func(model, _ string) string { return picks[model].Label() }
 	}
-	scope += harnessCounted("r")
 	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen,r.compute_flops FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
@@ -1135,6 +1197,10 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every boo
 			x.RunID = g.latest
 		}
 		x.Players, x.Challenges = len(g.users), len(g.challenges)
+		for challenge := range g.challenges { // one on a challenge's board, where the label needs it
+			x.Effort = label(x.Model, challenge)
+			break
+		}
 		x.Rate = fmt.Sprintf("%d/%d", x.Solved, x.Runs)
 		x.Percent = fmt.Sprintf("%.0f%%", 100*float64(x.Solved)/float64(x.Runs))
 		score := scores[x.Model]
@@ -1229,6 +1295,11 @@ func setBenchBoard(data map[string]any, board []benchRow) {
 		columns++
 	}
 	data["BenchBoard"], data["BenchHardware"], data["BenchColumns"] = board, hardware, columns
+	for _, x := range board {
+		if x.Effort != "" {
+			data["Efforts"] = true // the note on reasoning effort levels, only where a row has one
+		}
+	}
 }
 
 // newestBenchHarness is the highest version in benchHarnesses, compared by versionLess;
@@ -1394,7 +1465,7 @@ func benchQuery(r *http.Request) (string, string, bool) {
 
 // benchExplanation is a template fragment: the boards' shared note on how benchmark runs are
 // made and ranked, folded in an info toggle.
-const benchExplanation = `<details class="info-tip"><summary>How this board works</summary><div class="info-body"><p>{{if eq .Preset "custom"}}Custom prompts: a person wrote each one. Each gets its own board, never mixed with Minimal or Guided.{{else if eq .Preset "guided"}}Guided prompt: the task plus a work plan. Find the code, explain the cause, make the smallest fix, test.{{else}}Minimal prompt: the model gets the task and nothing on how to work.{{end}}</p><p>No human help. Every model gets the same fixed <a href="/about#nudges" target="_top">nudges</a>.</p><p>Placed models have at least 3 seeded runs per challenge. Every graded run counts.</p>{{if .Overall}}<p>One row per model, ranked by Score: the share of runs solved, averaged over the challenges. Speed, compute and peak memory move it by up to 10%. The top Score is 99.99.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>Speed: avg time per challenge, <a href="/about#quiet" target="_top">quiet-machine</a> runs only. Compute: typical compute per solve, averaged per challenge.</p>{{else}}<p>One row per model, ranked by Score: the share of runs solved on this challenge. Its speed, compute and peak memory here move it by up to 10%. The top Score is 99.99.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>The speed and compute ratings are not part of the Score. Speed counts only runs on a <a href="/about#quiet" target="_top">quiet machine</a>.</p>{{end}}<p>Runs are self-reported. The server grades every one. <a href="/about#uploads" target="_top">Who runs them and what gets uploaded</a>.</p><p class="info-more"><a href="/about#scoring" target="_top">How scoring works</a></p></div></details>`
+const benchExplanation = `<details class="info-tip"><summary>How this board works</summary><div class="info-body"><p>{{if eq .Preset "custom"}}Custom prompts: a person wrote each one. Each gets its own board, never mixed with Minimal or Guided.{{else if eq .Preset "guided"}}Guided prompt: the task plus a work plan. Find the code, explain the cause, make the smallest fix, test.{{else}}Minimal prompt: the model gets the task and nothing on how to work.{{end}}</p><p>No human help. Every model gets the same fixed <a href="/about#nudges" target="_top">nudges</a>.</p><p>Placed models have at least 3 seeded runs per challenge. Every graded run counts.</p>{{if .Overall}}<p>One row per model, ranked by Score: the share of runs solved, averaged over the challenges. Speed, compute and peak memory move it by up to 10%. The top Score is 99.99.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>Speed: avg time per challenge, <a href="/about#quiet" target="_top">quiet-machine</a> runs only. Compute: typical compute per solve, averaged per challenge.</p>{{else}}<p>One row per model, ranked by Score: the share of runs solved on this challenge. Its speed, compute and peak memory here move it by up to 10%. The top Score is 99.99.</p><p>Same Score, <a href="/about#tied" target="_top">same place</a> (=2). Each model's profile shows its <a href="/about#interval" target="_top">margin of error</a>.</p><p>The speed and compute ratings are not part of the Score. Speed counts only runs on a <a href="/about#quiet" target="_top">quiet machine</a>.</p>{{end}}{{if .Efforts}}<p>A model run at several <a href="/about#effort" target="_top">reasoning effort levels</a> has one row, at its best level, named under it. Levels are never pooled.</p>{{end}}<p>Runs are self-reported. The server grades every one. <a href="/about#uploads" target="_top">Who runs them and what gets uploaded</a>.</p><p class="info-more"><a href="/about#scoring" target="_top">How scoring works</a></p></div></details>`
 
 // challengeBenchBoard fills the challenge page's Benchmark board for one preset and prompt
 // version (/c/<id>?preset=...&prompt=..., linked from /bench and run pages).
@@ -1438,7 +1509,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 			data["PromptVersions"] = versions
 		}
 	}
-	board, e := a.benchBoard("r.challenge_id=? AND r.preset_id=? AND r.preset_sha256=?", []any{id, preset, prompt}, colors, false)
+	board, e := a.benchBoard("r.challenge_id=? AND r.preset_id=? AND r.preset_sha256=?", []any{id, preset, prompt}, colors, false, preset == "minimal" && prompt == currentPresetSHA("minimal"))
 	if e != nil {
 		return e
 	}
@@ -1452,7 +1523,7 @@ func (a *app) challengeBenchBoard(r *http.Request, id string, data map[string]an
 var errBadBenchQuery = errors.New("invalid preset")
 
 const benchTableBody = `{{if and (not .BenchBoard) (eq .Preset "guided")}}<p class="empty-state">No runs with the guided prompt yet. Try it:</p><pre class="commands"><span class="ps">$ </span>puddle bench --preset guided \
-  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{if .Overall}}{{scoreMeaning}}{{else}}{{challengeScoreMeaning}}{{end}}">Score</th><th>Solved</th><th title="{{if .Overall}}{{typicalMeaning}}{{else}}median inference of a quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score){{end}}">Speed</th><th title="{{if .Overall}}{{computeMeaning}}{{else}}median nominal compute of a solved run (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score){{end}}">Compute</th><th title="{{peakMeaning}}">Peak memory</th><th>Quant</th>{{if not .BenchHardware}}<th>Hardware</th>{{end}}</tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{$.BenchColumns}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line">{{badge .Badge}}<a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if and (not $.Overall) .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{cids .ProvisionalDetail}}</small>{{end}}{{with .RowCoverage}}<small class="row-coverage">{{.}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{if not $.Overall}}{{.TypicalTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating {{.SpeedText}}</small>{{else if .TimeChallenges}}<span title="{{.TimeTitle}}">{{.TypicalTime}}</span><small title="{{.TimeTitle}}">avg per solve</small>{{else}}{{.TypicalTime}}{{end}}</td><td class="mono">{{if eq .TypicalCompute "n/a, size unknown"}}<span class="muted" title="{{noActiveParams}}, so the model's compute cannot be worked out">{{.TypicalCompute}}</span>{{else if eq .TypicalCompute "no solves"}}{{.TypicalCompute}}{{else if $.Overall}}<span title="{{.ComputeTitle}}">{{.TypicalCompute}}</span><small title="{{.ComputeTitle}}">avg per solve</small>{{else}}~{{.TypicalCompute}}<small>per solve</small>{{end}}{{if $.Overall}}{{else if .ComputeText}}<small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating {{.ComputeText}}</small>{{else}}<small class="size-unknown" title="{{noActiveParams}}">no compute rating</small>{{end}}</td><td class="mono">{{template "peak" .Peak}}</td><td class="quant mono">{{.Quant}}</td>{{if not $.BenchHardware}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{$.BenchColumns}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div>{{with .BenchHardware}}<p class="board-explanation board-common">All runs on {{.}}.</p>{{end}}{{end}}`
+  --challenges all --submit</pre>{{else}}<div class="table-scroll" role="region" aria-label="Benchmark" tabindex="0"><table class="fastest-table"><thead><tr><th>Place</th><th>Model</th><th title="{{if .Overall}}{{scoreMeaning}}{{else}}{{challengeScoreMeaning}}{{end}}">Score</th><th>Solved</th><th title="{{if .Overall}}{{typicalMeaning}}{{else}}median inference of a quiet solved run, and the speed rating out of 100 from the Fastest boards (100 is best, not part of the Score){{end}}">Speed</th><th title="{{if .Overall}}{{computeMeaning}}{{else}}median nominal compute of a solved run (2 × active parameters × tokens), and the compute rating out of 100 from the Least compute boards (100 is best, not part of the Score){{end}}">Compute</th><th title="{{peakMeaning}}">Peak memory</th><th>Quant</th>{{if not .BenchHardware}}<th>Hardware</th>{{end}}</tr></thead><tbody>{{range .BenchBoard}}{{if .FirstProvisional}}<tr class="unranked-head"><td colspan="{{$.BenchColumns}}">Provisional (not placed)</td></tr>{{end}}<tr><td>{{template "place" .}}</td><td class="model-name"><span class="model-line">{{badge .Badge}}<a class="model-link" href="{{modelURL .Model}}" title="digest {{.Digest}}"><span>{{.Model}}</span></a></span>{{if and (not $.Overall) .ThinkingSeen}} <span class="tag thinking">thinking</span>{{end}}{{if .ShowDigest}}<span class="token-split mono score-secondary" title="{{.Digest}}">digest {{.DigestShort}}</span>{{end}}{{if .SamplerShort}}<span class="token-split mono score-secondary sampler-marker" title="{{.Sampler}}">{{.SamplerShort}}</span>{{end}}{{with .Effort}}<small class="stage effort-level">{{.}}</small>{{end}}{{if .Provisional}}<small class="provisional">provisional: {{cids .ProvisionalDetail}}</small>{{end}}{{with .RowCoverage}}<small class="row-coverage">{{.}}</small>{{end}}</td><td>{{template "score" .}}</td><td><span class="token-value mono">{{.Rate}}</span><span class="token-split mono score-secondary">{{.Percent}} solved</span></td><td class="mono">{{if not $.Overall}}{{.TypicalTime}}{{if .QuietSolved}}<small>{{.QuietSolved}} quiet {{if eq .QuietSolved 1}}solve{{else}}solves{{end}}</small>{{end}}<small class="board-place" title="speed rating out of 100, where 100 is best: first on every Fastest board, 0 is last; not part of the Score">speed rating {{.SpeedText}}</small>{{else if .TimeChallenges}}<span title="{{.TimeTitle}}">{{.TypicalTime}}</span><small title="{{.TimeTitle}}">avg per solve</small>{{else}}{{.TypicalTime}}{{end}}</td><td class="mono">{{if eq .TypicalCompute "n/a, size unknown"}}<span class="muted" title="{{noActiveParams}}, so the model's compute cannot be worked out">{{.TypicalCompute}}</span>{{else if eq .TypicalCompute "no solves"}}{{.TypicalCompute}}{{else if $.Overall}}<span title="{{.ComputeTitle}}">{{.TypicalCompute}}</span><small title="{{.ComputeTitle}}">avg per solve</small>{{else}}~{{.TypicalCompute}}<small>per solve</small>{{end}}{{if $.Overall}}{{else if .ComputeText}}<small class="board-place" title="compute rating out of 100, where 100 is best: first on every Least compute board, 0 is last; not part of the Score">compute rating {{.ComputeText}}</small>{{else}}<small class="size-unknown" title="{{noActiveParams}}">no compute rating</small>{{end}}</td><td class="mono">{{template "peak" .Peak}}</td><td class="quant mono">{{.Quant}}</td>{{if not $.BenchHardware}}<td class="hardware-cell"{{if .HardwareTitle}} title="{{.HardwareTitle}}"{{end}}>{{.Hardware}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{$.BenchColumns}}">No benchmark runs for this prompt yet.</td></tr>{{end}}</tbody></table></div>{{with .BenchHardware}}<p class="board-explanation board-common">All runs on {{.}}.</p>{{end}}{{end}}`
 
 const customListBody = `<section><div class="record-history">{{range .CustomPrompts}}<div><span class="mono"><a href="{{.URL}}">{{.Short}}</a></span><span><pre>{{.Text}}</pre>{{if .Challenges}}<small>{{range $i, $c := .Challenges}}{{if $i}} · {{end}}<a class="cid" href="{{$c.URL}}">{{$c.ID}}</a>{{end}}</small>{{end}}</span><span class="muted">{{.Runs}} runs · {{.Models}} models</span></div>{{else}}<p class="muted">No custom prompts yet.</p>{{end}}</div></section>`
 
@@ -1478,10 +1549,10 @@ func (a *app) benchPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/bench/custom", http.StatusFound)
 		return
 	case preset == "custom":
-		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, colors, false)
+		board, e = a.benchBoard("r.preset_id='custom' AND r.preset_sha256=?", []any{prompt}, colors, false, false)
 		data["PromptText"], data["PromptShort"] = a.presetText(prompt), shortSHA(prompt)
 	default:
-		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, colors, preset == "minimal")
+		board, e = a.benchBoard("r.preset_id=? AND r.preset_sha256=?", []any{preset, currentPresetSHA(preset)}, colors, preset == "minimal", preset == "minimal")
 		if e == nil && preset == "minimal" {
 			// Models were tested with the minimal prompt, so the list sits under its board only.
 			data["Unranked"], e = a.unrankedModels()
@@ -1526,6 +1597,9 @@ type benchRunFacts struct {
 	EndDetail, Quiet, Machine, MachineWhy                                               string
 	EndNote                                                                             string // a passed run that a cap or the clock ended: its last patch passed (passedAtStop)
 	DevBuild, CLIUnnamed, CLIRecorded                                                   bool   // from cliBuild: a source build, one with no version string, and any CLI version sent
+	// Effort is the run's reasoning effort level (run.start think_effort), "" at the model's
+	// default; EffortDetail says it was set and what the default is.
+	Effort, EffortDetail string
 }
 
 func samplerText(raw sql.NullString) string {

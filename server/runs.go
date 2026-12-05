@@ -39,6 +39,10 @@ type score struct {
 	// EndReason is run.end reason; ThinkSetting is run.start think_setting when present.
 	EndReason    string
 	ThinkSetting sql.NullString
+	// ThinkEffort and ThinkDefault are a bench run's run.start think_effort (the reasoning
+	// effort level the run sent, null at the model's default) and think_default (the default
+	// level the engine named, null when none); validateBench checks them.
+	ThinkEffort, ThinkDefault sql.NullString
 	// Bench is a run.start with bench: true; Start keeps the raw run.start fields and
 	// UserMessages and HarnessMessages every user.msg and harness.msg event, for bench
 	// validation (bench.go).
@@ -187,6 +191,12 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			}
 			if setting := field(v, "think_setting"); setting != "" {
 				result.ThinkSetting = sql.NullString{String: setting, Valid: true}
+			}
+			if level := field(v, "think_effort"); level != "" {
+				result.ThinkEffort = sql.NullString{String: level, Valid: true}
+			}
+			if level := field(v, "think_default"); level != "" {
+				result.ThinkDefault = sql.NullString{String: level, Valid: true}
 			}
 			var identity map[string]json.RawMessage
 			if json.Unmarshal(v["model_identity"], &identity) != nil {
@@ -482,7 +492,7 @@ func submitValidatedTrack(c config, db *sql.DB, userID, id, mode string, trace, 
 		return "", submissionError{code: "bench_queue_full", err: err, message: fmt.Sprintf("you already have %d benchmark runs waiting to be graded; upload the rest later with puddle submit --bench --all-unsubmitted", maxQueuedBench)}
 	}
 	if errors.Is(err, errDuplicateRun) {
-		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting, prompt and harness"}
+		return "", submissionError{code: "duplicate_run", err: err, message: "this seed was already submitted for this model, thinking setting, reasoning effort, prompt and harness"}
 	}
 	if err != nil {
 		return "", submissionError{code: "server_error", stage: "storage", err: err}

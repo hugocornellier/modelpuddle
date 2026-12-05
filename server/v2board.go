@@ -114,8 +114,13 @@ func challengeIn(alias string, ids []string) (string, []any) {
 // loadOverallSet is loadOverallWhere over the published challenges among ids, and only the
 // runs on them.
 func (a *app) loadOverallSet(where string, args []any, ids []string) (overallInput, error) {
+	return a.loadOverallSetKeyed("r.model_name", where, args, ids)
+}
+
+// loadOverallSetKeyed is loadOverallSet with the rows keyed as loadOverallKeyed keys them.
+func (a *app) loadOverallSetKeyed(key, where string, args []any, ids []string) (overallInput, error) {
 	cond, more := challengeIn("r", ids)
-	in, e := a.loadOverallWhere(where+cond, append(append([]any(nil), args...), more...), false)
+	in, e := a.loadOverallKeyed(key, where+cond, append(append([]any(nil), args...), more...), false)
 	var keep []string
 	for _, id := range in.Challenges {
 		if slices.Contains(ids, id) {
@@ -137,32 +142,39 @@ type rounds struct {
 	Live           bool // a model has complete v2 results: home and /leaderboard rank v2
 }
 
-func (a *app) loadRounds() (*rounds, error) {
+// v2Challenges is the v2 round's challenges: PUDDLE_V2_CHALLENGES, or every challenge.
+func (a *app) v2Challenges() ([]string, error) {
 	ids := v2Config.Challenges
-	if len(ids) == 0 {
-		rows, e := a.db.Query("SELECT id FROM challenges ORDER BY id")
-		if e != nil {
-			return nil, e
-		}
-		for rows.Next() {
-			var id string
-			if e = rows.Scan(&id); e != nil {
-				rows.Close()
-				return nil, e
-			}
-			ids = append(ids, id)
-		}
-		rows.Close()
-		if e = rows.Err(); e != nil {
-			return nil, e
-		}
+	if len(ids) > 0 {
+		return ids, nil
 	}
-	r := &rounds{}
-	var e error
-	if r.qualIn, e = a.loadOverallSet(boardRuns("r"), nil, v2Config.Qualifying); e != nil {
+	rows, e := a.db.Query("SELECT id FROM challenges ORDER BY id")
+	if e != nil {
 		return nil, e
 	}
-	if r.v2In, e = a.loadOverallSet(boardRuns("r"), nil, ids); e != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// loadRounds reads both rounds' boards, each over its own picked reasoning effort levels
+// (boardRunsIn): a model may show one level on the qualifying round and another on v2.
+func (a *app) loadRounds() (*rounds, error) {
+	ids, e := a.v2Challenges()
+	if e != nil {
+		return nil, e
+	}
+	r := &rounds{}
+	if r.qualIn, e = a.loadOverallSet(a.boardRunsIn("r", boardQualifying), nil, v2Config.Qualifying); e != nil {
+		return nil, e
+	}
+	if r.v2In, e = a.loadOverallSet(a.boardRunsIn("r", boardV2), nil, ids); e != nil {
 		return nil, e
 	}
 	r.Qualifying, r.V2 = r.qualIn.Challenges, r.v2In.Challenges
@@ -177,6 +189,12 @@ func (a *app) loadRounds() (*rounds, error) {
 		r.New = 0
 	}
 	r.qual, r.v2 = overallScores(r.qualIn), overallScores(r.v2In)
+	for i := range r.qual {
+		r.qual[i].Effort = a.effortLabel(boardQualifying, "", r.qual[i].Model)
+	}
+	for i := range r.v2 {
+		r.v2[i].Effort = a.effortLabel(boardV2, "", r.v2[i].Model)
+	}
 	r.qualBy, r.v2By = map[string]int{}, map[string]int{}
 	for i, x := range r.qual {
 		r.qualBy[x.Model] = i
@@ -323,7 +341,11 @@ const (
 func (a *app) roundBoard(which string) ([]overallRow, overallInput, map[string]any, error) {
 	if !v2On() {
 		in, e := a.loadOverall()
-		return overallScores(in), in, nil, e
+		board := overallScores(in)
+		for i := range board {
+			board[i].Effort = a.effortLabel(effortAll, "", board[i].Model)
+		}
+		return board, in, nil, e
 	}
 	r, e := a.loadRounds()
 	if e != nil {
@@ -387,20 +409,21 @@ func roundOf(id string) string {
 	return ""
 }
 
-// homeRound is the challenge set the home board ranks, nil with no rounds (every challenge).
-// /bench's minimal-prompt board follows it, so the two agree.
-func (a *app) homeRound() ([]string, error) {
+// homeRound is the challenge set the home board ranks, nil with no rounds (every challenge),
+// and which round it is (effortAll with no rounds). /bench's minimal-prompt board follows it,
+// so the two agree.
+func (a *app) homeRound() ([]string, string, error) {
 	if !v2On() {
-		return nil, nil
+		return nil, effortAll, nil
 	}
 	r, e := a.loadRounds()
 	if e != nil {
-		return nil, e
+		return nil, "", e
 	}
 	if r.Live {
-		return r.V2, nil
+		return r.V2, boardV2, nil
 	}
-	return r.Qualifying, nil
+	return r.Qualifying, boardQualifying, nil
 }
 
 // roundsModel is one model in GET /api/rounds.
@@ -421,6 +444,18 @@ type roundsModel struct {
 	FirstTryRuns   int     `json:"first_try_runs"`
 	FirstTryRate   float64 `json:"first_try_solve_rate"`
 	RepairedRuns   int     `json:"repaired_runs"`
+	// The reasoning effort level each round's boards show the model at (effort.go), left out
+	// for the model's default level.
+	QualifyingEffort string `json:"qualifying_effort,omitempty"`
+	V2Effort         string `json:"v2_effort,omitempty"`
+}
+
+// setEffort sets the levels from the picks.
+func (m *roundsModel) setEffort(p *effortPicks) {
+	if p == nil || !p.Levels {
+		return
+	}
+	m.QualifyingEffort, m.V2Effort = p.Rounds[boardQualifying][m.Model].Level, p.Rounds[boardV2][m.Model].Level
 }
 
 func (m *roundsModel) setFirstTry(f firstTry) {
@@ -472,7 +507,12 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 		challengeListError(w, 500, "server_error")
 		return
 	}
-	first, e := firstTryCounts(a.db)
+	first, e := a.firstTryCounts()
+	if e != nil {
+		challengeListError(w, 500, "server_error")
+		return
+	}
+	picks, e := a.loadEffortPicks()
 	if e != nil {
 		challengeListError(w, 500, "server_error")
 		return
@@ -484,6 +524,7 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		m.setFirstTry(first[name])
+		m.setEffort(picks)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"cut": v2Config.Cut, "model": m})
 		return
@@ -492,12 +533,14 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 	for _, q := range x.qual {
 		m, _ := x.model(q.Model)
 		m.setFirstTry(first[q.Model])
+		m.setEffort(picks)
 		models = append(models, m)
 	}
 	for _, v := range x.v2 {
 		if _, ok := x.qualBy[v.Model]; !ok {
 			m, _ := x.model(v.Model)
 			m.setFirstTry(first[v.Model])
+			m.setEffort(picks)
 			models = append(models, m)
 		}
 	}

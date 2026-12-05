@@ -117,6 +117,7 @@ type overallRow struct {
 	Qualifying              bool       // a v2 board row that shows the model's qualifying results: not placed on that board
 	QualPlace               int        // with Qualifying, the model's qualifying place; 0: provisional there
 	Badge                   modelBadge // the model's badge, as on /bench
+	Effort                  string     // the reasoning effort level the row shows (effortPick.Label), "" when the model has only its default
 	Low, High               float64    // the score's 95% interval
 	RankLow, RankHigh       int        // the 95% rank range; 0 when provisional
 	IntervalText            string     // "81.04 to 97.91", shown on the profile only
@@ -594,7 +595,7 @@ func provisionalDetail(counts map[string]overallCount, challenges []string, summ
 // loadOverall reads the overall board's input from the database: the board runs
 // (boardRuns) over every challenge.
 func (a *app) loadOverall() (overallInput, error) {
-	return a.loadOverallWhere(boardRuns("r"), nil, false)
+	return a.loadOverallWhere(a.boardRunsIn("r", effortAll), nil, false)
 }
 
 // loadOverallWhere reads the input of an overall board over the runs r that where (with its
@@ -602,6 +603,13 @@ func (a *app) loadOverall() (overallInput, error) {
 // model's shown peak memory.
 // Challenges are in ID order, as on the home page.
 func (a *app) loadOverallWhere(where string, args []any, played bool) (overallInput, error) {
+	return a.loadOverallKeyed("r.model_name", where, args, played)
+}
+
+// loadOverallKeyed is loadOverallWhere with the rows keyed by the SQL expression key over the
+// runs r instead of the model's name: effortKey scores each reasoning effort level of a model
+// as a model of its own (effort.go). Peak memory stays the model's.
+func (a *app) loadOverallKeyed(key, where string, args []any, played bool) (overallInput, error) {
 	in := overallInput{Counts: map[string]map[string]overallCount{}, Boards: map[string]map[string][]string{}, Thinking: map[string]bool{}, HasParams: map[string]bool{}, SolvedCompute: map[string]map[string][]int64{}, QuietMS: map[string]map[string][]int64{}, Hidden: map[string]map[string]float64{}}
 	query, queryArgs := "SELECT id FROM challenges ORDER BY id", []any(nil)
 	if played {
@@ -625,7 +633,7 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 	}
 	// The thinking tag follows what the runs showed (thinking_seen), as on the boards. The hidden
 	// tests passed (hiddenCredit) order equal scores.
-	rows, e = a.db.Query(`SELECT r.challenge_id,r.model_name,count(*),COALESCE(sum(r.status='passed'),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL),`+hiddenCredit+`,COALESCE(max(s.size),0) FROM runs r LEFT JOIN (SELECT challenge_id,max(hidden_total) AS size FROM runs WHERE hidden_total>0 GROUP BY challenge_id) s ON s.challenge_id=r.challenge_id WHERE r.status IN ('passed','failed') AND `+where+` GROUP BY r.challenge_id,r.model_name`, args...)
+	rows, e = a.db.Query(`SELECT r.challenge_id,`+key+`,count(*),COALESCE(sum(r.status='passed'),0),max(COALESCE(r.thinking_seen,r.think)),max(r.active_params IS NOT NULL),`+hiddenCredit+`,COALESCE(max(s.size),0) FROM runs r LEFT JOIN (SELECT challenge_id,max(hidden_total) AS size FROM runs WHERE hidden_total>0 GROUP BY challenge_id) s ON s.challenge_id=r.challenge_id WHERE r.status IN ('passed','failed') AND `+where+` GROUP BY r.challenge_id,`+key, args...)
 	if e != nil {
 		return in, e
 	}
@@ -654,7 +662,7 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 	}
 	// Typical values, per challenge: every solved run's compute, and the inference time of the
 	// quiet ones that the Fastest boards count (quietTime).
-	rows, e = a.db.Query(`SELECT r.model_name,r.challenge_id,r.compute_flops,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
+	rows, e = a.db.Query(`SELECT `+key+`,r.challenge_id,r.compute_flops,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
 	if e != nil {
 		return in, e
 	}
@@ -684,21 +692,30 @@ func (a *app) loadOverallWhere(where string, args []any, played bool) (overallIn
 		return in, e
 	}
 	for _, category := range rankings {
-		boards, e := a.boardOrdersWhere(category, where, args)
+		boards, e := a.boardOrdersKeyed(key, category, where, args)
 		if e != nil {
 			return in, e
 		}
 		in.Boards[category.Key] = boards
 	}
 	in.Peaks, _, e = peakMemories(a.db)
+	if key != "r.model_name" {
+		for k := range in.Counts {
+			model, _ := splitEffortKey(k)
+			if p, ok := in.Peaks[peakKey(model)]; ok {
+				in.Peaks[peakKey(k)] = p
+			}
+		}
+	}
 	return in, e
 }
 
-// boardOrdersWhere lists every challenge board's ranked models in one category, in rank
+// boardOrdersKeyed lists every challenge board's ranked models in one category, in rank
 // order, over the runs r that where (with its args) keeps: each model's best passing run,
-// ordered and filtered exactly as runRank does.
-func (a *app) boardOrdersWhere(category ranking, where string, args []any) (map[string][]string, error) {
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.challenge_id,r.model_name,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,r.model_name ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.status='passed' AND `+where+category.Filter+`) SELECT challenge_id,model_name FROM best WHERE model_rank=1 ORDER BY challenge_id,`+category.Order, args...)
+// ordered and filtered exactly as runRank does. Rows are keyed by the SQL expression key, as
+// loadOverallKeyed keys them.
+func (a *app) boardOrdersKeyed(key string, category ranking, where string, args []any) (map[string][]string, error) {
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.challenge_id,`+key+` AS board_key,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,`+key+` ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.status='passed' AND `+where+category.Filter+`) SELECT challenge_id,board_key FROM best WHERE model_rank=1 ORDER BY challenge_id,`+category.Order, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -745,15 +762,16 @@ func (a *app) overallBoardOf(which, current string) (map[string]any, overallInpu
 // overallView is the overall board's template data for the rows shown; the notes under the
 // board ("How scoring works") cover only those rows.
 func overallView(rows []overallRow, challenges int) map[string]any {
-	provisional, sizeUnknown, peakUnknown := 0, false, false
+	provisional, sizeUnknown, peakUnknown, efforts := 0, false, false, false
 	for _, row := range rows {
+		efforts = efforts || row.Effort != ""
 		if row.Rank == 0 {
 			provisional++
 		}
 		sizeUnknown = sizeUnknown || (row.Solved > 0 && !row.HasCompute)
 		peakUnknown = peakUnknown || row.Peak == nil
 	}
-	return map[string]any{"Rows": rows, "Challenges": challenges, "Provisional": provisional, "SizeUnknown": sizeUnknown, "PeakUnknown": peakUnknown, "MinRuns": overallMinRuns}
+	return map[string]any{"Rows": rows, "Challenges": challenges, "Provisional": provisional, "SizeUnknown": sizeUnknown, "PeakUnknown": peakUnknown, "MinRuns": overallMinRuns, "Efforts": efforts}
 }
 
 // homeBoardRows is how many rows of the overall board the home page shows; /leaderboard shows
