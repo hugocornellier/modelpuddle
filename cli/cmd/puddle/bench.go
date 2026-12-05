@@ -322,7 +322,7 @@ func runBench(ctx context.Context, args []string, home string, calls accountCall
 	if b.thinkEffort != "" {
 		fmt.Printf("Reasoning effort: %s (a model that does not offer it is skipped)\n", b.thinkEffort)
 	}
-	opts := bench.Options{ThinkEffort: b.thinkEffort, Home: home, OllamaURL: session.URL, Preset: preset, Jobs: jobs, Resume: b.resume, Download: b.download, ModelDir: modelStore(home), Server: server, Out: os.Stdout, Sample: bench.MachineSampler(session.URL), MaxWait: b.maxWait, Stop: drain}
+	opts := bench.Options{ThinkEffort: b.thinkEffort, Home: home, OllamaURL: session.URL, EngineManaged: session.Managed, Preset: preset, Jobs: jobs, Resume: b.resume, Download: b.download, ModelDir: modelStore(home), Server: server, Out: os.Stdout, Sample: bench.MachineSampler(session.URL), MaxWait: b.maxWait, Stop: drain}
 	if b.submit {
 		opts.Submit = func(ctx context.Context, runDir string) (account.Verdict, error) {
 			return submitBenchRun(ctx, calls, server, runDir)

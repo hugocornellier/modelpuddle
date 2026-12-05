@@ -19,12 +19,14 @@ const (
 // EngineMemory is the most memory the engine held for the run's model while it worked
 // (run.end engine_memory): the loaded footprint in bytes with the part of it in GPU memory,
 // and the context length and quantization it was loaded with. Samples counts the polls
-// that saw the model loaded.
+// that saw the model loaded. Runner is the engine's runner for the model (harness 0.3.1-dev
+// on), from the largest reading or else any reading that named one.
 type EngineMemory struct {
 	SizeBytes         int64  `json:"size_bytes"`
 	SizeVRAMBytes     int64  `json:"size_vram_bytes"`
 	ContextLength     int    `json:"context_length"`
 	QuantizationLevel string `json:"quantization_level,omitempty"`
+	Runner            string `json:"runner,omitempty"`
 	Samples           int    `json:"samples"`
 }
 
@@ -48,6 +50,12 @@ func watchMemory(ctx context.Context, interval time.Duration, poll func(context.
 		peak.Samples++
 		if l.Size > peak.SizeBytes {
 			peak.SizeBytes, peak.SizeVRAMBytes, peak.ContextLength, peak.QuantizationLevel = l.Size, l.SizeVRAM, l.ContextLength, l.Quant
+			if l.Runner != "" {
+				peak.Runner = l.Runner
+			}
+		}
+		if peak.Runner == "" {
+			peak.Runner = l.Runner
 		}
 	}
 	watchCtx, cancel := context.WithCancel(ctx)

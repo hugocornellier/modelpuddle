@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 
@@ -40,6 +41,14 @@ type Config struct {
 	// that it ran out of tokens and must call a tool now, and lets the turn go on instead of
 	// ending it as if the model had stopped (bench harness 0.2.3-dev on).
 	ReplyCutNotice bool `json:"reply_cut_notice,omitempty"`
+	// WorkspaceAlias, when set (harness 0.3.1-dev on, "/workspace"), is an absolute path the
+	// tools read as the workspace root: "/workspace" and "/workspace/x" are the root and "x".
+	// Any other absolute path, and any path that leaves the workspace, is still refused.
+	WorkspaceAlias string `json:"workspace_alias,omitempty"`
+	// RunRecords (harness 0.3.1-dev on) adds records that change nothing the model sees:
+	// tool.result's error_kind on a failed call, and run.start's engine_managed and runner
+	// on a bench run.
+	RunRecords bool `json:"run_records,omitempty"`
 	// Bench holds the frozen rules of autonomous benchmark runs; only bench harnesses set it.
 	Bench *BenchRules `json:"bench,omitempty"`
 }
@@ -74,6 +83,35 @@ type BenchRules struct {
 	// the rules name and the server's hidden tests fail, the server writes a bug report and
 	// the same conversation goes on once more to fix it. Nil on older harnesses.
 	Repair *RepairRules `json:"repair,omitempty"`
+	// RepeatFailure (bench harness 0.3.1-dev on) adds one sentence to a failed tool call's
+	// result when the same call (tool name and arguments) has failed with the same error
+	// Count times in a row. Nil on older harnesses.
+	RepeatFailure *RepeatFailureRules `json:"repeat_failure,omitempty"`
+}
+
+// RepeatFailureRules are the frozen texts of the repeated-failure notice. The server holds the
+// same values (server/bench.go) and checks every tool result against them.
+type RepeatFailureRules struct {
+	// Count is how many identical failures in a row earn the notice; the notice is sent once
+	// per streak, on the Count-th failure.
+	Count int `json:"count"`
+	// Notice is the sentence added after the error.
+	Notice string `json:"notice"`
+	// NoticeMissingArg replaces Notice when the error is a missing required argument; its
+	// {{arg}} names that argument.
+	NoticeMissingArg string `json:"notice_missing_arg"`
+}
+
+// RepeatFailureArg is the placeholder in RepeatFailureRules.NoticeMissingArg.
+const RepeatFailureArg = "{{arg}}"
+
+// Text is the notice for an error, naming missingArg when the error is a missing required
+// argument ("" when it is not).
+func (r RepeatFailureRules) Text(missingArg string) string {
+	if missingArg != "" {
+		return strings.ReplaceAll(r.NoticeMissingArg, RepeatFailureArg, missingArg)
+	}
+	return r.Notice
 }
 
 // RepairRules are the frozen settings of the repair round. The server holds the same values
@@ -158,7 +196,10 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // once (TokenCount), quotes the end of a cut reply's thinking back to the model
 // (ReplyCutThinkingChars), says the test files are not in the workspace, and says search
 // takes plain text.
-const BenchVersion = "0.3.0-dev"
+// 0.3.1-dev adds a notice when the same tool call fails the same way 3 times in a row
+// (RepeatFailure), reads "/workspace/..." paths as workspace paths (WorkspaceAlias), and
+// calls the task "Ticket", as the presets do, where the system prompt said "Problem".
+const BenchVersion = "0.3.1-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {
@@ -182,7 +223,24 @@ func ForBench(o Overrides) (Config, error) {
 	if r := c.Bench.Repair; r != nil && (len(r.TriggerReasons) == 0 || !strings.Contains(r.Template, "{{failures}}") || r.ReportMaxBytes <= 0 || r.WallSeconds <= 0 || r.MaxNudges < 0 || r.TokenCapPercent <= 0 || r.GradeWaitSeconds <= 0) {
 		return Config{}, fmt.Errorf("harness %s has incomplete repair rules", c.Version)
 	}
+	if !validRepeat(c.Bench.RepeatFailure) {
+		return Config{}, fmt.Errorf("harness %s has incomplete repeat_failure rules", c.Version)
+	}
+	if !validAlias(c.WorkspaceAlias) {
+		return Config{}, fmt.Errorf("harness %s has an invalid workspace_alias %q", c.Version, c.WorkspaceAlias)
+	}
 	return c, nil
+}
+
+// validRepeat: no rules, or a count of at least 2 and both notices, the missing-argument one
+// with its placeholder.
+func validRepeat(r *RepeatFailureRules) bool {
+	return r == nil || r.Count >= 2 && r.Notice != "" && strings.Contains(r.NoticeMissingArg, RepeatFailureArg)
+}
+
+// validAlias: no alias, or one clean absolute directory ("/workspace", not "/workspace/").
+func validAlias(alias string) bool {
+	return alias == "" || strings.HasPrefix(alias, "/") && len(alias) > 1 && !strings.HasSuffix(alias, "/") && path.Clean(alias) == alias
 }
 
 // ResolvePreset turns --preset into the opening message: a preset name from the bench

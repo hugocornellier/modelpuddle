@@ -187,7 +187,7 @@ func indentEdit(file []byte, old, replacement string) ([]byte, string, bool, err
 		return nil, "", false, nil
 	}
 	if len(starts) > 1 {
-		return nil, "", false, fmt.Errorf("old_text occurs 0 times exactly and %d times when indentation is ignored; include more surrounding lines to make it unique. The file indents with %s", len(starts), fileStyle)
+		return nil, "", false, Kinded(KindMultiMatch, fmt.Errorf("old_text occurs 0 times exactly and %d times when indentation is ignored; include more surrounding lines to make it unique. The file indents with %s", len(starts), fileStyle))
 	}
 	start := starts[0]
 	shift, ok := indentShift(fileLines, start, oldLines, fileStyle, modelStyle)

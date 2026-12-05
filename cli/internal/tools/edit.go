@@ -102,7 +102,7 @@ func editMatch(file []byte, old, replacement string) ([]byte, string, error) {
 		return bytes.Replace(file, []byte(old), []byte(replacement), 1), "1 edit", nil
 	}
 	if count > 1 {
-		return nil, "", fmt.Errorf("old_text occurs %d times; expected exactly 1. Include more surrounding lines to make it unique", count)
+		return nil, "", Kinded(KindMultiMatch, fmt.Errorf("old_text occurs %d times; expected exactly 1. Include more surrounding lines to make it unique", count))
 	}
 	type fallback struct {
 		transform func(string) (string, bool)
@@ -144,12 +144,12 @@ func editMatch(file []byte, old, replacement string) ([]byte, string, error) {
 		}
 	}
 	if duplicateCount > 1 {
-		return nil, "", fmt.Errorf("old_text occurs %d times after %s; include more surrounding lines to make it unique", duplicateCount, duplicateLabel)
+		return nil, "", Kinded(KindMultiMatch, fmt.Errorf("old_text occurs %d times after %s; include more surrounding lines to make it unique", duplicateCount, duplicateLabel))
 	}
 	if updated, label, ok, e := indentEdit(file, old, replacement); e != nil || ok {
 		return updated, label, e
 	}
-	return nil, "", noEditMatchError(file, old)
+	return nil, "", Kinded(KindNoMatch, noEditMatchError(file, old))
 }
 
 // copiedLineNumber is the "N: " read_file line number every non-empty line of old_text starts

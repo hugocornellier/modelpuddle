@@ -23,6 +23,7 @@ import (
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
 	"modelpuddle.com/puddle/internal/tools"
+	"modelpuddle.com/puddle/internal/trace"
 )
 
 // CheckEnvironment runs the challenge's public tests once on a fresh copy of its starting
@@ -190,6 +191,8 @@ type Job struct {
 	Challenge challenge.Challenge
 	Seed      int
 	Effort    string
+	// EngineManaged is whether puddle started the engine (provider.Session.Managed).
+	EngineManaged bool
 }
 
 // Orders of a sweep. RunsFirst (the default) is seed-major: every model and challenge gets
@@ -250,7 +253,7 @@ func RunOneGraded(ctx context.Context, home, ollamaURL string, job Job, preset h
 	}
 	client.Setting = harness.ThinkAuto
 	client.Effort = job.Effort
-	a, err := agent.NewBench(ctx, c, cfg, client, home, agent.Bench{Preset: preset, Seed: job.Seed})
+	a, err := agent.NewBench(ctx, c, cfg, client, home, agent.Bench{Preset: preset, Seed: job.Seed, EngineManaged: job.EngineManaged})
 	if err != nil {
 		return line, ollama.FriendlyError(err)
 	}
@@ -268,6 +271,13 @@ func RunOneGraded(ctx context.Context, home, ollamaURL string, job Job, preset h
 	extra["nudges"] = nudges
 	if err := endRun(a, &line, reason, extra, machine, memory); err != nil {
 		return line, err
+	}
+	if cfg.RunRecords && memory != nil && memory.Runner != "" {
+		// The model loads after run.start is written, so the runner goes in now, before
+		// attempt 1 is uploaded; a repair round keeps this run.start.
+		if err := trace.UpdateStart(filepath.Join(a.RunDir, "trace.jsonl"), map[string]any{"runner": memory.Runner}); err != nil {
+			return line, err
+		}
 	}
 	rr := rules.Repair
 	if rr == nil || grade == nil {
@@ -452,6 +462,9 @@ func mergeMemory(a, b *EngineMemory) *EngineMemory {
 		if b != nil && a != nil {
 			m := *b
 			m.Samples += a.Samples
+			if m.Runner == "" {
+				m.Runner = a.Runner
+			}
 			return &m
 		}
 		return b
@@ -459,6 +472,9 @@ func mergeMemory(a, b *EngineMemory) *EngineMemory {
 	if b != nil {
 		m := *a
 		m.Samples += b.Samples
+		if m.Runner == "" {
+			m.Runner = b.Runner
+		}
 		return &m
 	}
 	return a

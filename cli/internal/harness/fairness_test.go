@@ -8,7 +8,7 @@ import (
 // 0.3.0-dev tells the model where the tests are and what search takes, counts each prompt
 // token once and quotes a cut reply's thinking. 0.2.5-dev keeps its old text and rules.
 func TestBench030FairnessText(t *testing.T) {
-	c, err := ForBench(Overrides{})
+	c, err := Load("0.3.0-dev")
 	if err != nil {
 		t.Fatal(err)
 	}

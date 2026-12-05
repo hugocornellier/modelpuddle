@@ -39,7 +39,10 @@ type Config struct {
 type Session struct {
 	URL    string
 	Notice string
-	stop   func()
+	// Managed is whether this session started the Puddle engine itself (StartManaged, with
+	// managedEnv); false for --ollama-url, the player's own Ollama, or one it launched.
+	Managed bool
+	stop    func()
 }
 
 func (s *Session) Stop() {
@@ -345,7 +348,7 @@ func StartManaged(ctx context.Context, home string, cfg Config, progress func(st
 		cancel()
 		if probeErr == nil {
 			locked = false
-			return &Session{URL: url, stop: stop}, nil
+			return &Session{URL: url, Managed: true, stop: stop}, nil
 		}
 		select {
 		case <-engine.exited:

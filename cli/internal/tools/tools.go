@@ -59,16 +59,26 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 }
 func (b *cappedBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.buf.String() }
 
+// resolve turns a tool's path argument into a path in the workspace. With the harness's
+// workspace alias ("/workspace", harness 0.3.1-dev on), the alias itself is the workspace
+// root and alias + "/x" is "x"; the rest of the path then goes through the same checks as
+// any relative path, so ".." and symlinks are still refused. Every other absolute path is.
 func (r Runner) resolve(path string, allowEmpty bool) (string, error) {
 	if path == "" && allowEmpty {
 		return r.Workspace, nil
 	}
+	if alias := r.Config.WorkspaceAlias; alias != "" && (path == alias || strings.HasPrefix(path, alias+"/")) {
+		path = strings.TrimPrefix(path[len(alias):], "/")
+		if path == "" {
+			path = "."
+		}
+	}
 	if path == "" || filepath.IsAbs(path) {
-		return "", fmt.Errorf("invalid relative path")
+		return "", Kinded(KindBadPath, fmt.Errorf("invalid relative path"))
 	}
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
 		if part == ".." {
-			return "", fmt.Errorf("path traversal rejected")
+			return "", Kinded(KindBadPath, fmt.Errorf("path traversal rejected"))
 		}
 	}
 	clean := filepath.Clean(path)
@@ -76,10 +86,10 @@ func (r Runner) resolve(path string, allowEmpty bool) (string, error) {
 		return r.Workspace, nil
 	}
 	if clean == "." {
-		return "", fmt.Errorf("path is the workspace root, not a file")
+		return "", Kinded(KindBadPath, fmt.Errorf("path is the workspace root, not a file"))
 	}
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("path escapes workspace")
+		return "", Kinded(KindBadPath, fmt.Errorf("path escapes workspace"))
 	}
 	full := filepath.Join(r.Workspace, clean)
 	cur := r.Workspace
@@ -93,7 +103,7 @@ func (r Runner) resolve(path string, allowEmpty bool) (string, error) {
 			return "", e
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("symlink path rejected")
+			return "", Kinded(KindBadPath, fmt.Errorf("symlink path rejected"))
 		}
 	}
 	return full, nil
@@ -149,9 +159,9 @@ func (r Runner) missingError(tool, key string, args map[string]any) error {
 			}
 			msg += fmt.Sprintf(" %s has no %s named %s; send %s instead.", tool, noun, joinOr(quoteAll(unknown)), key)
 		}
-		return errors.New(msg)
+		return &KindError{Kind: KindMissingArg, Arg: key, Err: errors.New(msg)}
 	}
-	return &missingArg{key}
+	return &KindError{Kind: KindMissingArg, Arg: key, Err: &missingArg{key}}
 }
 
 func quoteAll(names []string) []string {
@@ -187,7 +197,7 @@ func argString(a map[string]any, k string, required bool) (string, error) {
 	}
 	s, ok := v.(string)
 	if !ok {
-		return "", fmt.Errorf("%s must be a string", k)
+		return "", Kinded(KindBadArg, fmt.Errorf("%s must be a string", k))
 	}
 	return s, nil
 }
@@ -217,7 +227,7 @@ func argInt(a map[string]any, k string, def int) (int, error) {
 	}
 	if !ok || math.IsInf(n, 0) || math.IsNaN(n) || n != math.Trunc(n) || math.Abs(n) > 1<<53 {
 		shown, _ := json.Marshal(v)
-		return 0, fmt.Errorf("%s must be an integer, not %s", k, shown)
+		return 0, Kinded(KindBadArg, fmt.Errorf("%s must be an integer, not %s", k, shown))
 	}
 	return int(n), nil
 }
@@ -256,7 +266,7 @@ func (r Runner) call(ctx context.Context, name string, args map[string]any) (Res
 				return nil
 			}
 			if d.Type()&os.ModeSymlink != 0 {
-				return fmt.Errorf("symlink path rejected")
+				return Kinded(KindBadPath, fmt.Errorf("symlink path rejected"))
 			}
 			if !d.IsDir() {
 				rel, _ := filepath.Rel(r.Workspace, p)
@@ -277,7 +287,7 @@ func (r Runner) call(ctx context.Context, name string, args map[string]any) (Res
 			return Result{}, e
 		}
 		if needle == "" {
-			return Result{}, fmt.Errorf("text must be nonempty")
+			return Result{}, Kinded(KindBadArg, fmt.Errorf("text must be nonempty"))
 		}
 		path, e := argString(args, "path", false)
 		if e != nil {
@@ -299,7 +309,7 @@ func (r Runner) call(ctx context.Context, name string, args map[string]any) (Res
 				return nil
 			}
 			if d.Type()&os.ModeSymlink != 0 {
-				return fmt.Errorf("symlink path rejected")
+				return Kinded(KindBadPath, fmt.Errorf("symlink path rejected"))
 			}
 			if d.IsDir() {
 				return nil
@@ -347,7 +357,7 @@ func (r Runner) call(ctx context.Context, name string, args map[string]any) (Res
 			return Result{}, e
 		}
 		if start < 1 || end < start {
-			return Result{}, fmt.Errorf("invalid line range")
+			return Result{}, Kinded(KindBadArg, fmt.Errorf("invalid line range"))
 		}
 		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 		var out []string
@@ -374,7 +384,7 @@ func (r Runner) call(ctx context.Context, name string, args map[string]any) (Res
 			}
 		}
 		if !allowed {
-			return Result{}, fmt.Errorf("edit outside allowed paths; editable: %s", strings.Join(r.Challenge.Meta.AllowedPaths, ", "))
+			return Result{}, Kinded(KindNotAllowed, fmt.Errorf("edit outside allowed paths; editable: %s", strings.Join(r.Challenge.Meta.AllowedPaths, ", ")))
 		}
 		old, e := argString(args, "old_text", true)
 		if e != nil {
@@ -385,7 +395,7 @@ func (r Runner) call(ctx context.Context, name string, args map[string]any) (Res
 			return Result{}, e
 		}
 		if old == "" {
-			return Result{}, fmt.Errorf("old_text empty")
+			return Result{}, Kinded(KindBadArg, fmt.Errorf("old_text empty"))
 		}
 		if e = notDir(p); e != nil {
 			return Result{}, e
@@ -422,24 +432,25 @@ func (r Runner) call(ctx context.Context, name string, args map[string]any) (Res
 		res.Test = &sum
 		return res, nil
 	default:
-		return Result{}, fmt.Errorf("unknown tool %q", name)
+		return Result{}, Kinded(KindUnknownTool, fmt.Errorf("unknown tool %q", name))
 	}
 }
 func notDir(p string) error {
 	if info, e := os.Stat(p); e == nil && info.IsDir() {
-		return fmt.Errorf("path is a directory; use list_files to see its files")
+		return Kinded(KindBadPath, fmt.Errorf("path is a directory; use list_files to see its files"))
 	}
 	return nil
 }
 func walkError(verb, path string, e error) error {
 	if errors.Is(e, os.ErrNotExist) {
-		return fmt.Errorf("cannot %s path %q: not found", verb, path)
+		return Kinded(KindNotFound, fmt.Errorf("cannot %s path %q: not found", verb, path))
 	}
-	return fmt.Errorf("cannot %s path %q", verb, path)
+	// A symlink the walk refused keeps its kind (bad_path).
+	return Kinded(ErrorKind(e), fmt.Errorf("cannot %s path %q", verb, path))
 }
 func fileError(e error) error {
 	if errors.Is(e, os.ErrNotExist) {
-		return fmt.Errorf("file not found")
+		return Kinded(KindNotFound, fmt.Errorf("file not found"))
 	}
 	return fmt.Errorf("file access error")
 }
@@ -553,7 +564,7 @@ func Normalize(b []byte) (TestSummary, error) {
 		} `json:"testResults"`
 	}
 	if e := json.Unmarshal(b, &report); e != nil {
-		return TestSummary{}, e
+		return TestSummary{}, Kinded(KindTestError, e)
 	}
 	s := TestSummary{Passed: report.NumPassedTests, Failed: report.NumFailedTests, Total: report.NumTotalTests}
 	for _, file := range report.TestResults {
@@ -578,7 +589,7 @@ func Normalize(b []byte) (TestSummary, error) {
 		}
 	}
 	if s.Total == 0 && s.SuiteErrors == 0 {
-		return s, fmt.Errorf("zero tests in vitest JSON")
+		return s, Kinded(KindTestError, fmt.Errorf("zero tests in vitest JSON"))
 	}
 	sort.Slice(s.Failures, func(i, j int) bool { return s.Failures[i].Title < s.Failures[j].Title })
 	return s, nil
@@ -616,12 +627,12 @@ func (r Runner) RunTests(ctx context.Context) (TestSummary, error) {
 		if cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
-		return TestSummary{}, fmt.Errorf("test runner timeout: %w", runCtx.Err())
+		return TestSummary{}, Kinded(KindTimeout, fmt.Errorf("test runner timeout: %w", runCtx.Err()))
 	}
 	if e != nil {
 		var ex *exec.ExitError
 		if errors.As(e, &ex) && ex.ExitCode() == 2 {
-			return TestSummary{}, fmt.Errorf("harness environment error: %s", strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>"))
+			return TestSummary{}, Kinded(KindEnv, fmt.Errorf("harness environment error: %s", strings.ReplaceAll(strings.TrimSpace(stderr.String()+"\n"+stdout.String()), r.Workspace, "<workspace>")))
 		}
 	}
 	// The report file is created above, so a runner that wrote nothing leaves it empty.
@@ -639,6 +650,10 @@ const noReportTail = 1500
 // noReport is the error for a test run that wrote no report (a crash before the reporter
 // ran, a syntax error the runner could not load), with the end of the runner's output.
 func noReport(runErr error, output string) error {
+	return Kinded(KindTestError, noReportError(runErr, output))
+}
+
+func noReportError(runErr error, output string) error {
 	status := "exit status 0"
 	if runErr != nil {
 		status = runErr.Error()

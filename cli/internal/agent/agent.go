@@ -68,6 +68,9 @@ type Agent struct {
 	OnReplyCut    func(int)
 	OnContextFull func(int)
 	edits         map[string]int // applied edit_file calls (loop guard), by request index
+	// failStreak is the current run of identical failed tool calls (the bench rule
+	// repeat_failure): the call and its error, how many times in a row, in every turn.
+	failStreak repeatStreak
 	// HarnessTurns counts the turns the harness opened itself in a benchmark run; they are
 	// not human turns.
 	HarnessTurns int
@@ -85,6 +88,9 @@ type Agent struct {
 type Bench struct {
 	Preset harness.Preset
 	Seed   int
+	// EngineManaged is whether puddle started the engine itself (provider.Session.Managed),
+	// recorded in run.start under the harness's run_records.
+	EngineManaged bool
 }
 
 // TimeoutError ends a run that ran past a time limit: "request" (one model request) or
@@ -172,6 +178,9 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 	}
 	promptHash := sha256.Sum256([]byte(makePrompt))
 	start := map[string]any{"run_id": filepath.Base(run), "challenge_id": c.Meta.ID, "harness_version": cfg.Version, "model_identity": identity, "sampler": client.EffectiveSampler(), "num_ctx": cfg.NumCtx, "num_predict": cfg.NumPredict, "think": client.Think, "think_setting": string(client.Setting), "think_effort": client.Effort, "reply_cap": client.ReplyCap(), "caps": cfg.Caps, "loop_guard": cfg.LoopGuard, "cache_reset": true, "system_prompt": makePrompt, "system_prompt_sha256": hex.EncodeToString(promptHash[:]), "os": runtime.GOOS, "arch": runtime.GOARCH, "node_version": nodeVersion, "hardware": hardware(), "engine_version": client.EngineVersion(ctx), "cli_version": CLIVersion}
+	if cfg.WorkspaceAlias != "" {
+		start["workspace_alias"] = cfg.WorkspaceAlias
+	}
 	if client.Effort != "" {
 		// The level as sent stands for the player's choice, and the model's own default
 		// lets the server tell a run at the default level from one at another level.
@@ -204,7 +213,17 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		if cfg.Bench.Repair != nil {
 			rules["repair"] = cfg.Bench.Repair
 		}
+		if cfg.Bench.RepeatFailure != nil {
+			rules["repeat_failure"] = cfg.Bench.RepeatFailure
+		}
 		start["bench_rules"] = rules
+		if cfg.RunRecords {
+			// runner is only known once the model is loaded: the bench writes it into this
+			// run.start after attempt 1 (trace.UpdateStart), and "" stays when the engine
+			// never said.
+			start["engine_managed"] = bench.EngineManaged
+			start["runner"] = ""
+		}
 		start["challenge_harness_version"] = c.Meta.HarnessVersion
 	}
 	e = tw.Event("run.start", start)
@@ -522,10 +541,20 @@ func (a *Agent) work(ctx context.Context) error {
 			args := call.Function.Arguments.ToMap()
 			a.Trace.Event("tool.call", map[string]any{"name": call.Function.Name, "arguments": args})
 			result, e := a.guardedCall(ctx, call.Function.Name, args)
+			fields := map[string]any{}
 			if e != nil {
 				result = a.Tools.ErrorResult(e)
+				if a.Config.RunRecords {
+					fields["error_kind"] = tools.ErrorKind(e)
+				}
 			}
-			a.Trace.Event("tool.result", map[string]any{"name": call.Function.Name, "output": result.Output, "bytes": len(result.Output), "truncated": result.Truncated})
+			if notice := a.repeatFailure(call.Function.Name, args, result.Output, e); notice != "" {
+				// After the error's own cap, so the notice is never cut.
+				result.Output += "\n" + notice
+				fields["repeat_notice"] = true
+			}
+			fields["name"], fields["output"], fields["bytes"], fields["truncated"] = call.Function.Name, result.Output, len(result.Output), result.Truncated
+			a.Trace.Event("tool.result", fields)
 			if result.Edited {
 				a.EditedSinceTest = true
 				patch, _ := a.Patch()
@@ -565,13 +594,60 @@ func (a *Agent) guardedCall(ctx context.Context, name string, args map[string]an
 	}
 	if first, seen := a.edits[key]; seen {
 		a.Trace.Event("edit.repeated", map[string]any{"first_request": first, "request": a.Requests})
-		return tools.Result{}, fmt.Errorf("this exact edit was already made earlier in this run (request %d) and the file has changed since. Read the file again and make a different edit", first)
+		return tools.Result{}, tools.Kinded(tools.KindRepeatedEdit, fmt.Errorf("this exact edit was already made earlier in this run (request %d) and the file has changed since. Read the file again and make a different edit", first))
 	}
 	res, e := a.Tools.Call(ctx, name, args)
 	if e == nil && res.Edited {
 		a.edits[key] = a.Requests
 	}
 	return res, e
+}
+
+// repeatStreak is a run of identical failed tool calls: key is the call (tool name and
+// arguments) with its error output, n how many times in a row it failed so.
+type repeatStreak struct {
+	key string
+	n   int
+}
+
+// repeatCounts reports whether a failure of this kind may count toward a repeated-failure
+// streak: those an identical call gets again while nothing else changes. A test runner timeout, a broken test
+// setup or a test run without a report depend on the machine or on the workspace's code,
+// not on the call, so they end a streak as a success does.
+func repeatCounts(kind string) bool {
+	return kind != tools.KindTimeout && kind != tools.KindEnv && kind != tools.KindTestError
+}
+
+// RepeatStreakKey is the key two tool calls share when they are the same call with the same
+// error: the tool's name, its arguments as JSON (keys sorted) and the error output the model
+// saw before any notice. The server derives the same key from the trace.
+func RepeatStreakKey(name string, args map[string]any, output string) string {
+	b, _ := json.Marshal(args)
+	return name + "\x00" + string(b) + "\x00" + output
+}
+
+// repeatFailure tracks the bench rule repeat_failure (harness 0.3.1-dev on) over every tool
+// call of the run and returns the notice for the call that makes the same failure the
+// Count-th time in a row, else "". Each streak gets the notice once; a success, a different
+// call or a different error starts over. It never ends the run.
+func (a *Agent) repeatFailure(name string, args map[string]any, output string, err error) string {
+	if a.Config.Bench == nil || a.Config.Bench.RepeatFailure == nil {
+		return ""
+	}
+	rule := a.Config.Bench.RepeatFailure
+	if err == nil || !repeatCounts(tools.ErrorKind(err)) {
+		a.failStreak = repeatStreak{}
+		return ""
+	}
+	key := RepeatStreakKey(name, args, output)
+	if key != a.failStreak.key {
+		a.failStreak = repeatStreak{key: key}
+	}
+	a.failStreak.n++
+	if a.failStreak.n != rule.Count {
+		return ""
+	}
+	return rule.Text(tools.MissingArgName(err))
 }
 
 // callStart matches the start of a JSON call written as text, anywhere in a reply and

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ollama/ollama/api"
+	"io"
 	"modelpuddle.com/puddle/internal/harness"
 	"net"
 	"net/http"
@@ -222,21 +223,78 @@ type Loaded struct {
 	Size, SizeVRAM int64
 	ContextLength  int
 	Quant          string
+	// Runner is the engine's runner for the model ("llamacpp", "ollama", ...), "" when the
+	// engine does not say.
+	Runner string
+}
+
+// psModel is one model of GET /api/ps, read straight from the JSON: the api package this
+// build bundles has no runner field, which newer engines send.
+type psModel struct {
+	Name          string `json:"name"`
+	Model         string `json:"model"`
+	Size          int64  `json:"size"`
+	SizeVRAM      int64  `json:"size_vram"`
+	ContextLength int    `json:"context_length"`
+	Details       struct {
+		QuantizationLevel string `json:"quantization_level"`
+	} `json:"details"`
+	Runner string `json:"runner"`
 }
 
 // LoadedMemory reports the client's model from GET /api/ps; ok is false while the engine
 // does not hold it.
 func (c *Client) LoadedMemory(ctx context.Context) (Loaded, bool, error) {
-	ps, e := c.API.ListRunning(ctx)
+	models, e := c.listRunning(ctx)
 	if e != nil {
 		return Loaded{}, false, e
 	}
-	for _, m := range ps.Models {
+	for _, m := range models {
 		if m.Name == c.Model || m.Model == c.Model || m.Name == c.Model+":latest" {
-			return Loaded{Size: m.Size, SizeVRAM: m.SizeVRAM, ContextLength: m.ContextLength, Quant: m.Details.QuantizationLevel}, true, nil
+			return Loaded{Size: m.Size, SizeVRAM: m.SizeVRAM, ContextLength: m.ContextLength, Quant: m.Details.QuantizationLevel, Runner: m.Runner}, true, nil
 		}
 	}
 	return Loaded{}, false, nil
+}
+
+// listRunning is GET /api/ps at the client's URL, or through the api client (which drops
+// the runner) for a client made without one.
+func (c *Client) listRunning(ctx context.Context) ([]psModel, error) {
+	if c.URL == "" {
+		ps, e := c.API.ListRunning(ctx)
+		if e != nil {
+			return nil, e
+		}
+		out := make([]psModel, len(ps.Models))
+		for i, m := range ps.Models {
+			out[i] = psModel{Name: m.Name, Model: m.Model, Size: m.Size, SizeVRAM: m.SizeVRAM, ContextLength: m.ContextLength}
+			out[i].Details.QuantizationLevel = m.Details.QuantizationLevel
+		}
+		return out, nil
+	}
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/api/ps", nil)
+	if e != nil {
+		return nil, e
+	}
+	resp, e := http.DefaultClient.Do(req)
+	if e != nil {
+		return nil, e
+	}
+	defer resp.Body.Close()
+	raw, e := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if e != nil {
+		return nil, e
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ps: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var ps struct {
+		Models []psModel `json:"models"`
+	}
+	if e := json.Unmarshal(raw, &ps); e != nil {
+		return nil, e
+	}
+	return ps.Models, nil
 }
 
 // EngineVersion is the connected engine's version from GET /api/version, managed or the

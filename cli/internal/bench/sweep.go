@@ -53,6 +53,9 @@ type Options struct {
 	// each model's default). Each model's levels are read once before its first run, and a
 	// model that does not offer the level (ollama.Thinking.CheckEffort) is skipped.
 	ThinkEffort string
+	// EngineManaged is whether puddle started the engine at OllamaURL itself
+	// (provider.Session.Managed); every run records it.
+	EngineManaged bool
 
 	// Test hooks; nil uses Ollama, the filesystem and the clock.
 	Run       func(ctx context.Context, job Job, w *Watch) (Line, error)
@@ -450,6 +453,7 @@ func (o *Options) defaults() {
 			if o.Submit != nil {
 				grade = o.gradeFirst
 			}
+			job.EngineManaged = o.EngineManaged
 			return RunOneGraded(ctx, o.Home, o.OllamaURL, job, o.Preset, w, grade)
 		}
 	}

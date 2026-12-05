@@ -17,7 +17,7 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := c.Bench
-	if c.Version != "0.3.0-dev" || !c.EnforceContextWindow || !c.ReplyCutNotice {
+	if c.Version != "0.3.1-dev" || !c.EnforceContextWindow || !c.ReplyCutNotice {
 		t.Fatalf("bench harness version %q, enforce_context_window %v, reply_cut_notice %v", c.Version, c.EnforceContextWindow, c.ReplyCutNotice)
 	}
 	want := map[string]string{
