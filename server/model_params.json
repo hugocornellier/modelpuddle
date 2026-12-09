@@ -121,6 +121,15 @@
   "source": "dense; card: 8B dense https://huggingface.co/ibm-granite/granite-4.1-8b (count: the repo's safetensors count)"
  },
  {
+  "active_params": 3000000000,
+  "digest": "",
+  "size_bytes": 21391448896,
+  "name": "hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M",
+  "quantization_level": "Q4_K_M",
+  "total_params": 35000000000,
+  "source": "MoE; base model Qwen3.6-35B-A3B (https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev), card: 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
+ },
+ {
   "active_params": 5400000000,
   "digest": "4645c417ab0fc438c3fe68628bc9130a4f5e8c51ea615964c112d8e29356af64",
   "size_bytes": 20188097680,
@@ -374,5 +383,14 @@
   "name": "qwen3:8b",
   "quantization_level": "Q4_K_M",
   "total_params": 8190735360
+ },
+ {
+  "active_params": 3000000000,
+  "digest": "8669a5d169d3bcf633bb3b7fa6e2cfde3ec41d81468e213e4a1738958d256d91",
+  "size_bytes": 35891786705,
+  "name": "qwen4:35b-a3b",
+  "quantization_level": "nvfp4",
+  "total_params": 35000000000,
+  "source": "MoE; card: 35B with 3B activated, plus 20B n-gram embedding and 2B MTP (embedding lookups and MTP not counted) https://huggingface.co/Qwen/Qwen4-35B-A3B"
  }
 ]
