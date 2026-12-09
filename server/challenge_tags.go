@@ -175,33 +175,3 @@ func listChallengeTags(ctx context.Context, db *sql.DB, id string, out io.Writer
 	}
 	return nil
 }
-
-type challengeTagFilter struct {
-	Name, URL string
-	Selected  bool
-}
-
-func filterChallengeCards(cards []challengeCard, selected string) ([]challengeCard, []challengeTagFilter) {
-	if !knownChallengeTag(selected) {
-		selected = ""
-	}
-	used := map[string]bool{}
-	filtered := make([]challengeCard, 0, len(cards))
-	for _, card := range cards {
-		matches := selected == ""
-		for _, tag := range card.Tags {
-			used[tag.ID] = true
-			if tag.ID == selected {
-				matches = true
-			}
-		}
-		if matches {
-			filtered = append(filtered, card)
-		}
-	}
-	filters := []challengeTagFilter{{Name: "All", URL: "/", Selected: selected == ""}}
-	for _, tag := range orderedChallengeTags(used) {
-		filters = append(filters, challengeTagFilter{Name: tag.Name, URL: "/?tag=" + tag.ID, Selected: selected == tag.ID})
-	}
-	return filtered, filters
-}

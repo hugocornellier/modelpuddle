@@ -3,6 +3,7 @@
   window.__modelpuddleThemeInstalled = true;
   var key = "modelpuddle-theme";
   var root = document.documentElement;
+  root.classList.add("js");
   var choice = "";
   try {
     choice = localStorage.getItem(key) || "";
@@ -81,6 +82,106 @@
   function markScrollers() {
     document.querySelectorAll(".table-scroll").forEach(markScroller);
   }
+
+  // Challenge filters (challenge_filters.go): the server sends the table filtered by the URL;
+  // a checkbox filters the rows at once and keeps the URL in step, so a link shares the view.
+  function filterSummary(names, total) {
+    if (names.length === total) return "All";
+    if (!names.length) return "None";
+    if (names.length <= 2) return names.join(", ");
+    return names[0] + " +" + (names.length - 1);
+  }
+
+  function applyFilters(form) {
+    var section = form.closest("section") || document;
+    var groups = [];
+    var active = false;
+    form.querySelectorAll("details[data-filter-group]").forEach(function (menu) {
+      var boxes = Array.prototype.slice.call(menu.querySelectorAll('input[type="checkbox"]'));
+      var picked = boxes.filter(function (box) { return box.checked; });
+      var all = picked.length === boxes.length;
+      var summary = menu.querySelector(".filter-summary");
+      if (summary) {
+        summary.textContent = filterSummary(picked.map(function (box) { return box.dataset.name; }), boxes.length);
+        summary.classList.toggle("active", !all);
+      }
+      active = active || !all;
+      groups.push({ key: menu.dataset.filterGroup, all: all, values: picked.map(function (box) { return box.value; }) });
+    });
+    var rows = section.querySelectorAll("tr[data-facets]");
+    var shown = 0;
+    rows.forEach(function (row) {
+      var facets = (row.dataset.facets || "").split(" ");
+      var match = groups.every(function (group) {
+        return group.all || group.values.some(function (value) { return facets.indexOf(group.key + ":" + value) >= 0; });
+      });
+      row.classList.toggle("filtered-out", !match);
+      if (match) shown++;
+    });
+    var empty = section.querySelector("[data-filter-empty]");
+    if (empty) empty.classList.toggle("filtered-out", shown > 0);
+    var count = form.querySelector("[data-filter-count]");
+    if (count) {
+      count.textContent = shown + " of " + rows.length;
+      count.classList.toggle("filtered-out", !active);
+    }
+    var reset = form.querySelector("[data-filter-reset]");
+    if (reset) reset.classList.toggle("filtered-out", !active);
+    var url = new URL(location.href);
+    url.searchParams.delete("tag");
+    groups.forEach(function (group) {
+      url.searchParams.delete(group.key);
+      if (group.all) return;
+      if (!group.values.length) url.searchParams.append(group.key, "none");
+      group.values.forEach(function (value) { url.searchParams.append(group.key, value); });
+    });
+    if (url.href !== location.href) history.replaceState(history.state, "", url.href);
+    markScrollers();
+  }
+
+  function closeFilterMenus(except) {
+    document.querySelectorAll("details.filter-menu[open]").forEach(function (menu) {
+      if (menu !== except) menu.open = false;
+    });
+  }
+
+  document.addEventListener("change", function (event) {
+    var form = event.target.closest && event.target.closest("form[data-filter-form]");
+    if (form) applyFilters(form);
+  });
+  document.addEventListener("submit", function (event) {
+    if (!event.target.matches("form[data-filter-form]")) return;
+    event.preventDefault();
+    applyFilters(event.target);
+  });
+  document.addEventListener("click", function (event) {
+    var set = event.target.closest("[data-filter-set]");
+    if (set) {
+      set.closest("details").querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+        box.checked = set.dataset.filterSet === "all";
+      });
+      applyFilters(set.closest("form"));
+      return;
+    }
+    var reset = event.target.closest("[data-filter-reset]");
+    if (reset) {
+      event.preventDefault();
+      var form = reset.closest("form");
+      form.querySelectorAll('input[type="checkbox"]').forEach(function (box) { box.checked = true; });
+      closeFilterMenus(null);
+      applyFilters(form);
+      return;
+    }
+    closeFilterMenus(event.target.closest("details.filter-menu"));
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    document.querySelectorAll("details.filter-menu[open]").forEach(function (menu) {
+      var focused = menu.contains(document.activeElement);
+      menu.open = false;
+      if (focused) menu.querySelector("summary").focus();
+    });
+  });
 
   function updateShell() {
     updateButton();

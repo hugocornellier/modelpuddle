@@ -116,8 +116,8 @@ func TestV2BoardSaysWhenNoModelFinished(t *testing.T) {
 func TestV2ChallengesMarkTheirRound(t *testing.T) {
 	env := roundsBeforeSwitch(t)
 	home := env.get("/")
-	if !strings.Contains(home, `<p class="board-note">Marked v2 only: just the top 2 of the <a href="/leaderboard/qualifying">qualifying round</a> run them. Every model runs the others first.</p>`) {
-		t.Error("home must say what v2 only means")
+	if strings.Contains(home, "Marked v2 only") || strings.Contains(home, " total</span>") {
+		t.Error("home no longer explains the marks or counts the challenges")
 	}
 	for id, v2only := range map[string]bool{"q-001": false, "q-002": false, "n-001": true, "n-002": true} {
 		row := home[strings.Index(home, `<a class="strong-link" href="/c/`+id+`">`):]

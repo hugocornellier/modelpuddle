@@ -57,6 +57,8 @@ type challengeCard struct {
 	BestDemo, BestEstimate, FastestDemo, LeastComputeDemo                            bool
 	BestBusy                                                                         bool   // the Fewest tokens run was on a busy machine, so Fastest leaves it out
 	Round                                                                            string // roundOf the challenge
+	Facets                                                                           string // the filter values the card has, "key:value" separated by spaces (challenge_filters.go)
+	Hidden                                                                           bool   // the selected filters leave the card out
 }
 
 // boardRunsAll is the SQL condition for the runs the home table and the challenge boards count,

@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -190,35 +192,88 @@ func TestChallengeTagPagesAndCatalog(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	if _, err := db.Exec("UPDATE challenges SET difficulty='Hard' WHERE id='go-001'"); err != nil {
+		t.Fatal(err)
+	}
 	used := []string{"lang-typescript", "lang-dart", "lang-go", "domain-web", "domain-mobile", "domain-systems", "task-bugfix", "task-feature"}
-	for _, query := range []string{"", "?tag=", "?tag=banana", "?tag=lang-dart", "?tag=lang-sql"} {
-		page := get("/" + query)
-		filters := tagSection(t, page, `aria-label="Challenge tags"`, "</nav>")
-		if got := tagLinks(filters); !reflect.DeepEqual(got, used) {
-			t.Fatalf("filter vocabulary order or unused tags: %v", got)
+	all := []string{"dart-001", "web-001", "go-001"}
+	for _, c := range []struct {
+		query                string
+		shown                []string
+		difficulty, category []string // the checked values, nil for all
+	}{
+		{"", all, nil, nil},
+		{"?tag=", all, nil, nil},
+		{"?tag=banana", all, nil, nil},
+		{"?tag=lang-sql", all, nil, nil}, // no challenge has it: not an option
+		{"?category=banana", all, nil, nil},
+		{"?tag=lang-dart", []string{"dart-001"}, nil, []string{"lang-dart"}},
+		{"?category=lang-dart&category=lang-go", []string{"dart-001", "go-001"}, nil, []string{"lang-dart", "lang-go"}},
+		{"?category=lang-dart,domain-web", []string{"dart-001", "web-001"}, nil, []string{"lang-dart", "domain-web"}},
+		{"?difficulty=hard", []string{"go-001"}, []string{"hard"}, nil},
+		{"?difficulty=easy&category=lang-go,task-feature", []string{"dart-001"}, []string{"easy"}, []string{"lang-go", "task-feature"}},
+		{"?difficulty=easy&difficulty=hard", all, nil, nil},
+		{"?category=none", nil, nil, []string{}},
+		{"?difficulty=none&category=lang-dart", nil, []string{}, []string{"lang-dart"}},
+	} {
+		page := get("/" + c.query)
+		form := tagSection(t, page, `<form class="filter-bar"`, "</form>")
+		for key, values := range map[string][]string{"difficulty": {"easy", "hard"}, "category": used} {
+			var options, checked []string
+			for _, m := range regexp.MustCompile(`name="`+key+`" value="([^"]+)"[^>]*?( checked)?>`).FindAllStringSubmatch(form, -1) {
+				options = append(options, m[1])
+				if m[2] != "" {
+					checked = append(checked, m[1])
+				}
+			}
+			if !reflect.DeepEqual(options, values) {
+				t.Fatalf("%s: %s options: %v", c.query, key, options)
+			}
+			want := map[string][]string{"difficulty": c.difficulty, "category": c.category}[key]
+			if want == nil {
+				want = values
+			}
+			if len(want) == 0 {
+				want = nil
+			}
+			if !reflect.DeepEqual(checked, want) {
+				t.Fatalf("%s: %s checked %v, want %v", c.query, key, checked, want)
+			}
 		}
-		selected := `href="/" aria-current="page"`
-		if query == "?tag=lang-dart" {
-			selected = `href="/?tag=lang-dart" aria-current="page"`
+		for heading, first := range map[string]string{"Language": "lang-typescript", "Domain": "domain-web", "Task": "task-bugfix"} {
+			if !strings.Contains(form, `<p class="filter-heading">`+heading+`</p><label class="filter-option"><input type="checkbox" name="category" value="`+first+`"`) {
+				t.Fatalf("heading %s not before %s: %s", heading, first, form)
+			}
 		}
-		if query != "?tag=lang-sql" && !strings.Contains(filters, selected) {
-			t.Fatalf("selection missing: %s", filters)
+		filtered := len(c.shown) != len(all)
+		if strings.Contains(form, `filter-reset filtered-out`) == filtered || strings.Contains(form, `mono filtered-out" data-filter-count`) == filtered {
+			t.Fatalf("%s: reset and count shown only when filtered: %s", c.query, form)
+		}
+		if filtered && !strings.Contains(form, fmt.Sprintf(">%d of 3</span>", len(c.shown))) {
+			t.Fatalf("%s: count: %s", c.query, form)
 		}
 		body := tagSection(t, page, `<table class="challenge-table">`, "</tbody>")
-		for _, id := range []string{"dart-001", "web-001", "go-001"} {
-			want := query != "?tag=lang-sql" && (query != "?tag=lang-dart" || id == "dart-001")
-			if strings.Contains(body, `href="/c/`+id+`"`) != want {
-				t.Fatalf("wrong challenge visibility for %s: %s", query, body)
+		for _, id := range all {
+			row := body[:strings.Index(body, `href="/c/`+id+`"`)]
+			row = row[strings.LastIndex(row, "<tr "):]
+			if strings.Contains(row, ` class="filtered-out">`) == slices.Contains(c.shown, id) {
+				t.Fatalf("%s: wrong visibility for %s: %s", c.query, id, row)
 			}
 		}
-		if query == "?tag=lang-dart" {
-			if got := tagLinks(body); !reflect.DeepEqual(got, []string{"lang-dart", "domain-mobile", "task-feature"}) {
-				t.Fatalf("card chips not ordered links: %v", got)
-			}
+		if strings.Contains(body, `<tr class="empty filtered-out" data-filter-empty>`) != (len(c.shown) > 0) || !strings.Contains(body, "No challenges match this selection.") {
+			t.Fatalf("%s: empty message: %s", c.query, body)
 		}
-		if query == "?tag=lang-sql" && !strings.Contains(body, "No challenges match this selection.") {
-			t.Fatal("missing empty message")
-		}
+	}
+	home := get("/")
+	if !strings.Contains(home, `<tr data-facets="difficulty:easy category:lang-dart category:domain-mobile category:task-feature">`) || !strings.Contains(home, `<tr data-facets="difficulty:hard category:lang-go category:domain-systems">`) {
+		t.Fatal("rows lack their facets")
+	}
+	dartRow := tagSection(t, home, `<a class="strong-link" href="/c/dart-001">`, "</td>")
+	if got := tagLinks(dartRow); !reflect.DeepEqual(got, []string{"lang-dart", "domain-mobile", "task-feature"}) {
+		t.Fatalf("card chips not ordered links: %v", got)
+	}
+	if !strings.Contains(get("/?difficulty=easy&difficulty=medium&category=lang-dart"), `<span class="filter-summary active">Easy</span>`) {
+		t.Fatal("summary of one checked value")
 	}
 	page := get("/c/dart-001")
 	intro := tagSection(t, page, `class="challenge-intro"`, `class="challenge-details"`)

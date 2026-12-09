@@ -265,8 +265,11 @@ func TestV2BoardsSwitchOnceAModelCompletes(t *testing.T) {
 	env.runs("alpha", "n-002", 1, 1) // alpha finishes v2: home ranks v2
 	home = env.get("/")
 	sameLines(t, "home after the switch", boardLines(t, home), "1 alpha")
-	if note := boardNote(home); note != "Ranked on v2: 4 challenges, the 2 qualifying ones and 2 new. Only the top 2 of the qualifying round run the new ones." {
-		t.Fatalf("home note after the switch: %q", note)
+	if note := boardNote(home); strings.Contains(home, "Ranked on") {
+		t.Fatalf("home has no round note after the switch: %q", note)
+	}
+	if note := boardNote(env.get("/leaderboard")); note != "Ranked on v2: 4 challenges, the 2 qualifying ones and 2 new. Only the top 2 of the qualifying round run the new ones." {
+		t.Fatalf("/leaderboard note after the switch: %q", note)
 	}
 	sameLines(t, "/leaderboard after the switch", boardLines(t, env.get("/leaderboard")), "1 alpha")
 	sameLines(t, "/leaderboard/v2 after the switch", boardLines(t, env.get("/leaderboard/v2")), "1 alpha", inProgress, "- beta [v2 in progress, 1 of 2 new challenges done · qualifying place 2] (q)", below, "- gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)")

@@ -178,7 +178,7 @@ func (a *app) font(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-const homeBody = `<div class="home-layout">{{template "overall" .Overall}}<section id="challenges"><div class="section-head"><h2 class="section-label table-title">Challenges</h2><span class="muted mono">{{len .Cards}} total</span></div>{{if .V2}}<p class="board-note">Marked v2 only: just the top {{.Cut}} of the <a href="/leaderboard/qualifying">qualifying round</a> run them. Every model runs the others first.</p>{{end}}<nav class="model-tags" aria-label="Challenge tags">{{range .TagFilters}}<a class="tag {{if .Selected}}selected{{end}}" href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav><div class="table-scroll stacks" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least compute</th><th>Fewest tokens</th></tr></thead><tbody>{{range .Cards}}<tr><td class="mono"><a class="cid" href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if eq .Round "v2"}}<span class="round-mark">v2 only</span>{{end}}{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}{{if .Submitted}}<small>{{.Passed}} of {{.Submitted}} passed</small>{{end}}</td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>in {{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}{{if .BestBusy}} (<a href="/about#quiet" title="run on a busy machine, so the Fastest column leaves it out">busy</a>){{end}}</small>{{end}}</td></tr>{{else}}<tr class="empty"><td colspan="7">No challenges match this selection.</td></tr>{{end}}</tbody></table></div></section></div>`
+const homeBody = `<div class="home-layout">{{template "overall" .Overall}}<section id="challenges"><div class="section-head"><h2 class="section-label table-title">Challenges</h2></div><form class="filter-bar" method="get" action="/" data-filter-form aria-label="Filter challenges">{{range $g := .Filters}}<details class="filter-menu" data-filter-group="{{$g.Key}}"><summary><span class="filter-label">{{$g.Label}}</span> <span class="filter-summary{{if $g.Active}} active{{end}}">{{$g.Summary}}</span></summary><div class="filter-dropdown" role="group" aria-label="{{$g.Label}}"><div class="filter-actions"><button type="button" data-filter-set="all">Select all</button><button type="button" data-filter-set="none">Deselect all</button></div>{{range $g.Options}}{{with .Heading}}<p class="filter-heading">{{.}}</p>{{end}}<label class="filter-option"><input type="checkbox" name="{{$g.Key}}" value="{{.Value}}" data-name="{{.Name}}"{{if .Checked}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div></details>{{end}}<button type="submit" class="filter-apply">Apply</button><a class="filter-reset{{if not .FilterActive}} filtered-out{{end}}" href="/#challenges" data-filter-reset>Clear filters</a><span class="filter-count muted mono{{if not .FilterActive}} filtered-out{{end}}" data-filter-count>{{.Shown}} of {{len .Cards}}</span></form><div class="table-scroll stacks" role="region" aria-label="Challenges" tabindex="0"><table class="challenge-table"><thead><tr><th>ID</th><th>Challenge</th><th>Difficulty</th><th>Acceptance</th><th>Fastest</th><th>Least compute</th><th>Fewest tokens</th></tr></thead><tbody>{{range .Cards}}<tr data-facets="{{.Facets}}"{{if .Hidden}} class="filtered-out"{{end}}><td class="mono"><a class="cid" href="/c/{{.ID}}">{{.ID}}</a></td><td><a class="strong-link" href="/c/{{.ID}}">{{.Title}}</a>{{if eq .Round "v2"}}<span class="round-mark">v2 only</span>{{end}}{{if .Tags}}<div class="model-tags">{{range .Tags}}<a class="tag" href="/?tag={{.ID}}">{{.Name}}</a>{{end}}</div>{{end}}</td><td><span class="tag {{.DifficultyClass}}">{{.Difficulty}}</span></td><td class="mono">{{.Acceptance}}{{if .Submitted}}<small>{{.Passed}} of {{.Submitted}} passed</small>{{end}}</td><td class="mono">{{.Fastest}}</td><td class="mono">{{.LeastCompute}}</td><td class="mono">{{.BestShort}}{{if .BestTime}}<small>in {{if .BestEstimate}}<span title="estimated from wall-clock latency; includes model load">{{.BestTime}}</span>{{else}}{{.BestTime}}{{end}}{{if .BestBusy}} (<a href="/about#quiet" title="run on a busy machine, so the Fastest column leaves it out">busy</a>){{end}}</small>{{end}}</td></tr>{{end}}<tr class="empty{{if .Shown}} filtered-out{{end}}" data-filter-empty><td colspan="7">No challenges match this selection.</td></tr></tbody></table></div></section></div>`
 
 func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
@@ -190,7 +190,11 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "challenges unavailable")
 		return
 	}
-	cards, filters := filterChallengeCards(cards, r.URL.Query().Get("tag"))
+	cards, filters, shown := filterChallengeCards(cards, r.URL.Query())
+	active := false
+	for _, f := range filters {
+		active = active || f.Active
+	}
 	overall, in, board, e := a.homeBoard()
 	if e != nil {
 		fail(w, 500, "challenges unavailable")
@@ -201,7 +205,10 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		overall = topOverall(board, len(in.Challenges), homeBoardRows)
 		overall["Rounds"] = rounds
 	}
-	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "TagFilters": filters, "Overall": overall, "V2": v2On(), "Cut": v2Config.Cut})
+	if notes, ok := overall["Rounds"].(map[string]any); ok && notes != nil {
+		notes["HomePage"] = true // the home page leaves out the "Ranked on v2" note
+	}
+	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "Filters": filters, "FilterActive": active, "Shown": shown, "Overall": overall})
 }
 
 const fullBoardBody = `<div class="home-layout"><a class="mono" href="/">← back to home</a>{{template "overall" .Overall}}{{template "unranked" .Unranked}}</div>`
