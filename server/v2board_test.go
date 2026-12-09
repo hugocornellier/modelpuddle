@@ -397,7 +397,7 @@ func harnessList(t *testing.T) string {
 
 // Once the home page ranks v2, it and /leaderboard list only the models with complete v2
 // results, placed by their v2 Score: no model in progress, below the cut or provisional. A line
-// under the board counts the others and links the boards that list them. A model profile still
+// under the board (on /leaderboard, not on home) counts the others and links the boards that list them. A model profile still
 // shows its model on the whole v2 board.
 func TestHomeBoardListsOnlyV2CompleteModels(t *testing.T) {
 	env := newRoundsEnv(t, "q-001", "q-002", "n-001")
@@ -415,7 +415,11 @@ func TestHomeBoardListsOnlyV2CompleteModels(t *testing.T) {
 			page := env.get(path)
 			section := overallSection(page)
 			sameLines(t, what+" "+path, boardLines(t, page), rows...)
-			if note != "" && !strings.Contains(section, note) {
+			if path == "/" {
+				if strings.Contains(section, "Only models with results on every v2 challenge") {
+					t.Errorf("%s /: the home page has no line under the board", what)
+				}
+			} else if note != "" && !strings.Contains(section, note) {
 				t.Errorf("%s %s: no line under the board %q: %s", what, path, note, section)
 			}
 			if note == "" && strings.Contains(section, "Only models with results on every v2 challenge") {
