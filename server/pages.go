@@ -59,7 +59,7 @@ const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
-var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }, "repairCredit": func() string { return creditText(repairCredit) }, "challengeScoreMeaning": func() string { return challengeScoreMeaning }, "peakMeaning": func() string { return peakMeaning }, "typicalMeaning": func() string { return typicalMeaning }, "computeMeaning": func() string { return computeMeaning }, "cids": cids, "badge": func(b modelBadge) template.HTML { return badgeHTML(b, "") }, "badgeSized": badgeHTML, "familyTitle": familyTitle, "codeSpans": codeSpans}
+var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return scoreMeaning }, "repairCredit": func() string { return creditText(repairCredit) }, "challengeScoreMeaning": func() string { return challengeScoreMeaning }, "peakMeaning": func() string { return peakMeaning }, "typicalMeaning": func() string { return typicalMeaning }, "computeMeaning": func() string { return computeMeaning }, "cids": cids, "badge": func(b modelBadge) template.HTML { return badgeHTML(b, "") }, "badgeSized": badgeHTML, "familyTitle": familyTitle, "codeSpans": codeSpans, "modelName": modelDisplayName, "modelAliasTag": modelAliasTag}
 
 // inlineCID is a challenge ID inside running text (safeID with at least one hyphen, as every
 // challenge ID has): "sql-001", "webdev-001".

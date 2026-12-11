@@ -32,7 +32,8 @@ type knownModel struct {
 	TotalParams  int64  `json:"total_params"`
 	ActiveParams int64  `json:"active_params"`
 	SizeBytes    int64  `json:"size_bytes"`
-	Source       string `json:"source"` // the model card the counts come from, when not measured here
+	Source       string `json:"source"`       // the model card the counts come from, when not measured here
+	DisplayName  string `json:"display_name"` // the name pages show for the tag, "" for the tag itself (model_names.go)
 }
 
 //go:embed model_params.json

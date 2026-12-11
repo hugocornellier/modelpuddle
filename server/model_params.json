@@ -26,6 +26,15 @@
  },
  {
   "active_params": 2500000000,
+  "digest": "fd5e8b6be24e29d617936417fdf0aa52f976e67d2fc1d77c9596e9d000a0e90a",
+  "size_bytes": 23560499719,
+  "name": "flint-1.1:40b-a2b",
+  "quantization_level": "nvfp4",
+  "total_params": 39785287456,
+  "source": "MoE; card: 39.8B total, approximately 2.5B active per token https://huggingface.co/RecursiveSI/flint-v1.1, Ollama: 39.8B total parameters, about 2.5B active per token https://ollama.com/library/flint-1.1 (total: the repo's safetensors count)"
+ },
+ {
+  "active_params": 2500000000,
   "digest": "",
   "size_bytes": 0,
   "name": "flint:40b",
@@ -127,6 +136,7 @@
   "name": "hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M",
   "quantization_level": "Q4_K_M",
   "total_params": 35000000000,
+  "display_name": "KAT-Coder-V2.5-Dev",
   "source": "MoE; base model Qwen3.6-35B-A3B (https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev), card: 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
  },
  {
