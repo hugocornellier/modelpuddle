@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"net/http"
 	"regexp"
 	"strings"
@@ -109,5 +110,51 @@ func TestFlint11KnownParams(t *testing.T) {
 	page := env.get("/model/flint-1.1:40b-a2b")
 	if strings.Contains(page, "n/a, size unknown</span>") || !strings.Contains(page, "5.0 TFLOP") {
 		t.Error("flint-1.1's profile must show its compute")
+	}
+}
+
+// The models queued for the Dec 11 sweep have official counts in the table: each is found by
+// its tag (and a :latest tag also by its bare name), and a run of it gets a TFLOP value.
+func TestQueuedModelsKnownParams(t *testing.T) {
+	models := []struct {
+		name          string
+		total, active int64
+	}{
+		{"bonsai-2:27b", 26895998464, 26895998464},
+		{"lfm3:latest", 1728801536, 1728801536},
+		{"mistral-small3.2:24b", 24011361280, 23572403200},
+		{"nemotron-3.5-bolt:74b-a9b", 74042720768, 9000000000},
+		{"ornith-1.5:35b", 34660610688, 3454988928},
+		{"ornith-1.5:9b", 8953803264, 8953803264},
+		{"phi4-reasoning:14b", 14659507200, 14659507200},
+		{"phi4:latest", 14659507200, 14659507200},
+		{"qwen3:32b", 32762123264, 32762123264},
+		{"ripple-preview:65b-q4_K_M", 64782689360, 64782689360},
+	}
+	for _, m := range models {
+		names := []string{m.name}
+		if bare, ok := strings.CutSuffix(m.name, ":latest"); ok {
+			names = append(names, bare)
+		}
+		for _, n := range names {
+			k, ok := knownParams("", n)
+			if !ok || k.TotalParams != m.total || k.ActiveParams != m.active || k.Source == "" {
+				t.Errorf("%s params: %+v, %v", n, k, ok)
+			}
+		}
+	}
+	env := newBenchEnv(t)
+	for _, m := range models {
+		env.bench(env.alice, benchOpts{challenge: "abc-001", model: m.name, patch: []byte(fixPatch), tokens: 1000, endFields: quietMachine(true)})
+		// 2 × active × 1,000 tokens.
+		var flops int64
+		if e := env.db.QueryRow("SELECT compute_flops FROM runs WHERE model_name=?", m.name).Scan(&flops); e != nil || flops != 2*m.active*1000 {
+			t.Errorf("%s run compute: %d, %v", m.name, flops, e)
+			continue
+		}
+		page := env.get("/model/" + m.name)
+		if want := formatCompute(sql.NullInt64{Int64: flops, Valid: true}); strings.Contains(page, "n/a, size unknown</span>") || !strings.Contains(page, want) {
+			t.Errorf("%s's profile must show its compute %s", m.name, want)
+		}
 	}
 }

@@ -1,5 +1,14 @@
 [
  {
+  "active_params": 26895998464,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "bonsai-2:27b",
+  "quantization_level": "",
+  "total_params": 26895998464,
+  "source": "dense (Qwen3.8-27B, architecture unchanged); card: 27.36B total, 24.35B language backbone + 2.54B embedding/LM head + 0.46B vision tower (vision not counted) https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf (count: the GGUF repo's parameter count, equal to the tensors of Ollama bonsai-2:27b f3c4f4208659)"
+ },
+ {
   "active_params": 8950000000,
   "digest": "",
   "size_bytes": 0,
@@ -176,6 +185,15 @@
   "source": "MoE; card: 8.3B total, 1.5B active https://huggingface.co/LiquidAI/LFM2.5-8B-A1B (total: the repo's safetensors count)"
  },
  {
+  "active_params": 1728801536,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "lfm3:latest",
+  "quantization_level": "",
+  "total_params": 1728801536,
+  "source": "dense (gated short convolutions and attention, no experts); card: Parameters 1.73B, 24 layers: 13 gated short convolutions, 5 sliding-window attention, 6 global attention https://huggingface.co/LiquidAI/LFM3-1.7B, Ollama: Parameters 1.73B https://ollama.com/library/lfm3 (count: the repo's safetensors count); Ollama lfm3:latest is the 1.7b tag"
+ },
+ {
   "active_params": 3212749888,
   "digest": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
   "size_bytes": 2019393189,
@@ -220,6 +238,15 @@
   "source": "dense; card: 8.4B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512"
  },
  {
+  "active_params": 23572403200,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "mistral-small3.2:24b",
+  "quantization_level": "",
+  "total_params": 24011361280,
+  "source": "dense (no expert tensors); card: Mistral-Small-3.2-24B-Instruct-2506, a minor update of Mistral-Small-3.1-24B https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506 (counts: the repo's safetensors count; active leaves out the 0.44B vision encoder, as for devstral-small-2:24b)"
+ },
+ {
   "active_params": 27854794240,
   "digest": "de878ce33ad81d060001db1469a02eebe4d86f0ad58cfe52dc062fdcbe4464c1",
   "size_bytes": 18157010252,
@@ -243,6 +270,15 @@
   "name": "nemotron-3-nano:4b",
   "quantization_level": "nvfp4",
   "total_params": 3973556832
+ },
+ {
+  "active_params": 9000000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "nemotron-3.5-bolt:74b-a9b",
+  "quantization_level": "",
+  "total_params": 74042720768,
+  "source": "MoE (Mamba2-Transformer hybrid, top-9 of 240 to 496 routed experts per layer); card: 74B Total / 9B Active https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16 (total: the repo's safetensors count less the 0.84B vision encoder)"
  },
  {
   "active_params": 4500000000,
@@ -280,6 +316,24 @@
  },
  {
   "active_params": 3454988928,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "ornith-1.5:35b",
+  "quantization_level": "",
+  "total_params": 34660610688,
+  "source": "MoE (qwen3_5_moe, 8 of 256 experts); card: ~35B mixture-of-experts model with ~3B activated parameters per token https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B (counts: the repo's tensor shapes without the vision tower and MTP layer, experts scaled 8/256, the same as ornith:35b)"
+ },
+ {
+  "active_params": 8953803264,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "ornith-1.5:9b",
+  "quantization_level": "",
+  "total_params": 8953803264,
+  "source": "dense; card: a 9B dense model https://huggingface.co/ornith-ai/Ornith-1.5-9B (count: the repo's tensor shapes without the 0.46B vision tower and the MTP layer, equal to the tensors of Ollama ornith-1.5:9b e5df7dcdd8a2)"
+ },
+ {
+  "active_params": 3454988928,
   "digest": "5a470e0f652cac9b5a375fd58d67831d48be07a1cc4ed3f7250ca4875b3226d8",
   "size_bytes": 21166759599,
   "name": "ornith:35b",
@@ -303,6 +357,24 @@
   "quantization_level": "",
   "total_params": 3836021760,
   "source": "dense; card: 3.8B parameters, a dense decoder-only Transformer https://huggingface.co/microsoft/Phi-4-mini-instruct (count: the repo's safetensors count)"
+ },
+ {
+  "active_params": 14659507200,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "phi4-reasoning:14b",
+  "quantization_level": "",
+  "total_params": 14659507200,
+  "source": "dense; card: Base model same as previously released Phi-4, 14B parameters, dense decoder-only Transformer model https://huggingface.co/microsoft/Phi-4-reasoning (count: the repo's safetensors count)"
+ },
+ {
+  "active_params": 14659507200,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "phi4:latest",
+  "quantization_level": "",
+  "total_params": 14659507200,
+  "source": "dense; card: 14B parameters, dense decoder-only Transformer model https://huggingface.co/microsoft/phi-4 (count: the repo's safetensors count); Ollama phi4:latest is the 14b tag"
  },
  {
   "active_params": 3353032704,
@@ -379,6 +451,15 @@
   "total_params": 14768307200
  },
  {
+  "active_params": 32762123264,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "qwen3:32b",
+  "quantization_level": "",
+  "total_params": 32762123264,
+  "source": "dense; card: Number of Parameters: 32.8B https://huggingface.co/Qwen/Qwen3-32B (count: the repo's safetensors count)"
+ },
+ {
   "active_params": 4022468096,
   "digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
   "size_bytes": 2497293803,
@@ -402,5 +483,14 @@
   "quantization_level": "nvfp4",
   "total_params": 35000000000,
   "source": "MoE; card: 35B with 3B activated, plus 20B n-gram embedding and 2B MTP (embedding lookups and MTP not counted) https://huggingface.co/Qwen/Qwen4-35B-A3B"
+ },
+ {
+  "active_params": 64782689360,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "ripple-preview:65b-q4_K_M",
+  "quantization_level": "",
+  "total_params": 64782689360,
+  "source": "dense; card: a 65B parameter dense Transformer model (Active params 65B) https://huggingface.co/ricursiveAI/Ripple-65B-Preview (count: the repo's safetensors count)"
  }
 ]
