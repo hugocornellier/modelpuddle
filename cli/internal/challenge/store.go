@@ -47,8 +47,11 @@ type Store struct {
 	// SetupPython creates the decompile runtime (a venv with unicorn) at dir; nil uses the
 	// real one.
 	SetupPython func(context.Context, string) error
-	OS          string
-	Arch        string
+	// BuildRuby builds the Ruby source tree (first argument) into the prefix (second);
+	// nil uses the real configure and make build.
+	BuildRuby func(context.Context, string, string) error
+	OS        string
+	Arch      string
 }
 
 func (s Store) client() *http.Client {
