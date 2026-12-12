@@ -149,6 +149,7 @@ type overallRow struct {
 	TimeChallenges          int         // challenges with a quiet solved run, which TypicalTime is over
 	Peak                    *peakMemory // nil: not measured at the bench's context
 	PercentText             string
+	ExtraNote               string     // with PUDDLE_V2_EXTRA, what of RateText is on the extra challenges (withExtra), "" for none
 	Provisional             string     // why the model is not ranked, "" when it is
 	ProvisionalDetail       string     // the same, challenge by challenge: "only 2 runs on webdev-001"
 	FirstProvisional        bool       // the first provisional row, under the board's divider
@@ -446,6 +447,11 @@ func (x overallRow) TimeTitle() string { return typicalTitle(x.TimeChallenges, x
 // RepairNote is the Solved cell's tooltip when some solves needed the repair round, "" when
 // none did.
 func (x overallRow) RepairNote() string { return repairNote(x.Repaired) }
+
+// SolvedTitle is the Solved cell's tooltip: RepairNote and ExtraNote.
+func (x overallRow) SolvedTitle() string {
+	return strings.TrimPrefix(strings.TrimSuffix(x.RepairNote()+"; "+x.ExtraNote, "; "), "; ")
+}
 
 // repairNote says how many of a count's solves came after the repair round and what they
 // count: "2 solved after the repair round, each counting 0.75 in the Score".

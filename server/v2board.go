@@ -22,7 +22,13 @@ import (
 // there are no rounds: every board counts every challenge, as before v2.
 var v2Config struct {
 	Qualifying, Challenges []string // sorted; Challenges empty: every published challenge
-	Cut                    int
+	// Extra (PUDDLE_V2_EXTRA) is new v2 challenges added after the board went live. The v2 boards
+	// show a model's runs on them in its Solved count (72/75 for a model that has not run them,
+	// 77/80 for one that has), but the Score, places and completeness stay over Challenges, so
+	// a model is not ranked down for running a harder challenge the others have not run yet. Once
+	// every model on the board has run one, it moves from PUDDLE_V2_EXTRA to PUDDLE_V2_CHALLENGES.
+	Extra []string
+	Cut   int
 }
 
 const defaultV2Cut = 20
@@ -63,7 +69,26 @@ func setV2Rounds(qualifying, challenges, cut string) error {
 	if e != nil {
 		return e
 	}
-	v2Config.Qualifying, v2Config.Challenges, v2Config.Cut = q, c, n
+	v2Config.Qualifying, v2Config.Challenges, v2Config.Cut, v2Config.Extra = q, c, n, nil
+	return nil
+}
+
+// setV2Extra checks and sets PUDDLE_V2_EXTRA (v2Config.Extra), after setV2Rounds.
+func setV2Extra(extra string) error {
+	x, e := challengeList("PUDDLE_V2_EXTRA", extra)
+	if e != nil || len(x) == 0 {
+		v2Config.Extra = nil
+		return e
+	}
+	if len(v2Config.Challenges) == 0 {
+		return fmt.Errorf("PUDDLE_V2_EXTRA needs PUDDLE_V2_CHALLENGES")
+	}
+	for _, id := range x {
+		if slices.Contains(v2Config.Challenges, id) {
+			return fmt.Errorf("PUDDLE_V2_EXTRA: %s is already in PUDDLE_V2_CHALLENGES", id)
+		}
+	}
+	v2Config.Extra = x
 	return nil
 }
 
@@ -136,6 +161,8 @@ type rounds struct {
 	Qualifying, V2 []string // each round's published challenges
 	New            int      // v2 challenges outside the qualifying round; 0: v2 not started
 	qualIn, v2In   overallInput
+	Extra          []string     // the published PUDDLE_V2_EXTRA challenges
+	extraIn        overallInput // the board runs on Extra, at each model's v2 level
 	qual, v2       []overallRow // each round's board as overallScores orders it
 	qualBy, v2By   map[string]int
 	Complete       int  // models with complete v2 results
@@ -178,6 +205,12 @@ func (a *app) loadRounds() (*rounds, error) {
 		return nil, e
 	}
 	r.Qualifying, r.V2 = r.qualIn.Challenges, r.v2In.Challenges
+	if len(v2Config.Extra) > 0 {
+		if r.extraIn, e = a.loadOverallSet(a.boardRunsIn("r", boardV2), nil, v2Config.Extra); e != nil {
+			return nil, e
+		}
+		r.Extra = r.extraIn.Challenges
+	}
 	for _, id := range r.V2 {
 		if !slices.Contains(v2Config.Qualifying, id) {
 			r.New++
@@ -207,6 +240,35 @@ func (a *app) loadRounds() (*rounds, error) {
 	}
 	r.Live = r.Complete > 0
 	return r, nil
+}
+
+// extra is the model's graded runs summed over the extra challenges, and how many it has run.
+func (r *rounds) extra(model string) (sum overallCount, run int) {
+	for _, id := range r.Extra {
+		n := r.extraIn.Counts[model][id]
+		sum.Graded, sum.Solved, sum.Repaired = sum.Graded+n.Graded, sum.Solved+n.Solved, sum.Repaired+n.Repaired
+		if n.Graded > 0 {
+			run++
+		}
+	}
+	return sum, run
+}
+
+// withExtra adds the model's runs on the extra challenges to a v2 row's Solved count (RateText,
+// PercentText); the Score and every other value stay over the ranked v2 challenges.
+func (r *rounds) withExtra(x *overallRow) {
+	n, run := r.extra(x.Model)
+	if n.Graded == 0 {
+		return
+	}
+	s, g := x.Solved+n.Solved, x.Graded+n.Graded
+	x.RateText, x.PercentText = fmt.Sprintf("%d/%d", s, g), fmt.Sprintf("%.0f%%", 100*float64(s)/float64(g))
+	x.ExtraNote = extraNote(n, run)
+}
+
+// extraNote is the Solved cell's tooltip line for runs on the extra challenges.
+func extraNote(n overallCount, run int) string {
+	return fmt.Sprintf("includes %d/%d on %d new %s, not in the Score until every model has run %s", n.Solved, n.Graded, run, plural(run, "challenge", "challenges"), plural(run, "it", "them"))
 }
 
 // complete says whether the model has complete v2 results: it is placed on the v2 board.
@@ -292,6 +354,7 @@ func (r *rounds) v2Board() []overallRow {
 	var placed, running, out, provisional []overallRow
 	for _, x := range r.v2 {
 		if r.complete(x.Model) {
+			r.withExtra(&x)
 			placed = append(placed, x)
 		}
 	}
@@ -403,7 +466,7 @@ func roundOf(id string) string {
 		return ""
 	case slices.Contains(v2Config.Qualifying, id):
 		return boardQualifying
-	case len(v2Config.Challenges) == 0 || slices.Contains(v2Config.Challenges, id):
+	case len(v2Config.Challenges) == 0 || slices.Contains(v2Config.Challenges, id) || slices.Contains(v2Config.Extra, id):
 		return boardV2
 	}
 	return ""
@@ -451,6 +514,11 @@ type roundsModel struct {
 	// for the model's default level.
 	QualifyingEffort string `json:"qualifying_effort,omitempty"`
 	V2Effort         string `json:"v2_effort,omitempty"`
+	// Runs on the PUDDLE_V2_EXTRA challenges (shown, not in the Score): challenges with
+	// overallMinRuns graded runs, and the solved and graded runs over them.
+	ExtraDone   int `json:"v2_extra_done,omitempty"`
+	ExtraSolved int `json:"v2_extra_solved,omitempty"`
+	ExtraGraded int `json:"v2_extra_graded,omitempty"`
 }
 
 // setEffort sets the levels from the picks.
@@ -480,6 +548,14 @@ func (r *rounds) model(name string) (roundsModel, bool) {
 	for _, id := range r.V2 {
 		if r.v2In.Counts[name][id].Graded >= overallMinRuns {
 			m.V2Done++
+		}
+	}
+	for _, id := range r.Extra {
+		if n := r.extraIn.Counts[name][id]; n.Graded > 0 {
+			m.ExtraSolved, m.ExtraGraded = m.ExtraSolved+n.Solved, m.ExtraGraded+n.Graded
+			if n.Graded >= overallMinRuns {
+				m.ExtraDone++
+			}
 		}
 	}
 	if vok && m.V2Complete {
@@ -558,7 +634,7 @@ func (a *app) roundsAPI(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{
 		"enabled": true, "bench_harnesses": harnesses, "harness_floor": benchFloor, "v2_min_harness": v2Floor, "cut": v2Config.Cut, "min_models": 1,
 		"qualifying_challenges": nonNil(x.Qualifying), "v2_challenges": nonNil(x.V2), "v2_started": x.New > 0,
-		"v2_complete_models": x.Complete, "home_board": home, "models": models,
+		"v2_extra_challenges": nonNil(x.Extra), "v2_complete_models": x.Complete, "home_board": home, "models": models,
 	})
 }
 
