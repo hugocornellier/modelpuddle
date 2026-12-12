@@ -258,7 +258,7 @@ func TestFlutterKindSetupAndOffline(t *testing.T) {
 }
 
 func TestFlutterKindMetadata(t *testing.T) {
-	if got := strings.Join(challengeKindNames(), ","); got != "webdev,decompile,python,go,flutter" {
+	if got := strings.Join(challengeKindNames()[:5], ","); got != "webdev,decompile,python,go,flutter" {
 		t.Fatalf("registry order: %s", got)
 	}
 	for _, id := range []string{"flutter-001", "dart-001"} {

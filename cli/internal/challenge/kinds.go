@@ -73,6 +73,33 @@ func init() {
 			PrepareRuntime:          Store.prepareFlutterStdRuntime,
 			PublicTestCommand:       []string{"scripts/run-tests.sh", "public", "<workspace>"},
 		},
+		{
+			Name:                    "c",
+			ValidCatalogNodeVersion: func(version string) bool { return version == "" },
+			ValidReadyNodeVersion:   func(version string) bool { return version == "" },
+			BundleDirs:              []string{},
+			ReadyRuntime:            Store.readyCRuntime,
+			PrepareRuntime:          Store.prepareCRuntime,
+			PublicTestCommand:       []string{"scripts/run-tests.sh", "public", "<workspace>"},
+		},
+		{
+			Name:                    "rust",
+			ValidCatalogNodeVersion: func(version string) bool { return version == "" },
+			ValidReadyNodeVersion:   func(version string) bool { return version == "" },
+			BundleDirs:              []string{},
+			ReadyRuntime:            Store.readyRustStdRuntime,
+			PrepareRuntime:          Store.prepareRustStdRuntime,
+			PublicTestCommand:       []string{"scripts/run-tests.sh", "public", "<workspace>"},
+		},
+		{
+			Name:                    "ruby",
+			ValidCatalogNodeVersion: func(version string) bool { return version == "" },
+			ValidReadyNodeVersion:   func(version string) bool { return version == "" },
+			BundleDirs:              []string{},
+			ReadyRuntime:            Store.readyRubyStdRuntime,
+			PrepareRuntime:          Store.prepareRubyStdRuntime,
+			PublicTestCommand:       []string{"scripts/run-tests.sh", "public", "<workspace>"},
+		},
 	}
 }
 
