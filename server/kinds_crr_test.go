@@ -138,8 +138,8 @@ func TestCRustRubyGradingBuild(t *testing.T) {
 	bases := map[string][]string{
 		"c": {
 			"FROM debian:bookworm-20261123-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f\n",
-			"gcc=4:12.2.0-3 gcc-12=12.2.0-14+deb12u1", "make=4.3-4.1", "binutils=2.40-2", "patch=2.7.6-7+deb12u1",
-			`"libc6-dev=$(dpkg-query -W -f='${Version}' libc6)"`, "ENV TZ=UTC LC_ALL=C\n",
+			"gcc=4:12.2.0-3 gcc-12=12.2.0-14+deb12u1", "make=4.3-4.1", "binutils=2.40-2", "patch=2.7.6-7 ",
+			"libc6-dev=2.36-9+deb12u14 libc-dev-bin=2.36-9+deb12u14", "snapshot.debian.org/archive/debian/20261123T000000Z", "ENV TZ=UTC LC_ALL=C\n",
 		},
 		"rust": {
 			"FROM debian:bookworm-20261123-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f AS fetch\n",
@@ -149,11 +149,11 @@ func TestCRustRubyGradingBuild(t *testing.T) {
 			"'ceaa1fd4662ec04a1d3008f3d4bfe9f781773ae6e25eedb3419b348a72a9db40  rust-std.tar.gz' | sha256sum -c -",
 			`bash "$c/install.sh" --prefix=/usr/local/rust --disable-ldconfig`,
 			"\nFROM debian:bookworm-20261123-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f\n",
-			"COPY --from=fetch /usr/local/rust /usr/local/rust", "CARGO_NET_OFFLINE=true", "grep -q '^rustc 1\\.100\\.1 ('",
+			"COPY --from=fetch /usr/local/rust /usr/local/rust", "CARGO_NET_OFFLINE=true", "libc6-dev=2.36-9+deb12u14 libc-dev-bin=2.36-9+deb12u14", "grep -q '^rustc 1\\.100\\.1 ('",
 		},
 		"ruby": {
 			"FROM ruby:4.0.9-slim-bookworm@sha256:137ba78df0816cde1a7a0e595cdb9bc91d3bfdd9259917c5edafdcc833c52f5f\n",
-			"patch=2.7.6-7+deb12u1", `RUBY_VERSION == "4.0.9"`, `gem "minitest", "= 6.0.0"`, "ENV TZ=UTC LC_ALL=C.UTF-8\n",
+			"patch=2.7.6-7 ", "snapshot.debian.org/archive/debian-security/20261104T212339Z", `RUBY_VERSION == "4.0.9"`, `gem "minitest", "= 6.0.0"`, "ENV TZ=UTC LC_ALL=C.UTF-8\n",
 		},
 	}
 	for _, tc := range crrKinds {

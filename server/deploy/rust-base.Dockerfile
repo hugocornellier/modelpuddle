@@ -6,6 +6,10 @@
 # hash fields, retrieved 2026-12-12. No rustup, no crates, no registry index.
 # Debian base digest: see c-base.Dockerfile (same lookup, 2026-12-12).
 FROM debian:bookworm-20261123-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f AS fetch
+# apt reads this image's own snapshot.debian.org archive, as in c-base.Dockerfile.
+RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/20261123T000000Z\nSuites: bookworm bookworm-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\nTypes: deb\nURIs: http://snapshot.debian.org/archive/debian-security/20261123T000000Z\nSuites: bookworm-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
+      >/etc/apt/sources.list.d/debian.sources && \
+    printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\n' >/etc/apt/apt.conf.d/99snapshot
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 WORKDIR /fetch
 RUN set -eu; \
@@ -24,12 +28,15 @@ RUN set -eu; \
     rm -rf /usr/local/rust/share/doc /usr/local/rust/share/man
 # The final image holds only the toolchain plus the system linker (rustc links with cc).
 FROM debian:bookworm-20261123-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f
-# Exact Debian package versions as in c-base.Dockerfile (Packages.xz, 2026-12-12).
+# The image's own snapshot and exact versions, as in c-base.Dockerfile.
+RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/20261123T000000Z\nSuites: bookworm bookworm-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\nTypes: deb\nURIs: http://snapshot.debian.org/archive/debian-security/20261123T000000Z\nSuites: bookworm-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
+      >/etc/apt/sources.list.d/debian.sources && \
+    printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\n' >/etc/apt/apt.conf.d/99snapshot
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       gcc=4:12.2.0-3 gcc-12=12.2.0-14+deb12u1 cpp-12=12.2.0-14+deb12u1 \
       libgcc-12-dev=12.2.0-14+deb12u1 binutils=2.40-2 \
-      patch=2.7.6-7+deb12u1 "libc6-dev=$(dpkg-query -W -f='${Version}' libc6)" && \
+      patch=2.7.6-7 libc6-dev=2.36-9+deb12u14 libc-dev-bin=2.36-9+deb12u14 && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=fetch /usr/local/rust /usr/local/rust
 ENV PATH=/usr/local/rust/bin:$PATH CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never TZ=UTC LC_ALL=C
