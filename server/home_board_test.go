@@ -154,11 +154,12 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 	}
 }
 
-// The score boards' one grey column divider sits between Score and Solved (Hugo, Dec 12), and
+// The score boards' one grey column divider sits between Score and Solved (Hugo, Dec 12), the
+// Score column hugs its numbers so the line sits evenly between the two columns' data, and
 // the sticky model column draws no line of its own there.
 func TestScoreBoardDividerAfterScore(t *testing.T) {
 	rules := cssRules(t)
-	if !hasRule(rules, "", ".score-board th:nth-child(3),.score-board td:nth-child(3)", "border-right:1px solid var(--border)") || hasRule(rules, "", ".score-board th:nth-child(2),.score-board td:nth-child(2)", "border-right:1px solid var(--border)") {
+	if !hasRule(rules, "", ".score-board th:nth-child(3),.score-board td:nth-child(3)", "border-right:1px solid var(--border)", "padding-right:24px", "width:1%") || !hasRule(rules, "", ".score-board th:nth-child(4),.score-board td:nth-child(4)", "padding-left:24px") || hasRule(rules, "", ".score-board th:nth-child(2),.score-board td:nth-child(2)", "border-right:1px solid var(--border)") {
 		t.Error("the divider goes after the Score column")
 	}
 	if !hasRule(rules, "", ".table-scroll table.score-board:not(.challenge-table):not(.model-challenges):not(.history-table):not(.player-table) tr>:nth-child(2)", "box-shadow:none") {
