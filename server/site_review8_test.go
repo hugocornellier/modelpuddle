@@ -93,7 +93,7 @@ func TestBackLinksAndByLine(t *testing.T) {
 		"/c/abc-001":        {"back to home", "Challenges"},
 		"/bench":            {"back to home", "Leaderboard"},
 		"/about":            {"back to home", "About"},
-		"/model/qwen3.5:9b": {"back to benchmark", "Leaderboard"},
+		"/model/qwen3.5:9b": {"back to leaderboard", "Leaderboard"},
 		"/r/" + run:         {"back to abc-001", "Challenges"},
 		player[1]:           {"back to home", ""},
 	} {

@@ -29,7 +29,7 @@
     var header = document.getElementById("site-header");
     if (!header || !document.body) return;
     var current = (document.body.getAttribute("data-nav") || "").split(" ");
-    var sections = { "/": "home", "/bench": "bench", "/challenges": "challenges", "/about": "about" };
+    var sections = { "/": "home", "/leaderboard": "bench", "/challenges": "challenges", "/about": "about" };
     header.querySelectorAll("nav a").forEach(function (link) {
       var href = link.getAttribute("href") || "";
       var section = sections[href] || (href.indexOf("/u/") === 0 ? "profile" : "");

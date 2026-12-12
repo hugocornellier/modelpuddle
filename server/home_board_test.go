@@ -19,12 +19,13 @@ func overallSection(page string) string {
 	return s[:strings.Index(s, "</section>")]
 }
 
-// The home page opens with the overall board, cut to its top 15 rows with a "View more" link to
-// /leaderboard, which shows every row in the same order, both under a larger heading; the hero,
+// The home page opens with the overall board, cut to its top 8 rows with a grey "See more" link
+// to /leaderboard, which shows every row in the same order (10 a page by default, Hugo Dec 12),
+// both under a larger heading; the hero,
 // its sign-in button and the install box are gone, the top bar still signs in, and /about has
 // the install commands. The overall board and /bench never tag a model thinking; the challenge
 // boards do.
-func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
+func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
 	for m, solved := range []int{3, 2, 1} {
@@ -38,7 +39,7 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 			}
 		}
 	}
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 5; i++ {
 		o := benchOpts{model: "newcomer-" + strconv.Itoa(i), patch: fix, tokens: 500 + 10*i, endFields: quietMachine(true)}
 		if i == 0 {
 			o.think, o.late = true, []map[string]any{thoughtReply}
@@ -46,14 +47,14 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 		env.bench(env.alice, o)
 	}
 
-	// 15 models: the home board shows them all and has no link.
+	// 8 models: the home board shows them all, still with the See more link.
 	home := env.get("/")
 	board := overallSection(home)
-	if got := len(boardModelRe.FindAllStringSubmatch(board, -1)); got != 15 {
-		t.Fatalf("home board with 15 models: %d rows", got)
+	if got := len(boardModelRe.FindAllStringSubmatch(board, -1)); got != 8 {
+		t.Fatalf("home board with 8 models: %d rows", got)
 	}
-	if strings.Contains(home, "View more") || strings.Contains(home, `class="board-more"`) {
-		t.Error("no View more link while the whole board fits")
+	if !strings.Contains(board, `<p class="board-more"><a class="see-more" href="/leaderboard">See more</a></p>`) || strings.Contains(home, "View more") {
+		t.Error("home: a See more link under the board")
 	}
 	inMain := home[strings.Index(home, "<main>"):]
 	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head"><h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
@@ -68,14 +69,28 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 		t.Error("home needs the top bar's search (and no Sign in), the board's label and the Challenges table heading")
 	}
 
-	env.bench(env.alice, benchOpts{model: "newcomer-12", patch: fix, tokens: 900, endFields: quietMachine(true)})
+	for i := 5; i < 13; i++ {
+		env.bench(env.alice, benchOpts{model: "newcomer-" + strconv.Itoa(i), patch: fix, tokens: 900 + i, endFields: quietMachine(true)})
+	}
 	env.bench(env.alice, benchOpts{model: "newcomer-13", patch: almost, tokens: 900, endFields: quietMachine(true)})
 
-	full := env.get("/leaderboard")
+	// 17 models: /leaderboard pages them, 10 a page by default; per=all shows every row.
+	page1 := overallSection(env.get("/leaderboard"))
+	if got := len(boardModelRe.FindAllStringSubmatch(page1, -1)); got != 10 || !strings.Contains(page1, `<span class="mono">Page 1 of 2</span><a href="/leaderboard?page=2" rel="next">Next →</a>`) || !strings.Contains(page1, `1 to 10 of 17 models`) || !strings.Contains(page1, `<a class="mono" href="/leaderboard?per=25">25</a>`) || !strings.Contains(page1, `<span class="mono" aria-current="true">10</span>`) || strings.Contains(page1, "See more") {
+		t.Errorf("/leaderboard page 1: 10 rows and a pager: %d rows", got)
+	}
+	page2 := env.get("/leaderboard?page=2")
+	if got := len(boardModelRe.FindAllStringSubmatch(overallSection(page2), -1)); got != 7 || !strings.Contains(page2, `<a href="/leaderboard" rel="prev">← Previous</a>`) || !strings.Contains(overallSection(page2), `<span class="unranked-note">Provisional (not placed)</span>`) {
+		t.Errorf("/leaderboard page 2: the last 7 rows, a way back, and the provisional divider carried over: %d rows", got)
+	}
+	if strings.Contains(env.get("/leaderboard?page=9"), "Page 9") || !strings.Contains(env.get("/leaderboard?page=9"), "Page 2 of 2") {
+		t.Error("a page past the end shows the last page")
+	}
+	full := env.get("/leaderboard?per=all")
 	fullBoard := overallSection(full)
 	fullOrder := boardModelRe.FindAllStringSubmatch(fullBoard, -1)
-	if len(fullOrder) != 17 || !strings.Contains(full, "<title>Leaderboard · ModelPuddle</title>") || strings.Contains(full, "View more") {
-		t.Fatalf("/leaderboard must show all 17 rows and no View more: %d rows", len(fullOrder))
+	if len(fullOrder) != 17 || !strings.Contains(full, "<title>Leaderboard · ModelPuddle</title>") || strings.Contains(full, "See more") || strings.Contains(fullBoard, "Page 1 of") || !strings.Contains(fullBoard, `<span class="mono" aria-current="true">All</span>`) {
+		t.Fatalf("/leaderboard?per=all must show all 17 rows: %d rows", len(fullOrder))
 	}
 	for i, want := range []string{"ranked-0", "ranked-1", "ranked-2"} {
 		if fullOrder[i][1] != want {
@@ -89,26 +104,29 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 	home = env.get("/")
 	board = overallSection(home)
 	homeOrder := boardModelRe.FindAllStringSubmatch(board, -1)
-	if len(homeOrder) != 15 {
-		t.Fatalf("home board with 17 models: %d rows, want 15", len(homeOrder))
+	if len(homeOrder) != 8 {
+		t.Fatalf("home board with 17 models: %d rows, want 8", len(homeOrder))
 	}
 	for i := range homeOrder {
 		if homeOrder[i][1] != fullOrder[i][1] {
 			t.Errorf("home row %d is %s, /leaderboard has %s", i+1, homeOrder[i][1], fullOrder[i][1])
 		}
 	}
-	if !strings.Contains(board, `<p class="board-more"><a class="button" href="/leaderboard">View more</a><span class="muted mono">top 15 of 17 models, 3 placed</span></p>`) {
-		t.Error("home needs the View more link under its 15 rows, with how many of the models are placed")
+	if !strings.Contains(board, `<p class="board-more"><a class="see-more" href="/leaderboard">See more</a></p>`) || strings.Contains(board, `class="pager"`) {
+		t.Error("home needs the See more link under its 8 rows, and no pager")
 	}
 	if strings.Index(board, `class="board-more"`) < strings.Index(board, "</table>") || strings.Index(board, `class="board-more"`) > strings.Index(board, "<summary>How scoring works</summary>") {
-		t.Error("View more goes between the table and the scoring notes")
+		t.Error("See more goes between the table and the scoring notes")
+	}
+	if rules := cssRules(t); !hasRule(rules, "", "a.see-more", "color:var(--muted)") {
+		t.Error("See more is grey")
 	}
 
 	// The model profile keeps the whole board under the new heading at its usual size, with no
 	// link.
 	profile := overallSection(env.get("/model/newcomer-13"))
-	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "View more") || !strings.Contains(profile, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
-		t.Errorf("profile board: %d rows, want 17 under the new heading with no View more", got)
+	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "See more") || strings.Contains(profile, `class="pager"`) || !strings.Contains(profile, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
+		t.Errorf("profile board: %d rows, want 17 under the new heading with no See more or pager", got)
 	}
 
 	about := env.get("/about")
@@ -133,5 +151,17 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 	}
 	if page := env.get("/model/newcomer-0"); !strings.Contains(page, `<div class="model-tags"><span class="tag thinking">thinking</span>`) {
 		t.Error("the model profile still tags the model thinking")
+	}
+}
+
+// The score boards' one grey column divider sits between Score and Solved (Hugo, Dec 12), and
+// the sticky model column draws no line of its own there.
+func TestScoreBoardDividerAfterScore(t *testing.T) {
+	rules := cssRules(t)
+	if !hasRule(rules, "", ".score-board th:nth-child(3),.score-board td:nth-child(3)", "border-right:1px solid var(--border)") || hasRule(rules, "", ".score-board th:nth-child(2),.score-board td:nth-child(2)", "border-right:1px solid var(--border)") {
+		t.Error("the divider goes after the Score column")
+	}
+	if !hasRule(rules, "", ".table-scroll table.score-board:not(.challenge-table):not(.model-challenges):not(.history-table):not(.player-table) tr>:nth-child(2)", "box-shadow:none") {
+		t.Error("no second line after the model column on score boards")
 	}
 }

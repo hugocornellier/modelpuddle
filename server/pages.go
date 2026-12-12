@@ -55,7 +55,7 @@ const (
 )
 
 const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><meta name="description" content="{{.Description}}"><meta property="og:description" content="{{.Description}}"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/SourceSans3-latin-wght.woff2" as="font" type="font/woff2" crossorigin><meta name="asset-version" content="{{.AssetVersion}}" data-turbo-track="reload"><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body data-nav="{{.Nav}}">
-<header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><form class="site-search" method="get" action="/search" role="search"><input type="search" name="q" placeholder="Search models, challenges, players…" aria-label="Search models, challenges and players" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-pop"><div id="search-pop" class="search-pop" role="listbox"></div></form><nav aria-label="Primary"><a href="/" {{if .HomeCurrent}}aria-current="page"{{end}}>Home</a><a href="/bench" {{if .BenchCurrent}}aria-current="page"{{end}}>Leaderboard</a><a href="/challenges" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a><a href="/about" {{if .AboutCurrent}}aria-current="page"{{end}}>About</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button></header>
+<header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><form class="site-search" method="get" action="/search" role="search"><input type="search" name="q" placeholder="Search models, challenges, players…" aria-label="Search models, challenges and players" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-pop"><div id="search-pop" class="search-pop" role="listbox"></div></form><nav aria-label="Primary"><a href="/" {{if .HomeCurrent}}aria-current="page"{{end}}>Home</a><a href="/leaderboard" {{if .BenchCurrent}}aria-current="page"{{end}}>Leaderboard</a><a href="/challenges" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a><a href="/about" {{if .AboutCurrent}}aria-current="page"{{end}}>About</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button></header>
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
@@ -209,6 +209,7 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	if notes, ok := overall["Rounds"].(map[string]any); ok && notes != nil {
 		notes["HomePage"] = true // the home page leaves out the "Ranked on v2" note
 	}
+	overall["SeeMore"] = true // a grey "See more" under the top rows, to the whole board on /leaderboard
 	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "Filters": filters, "FilterActive": active, "Shown": shown, "Overall": overall})
 }
 
@@ -234,7 +235,7 @@ func (a *app) challengesPage(w http.ResponseWriter, r *http.Request) {
 	a.renderPage(w, r, "Challenges", challengesBody, map[string]any{"Cards": cards, "Filters": filters, "FilterActive": active, "Shown": shown})
 }
 
-const fullBoardBody = `<div class="home-layout"><a class="mono" href="/">← back to home</a>{{template "overall" .Overall}}{{template "unranked" .Unranked}}</div>`
+const fullBoardBody = `<div class="home-layout"><a class="mono" href="/">← back to home</a>{{template "overall" .Overall}}{{if .ShowUnranked}}{{template "unranked" .Unranked}}{{end}}</div>`
 
 // leaderboard is the whole overall board, /leaderboard: the home page shows only its top rows.
 func (a *app) leaderboard(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +274,16 @@ func (a *app) fullBoard(w http.ResponseWriter, r *http.Request, which, title str
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	a.renderPage(w, r, title, fullBoardBody, map[string]any{"Overall": overall, "Unranked": unranked})
+	last := true
+	if rows, ok := overall["Rows"].([]overallRow); ok {
+		var pg *boardPager
+		rows, pg = paginateBoard(rows, r.URL.Path, r.URL.Query())
+		overall["Rows"] = rows
+		if pg != nil {
+			overall["Pager"], last = pg, pg.Next == ""
+		}
+	}
+	a.renderPage(w, r, title, fullBoardBody, map[string]any{"Overall": overall, "Unranked": unranked, "ShowUnranked": last})
 }
 
 type privacyPart struct {

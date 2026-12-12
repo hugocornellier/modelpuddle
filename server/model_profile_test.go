@@ -305,7 +305,7 @@ func TestNavGap(t *testing.T) {
 		page := env.get(path)
 		nav := page[strings.Index(page, `<nav aria-label="Primary">`):]
 		nav = nav[:strings.Index(nav, "</nav>")]
-		if !strings.Contains(nav, ">Home</a><a href=\"/bench\"") || !strings.Contains(nav, ">Leaderboard</a><a href=\"/challenges\"") || !strings.Contains(nav, ">Challenges</a><a href=\"/about\"") || !strings.Contains(nav, `aria-current="page">`+current+`</a>`) {
+		if !strings.Contains(nav, ">Home</a><a href=\"/leaderboard\"") || !strings.Contains(nav, ">Leaderboard</a><a href=\"/challenges\"") || !strings.Contains(nav, ">Challenges</a><a href=\"/about\"") || !strings.Contains(nav, `aria-current="page">`+current+`</a>`) {
 			t.Errorf("%s nav: %s", path, nav)
 		}
 	}

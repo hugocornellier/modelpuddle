@@ -840,10 +840,10 @@ func overallView(rows []overallRow, challenges int) map[string]any {
 
 // homeBoardRows is how many rows of the overall board the home page shows; /leaderboard shows
 // them all.
-const homeBoardRows = 15
+const homeBoardRows = 8
 
 // topOverall cuts an overall board to its first n rows (ranked models come first), with Total,
-// the full board's row count, set when rows were cut, which shows the "View more" link, and
+// the full board's row count, set when rows were cut, and
 // Placed, how many of them have a place.
 func topOverall(board []overallRow, challenges, n int) map[string]any {
 	if len(board) <= n {
