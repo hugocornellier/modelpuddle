@@ -11,7 +11,7 @@
   if (choice === "light" || choice === "dark") root.dataset.theme = choice;
 
   function currentTheme() {
-    return root.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    return root.dataset.theme || "light"; // light unless chosen, like pirateface.co
   }
 
   function updateButton() {
@@ -29,8 +29,8 @@
     var header = document.getElementById("site-header");
     if (!header || !document.body) return;
     var current = (document.body.getAttribute("data-nav") || "").split(" ");
-    var sections = { "/": "challenges", "/bench": "bench", "/about": "about", "/settings": "settings" };
-    header.querySelectorAll("nav a, .account-dropdown a").forEach(function (link) {
+    var sections = { "/": "home", "/bench": "bench", "/challenges": "challenges", "/about": "about" };
+    header.querySelectorAll("nav a").forEach(function (link) {
       var href = link.getAttribute("href") || "";
       var section = sections[href] || (href.indexOf("/u/") === 0 ? "profile" : "");
       if (section && current.indexOf(section) >= 0) link.setAttribute("aria-current", "page");
@@ -205,6 +205,113 @@
   document.addEventListener("readystatechange", function () {
     if (document.readyState === "interactive") updateShell();
   });
+  // Header search: as you type, ask /search.json and show the hits grouped by category
+  // (models, challenges, players). Arrows move, Enter opens, Escape closes. No search page.
+  var searchTimer = 0, searchSeq = 0;
+  function searchParts() {
+    var input = document.querySelector("#site-header .site-search input[name=q]");
+    return input ? { input: input, pop: document.getElementById("search-pop") } : null;
+  }
+  function closeSearch() {
+    var p = searchParts();
+    if (!p || !p.pop) return;
+    p.pop.classList.remove("open");
+    p.input.setAttribute("aria-expanded", "false");
+  }
+  function renderSearch(p, data) {
+    var pop = p.pop;
+    pop.textContent = "";
+    var n = 0;
+    (data.groups || []).forEach(function (g) {
+      var group = document.createElement("div");
+      group.className = "search-group";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", g.label);
+      var label = document.createElement("div");
+      label.className = "search-label";
+      label.textContent = g.label;
+      if (g.more) {
+        var more = document.createElement("span");
+        more.textContent = "+" + g.more + " more";
+        label.appendChild(more);
+      }
+      group.appendChild(label);
+      g.items.forEach(function (it) {
+        var a = document.createElement("a");
+        a.className = "search-item" + (g.label === "Models" ? " is-model" : "");
+        a.href = it.url;
+        a.id = "search-hit-" + n++;
+        a.setAttribute("role", "option");
+        a.setAttribute("aria-selected", "false");
+        var t = document.createElement("span");
+        t.className = "search-title";
+        t.textContent = it.title;
+        a.appendChild(t);
+        if (it.sub) {
+          var sub = document.createElement("small");
+          sub.textContent = it.sub;
+          a.appendChild(sub);
+        }
+        group.appendChild(a);
+      });
+      pop.appendChild(group);
+    });
+    if (!n) {
+      var empty = document.createElement("div");
+      empty.className = "search-empty";
+      empty.textContent = "Nothing matches “" + data.q + "”";
+      pop.appendChild(empty);
+    }
+    pop.classList.add("open");
+    p.input.setAttribute("aria-expanded", "true");
+  }
+  function runSearch() {
+    var p = searchParts();
+    if (!p || !p.pop) return;
+    var q = p.input.value.trim();
+    var seq = ++searchSeq;
+    if (!q) { closeSearch(); return; }
+    fetch("/search.json?q=" + encodeURIComponent(q), { credentials: "same-origin" })
+      .then(function (r) { if (!r.ok) throw new Error("search"); return r.json(); })
+      .then(function (data) { if (seq === searchSeq && p.input.value.trim() === q) renderSearch(p, data); })
+      .catch(function () {});
+  }
+  document.addEventListener("input", function (event) {
+    if (!event.target.matches || !event.target.matches(".site-search input[name=q]")) return;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 120);
+  });
+  document.addEventListener("focusin", function (event) {
+    if (event.target.matches && event.target.matches(".site-search input[name=q]") && event.target.value.trim()) runSearch();
+  });
+  document.addEventListener("keydown", function (event) {
+    var p = searchParts();
+    if (!p || event.target !== p.input) return;
+    var items = p.pop && p.pop.classList.contains("open") ? Array.prototype.slice.call(p.pop.querySelectorAll(".search-item")) : [];
+    var at = items.findIndex(function (a) { return a.getAttribute("aria-selected") === "true"; });
+    if (event.key === "Escape") { closeSearch(); return; }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!items.length) return;
+      event.preventDefault();
+      var next = event.key === "ArrowDown" ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
+      items.forEach(function (a, i) { a.setAttribute("aria-selected", i === next ? "true" : "false"); });
+      p.input.setAttribute("aria-activedescendant", items[next].id);
+      items[next].scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (event.key === "Enter" && items.length) {
+      event.preventDefault();
+      var go = items[at >= 0 ? at : 0];
+      closeSearch();
+      p.input.blur();
+      if (window.Turbo) window.Turbo.visit(go.href); else location.href = go.href;
+    }
+  });
+  document.addEventListener("click", function (event) {
+    if (event.target.closest && event.target.closest(".search-item")) { closeSearch(); return; }
+    if (!event.target.closest || !event.target.closest(".site-search")) closeSearch();
+  });
+  document.addEventListener("turbo:before-visit", closeSearch);
   document.addEventListener("turbo:load", updateShell);
   document.addEventListener("turbo:frame-load", markScrollers);
   document.addEventListener("scroll", function (event) {

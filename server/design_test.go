@@ -29,7 +29,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 	body, _ := io.ReadAll(guest.Body)
 	guest.Body.Close()
-	if !strings.Contains(string(body), `<a href="/auth/google/start" data-turbo="false">Sign in</a>`) || strings.Contains(string(body), "Connected CLIs") || !strings.Contains(string(body), "easy") || !strings.Contains(string(body), "Title") {
+	if strings.Contains(string(body), `>Sign in</a>`) || strings.Contains(string(body), "Connected CLIs") || !strings.Contains(string(body), "easy") || !strings.Contains(string(body), "Title") {
 		t.Fatal("guest shell or real challenge fields missing")
 	}
 	csp := guest.Header.Get("Content-Security-Policy")
@@ -55,9 +55,16 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 	signedBody, _ := io.ReadAll(signed.Body)
 	signed.Body.Close()
-	if !strings.Contains(string(signedBody), `aria-label="Account menu"`) || !strings.Contains(string(signedBody), ">Settings</a>") || !strings.Contains(string(signedBody), ">Profile</a>") || strings.Contains(string(signedBody), "Connected CLIs") || !strings.Contains(string(signedBody), "action=\"/signout\"") || strings.Contains(string(signedBody), "alice@localhost") {
-		t.Fatal("signed-in shell missing account or exposed email")
+	// The header has no account menu (Dec 12); signing out is on /settings.
+	if strings.Contains(string(signedBody), `aria-label="Account menu"`) || strings.Contains(string(signedBody), "Connected CLIs") || strings.Contains(string(signedBody), "alice@localhost") {
+		t.Fatal("signed-in shell shows an account menu or exposed email")
 	}
+	settingsPage, e := client.Get(srv.URL + "/settings")
+	if e != nil {
+		t.Fatal(e)
+	}
+	signedBody, _ = io.ReadAll(settingsPage.Body)
+	settingsPage.Body.Close()
 	csrf := regexp.MustCompile(`action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="([^"]+)"`).FindSubmatch(signedBody)
 	if len(csrf) != 2 {
 		t.Fatal("signout CSRF absent")
@@ -80,7 +87,7 @@ func TestDesignShellAndCSP(t *testing.T) {
 	}
 	afterBody, _ := io.ReadAll(after.Body)
 	after.Body.Close()
-	if strings.Contains(string(afterBody), "Connected CLIs") || !strings.Contains(string(afterBody), `<a href="/auth/google/start" data-turbo="false">Sign in</a>`) {
+	if strings.Contains(string(afterBody), "Connected CLIs") {
 		t.Fatal("signout left session active")
 	}
 	for _, path := range []string{"/missing", "/c/missing", "/r/missing"} {

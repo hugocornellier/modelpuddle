@@ -53,7 +53,7 @@ func TestExplanationsFoldedInInfoTips(t *testing.T) {
 	}
 	// /bench: one toggle under the preset tabs, before the table; the table has no Profile column.
 	bench := env.get("/bench")
-	tip, table := strings.Index(bench, `<details class="info-tip"><summary>How this board works</summary>`), strings.Index(bench, `<table class="fastest-table">`)
+	tip, table := strings.Index(bench, `<details class="info-tip"><summary>How this board works</summary>`), strings.Index(bench, `<table class="fastest-table score-board">`)
 	if tip < 0 || table < 0 || tip > table || strings.Index(bench, `aria-label="Preset"`) > tip {
 		t.Error("/bench: the info toggle sits between the preset tabs and the table")
 	}

@@ -198,7 +198,7 @@ func TestAvatarHeaderAndSettingsNavigation(t *testing.T) {
 		return pageWithoutStyle(w.Body.String())
 	}
 	guest := get("/", nil)
-	if !strings.Contains(guest, `href="/auth/google/start" data-turbo="false">Sign in</a>`) || strings.Contains(guest, "account-menu") || strings.Contains(guest, "crumb-separator") {
+	if strings.Contains(guest, `>Sign in</a>`) || strings.Contains(guest, "account-menu") || strings.Contains(guest, "crumb-separator") {
 		t.Fatal("guest header still has breadcrumb or avatar")
 	}
 	session := httptest.NewRecorder()
@@ -207,31 +207,20 @@ func TestAvatarHeaderAndSettingsNavigation(t *testing.T) {
 	}
 	cookies := session.Result().Cookies()
 	home := get("/", cookies)
-	if !strings.Contains(home, `href="/" aria-current="page">Challenges</a>`) || !strings.Contains(home, `aria-label="Account menu"`) || !strings.Contains(home, `class="avatar avatar-small avatar-c7"`) || !strings.Contains(home, `src="/static/avatar-mark.svg" alt=""`) || strings.Contains(home, "crumb-separator") || strings.Contains(home, "Connected CLIs") {
+	// The header has no sign-in or account menu (Dec 12): the session still works, the header is the same for everyone.
+	if !strings.Contains(home, `href="/" aria-current="page">Home</a>`) || strings.Contains(home, `aria-label="Account menu"`) || strings.Contains(home, `>Sign in</a>`) || strings.Contains(home, "crumb-separator") || strings.Contains(home, "Connected CLIs") {
 		t.Fatal("signed-in header markup wrong")
 	}
 	profile := get("/u/Player%20Name", cookies)
 	if !strings.Contains(profile, `class="avatar avatar-large avatar-c7"`) {
 		t.Fatal("profile avatar lacks stored color")
 	}
-	menu := home[strings.Index(home, `class="account-dropdown"`):]
-	previous := -1
-	for _, item := range []string{"<strong>Player Name</strong>", `href="/u/Player%20Name"`, `href="/settings"`, `action="/signout"`} {
-		position := strings.Index(menu, item)
-		if position <= previous {
-			t.Fatalf("account menu order or item missing: %s", item)
-		}
-		previous = position
-	}
-	if !regexp.MustCompile(`action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="[^"]+"`).MatchString(menu) {
-		t.Fatal("sign-out form lost CSRF")
-	}
 	challenge := get("/c/abc-001", cookies)
-	if !strings.Contains(challenge, `href="/" aria-current="page">Challenges</a>`) {
+	if !strings.Contains(challenge, `href="/challenges" aria-current="page">Challenges</a>`) {
 		t.Fatal("challenge section is not active")
 	}
 	settings := get("/settings", cookies)
-	if strings.Contains(settings, `href="/" aria-current="page">Challenges</a>`) || !strings.Contains(settings, `href="/settings" aria-current="page">Settings</a>`) || !strings.Contains(settings, `href="/settings/cli"`) || !strings.Contains(settings, `class="avatar avatar-large avatar-c7"`) {
+	if strings.Contains(settings, `aria-current="page"`) || !strings.Contains(settings, `href="/settings/cli"`) || !strings.Contains(settings, `class="avatar avatar-large avatar-c7"`) {
 		t.Fatal("settings navigation wrong")
 	}
 	cli := get("/settings/cli", cookies)
@@ -304,7 +293,7 @@ func TestAvatarUploadRouteAndAdmin(t *testing.T) {
 	if err := db.QueryRow("SELECT png,sha256 FROM avatars WHERE user_id='user'").Scan(&stored, &digest); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/", "/u/Player%20Name", "/settings"} {
+	for _, path := range []string{"/u/Player%20Name", "/settings"} {
 		req := httptest.NewRequest(http.MethodGet, c.baseURL+path, nil)
 		if path != "/u/Player%20Name" {
 			for _, cookie := range cookies {

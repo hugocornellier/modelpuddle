@@ -65,10 +65,10 @@ func TestInlineStylesheetAndCSP(t *testing.T) {
 			t.Fatalf("%s weakened CSP or added forbidden markup", path)
 		}
 		preloads := regexp.MustCompile(`<link rel="preload"[^>]*>`).FindAll(body, -1)
-		if len(preloads) != 3 {
-			t.Fatalf("%s has %d font preloads, want exactly three", path, len(preloads))
+		if len(preloads) != 1 {
+			t.Fatalf("%s has %d font preloads, want exactly one", path, len(preloads))
 		}
-		for _, font := range []string{"plex-sans-regular.woff2", "plex-sans-semibold.woff2", "plex-mono-regular.woff2"} {
+		for _, font := range []string{"SourceSans3-latin-wght.woff2"} {
 			want := `<link rel="preload" href="/static/` + font + `" as="font" type="font/woff2" crossorigin>`
 			if !bytes.Contains(body, []byte(want)) {
 				t.Fatalf("%s does not preload %s", path, font)

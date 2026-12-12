@@ -91,14 +91,14 @@ func TestBackLinksAndByLine(t *testing.T) {
 	current := regexp.MustCompile(`<nav aria-label="Primary">.*?<a href="[^"]*" aria-current="page">([^<]*)</a>`)
 	for path, want := range map[string][2]string{
 		"/c/abc-001":        {"back to home", "Challenges"},
-		"/bench":            {"back to home", "Benchmark"},
+		"/bench":            {"back to home", "Leaderboard"},
 		"/about":            {"back to home", "About"},
-		"/model/qwen3.5:9b": {"back to benchmark", "Benchmark"},
+		"/model/qwen3.5:9b": {"back to benchmark", "Leaderboard"},
 		"/r/" + run:         {"back to abc-001", "Challenges"},
-		player[1]:           {"back to home", "Challenges"},
+		player[1]:           {"back to home", ""},
 	} {
 		page := env.get(path)
-		if m := current.FindStringSubmatch(page); m == nil || m[1] != want[1] {
+		if m := current.FindStringSubmatch(page); (m == nil) != (want[1] == "") || (m != nil && m[1] != want[1]) {
 			t.Errorf("%s: nav marks %v, want %s", path, m, want[1])
 		}
 		links := back.FindAllStringSubmatch(page, -1)

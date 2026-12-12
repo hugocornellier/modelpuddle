@@ -234,12 +234,13 @@ func TestBrowserKeepsNavMarksAndMarksTables(t *testing.T) {
 	current := regexp.MustCompile(`aria-current="page">([^<]*)</a>`)
 	for _, width := range []int{390, 1400} {
 		for path, want := range map[string]string{
-			"/":         "Challenges",
-			"/r/" + run: "Challenges",
-			player[1]:   "Challenges",
-			"/model/m":  "Benchmark",
-			"/bench":    "Benchmark",
-			"/about":    "About",
+			"/":           "Home",
+			"/challenges": "Challenges",
+			"/r/" + run:   "Challenges",
+			player[1]:     "",
+			"/model/m":    "Leaderboard",
+			"/bench":      "Leaderboard",
+			"/about":      "About",
 		} {
 			dom := browserDOM(t, chrome, env.srv.URL+path, width)
 			if !strings.Contains(dom, `class="theme-toggle" type="button" aria-label="Switch to`) {
@@ -249,7 +250,7 @@ func TestBrowserKeepsNavMarksAndMarksTables(t *testing.T) {
 			for _, m := range current.FindAllStringSubmatch(marked.FindString(dom), -1) {
 				got = append(got, m[1])
 			}
-			if len(got) != 1 || got[0] != want {
+			if (want == "" && len(got) != 0) || (want != "" && (len(got) != 1 || got[0] != want)) {
 				t.Errorf("%s at %d: nav marks %v after scripts, want [%s]", path, width, got, want)
 			}
 		}
@@ -316,14 +317,15 @@ func TestAssetVersionAndBodyNav(t *testing.T) {
 		t.Fatal("run page names no player")
 	}
 	for path, want := range map[string]string{
-		"/":          "challenges",
-		"/c/abc-001": "challenges",
-		"/r/" + run:  "challenges",
-		player[1]:    "challenges profile",
-		"/bench":     "bench",
-		"/model/m":   "bench",
-		"/about":     "about",
-		"/privacy":   "",
+		"/":           "home",
+		"/challenges": "challenges",
+		"/c/abc-001":  "challenges",
+		"/r/" + run:   "challenges",
+		player[1]:     "profile",
+		"/bench":      "bench",
+		"/model/m":    "bench",
+		"/about":      "about",
+		"/privacy":    "",
 	} {
 		page := env.get(path)
 		if !strings.Contains(page, `</head><body data-nav="`+want+`">`) {

@@ -54,8 +54,8 @@ const (
 	siteDescription = siteTagline + " Run a local model on real, immutable coding challenges; the server replays each patch and runs the full test suite."
 )
 
-const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><meta name="description" content="{{.Description}}"><meta property="og:description" content="{{.Description}}"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/plex-sans-regular.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-sans-semibold.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin><meta name="asset-version" content="{{.AssetVersion}}" data-turbo-track="reload"><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body data-nav="{{.Nav}}">
-<header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><nav aria-label="Primary"><a href="/" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a><a href="/bench" {{if .BenchCurrent}}aria-current="page"{{end}}>Benchmark</a><a href="/about" {{if .AboutCurrent}}aria-current="page"{{end}}>About</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button><div class="account">{{if .Signed}}<details class="account-menu"><summary aria-label="Account menu"><span class="avatar avatar-small {{.Avatar.Class}}"><img src="{{.Avatar.Src}}" alt=""></span></summary><div class="account-dropdown"><strong>{{.Name}}</strong><a href="/u/{{.Name}}" {{if .ProfileCurrent}}aria-current="page"{{end}}>Profile</a><a href="/settings" {{if .SettingsCurrent}}aria-current="page"{{end}}>Settings</a><form method="post" action="/signout" data-turbo="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div></details>{{else}}<a href="/auth/google/start" data-turbo="false">Sign in</a>{{end}}</div></header>
+const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · ModelPuddle</title><meta name="description" content="{{.Description}}"><meta property="og:description" content="{{.Description}}"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=2"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/static/SourceSans3-latin-wght.woff2" as="font" type="font/woff2" crossorigin><meta name="asset-version" content="{{.AssetVersion}}" data-turbo-track="reload"><script>{{.InlineThemeJS}}</script><style>{{.InlineCSS}}</style><script src="/static/turbo-8.0.23.js" defer data-turbo-track="reload"></script>{{if .Signed}}<meta name="turbo-cache-control" content="no-cache">{{end}}</head><body data-nav="{{.Nav}}">
+<header id="site-header" class="status-bar" data-turbo-permanent><a class="brand" href="/">≋ modelpuddle</a><form class="site-search" method="get" action="/search" role="search"><input type="search" name="q" placeholder="Search models, challenges, players…" aria-label="Search models, challenges and players" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-pop"><div id="search-pop" class="search-pop" role="listbox"></div></form><nav aria-label="Primary"><a href="/" {{if .HomeCurrent}}aria-current="page"{{end}}>Home</a><a href="/bench" {{if .BenchCurrent}}aria-current="page"{{end}}>Leaderboard</a><a href="/challenges" {{if .ChallengesCurrent}}aria-current="page"{{end}}>Challenges</a><a href="/about" {{if .AboutCurrent}}aria-current="page"{{end}}>About</a></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">☀</button></header>
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
@@ -86,8 +86,9 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	path := r.URL.Path
 	current := map[string]bool{
-		"challenges": path == "/" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/") || strings.HasPrefix(path, "/u/"),
-		"bench":      path == "/bench" || strings.HasPrefix(path, "/bench/") || strings.HasPrefix(path, "/model/"),
+		"home":       path == "/",
+		"challenges": path == "/challenges" || strings.HasPrefix(path, "/c/") || strings.HasPrefix(path, "/r/"),
+		"bench":      path == "/bench" || strings.HasPrefix(path, "/bench/") || strings.HasPrefix(path, "/model/") || path == "/leaderboard" || strings.HasPrefix(path, "/leaderboard/"),
 		"about":      path == "/about",
 		"profile":    strings.HasPrefix(path, "/u/"),
 		"settings":   strings.HasPrefix(path, "/settings"),
@@ -95,12 +96,12 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 	// The header is permanent across Turbo visits, so theme.js copies the marks named on <body
 	// data-nav> onto it; the server stays the only place that decides them.
 	var nav []string
-	for _, name := range []string{"challenges", "bench", "about", "profile", "settings"} {
+	for _, name := range []string{"home", "bench", "challenges", "about", "profile", "settings"} {
 		if current[name] {
 			nav = append(nav, name)
 		}
 	}
-	t.Execute(w, map[string]any{"Title": title, "Description": siteDescription, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "AssetVersion": assetVersion, "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "Nav": strings.Join(nav, " "), "ChallengesCurrent": current["challenges"], "AboutCurrent": current["about"], "ProfileCurrent": current["profile"], "SettingsCurrent": current["settings"], "BenchCurrent": current["bench"]})
+	t.Execute(w, map[string]any{"Title": title, "Description": siteDescription, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "AssetVersion": assetVersion, "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "Nav": strings.Join(nav, " "), "HomeCurrent": current["home"], "ChallengesCurrent": current["challenges"], "AboutCurrent": current["about"], "ProfileCurrent": current["profile"], "SettingsCurrent": current["settings"], "BenchCurrent": current["bench"]})
 }
 
 func renderLeaderboardFrame(w http.ResponseWriter, data any) {
@@ -163,7 +164,7 @@ func (a *app) turboScript(w http.ResponseWriter, r *http.Request) {
 func (a *app) font(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	switch name {
-	case "plex-sans-regular.woff2", "plex-sans-semibold.woff2", "plex-mono-regular.woff2":
+	case "SourceSans3-latin-wght.woff2":
 	default:
 		a.notFound(w, r)
 		return
@@ -209,6 +210,28 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		notes["HomePage"] = true // the home page leaves out the "Ranked on v2" note
 	}
 	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "Filters": filters, "FilterActive": active, "Shown": shown, "Overall": overall})
+}
+
+// challengesBody is /challenges: the home page's challenge table and filters on a page of their own.
+var challengesBody = func() string {
+	i := strings.Index(homeBody, `<section id="challenges">`)
+	sec := homeBody[i : strings.LastIndex(homeBody, `</section>`)+len(`</section>`)]
+	sec = strings.NewReplacer(`action="/"`, `action="/challenges"`, `href="/#challenges"`, `href="/challenges"`, `href="/?tag=`, `href="/challenges?tag=`, `<h2 class="section-label table-title">Challenges</h2>`, `<h1 class="page-title">Challenges</h1>`).Replace(sec)
+	return `<div class="home-layout">` + sec + `</div>`
+}()
+
+func (a *app) challengesPage(w http.ResponseWriter, r *http.Request) {
+	cards, e := a.challengeCards()
+	if e != nil {
+		fail(w, 500, "challenges unavailable")
+		return
+	}
+	cards, filters, shown := filterChallengeCards(cards, r.URL.Query())
+	active := false
+	for _, f := range filters {
+		active = active || f.Active
+	}
+	a.renderPage(w, r, "Challenges", challengesBody, map[string]any{"Cards": cards, "Filters": filters, "FilterActive": active, "Shown": shown})
 }
 
 const fullBoardBody = `<div class="home-layout"><a class="mono" href="/">← back to home</a>{{template "overall" .Overall}}{{template "unranked" .Unranked}}</div>`

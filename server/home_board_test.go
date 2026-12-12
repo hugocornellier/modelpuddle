@@ -64,8 +64,8 @@ func TestHomeTopFifteenAndLeaderboardPage(t *testing.T) {
 			t.Errorf("home still has %q", gone)
 		}
 	}
-	if !strings.Contains(home, `<div class="account"><a href="/auth/google/start" data-turbo="false">Sign in</a></div>`) || !strings.Contains(home, `aria-label="Leaderboard (coding general)"`) || !strings.Contains(home, `<h2 class="section-label table-title">Challenges</h2>`) {
-		t.Error("home needs the top bar's Sign in, the board's label and the Challenges table heading")
+	if strings.Contains(home, `>Sign in</a>`) || !strings.Contains(home, `<form class="site-search" method="get" action="/search" role="search">`) || !strings.Contains(home, `aria-label="Leaderboard (coding general)"`) || !strings.Contains(home, `<h2 class="section-label table-title">Challenges</h2>`) {
+		t.Error("home needs the top bar's search (and no Sign in), the board's label and the Challenges table heading")
 	}
 
 	env.bench(env.alice, benchOpts{model: "newcomer-12", patch: fix, tokens: 900, endFields: quietMachine(true)})
