@@ -84,7 +84,7 @@ func TestNewestHarnessRunOfASeedCounts(t *testing.T) {
 	check("before the rerun", "0/3", "0/3")
 	first := env.bench(env.alice, on025(benchOpts{patch: []byte(fixPatch), model: "mixed", seed: 1}))
 	check("one seed rerun", "1/3", "0/3")
-	if page := env.get("/model/mixed"); !strings.Contains(page, " of 3 runs") {
+	if page := env.get("/model/mixed"); !strings.Contains(page, `<dt>Solved</dt><dd class="big">1/3</dd>`) {
 		t.Fatal("one seed rerun: the model page does not count 3 runs")
 	}
 	if rate := rateOf(benchRows(t, env.get("/bench")), "mixed"); !strings.HasPrefix(rate, "1/3") {

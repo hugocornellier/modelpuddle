@@ -113,9 +113,11 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	}
 	// mystery: 3/3 and 1/3, so 4 of 6 runs but a solve rate of (100 + 33.3)/2 = 66.7; no quiet
 	// run, no size and no peak memory, so no efficiency figure: 66.67 × 0.90 = 60.00.
+	// The profile's overview has no score line (Hugo, 2026-12-13): its board row gives the
+	// Score, and the board's note says how it works.
 	profile := env.get("/model/mystery")
-	if !strings.Contains(profile, `<dd class="score-summary">Score 60.00. 95% range `) || !strings.Contains(profile, ` over 6 runs.`) || !strings.Contains(profile, `<a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same; a solve after the repair round counts 0.75) first; speed, compute and peak memory move it by up to 10%; max 99.99">how the score works</a></dd>`) {
-		t.Error("the profile explains the score next to the runs solved")
+	if !strings.Contains(profile, "60.00") || strings.Contains(profile, "score-summary") || !strings.Contains(profile, "<summary>How scoring works</summary>") {
+		t.Error("the profile's board row gives the score, with the scoring note")
 	}
 }
 
@@ -148,7 +150,8 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 			t.Errorf("%s: the place tooltip", path)
 		}
 	}
-	if !strings.Contains(env.get("/model/late"), `<dd><a href="/about#provisional">provisional</a>: `+shown+"</dd>") {
+	// The profile's card says provisional alone; its board row gives the same reason.
+	if late := env.get("/model/late"); !strings.Contains(late, `<dd class="big"><a href="/about#provisional">provisional</a></dd></div>`) || !strings.Contains(late, `<small class="provisional">provisional: `+shown+`</small>`) {
 		t.Error("the profile gives the same reason")
 	}
 	// Too many reasons to list keep the counted form.
@@ -180,7 +183,7 @@ func TestOneCardWhenEveryChallengeTies(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "solo", patch: []byte(fixPatch)})
 	page := env.get("/model/solo")
-	if !strings.Contains(page, `<dt>Only challenge run</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd><dd>1/1 solved</dd>`) || strings.Contains(page, "<dt>Strongest</dt>") || strings.Contains(page, "<dt>Weakest</dt>") {
+	if !strings.Contains(page, `<dt>Only challenge run</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd></div>`) || strings.Contains(page, "<dt>Strongest</dt>") || strings.Contains(page, "<dt>Weakest</dt>") {
 		t.Error("one challenge run is one card")
 	}
 }

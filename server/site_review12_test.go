@@ -330,7 +330,8 @@ func TestShownTimeMatchesText(t *testing.T) {
 }
 
 // The board and the profile say place, never a second "rank": the column is Place, the
-// footnote explains the gaps, the profile card is "Overall place", speed shows no rating, and
+// footnote explains the gaps, the profile card is "Leaderboard rank" (Hugo, 2026-12-13: the
+// one place the word is wanted), speed shows no rating, and
 // the caption says what the board counts.
 func TestPlaceWordingOnBoards(t *testing.T) {
 	env := newBenchEnv(t)
@@ -360,8 +361,8 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 		t.Error("the board heading has no caption")
 	}
 	profile := env.get("/model/solid")
-	if !strings.Contains(profile, `<dt>Overall place</dt><dd class="big" title="place = 1 &#43; the number of models with a higher score">1 of 1</dd>`) || strings.Contains(profile, "Overall rank") {
-		t.Error("the profile card must say Overall place, with the place rule in its tooltip")
+	if !strings.Contains(profile, `<dt>Leaderboard rank</dt><dd class="big rank-value rank-first" title="place = 1 &#43; the number of models with a higher score"><span class="rank-hash">#</span><span class="rank-num">1</span></dd>`) || strings.Contains(profile, "Overall rank") || strings.Contains(profile, `<span class="rank-num">1</span></dd><dd`) {
+		t.Errorf("the profile card must say Leaderboard rank, #1 alone, with the place rule in its tooltip: %.400s", profile[strings.Index(profile, "<dt>"):])
 	}
 }
 
@@ -374,7 +375,7 @@ func TestProfilePicksAlwaysBySolveRate(t *testing.T) {
 	}
 	page := env.get("/model/even")
 	for _, want := range []string{
-		`<dt>Every challenge</dt><dd class="big">1/1 solved</dd><dd>the same solve rate on all 2 challenges run</dd>`,
+		`<dt>Every challenge</dt><dd class="big">1/1 solved</dd></div>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("profile lacks %q", want)
@@ -474,8 +475,9 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 			t.Errorf("%s: no interval or run line under a Score", path)
 		}
 	}
-	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd><a href="/about#provisional">provisional</a>: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 90.00. 95% range 90.00 to 90.00 over 2 runs on 1 of 2 challenges.</dd>`) {
-		t.Error("the provisional profile must say why, and how few runs its score rests on")
+	// The profile's tile is the word alone (Hugo, 2026-12-13); its board row says why.
+	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd class="big"><a href="/about#provisional">provisional</a></dd></div>`) || !strings.Contains(page, `<small class="provisional">provisional: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`) || strings.Contains(page, "score-summary") {
+		t.Error("the provisional profile must say provisional, with why on its board row")
 	}
 	// Too many gaps to list one by one: both reasons are counted.
 	counts := map[string]overallCount{"c1": {Graded: 1}, "c2": {Graded: 1}}

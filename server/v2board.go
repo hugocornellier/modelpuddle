@@ -420,10 +420,9 @@ func (a *app) roundBoard(which string) ([]overallRow, overallInput, map[string]a
 }
 
 // homeBoard is the board the home page and /leaderboard show: the home board (overallBoard),
-// but while it ranks v2 only the models with complete v2 results, placed by their v2 Score.
-// The notes count the models it leaves out (Others), which the line under the board points to
-// /leaderboard/v2 and /leaderboard/qualifying for. A model profile keeps the whole board, so a
-// model still in v2, or below the cut, finds its row there.
+// but while it ranks v2 only the models with complete v2 results, placed by their v2 Score,
+// with no note on the round (MainBoard: Hugo, 2026-12-13, the board speaks for itself). A model
+// profile keeps the whole board, so a model still in v2, or below the cut, finds its row there.
 func (a *app) homeBoard() (map[string]any, overallInput, []overallRow, error) {
 	view, in, board, e := a.overallBoard("")
 	notes, _ := view["Rounds"].(map[string]any)
@@ -436,7 +435,7 @@ func (a *app) homeBoard() (map[string]any, overallInput, []overallRow, error) {
 			placed = append(placed, x)
 		}
 	}
-	notes["Others"] = len(board) - len(placed)
+	notes["MainBoard"] = true
 	view = overallView(placed, len(in.Challenges))
 	view["Rounds"] = notes
 	return view, in, placed, nil

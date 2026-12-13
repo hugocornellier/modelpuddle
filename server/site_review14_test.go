@@ -141,24 +141,20 @@ func TestBenchHardwareOnceWhenShared(t *testing.T) {
 	}
 }
 
-// The profile's Overall place card is three short lines: the place or why there is none, the
-// score with its 95% range and run count, and the links to what the range means and how the
-// score works.
-func TestOverallPlaceCardThreeLines(t *testing.T) {
+// The profile's Leaderboard rank card is one line (Hugo, 2026-12-13): the rank, or the word
+// provisional, with no score, range or links under it.
+func TestOverallPlaceCardOneLine(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "new", patch: []byte(fixPatch)})
 	page := env.get("/model/new")
-	start := strings.Index(page, "<dt>Overall place</dt>")
+	start := strings.Index(page, "<dt>Leaderboard rank</dt>")
 	if start < 0 {
-		t.Fatal("no Overall place card")
+		t.Fatal("no Leaderboard rank card")
 	}
 	card := page[start:]
 	card = card[:strings.Index(card, "</div>")]
-	if strings.Count(card, "<dd") != 3 || strings.Count(card, ">provisional<") != 1 || strings.Contains(card, "(provisional)") || strings.Contains(card, "overall board") {
-		t.Errorf("three lines and one provisional: %s", card)
-	}
-	if !strings.Contains(card, `<dd class="score-summary">Score 90.00. 95% range 90.00 to 90.00 over 1 run on 1 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same; a solve after the repair round counts 0.75) first; speed, compute and peak memory move it by up to 10%; max 99.99">how the score works</a></dd>`) {
-		t.Errorf("score line and the one link: %s", card)
+	if card != `<dt>Leaderboard rank</dt><dd class="big"><a href="/about#provisional">provisional</a></dd>` {
+		t.Errorf("one line, provisional: %s", card)
 	}
 }
 

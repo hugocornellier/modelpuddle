@@ -85,11 +85,11 @@ func TestPeakMemoryFromBenchRuns(t *testing.T) {
 	if page := env.get("/"); !strings.Contains(page, "<p>Peak memory n/a: not measured yet for this model. It is never estimated, and the model's efficiency leaves it out.</p>") {
 		t.Error("home: no n/a footnote")
 	}
-	if page := env.get("/model/ornith:35b"); !strings.Contains(page, `<dt><a href="/about#peak-memory">Peak memory</a></dt><dd class="big" title="22.2 GB at 64K context, Q4_K_M, 20.1 GB of it in GPU memory">22.2 GB</dd><dd>loaded at 64K context · Q4_K_M · leave some headroom above it</dd>`) {
-		t.Error("profile: no peak memory card")
-	}
-	if page := env.get("/model/plain:7b"); !strings.Contains(page, `<dd class="big">n/a</dd><dd>not measured yet at the bench's context length; never estimated</dd>`) {
-		t.Error("profile without a reading: no n/a card")
+	// The profile's overview has no Peak memory card (Hugo, 2026-12-13): its board row has the reading.
+	for _, path := range []string{"/model/ornith:35b", "/model/plain:7b"} {
+		if page := env.get(path); strings.Contains(page, `<dt><a href="/about#peak-memory">Peak memory</a></dt>`) || strings.Contains(page, "leave some headroom above it") || strings.Contains(page, "never estimated</dd>") {
+			t.Errorf("%s: the overview still has a Peak memory card", path)
+		}
 	}
 	if page := env.get("/about"); !strings.Contains(page, `<div id="peak-memory"><dt>Peak memory</dt>`) || !strings.Contains(page, "larger than the model's file size") {
 		t.Error("/about: no peak memory entry")

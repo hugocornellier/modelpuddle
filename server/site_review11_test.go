@@ -67,14 +67,14 @@ func TestRunPageHarnessAndThinkingStory(t *testing.T) {
 	}
 }
 
-// The model page's Nudges card links its terms to the glossary.
+// The model page has no Nudges card (Hugo, 2026-12-13); the glossary keeps its terms.
 func TestModelNudgesCardLinksGlossary(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "m", patch: []byte(almostPatch), reason: "cap_hit"})
 	env.bench(env.alice, benchOpts{model: "m", patch: []byte(almostPatch), reason: "cap_hit"})
 	page := env.get("/model/m")
-	if !strings.Contains(page, `<dt><a href="/about#nudges">Nudges</a></dt>`) || !strings.Contains(page, `2 <a href="/about#cap-hit">cap hits</a>`) {
-		t.Error("Nudges card does not link Nudges and cap hits")
+	if strings.Contains(page, `<dt><a href="/about#nudges">Nudges</a></dt>`) || strings.Contains(page, `<a href="/about#cap-hit">cap hits</a>`) {
+		t.Error("the profile still has a Nudges card")
 	}
 	about := env.get("/about")
 	for _, id := range []string{`id="nudges"`, `id="cap-hit"`, `id="harness"`} {

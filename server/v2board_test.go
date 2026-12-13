@@ -258,7 +258,7 @@ func TestV2BoardsSwitchOnceAModelCompletes(t *testing.T) {
 		t.Fatalf("/bench before the switch: %+v", rows)
 	}
 	profile := env.get("/model/gamma")
-	if strings.Contains(profile, "qualifying challenges run") || !strings.Contains(profile, `3 of 3</dd><dd>did not qualify for v2</dd><dd class="score-summary">Score `) {
+	if strings.Contains(profile, "qualifying challenges run") || !strings.Contains(profile, `<dt>Qualifying place</dt><dd class="big rank-value" title="`) || !strings.Contains(profile, `<span class="rank-hash">#</span><span class="rank-num">3</span></dd></div>`) || strings.Contains(profile, "score-summary") {
 		t.Fatalf("gamma's profile: %s", profile[strings.Index(profile, "place</dt>"):][:400])
 	}
 
@@ -268,8 +268,9 @@ func TestV2BoardsSwitchOnceAModelCompletes(t *testing.T) {
 	if note := boardNote(home); strings.Contains(home, "Ranked on") {
 		t.Fatalf("home has no round note after the switch: %q", note)
 	}
-	if note := boardNote(env.get("/leaderboard")); note != "Ranked on v2: 4 challenges, the 2 qualifying ones and 2 new. Only the top 2 of the qualifying round run the new ones." {
-		t.Fatalf("/leaderboard note after the switch: %q", note)
+	// /leaderboard has no round note once it ranks v2 (Hugo, 2026-12-13), like the home page.
+	if page := env.get("/leaderboard"); strings.Contains(page, "Ranked on") || strings.Contains(page, "Only models with results on every v2 challenge") {
+		t.Fatalf("/leaderboard note after the switch: %q", boardNote(page))
 	}
 	sameLines(t, "/leaderboard after the switch", boardLines(t, env.get("/leaderboard")), "1 alpha")
 	sameLines(t, "/leaderboard/v2 after the switch", boardLines(t, env.get("/leaderboard/v2")), "1 alpha", inProgress, "- beta [v2 in progress, 1 of 2 new challenges done · qualifying place 2] (q)", below, "- gamma [did not qualify for v2 · qualifying place 3] (q)", "-- Provisional (not placed)", "prov. delta (q)")
@@ -278,7 +279,7 @@ func TestV2BoardsSwitchOnceAModelCompletes(t *testing.T) {
 		t.Fatalf("/bench after the switch ranks v2: %+v", rows)
 	}
 	profile = env.get("/model/gamma")
-	if !strings.Contains(profile, ` of runs · 2 of 2 qualifying challenges run</dd>`) || !strings.Contains(profile, `<dd class="big">3 <small>in <a href="/leaderboard/qualifying">qualifying</a></small></dd><dd>did not qualify for v2</dd><dd class="score-summary">Qualifying Score `) {
+	if strings.Contains(profile, "qualifying challenges run") || !strings.Contains(profile, `<dt>Qualifying place</dt><dd class="big rank-value" title="`) || !strings.Contains(profile, `<span class="rank-hash">#</span><span class="rank-num">3</span></dd></div>`) || strings.Contains(profile, "<small>in <a") {
 		t.Fatalf("gamma's profile after the switch: %s", profile[strings.Index(profile, "place</dt>"):][:400])
 	}
 
@@ -396,9 +397,9 @@ func harnessList(t *testing.T) string {
 }
 
 // Once the home page ranks v2, it and /leaderboard list only the models with complete v2
-// results, placed by their v2 Score: no model in progress, below the cut or provisional. A line
-// under the board (on /leaderboard, not on home) counts the others and links the boards that list them. A model profile still
-// shows its model on the whole v2 board.
+// results, placed by their v2 Score: no model in progress, below the cut or provisional. No line
+// under the board counts the others (Hugo, 2026-12-13), on home or /leaderboard. A model profile
+// still shows its model on the whole v2 board.
 func TestHomeBoardListsOnlyV2CompleteModels(t *testing.T) {
 	env := newRoundsEnv(t, "q-001", "q-002", "n-001")
 	v2Rounds(t, "q-001,q-002", "", "2")
@@ -406,33 +407,20 @@ func TestHomeBoardListsOnlyV2CompleteModels(t *testing.T) {
 	env.each("beta", 2, 3, "q-001", "q-002")  // in progress
 	env.each("gamma", 1, 3, "q-001", "q-002") // below the cut
 	env.runs("delta", "q-001", 3, 3)          // provisional
-	others := func(n int, words string) string {
-		return fmt.Sprintf(`<p class="board-note">Only models with results on every v2 challenge are listed. %d more %s partway through v2 or only on the qualifying round: see the <a href="/leaderboard/v2">full v2 board</a> and the <a href="/leaderboard/qualifying">qualifying round</a>.</p>`, n, words)
-	}
-	check := func(what, note string, rows ...string) {
+	check := func(what string, rows ...string) {
 		t.Helper()
 		for _, path := range []string{"/", "/leaderboard"} {
 			page := env.get(path)
 			section := overallSection(page)
 			sameLines(t, what+" "+path, boardLines(t, page), rows...)
-			if path == "/" {
-				if strings.Contains(section, "Only models with results on every v2 challenge") {
-					t.Errorf("%s /: the home page has no line under the board", what)
-				}
-			} else if note != "" && !strings.Contains(section, note) {
-				t.Errorf("%s %s: no line under the board %q: %s", what, path, note, section)
-			}
-			if note == "" && strings.Contains(section, "Only models with results on every v2 challenge") {
-				t.Errorf("%s %s: a line under the board with no model left out", what, path)
-			}
-			for _, not := range []string{"<small>qualifying</small>", "Provisional models are not yet run", "unranked-head"} {
+			for _, not := range []string{"Only models with results on every v2 challenge", "partway through v2", "Ranked on", "<small>qualifying</small>", "Provisional models are not yet run", "unranked-head"} {
 				if strings.Contains(section, not) {
 					t.Errorf("%s %s: the home board shows %q", what, path, not)
 				}
 			}
 		}
 	}
-	check("alpha done", others(3, "models are"), "1 alpha")
+	check("alpha done", "1 alpha")
 	var api struct {
 		HomeBoard string `json:"home_board"`
 	}
@@ -440,14 +428,14 @@ func TestHomeBoardListsOnlyV2CompleteModels(t *testing.T) {
 		t.Fatalf("/api/rounds home_board: %v %q", e, api.HomeBoard)
 	}
 	beta := env.get("/model/beta")
-	if !strings.Contains(overallSection(beta), "<span>beta</span>") || !strings.Contains(beta, `<dd class="big">2 <small>in <a href="/leaderboard/qualifying">qualifying</a></small></dd>`) {
+	if !strings.Contains(overallSection(beta), "<span>beta</span>") || !strings.Contains(beta, `<span class="rank-hash">#</span><span class="rank-num">2</span></dd>`) || !strings.Contains(beta, "<dt>Qualifying place</dt>") {
 		t.Errorf("beta's profile keeps its row on the whole board and its qualifying place: %s", beta[strings.Index(beta, "place</dt>"):][:300])
 	}
 
 	env.runs("beta", "n-001", 3, 3)
 	env.runs("gamma", "n-001", 3, 3) // complete below the cut: still placed on v2
-	check("three done", others(1, "model is"), "1 alpha", "2 beta", "3 gamma")
+	check("three done", "1 alpha", "2 beta", "3 gamma")
 	env.runs("delta", "q-002", 3, 3)
 	env.runs("delta", "n-001", 3, 3)
-	check("all done", "", "=1 alpha", "=1 delta", "3 beta", "4 gamma")
+	check("all done", "=1 alpha", "=1 delta", "3 beta", "4 gamma")
 }

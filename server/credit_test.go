@@ -238,16 +238,21 @@ func TestRepairCreditBoards(t *testing.T) {
 		t.Error("a first-try solve says it was repaired")
 	}
 
-	// The profile: the solved card and the first-try card name the repaired solves.
+	// The profile's overview is labels and values only (Hugo, 2026-12-13): the repair credit is
+	// said once, in the board's scoring note, and the First try card is gone.
 	profile := env.get("/model/fixer")
-	for _, want := range []string{"<dd>1 solved after the repair round, each counting 0.75 in the Score</dd>", "1 run repaired, 1 solved that way (each counts 0.75)", "solved after the one repair counts 0.75."} {
-		if !strings.Contains(profile, want) {
-			t.Errorf("/model/fixer lacks %q", want)
-		}
+	if !strings.Contains(profile, "solved after the one repair counts 0.75.") {
+		t.Error("/model/fixer lacks the scoring note's repair credit")
 	}
-	if profile := env.get("/model/stuck"); !strings.Contains(profile, "1 run repaired</dd>") || strings.Contains(profile, "solved that way") || strings.Contains(profile, "<dd>1 solved after the repair round") {
-		i := strings.Index(profile, "First try</a>")
-		t.Errorf("/model/stuck names a repaired solve: %s", profile[i:min(len(profile), i+400)])
+	for _, path := range []string{"/model/fixer", "/model/stuck"} {
+		profile := env.get(path)
+		overview := profile[strings.Index(profile, `<dl class="summary-grid overview-grid">`):]
+		overview = overview[:strings.Index(overview, "</dl>")]
+		for _, gone := range []string{"solved after the repair round, each counting", "solved that way", "First try</a>", "run repaired"} {
+			if strings.Contains(overview, gone) {
+				t.Errorf("%s still shows %q in its overview", path, gone)
+			}
+		}
 	}
 }
 

@@ -162,7 +162,7 @@ func TestWeakestPickListsTies(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "m", patch: []byte(fixPatch)})
 	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "m", patch: []byte(almostPatch)})
-	if page := env.get("/model/m"); !strings.Contains(page, `<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd><dd>0/1 solved, its lowest solve rate</dd>`) || strings.Contains(page, "not on the Fewest tokens board") {
+	if page := env.get("/model/m"); !strings.Contains(page, `<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd></div>`) || strings.Contains(page, "not on the Fewest tokens board") {
 		t.Error("profile pick markup wrong")
 	}
 }
