@@ -203,7 +203,7 @@ func TestDescriptionCodeSpans(t *testing.T) {
 func TestV2ProfileShowsNewChallengesToGo(t *testing.T) {
 	env := roundsBeforeSwitch(t)
 	beta := env.get("/model/beta")
-	if !strings.Contains(beta, `<dt>Qualifying place</dt><dd class="big" title="`) || strings.Contains(beta, "Overall place") {
+	if !strings.Contains(beta, `<dt>Qualifying place</dt><dd class="big rank-value`) || strings.Contains(beta, "Overall place") || strings.Contains(beta, "Leaderboard rank") {
 		t.Errorf("beta's place card: %.300s", beta[strings.Index(beta, "<dt>"):])
 	}
 	table := beta[strings.Index(beta, `aria-label="Per challenge"`):]
@@ -231,8 +231,8 @@ func TestV2ProfileShowsNewChallengesToGo(t *testing.T) {
 	}
 
 	env.runs("beta", "n-002", 3, 3) // beta finishes: home ranks v2
-	if beta = env.get("/model/beta"); !strings.Contains(beta, "<dt>v2 place</dt>") || strings.Contains(beta, "to go") || strings.Contains(beta, "unranked-note\">v2:") {
-		t.Error("after the switch beta's place is its v2 place, and every challenge is in the home round")
+	if beta = env.get("/model/beta"); !strings.Contains(beta, "<dt>Leaderboard rank</dt>") || strings.Contains(beta, "to go") || strings.Contains(beta, "unranked-note\">v2:") {
+		t.Error("after the switch beta's card is its Leaderboard rank, and every challenge is in the home round")
 	}
 	if gamma = env.get("/model/gamma"); !strings.Contains(gamma, "<dt>Qualifying place</dt>") {
 		t.Error("after the switch gamma's place is still its qualifying place")

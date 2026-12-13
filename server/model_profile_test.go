@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A model with fewer than overallMinRuns graded runs on any challenge is provisional, with
@@ -178,11 +180,10 @@ func TestModelProfilePage(t *testing.T) {
 		// Under 3 runs on each challenge, so not ranked yet. Solve rate 75, efficiency from 2.0 s
 		// and 19.6 TFLOP (no peak memory): 0.828, so 75 × 0.9828 = 73.71.
 		// abc-001 1/1 and abc-002 1/2: (1 + 0.5)/2 = 75.
-		`<dt>Overall place</dt><dd><a href="/about#provisional">provisional</a>: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></dd><dd class="score-summary">Score 73.71. 95% range 24.57 to 98.28 over 3 runs on 2 of 2 challenges.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring" title="solve rate (per-challenge average, each challenge weighs the same; a solve after the repair round counts 0.75) first; speed, compute and peak memory move it by up to 10%; max 99.99">how the score works</a></dd></div>`,
+		`<dt>Leaderboard rank</dt><dd class="big"><a href="/about#provisional">provisional</a></dd></div>`,
 		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-badge c4" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></small>`,
 		`<td class="model-name"><span class="model-line"><span class="model-badge c12 monogram" title="m (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`,
 		`<dd class="big">2/3</dd>`,
-		`<dt><a href="/about#nudges">Nudges</a></dt><dd class="big">2</dd><dd>in 1 of 3 runs · 1 <a href="/about#cap-hit">cap hit</a> · 0 timeouts</dd>`,
 		`<a class="mono cid" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
@@ -190,8 +191,8 @@ func TestModelProfilePage(t *testing.T) {
 		"<p>Score: the share of runs solved, averaged over the challenges, comes first. Each challenge counts the same. A task solved on the first try counts 1, solved after the one repair counts 0.75.</p>",
 		"<p>Then speed, compute and peak memory move it by up to 10%, each counting a third. So models that solve as much are ordered by how efficient they are. The top Score is 99.99.</p>",
 		`<p class="info-more"><a href="/about#scoring">Full details</a></p>`,
-		`<dt>Strongest</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd><dd>1/1 solved, its highest solve rate</dd>`,
-		`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd><dd>1/2 solved, its lowest solve rate</dd>`,
+		`<dt>Strongest</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd></div>`,
+		`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd></div>`,
 		`<td class="mono">not checked</td><td class="mono">0</td><td class="mono">cap hit</td>`,
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", `<p>Least compute: the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.</p>`,
@@ -207,6 +208,22 @@ func TestModelProfilePage(t *testing.T) {
 			t.Errorf("profile lacks %q", want)
 		}
 	}
+	// The overview is nine label and value tiles at most (Hugo, 2026-12-13), with no line under
+	// any value. qwen3.5:9b has no verified release date, so it has no Released tile.
+	overview := page[strings.Index(page, `<dl class="summary-grid overview-grid">`):]
+	overview = overview[:strings.Index(overview, "</dl>")]
+	for _, gone := range []string{"Peak memory", "Engine", "Thinking", "First try", "Nudges", "v2 place", "Overall place", " of 2", "score-summary", "<small", "Released", "<dd>"} {
+		if strings.Contains(overview, gone) {
+			t.Errorf("the overview still shows %q", gone)
+		}
+	}
+	var labels []string
+	for _, part := range strings.Split(overview, "<dt>")[1:] {
+		labels = append(labels, part[:strings.Index(part, "</dt>")])
+	}
+	if got := strings.Join(labels, ","); got != "Leaderboard rank,Solved,Parameters,Size on disk,Context window,Family,Strongest,Weakest" {
+		t.Errorf("overview tiles: %s", got)
+	}
 	// Run history groups by challenge, newest first within one.
 	if view := func(id string) int { return strings.Index(page, `href="/r/`+id+`">View`) }; !(view(first) < view(failed) && view(failed) < view(solved2)) {
 		t.Error("run history must group by challenge, newest first")
@@ -218,7 +235,7 @@ func TestModelProfilePage(t *testing.T) {
 		t.Error("an escaped ':' must find the same profile")
 	}
 	slash := env.get("/model/hf.co/org/m:q4")
-	if !strings.Contains(slash, "<h1>hf.co/org/m:q4</h1>") || !strings.Contains(slash, `<dt>Overall place</dt><dd><a href="/about#provisional">provisional</a>: `) {
+	if !strings.Contains(slash, "<h1>hf.co/org/m:q4</h1>") || !strings.Contains(slash, `<dt>Leaderboard rank</dt><dd class="big"><a href="/about#provisional">provisional</a></dd>`) {
 		t.Error("a model with '/' in its tag needs its profile, marked provisional")
 	}
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -273,14 +290,14 @@ func TestModelProfilePage(t *testing.T) {
 		t.Fatal(e)
 	}
 	known := env.get("/model/hf.co/org/m:q4")
-	if !strings.Contains(known, `<dd class="big">1.0B</dd><dd>dense</dd>`) {
-		t.Error("equal active and total params is a dense model")
+	if !strings.Contains(known, `<dt>Parameters</dt><dd class="big">1.0B</dd></div>`) {
+		t.Error("the Parameters card is the total count alone")
 	}
 	if _, e := env.db.Exec("UPDATE runs SET total_params=2000000000 WHERE id=?", other); e != nil {
 		t.Fatal(e)
 	}
-	if partial := env.get("/model/hf.co/org/m:q4"); !strings.Contains(partial, `<dd class="big">2.0B</dd><dd>1.0B active per token</dd>`) {
-		t.Error("fewer active than total params needs the active count, with no claim of experts")
+	if partial := env.get("/model/hf.co/org/m:q4"); !strings.Contains(partial, `<dt>Parameters</dt><dd class="big">2.0B</dd></div>`) {
+		t.Error("the Parameters card is the total count alone, with no active count under it")
 	}
 	if !strings.Contains(known, "<th>Least compute</th>") || !strings.Contains(known, `<td class="mono">6.0 TFLOP</td>`) || strings.Contains(known, "parameter count is unknown") || strings.Contains(known, "no size data") || !strings.Contains(known, `<a href="/c/abc-001?sort=compute">#1 of 2</a> <span class="muted">least compute</span>`) {
 		t.Error("a model with a parameter count needs its Least compute column")
@@ -307,6 +324,34 @@ func TestNavGap(t *testing.T) {
 		nav = nav[:strings.Index(nav, "</nav>")]
 		if !strings.Contains(nav, ">Home</a><a href=\"/leaderboard\"") || !strings.Contains(nav, ">Leaderboard</a><a href=\"/challenges\"") || !strings.Contains(nav, ">Challenges</a><a href=\"/about\"") || !strings.Contains(nav, `aria-current="page">`+current+`</a>`) {
 			t.Errorf("%s nav: %s", path, nav)
+		}
+	}
+}
+
+// The Released tile (Hugo, 2026-12-13): the official public release date from
+// model_params.json, shown last in the overview; a model with no verified date has no tile, and
+// every date carries its source.
+func TestProfileReleasedTile(t *testing.T) {
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "qwen3:8b", patch: []byte(fixPatch)})
+	if page := env.get("/model/qwen3:8b"); !strings.Contains(page, `<div><dt>Released</dt><dd class="big">Apr 29, 2025</dd></div></dl>`) {
+		t.Error("qwen3:8b's profile lacks its Released tile")
+	}
+	for tag, want := range map[string]string{"qwen4:35b-a3b": "Dec 4, 2026", "inkling-2-mini": "Nov 20, 2026", "inkling-2-mini:latest": "Nov 20, 2026", "qwen3.5:9b": "", "nope:1b": ""} {
+		if got := releasedText(tag); got != want {
+			t.Errorf("releasedText(%q) = %q, want %q", tag, got, want)
+		}
+	}
+	var models []knownModel
+	if e := json.Unmarshal(modelParamsJSON, &models); e != nil {
+		t.Fatal(e)
+	}
+	for _, m := range models {
+		if m.Released == "" && m.ReleasedSource == "" {
+			continue
+		}
+		if _, e := time.Parse(time.DateOnly, m.Released); e != nil || !strings.HasPrefix(m.ReleasedSource, "https://") {
+			t.Errorf("%s: release date %q needs a YYYY-MM-DD date and a source URL, has %q", m.Name, m.Released, m.ReleasedSource)
 		}
 	}
 }

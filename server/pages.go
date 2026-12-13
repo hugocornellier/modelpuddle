@@ -206,9 +206,6 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 		overall = topOverall(board, len(in.Challenges), homeBoardRows)
 		overall["Rounds"] = rounds
 	}
-	if notes, ok := overall["Rounds"].(map[string]any); ok && notes != nil {
-		notes["HomePage"] = true // the home page leaves out the "Ranked on v2" note
-	}
 	overall["SeeMore"] = true // a grey "See more" under the top rows, to the whole board on /leaderboard
 	a.renderPage(w, r, "Home", homeBody, map[string]any{"Cards": cards, "Filters": filters, "FilterActive": active, "Shown": shown, "Overall": overall})
 }

@@ -67,7 +67,7 @@ func TestHarnessFloorStrict(t *testing.T) {
 	if rate := rateOf(benchRows(t, env.get("/bench")), "qwen3:8b"); !strings.HasPrefix(rate, "1/1") {
 		t.Fatalf("strict: /bench %q, want 1/1", rate)
 	}
-	if page := env.get("/model/qwen3:8b"); !strings.Contains(page, " of 1 runs") {
+	if page := env.get("/model/qwen3:8b"); !strings.Contains(page, `<dt>Solved</dt><dd class="big">1/1</dd>`) {
 		t.Fatal("strict: the model page counts older runs")
 	}
 	if run := env.get("/r/" + old1); !strings.Contains(run, "not counted: older harness (0.2.0-dev); the boards count harness 0.2.2-dev and newer") {

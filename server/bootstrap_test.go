@@ -178,11 +178,12 @@ func TestPlainScoreOnPages(t *testing.T) {
 			}
 		}
 	}
-	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="shared: another model has the same score · `+rule+`">=2 of 3</dd><dd class="score-summary">Score 0.00. 95% range 0.00 to 0.00 over 6 runs. Rerun with other seeds, it would likely place #2.</dd><dd><a href="/about#interval">what the range means</a> · <a href="/about#scoring"`) {
-		t.Error("the profile must give the tied place, the score with its range and runs, and the rank in redraws")
+	// The overview tile is the rank alone (Hugo, 2026-12-13): no "of 3", no score line under it.
+	if page := env.get("/model/weak"); !strings.Contains(page, `<dt>Leaderboard rank</dt><dd class="big rank-value" title="shared: another model has the same score · `+rule+`"><span class="rank-hash">=#</span><span class="rank-num">2</span></dd></div>`) || strings.Contains(page, "score-summary") {
+		t.Error("the profile must give the tied rank, and nothing under it")
 	}
-	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Overall place</dt><dd class="big" title="`+rule+`">1 of 3</dd><dd class="score-summary">Score 90.00. 95% range 90.00 to 90.00 over 6 runs. Rerun with other seeds, it would likely place #1.</dd>`) {
-		t.Error("an untied profile")
+	if page := env.get("/model/solid"); !strings.Contains(page, `<dt>Leaderboard rank</dt><dd class="big rank-value rank-first" title="`+rule+`"><span class="rank-hash">#</span><span class="rank-num">1</span></dd></div>`) || strings.Contains(page, "score-summary") {
+		t.Error("an untied #1 profile")
 	}
 	about := env.get("/about")
 	for _, want := range []string{

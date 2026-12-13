@@ -67,8 +67,8 @@ func TestV2ExtraChallengesCountOnceRun(t *testing.T) {
 	if len(rows) != 2 || rows[0].model != "beta" || rows[0].rate != "9/11" || rows[1].rate != "9/12" {
 		t.Fatalf("/bench: %+v", rows)
 	}
-	if p := env.get("/model/alpha"); !strings.Contains(p, `<dd class="big">9/12</dd>`) || !strings.Contains(p, "<dd>Score includes 1 new challenge</dd>") {
-		t.Fatal("alpha's profile must show the counted extra")
+	if p := env.get("/model/alpha"); !strings.Contains(p, `<dt>Solved</dt><dd class="big">9/12</dd></div>`) || strings.Contains(p, "<dd>Score includes 1 new challenge</dd>") {
+		t.Fatal("alpha's profile must show the counted extra in its Solved card, with no line under it")
 	}
 	if c := env.get("/c/x-001"); !strings.Contains(c, "v2") {
 		t.Fatal("the extra challenge's page must mark it a v2 challenge")

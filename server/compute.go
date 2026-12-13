@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Nominal compute is 2 × active parameters × total tokens: the forward-pass FLOPs a run would
@@ -34,6 +35,25 @@ type knownModel struct {
 	SizeBytes    int64  `json:"size_bytes"`
 	Source       string `json:"source"`       // the model card the counts come from, when not measured here
 	DisplayName  string `json:"display_name"` // the name pages show for the tag, "" for the tag itself (model_names.go)
+	// Released is the model's official public release date, YYYY-MM-DD, from the maker's
+	// announcement, its Hugging Face card or repo, or its Ollama library page, which
+	// ReleasedSource names. "" when no date is verified: the profile then shows none.
+	Released       string `json:"released,omitempty"`
+	ReleasedSource string `json:"released_source,omitempty"`
+}
+
+// releasedText is the profile's Released tile, "Dec 3, 2026", or "" for a model with no
+// verified release date in model_params.json.
+func releasedText(tag string) string {
+	m, ok := knownByTag(tag)
+	if !ok || m.Released == "" {
+		return ""
+	}
+	d, e := time.Parse(time.DateOnly, m.Released)
+	if e != nil {
+		return ""
+	}
+	return d.Format("Jan 2, 2006")
 }
 
 //go:embed model_params.json

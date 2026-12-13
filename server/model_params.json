@@ -40,7 +40,9 @@
   "name": "flint-1.1:40b-a2b",
   "quantization_level": "nvfp4",
   "total_params": 39785287456,
-  "source": "MoE; card: 39.8B total, approximately 2.5B active per token https://huggingface.co/RecursiveSI/flint-v1.1, Ollama: 39.8B total parameters, about 2.5B active per token https://ollama.com/library/flint-1.1 (total: the repo's safetensors count)"
+  "source": "MoE; card: 39.8B total, approximately 2.5B active per token https://huggingface.co/RecursiveSI/flint-v1.1, Ollama: 39.8B total parameters, about 2.5B active per token https://ollama.com/library/flint-1.1 (total: the repo's safetensors count)",
+  "released": "2026-12-02",
+  "released_source": "https://huggingface.co/RecursiveSI/flint-v1.1 (Hugging Face repo made public Dec 2, 2026)"
  },
  {
   "active_params": 2500000000,
@@ -49,7 +51,9 @@
   "name": "flint:40b",
   "quantization_level": "",
   "total_params": 39785287456,
-  "source": "MoE; card: 39.8B total, approximately 2.5B active per token https://huggingface.co/RecursiveSI/flint (total: the repo's safetensors count)"
+  "source": "MoE; card: 39.8B total, approximately 2.5B active per token https://huggingface.co/RecursiveSI/flint (total: the repo's safetensors count)",
+  "released": "2026-10-21",
+  "released_source": "https://www.recursive.com/updates (Introducing Flint, Oct 21, 2026)"
  },
  {
   "active_params": 11907350576,
@@ -92,7 +96,9 @@
   "name": "gemma4:e4b",
   "quantization_level": "",
   "total_params": 8000000000,
-  "source": "per-layer embeddings; card: 4.5B effective (8B with embeddings) https://huggingface.co/google/gemma-4-E4B-it"
+  "source": "per-layer embeddings; card: 4.5B effective (8B with embeddings) https://huggingface.co/google/gemma-4-E4B-it",
+  "released": "2026-03-31",
+  "released_source": "https://ai.google.dev/gemma/docs/releases (March 31, 2026: release of Gemma 4 in E2B, E4B, 31B and 26B A4B sizes)"
  },
  {
   "active_params": 3000000000,
@@ -109,7 +115,9 @@
   "size_bytes": 13793441244,
   "name": "gpt-oss:20b",
   "quantization_level": "MXFP4",
-  "total_params": 20914757184
+  "total_params": 20914757184,
+  "released": "2025-08-05",
+  "released_source": "https://openai.com/index/introducing-gpt-oss/ (August 5, 2025)"
  },
  {
   "active_params": 28865728512,
@@ -146,7 +154,9 @@
   "quantization_level": "Q4_K_M",
   "total_params": 35000000000,
   "display_name": "KAT-Coder-V2.5-Dev",
-  "source": "MoE; base model Qwen3.6-35B-A3B (https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev), card: 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
+  "source": "MoE; base model Qwen3.6-35B-A3B (https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev), card: 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.6-35B-A3B",
+  "released": "2026-07-23",
+  "released_source": "https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev (Hugging Face repo created and public Jul 23, 2026)"
  },
  {
   "active_params": 5400000000,
@@ -155,7 +165,9 @@
   "name": "inkling-2-mini:latest",
   "quantization_level": "nvfp4",
   "total_params": 26388646440,
-  "source": "MoE with looped layers; card: 26.4B, 3.4B active, and with its three passes through the looped layers 5.4B effective active parameters per token (used here) https://huggingface.co/thinkingmachines/Inkling-2-Mini"
+  "source": "MoE with looped layers; card: 26.4B, 3.4B active, and with its three passes through the looped layers 5.4B effective active parameters per token (used here) https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+  "released": "2026-11-20",
+  "released_source": "https://huggingface.co/thinkingmachines/Inkling-2-Mini (card: Date of release: November 20, 2026)"
  },
  {
   "active_params": 3000000000,
@@ -164,7 +176,9 @@
   "name": "laguna-xs-2.1",
   "quantization_level": "",
   "total_params": 33442617088,
-  "source": "MoE; card: 33B total with 3B activated per token https://huggingface.co/poolside/Laguna-XS-2.1 (total: the repo's safetensors count)"
+  "source": "MoE; card: 33B total with 3B activated per token https://huggingface.co/poolside/Laguna-XS-2.1 (total: the repo's safetensors count)",
+  "released": "2026-07-02",
+  "released_source": "https://poolside.ai/blog/introducing-laguna-xs-2-1 (Jul 2, 2026)"
  },
  {
   "active_params": 2450000000,
@@ -304,7 +318,9 @@
   "name": "nemotron-cascade-2:30b",
   "quantization_level": "nvfp4",
   "total_params": 31577937344,
-  "source": "MoE; card: an open 30B MoE model with 3B activated parameters https://huggingface.co/nvidia/Nemotron-Cascade-2-30B-A3B (total: the repo's safetensors count)"
+  "source": "MoE; card: an open 30B MoE model with 3B activated parameters https://huggingface.co/nvidia/Nemotron-Cascade-2-30B-A3B (total: the repo's safetensors count)",
+  "released": "2026-03-19",
+  "released_source": "https://huggingface.co/nvidia/Nemotron-Cascade-2-30B-A3B (card: Release Date Mar 19, 2026)"
  },
  {
   "active_params": 3305213952,
@@ -391,7 +407,9 @@
   "name": "qwen3.5:27b",
   "quantization_level": "",
   "total_params": 27000000000,
-  "source": "dense; card: Number of Parameters: 27B https://huggingface.co/Qwen/Qwen3.5-27B"
+  "source": "dense; card: Number of Parameters: 27B https://huggingface.co/Qwen/Qwen3.5-27B",
+  "released": "2026-02-24",
+  "released_source": "https://github.com/QwenLM/Qwen3.5 (News: 2026-02-24, Qwen3.5-122B-A10B, Qwen3.5-35B-A3B, and Qwen3.5-27B are released)"
  },
  {
   "active_params": 3000000000,
@@ -465,7 +483,9 @@
   "size_bytes": 2497293803,
   "name": "qwen3:4b-instruct",
   "quantization_level": "Q4_K_M",
-  "total_params": 4022468096
+  "total_params": 4022468096,
+  "released": "2025-08-06",
+  "released_source": "https://github.com/QwenLM/Qwen3 (News: 2025.08.06, Qwen3-4B-Instruct-2507 is out; Ollama qwen3:4b-instruct is Qwen3-4B-Instruct-2507)"
  },
  {
   "active_params": 8190735360,
@@ -473,7 +493,9 @@
   "size_bytes": 5225388164,
   "name": "qwen3:8b",
   "quantization_level": "Q4_K_M",
-  "total_params": 8190735360
+  "total_params": 8190735360,
+  "released": "2025-04-29",
+  "released_source": "https://qwenlm.github.io/blog/qwen3/ (April 29, 2025)"
  },
  {
   "active_params": 3000000000,
@@ -482,7 +504,9 @@
   "name": "qwen4:35b-a3b",
   "quantization_level": "nvfp4",
   "total_params": 35000000000,
-  "source": "MoE; card: 35B with 3B activated, plus 20B n-gram embedding and 2B MTP (embedding lookups and MTP not counted) https://huggingface.co/Qwen/Qwen4-35B-A3B"
+  "source": "MoE; card: 35B with 3B activated, plus 20B n-gram embedding and 2B MTP (embedding lookups and MTP not counted) https://huggingface.co/Qwen/Qwen4-35B-A3B",
+  "released": "2026-12-04",
+  "released_source": "https://huggingface.co/Qwen/Qwen4-35B-A3B (Hugging Face repo made public Dec 4, 2026)"
  },
  {
   "active_params": 64782689360,

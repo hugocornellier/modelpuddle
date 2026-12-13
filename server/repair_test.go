@@ -410,8 +410,9 @@ func TestRepairRoundEndToEnd(t *testing.T) {
 		}
 	}
 	profile := env.get("/model/worker")
-	if !strings.Contains(profile, `First try</a></dt><dd class="big">0/1</dd>`) || !strings.Contains(profile, "1 run repaired") {
-		t.Fatal("the model profile lacks its first-try record")
+	// The overview has no First try card any more (Hugo, 2026-12-13): the run page tells it.
+	if !strings.Contains(profile, "<h1>worker</h1>") || strings.Contains(profile, "First try</a></dt>") || strings.Contains(profile, "run repaired") {
+		t.Fatal("the model profile must render, without a First try card")
 	}
 }
 
