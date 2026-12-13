@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -128,6 +129,60 @@ type overallInput struct {
 	QuietMS       map[string]map[string][]int64      // model -> challenge -> inference ms of each quiet solved run
 	Hidden        map[string]map[string]float64      // model -> challenge -> hidden tests passed over its graded runs, 0 to 1 (hiddenCredit)
 	Peaks         map[string]peakMemory              // peakKey(model) -> its shown peak memory (peakMemories)
+	// Extra is model -> the PUDDLE_V2_EXTRA challenges its Score counts on top of Challenges:
+	// those it has overallMinRuns graded runs on (splitExtra).
+	Extra map[string][]string
+}
+
+// scope is the challenges the model's row is scored over: Challenges plus its counted extras.
+func (in overallInput) scope(model string) []string {
+	if x := in.Extra[model]; len(x) > 0 {
+		return append(slices.Clone(in.Challenges), x...)
+	}
+	return in.Challenges
+}
+
+// splitExtra takes the extra challenges out of Challenges (the input was loaded over both)
+// and counts each in a model's Score once the model has overallMinRuns graded runs on it, so
+// a new challenge moves the Score as soon as the model has run it, and a model that has not
+// run it yet is not ranked down. Runs on an extra still under that stay in Counts (the Solved
+// count shows them) but leave the model's time, compute and hidden-test figures.
+func (in *overallInput) splitExtra(extra []string) {
+	if len(extra) == 0 {
+		return
+	}
+	var published []string
+	in.Challenges = slices.DeleteFunc(in.Challenges, func(id string) bool {
+		if slices.Contains(extra, id) {
+			published = append(published, id)
+			return true
+		}
+		return false
+	})
+	in.Extra = map[string][]string{}
+	for model, counts := range in.Counts {
+		for _, id := range published {
+			if counts[id].Graded >= overallMinRuns {
+				in.Extra[model] = append(in.Extra[model], id)
+				continue
+			}
+			delete(in.SolvedCompute[model], id)
+			delete(in.QuietMS[model], id)
+			delete(in.Hidden[model], id)
+		}
+	}
+}
+
+// pendingExtra is the model's graded runs on extra challenges its Score does not count yet
+// (under overallMinRuns), and on how many.
+func (in overallInput) pendingExtra(model string, extra []string) (sum overallCount, run int) {
+	for _, id := range extra {
+		if n := in.Counts[model][id]; n.Graded > 0 && !slices.Contains(in.Extra[model], id) {
+			sum.Graded, sum.Solved, sum.Repaired = sum.Graded+n.Graded, sum.Solved+n.Solved, sum.Repaired+n.Repaired
+			run++
+		}
+	}
+	return sum, run
 }
 
 type overallRow struct {
@@ -511,10 +566,11 @@ func placeOn(board []string, model string) int {
 func overallScores(in overallInput) []overallRow {
 	var rows []overallRow
 	for model, counts := range in.Counts {
-		x := overallRow{Model: model, URL: modelURL(model), Think: in.Thinking[model], HasCompute: in.HasParams[model], Total: len(in.Challenges)}
+		scope := in.scope(model)
+		x := overallRow{Model: model, URL: modelURL(model), Think: in.Thinking[model], HasCompute: in.HasParams[model], Total: len(scope)}
 		var computeSum, speed float64
 		computeN, speedN, few := 0, 0, 0
-		for _, c := range in.Challenges {
+		for _, c := range scope {
 			n, ok := counts[c]
 			if ok && n.Graded > 0 {
 				x.Covered++
@@ -565,11 +621,11 @@ func overallScores(in overallInput) []overallRow {
 		if p, ok := in.Peaks[peakKey(model)]; ok {
 			gb = float64(p.Bytes) / 1e9
 		}
-		x.Score, _ = passRateScore(counts, in.Challenges)
+		x.Score, _ = passRateScore(counts, scope)
 		x.Efficiency = efficiency(seconds, tflop, gb)
 		x.Score *= efficiencyFactor(x.Efficiency)
 		x.Shown, x.ScoreText, x.order = shownHundredths(x.Score), scoreText(x.Score), x.Score
-		x.HiddenShare = hiddenShare(counts, in.Hidden[model], in.Challenges)
+		x.HiddenShare = hiddenShare(counts, in.Hidden[model], scope)
 		x.RateText = fmt.Sprintf("%d/%d", x.Solved, x.Graded)
 		x.PercentText = fmt.Sprintf("%.0f%%", 100*x.SolveRate)
 		x.SpeedText = fmt.Sprintf("%.0f", 100*x.Speed)
@@ -586,7 +642,7 @@ func overallScores(in overallInput) []overallRow {
 			x.Provisional = fmt.Sprintf("under %d runs on %d %s", overallMinRuns, few, plural(few, "challenge", "challenges"))
 		}
 		if x.Provisional != "" {
-			x.ProvisionalDetail = provisionalDetail(counts, in.Challenges, x.Provisional)
+			x.ProvisionalDetail = provisionalDetail(counts, scope, x.Provisional)
 		}
 		rows = append(rows, x)
 	}
@@ -599,7 +655,7 @@ func overallScores(in overallInput) []overallRow {
 	for _, x := range rows {
 		factors[x.Model] = efficiencyFactor(x.Efficiency)
 	}
-	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked, factors)
+	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked, factors, in.Extra)
 	for i := range rows {
 		x, s := &rows[i], stats[rows[i].Model]
 		x.Low, x.High, x.RankLow, x.RankHigh = s.Low, s.High, s.RankLow, s.RankHigh

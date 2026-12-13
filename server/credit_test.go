@@ -106,8 +106,8 @@ func TestRepairCreditBootstrap(t *testing.T) {
 	}
 	// The cache tells a repaired solve from a first-try one.
 	challenges := []string{"c1"}
-	first := cachedBootstrapScores(challenges, map[string]map[string]overallCount{"m": {"c1": {10, 8, 0}}}, map[string]bool{"m": true}, map[string]float64{"m": 1})
-	repaired := cachedBootstrapScores(challenges, map[string]map[string]overallCount{"m": {"c1": {10, 8, 4}}}, map[string]bool{"m": true}, map[string]float64{"m": 1})
+	first := cachedBootstrapScores(challenges, map[string]map[string]overallCount{"m": {"c1": {10, 8, 0}}}, map[string]bool{"m": true}, map[string]float64{"m": 1}, nil)
+	repaired := cachedBootstrapScores(challenges, map[string]map[string]overallCount{"m": {"c1": {10, 8, 4}}}, map[string]bool{"m": true}, map[string]float64{"m": 1}, nil)
 	if repaired["m"].Low >= first["m"].Low || repaired["m"].High >= first["m"].High {
 		t.Fatalf("intervals: first try %+v, repaired %+v", first["m"], repaired["m"])
 	}

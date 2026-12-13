@@ -22,11 +22,12 @@ import (
 // there are no rounds: every board counts every challenge, as before v2.
 var v2Config struct {
 	Qualifying, Challenges []string // sorted; Challenges empty: every published challenge
-	// Extra (PUDDLE_V2_EXTRA) is new v2 challenges added after the board went live. The v2 boards
-	// show a model's runs on them in its Solved count (72/75 for a model that has not run them,
-	// 77/80 for one that has), but the Score, places and completeness stay over Challenges, so
-	// a model is not ranked down for running a harder challenge the others have not run yet. Once
-	// every model on the board has run one, it moves from PUDDLE_V2_EXTRA to PUDDLE_V2_CHALLENGES.
+	// Extra (PUDDLE_V2_EXTRA) is new v2 challenges added after the board went live. A model's
+	// Score counts one as soon as the model has overallMinRuns graded runs on it (splitExtra),
+	// so a model that has not run it yet keeps its Score over Challenges and is neither ranked
+	// down nor marked incomplete; fewer runs show in the Solved count only. Completeness stays
+	// over Challenges. Once every model on the board has run one, it can move from
+	// PUDDLE_V2_EXTRA to PUDDLE_V2_CHALLENGES.
 	Extra []string
 	Cut   int
 }
@@ -201,9 +202,10 @@ func (a *app) loadRounds() (*rounds, error) {
 	if r.qualIn, e = a.loadOverallSet(a.boardRunsIn("r", boardQualifying), nil, v2Config.Qualifying); e != nil {
 		return nil, e
 	}
-	if r.v2In, e = a.loadOverallSet(a.boardRunsIn("r", boardV2), nil, ids); e != nil {
+	if r.v2In, e = a.loadOverallSet(a.boardRunsIn("r", boardV2), nil, append(slices.Clone(ids), v2Config.Extra...)); e != nil {
 		return nil, e
 	}
+	r.v2In.splitExtra(v2Config.Extra)
 	r.Qualifying, r.V2 = r.qualIn.Challenges, r.v2In.Challenges
 	if len(v2Config.Extra) > 0 {
 		if r.extraIn, e = a.loadOverallSet(a.boardRunsIn("r", boardV2), nil, v2Config.Extra); e != nil {
@@ -242,33 +244,29 @@ func (a *app) loadRounds() (*rounds, error) {
 	return r, nil
 }
 
-// extra is the model's graded runs summed over the extra challenges, and how many it has run.
-func (r *rounds) extra(model string) (sum overallCount, run int) {
-	for _, id := range r.Extra {
-		n := r.extraIn.Counts[model][id]
-		sum.Graded, sum.Solved, sum.Repaired = sum.Graded+n.Graded, sum.Solved+n.Solved, sum.Repaired+n.Repaired
-		if n.Graded > 0 {
-			run++
-		}
-	}
-	return sum, run
-}
-
-// withExtra adds the model's runs on the extra challenges to a v2 row's Solved count (RateText,
-// PercentText); the Score and every other value stay over the ranked v2 challenges.
+// withExtra adds the model's runs on the extra challenges its Score does not count yet to a
+// v2 row's Solved count (RateText, PercentText); the counted ones are in the row already.
 func (r *rounds) withExtra(x *overallRow) {
-	n, run := r.extra(x.Model)
+	n, run := r.v2In.pendingExtra(x.Model, r.Extra)
+	x.ExtraNote = extraNote(len(r.v2In.Extra[x.Model]), n, run)
 	if n.Graded == 0 {
 		return
 	}
 	s, g := x.Solved+n.Solved, x.Graded+n.Graded
 	x.RateText, x.PercentText = fmt.Sprintf("%d/%d", s, g), fmt.Sprintf("%.0f%%", 100*float64(s)/float64(g))
-	x.ExtraNote = extraNote(n, run)
 }
 
-// extraNote is the Solved cell's tooltip line for runs on the extra challenges.
-func extraNote(n overallCount, run int) string {
-	return fmt.Sprintf("includes %d/%d on %d new %s, not in the Score until every model has run %s", n.Solved, n.Graded, run, plural(run, "challenge", "challenges"), plural(run, "it", "them"))
+// extraNote is the Solved cell's tooltip line for the extra challenges: how many the Score
+// counts, and the runs on those it does not count yet. "" for none.
+func extraNote(counted int, pending overallCount, run int) string {
+	var parts []string
+	if counted > 0 {
+		parts = append(parts, fmt.Sprintf("Score includes %d new %s", counted, plural(counted, "challenge", "challenges")))
+	}
+	if pending.Graded > 0 {
+		parts = append(parts, fmt.Sprintf("includes %d/%d on %d new %s not in the Score until %d runs", pending.Solved, pending.Graded, run, plural(run, "challenge", "challenges"), overallMinRuns))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // complete says whether the model has complete v2 results: it is placed on the v2 board.

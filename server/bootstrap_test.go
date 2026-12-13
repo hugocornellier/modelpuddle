@@ -23,7 +23,7 @@ func bootstrapBoard() ([]string, map[string]map[string]overallCount, map[string]
 // and a model added to the board leaves the other models' intervals as they were.
 func TestBootstrapDeterministic(t *testing.T) {
 	challenges, counts, ranked := bootstrapBoard()
-	first, second := bootstrapScores(challenges, counts, ranked, nil), bootstrapScores(challenges, counts, ranked, nil)
+	first, second := bootstrapScores(challenges, counts, ranked, nil, nil), bootstrapScores(challenges, counts, ranked, nil, nil)
 	if !reflect.DeepEqual(first, second) || len(first) != 3 {
 		t.Fatalf("two runs differ: %+v %+v", first, second)
 	}
@@ -38,24 +38,24 @@ func TestBootstrapDeterministic(t *testing.T) {
 	}
 	counts["z"] = map[string]overallCount{"c1": {3, 1, 0}, "c2": {3, 1, 0}, "c3": {3, 1, 0}, "c4": {3, 1, 0}, "c5": {3, 1, 0}}
 	ranked["z"] = true
-	more := bootstrapScores(challenges, counts, ranked, nil)
+	more := bootstrapScores(challenges, counts, ranked, nil, nil)
 	for _, m := range []string{"a", "b", "p"} {
 		if more[m].Low != first[m].Low || more[m].High != first[m].High {
 			t.Errorf("%s: interval moved when z joined: %+v, was %+v", m, more[m], first[m])
 		}
 	}
 	// The cache gives back the same result, and a changed count recomputes.
-	cached := cachedBootstrapScores(challenges, counts, ranked, nil)
-	if again := cachedBootstrapScores(challenges, counts, ranked, nil); !reflect.DeepEqual(cached, more) || reflect.ValueOf(again).Pointer() != reflect.ValueOf(cached).Pointer() {
+	cached := cachedBootstrapScores(challenges, counts, ranked, nil, nil)
+	if again := cachedBootstrapScores(challenges, counts, ranked, nil, nil); !reflect.DeepEqual(cached, more) || reflect.ValueOf(again).Pointer() != reflect.ValueOf(cached).Pointer() {
 		t.Error("the cache must return the stored result for the same board")
 	}
 	counts["z"]["c1"] = overallCount{3, 3, 0}
-	if changed := cachedBootstrapScores(challenges, counts, ranked, nil); reflect.ValueOf(changed).Pointer() == reflect.ValueOf(cached).Pointer() || reflect.DeepEqual(changed["z"], cached["z"]) {
+	if changed := cachedBootstrapScores(challenges, counts, ranked, nil, nil); reflect.ValueOf(changed).Pointer() == reflect.ValueOf(cached).Pointer() || reflect.DeepEqual(changed["z"], cached["z"]) {
 		t.Error("a changed count must recompute")
 	}
 	// The efficiency factor scales the redrawn scores and is part of the cache key.
-	plain := cachedBootstrapScores(challenges, counts, ranked, nil)
-	scaled := cachedBootstrapScores(challenges, counts, ranked, map[string]float64{"z": 0.97})
+	plain := cachedBootstrapScores(challenges, counts, ranked, nil, nil)
+	scaled := cachedBootstrapScores(challenges, counts, ranked, map[string]float64{"z": 0.97}, nil)
 	if reflect.ValueOf(scaled).Pointer() == reflect.ValueOf(plain).Pointer() || math.Abs(scaled["z"].High-0.97*plain["z"].High) > 1e-9 || scaled["a"] != plain["a"] {
 		t.Errorf("a factor must recompute and scale only its model: %+v, plain %+v", scaled["z"], plain["z"])
 	}
@@ -71,7 +71,7 @@ func TestBootstrapKnownCases(t *testing.T) {
 		"none":  {"c1": {3, 0, 0}, "c2": {3, 0, 0}, "c3": {5, 0, 0}},
 		"none2": {"c1": {3, 0, 0}, "c2": {3, 0, 0}, "c3": {3, 0, 0}},
 	}
-	stats := bootstrapScores(challenges, counts, map[string]bool{"all": true, "none": true, "none2": true}, nil)
+	stats := bootstrapScores(challenges, counts, map[string]bool{"all": true, "none": true, "none2": true}, nil, nil)
 	want := map[string]scoreStats{"all": {100, 100, 1, 1}, "none": {0, 0, 2, 2}, "none2": {0, 0, 2, 2}}
 	if !reflect.DeepEqual(stats, want) {
 		t.Fatalf("got %+v, want %+v", stats, want)

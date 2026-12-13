@@ -31,10 +31,11 @@ func TestV2ExtraSettingsAreChecked(t *testing.T) {
 	}
 }
 
-// A model's runs on an extra challenge show in its Solved count, so the board mixes /9 and
-// /12, but the Score and places stay over the v2 challenges: alpha is not ranked down for
-// failing the harder new challenge beta has not run, and beta stays placed without it.
-func TestV2ExtraChallengesShowButDoNotRank(t *testing.T) {
+// A model's Score counts an extra challenge as soon as it has 3 graded runs on it: alpha's
+// 0/3 on x-001 counts and puts it below beta. beta's 2 runs on x-001 show in its Solved count
+// but not in its Score, so it is not ranked down for a challenge it has not finished, and both
+// stay placed.
+func TestV2ExtraChallengesCountOnceRun(t *testing.T) {
 	env := newRoundsEnv(t, "q-001", "q-002", "n-001", "x-001")
 	v2Rounds(t, "q-001,q-002", "q-001,q-002,n-001", "")
 	if e := setV2Extra("x-001"); e != nil {
@@ -46,27 +47,28 @@ func TestV2ExtraChallengesShowButDoNotRank(t *testing.T) {
 	env.runs("alpha", "x-001", 0, 3)
 	env.each("beta", 3, 3, "q-001", "q-002")
 	env.runs("beta", "n-001", 2, 3)
+	env.runs("beta", "x-001", 1, 2)
 
 	for _, path := range []string{"/", "/leaderboard", "/leaderboard/v2"} {
 		page := env.get(path)
 		lines := boardLines(t, page)
-		if len(lines) < 2 || lines[0] != "1 alpha" || lines[1] != "2 beta" {
+		if len(lines) < 2 || lines[0] != "1 beta" || lines[1] != "2 alpha" {
 			t.Fatalf("%s: %v", path, lines)
 		}
 		section := overallSection(page)
-		if !strings.Contains(section, `title="includes 0/3 on 1 new challenge, not in the Score until every model has run it"><span class="token-value mono">9/12</span><small class="mono">75% solved`) {
+		if !strings.Contains(section, `title="Score includes 1 new challenge"><span class="token-value mono">9/12</span><small class="mono">75% solved`) {
 			t.Fatalf("%s: alpha's Solved cell must count x-001: %s", path, section)
 		}
-		if !strings.Contains(section, `<td><span class="token-value mono">8/9</span><small class="mono">89% solved`) {
+		if !strings.Contains(section, `title="includes 1/2 on 1 new challenge not in the Score until 3 runs"><span class="token-value mono">9/11</span><small class="mono">82% solved`) {
 			t.Fatalf("%s: beta's Solved cell: %s", path, section)
 		}
 	}
 	rows := benchRows(t, env.get("/bench"))
-	if len(rows) != 2 || rows[0].model != "alpha" || rows[0].rate != "9/12" || rows[1].rate != "8/9" {
+	if len(rows) != 2 || rows[0].model != "beta" || rows[0].rate != "9/11" || rows[1].rate != "9/12" {
 		t.Fatalf("/bench: %+v", rows)
 	}
-	if p := env.get("/model/alpha"); !strings.Contains(p, `<dd class="big">9/12</dd>`) || !strings.Contains(p, "<dd>includes 0/3 on 1 new challenge, not in the Score") {
-		t.Fatal("alpha's profile must show the extra runs")
+	if p := env.get("/model/alpha"); !strings.Contains(p, `<dd class="big">9/12</dd>`) || !strings.Contains(p, "<dd>Score includes 1 new challenge</dd>") {
+		t.Fatal("alpha's profile must show the counted extra")
 	}
 	if c := env.get("/c/x-001"); !strings.Contains(c, "v2") {
 		t.Fatal("the extra challenge's page must mark it a v2 challenge")
@@ -77,10 +79,11 @@ func TestV2ExtraChallengesShowButDoNotRank(t *testing.T) {
 		V2     []string `json:"v2_challenges"`
 		Models []struct {
 			Model   string
-			Done    int `json:"v2_extra_done"`
-			Solved  int `json:"v2_extra_solved"`
-			Graded  int `json:"v2_extra_graded"`
-			V2Place int `json:"v2_place"`
+			Done    int      `json:"v2_extra_done"`
+			Solved  int      `json:"v2_extra_solved"`
+			Graded  int      `json:"v2_extra_graded"`
+			V2Place int      `json:"v2_place"`
+			Score   *float64 `json:"v2_score"`
 		} `json:"models"`
 	}
 	if e := json.Unmarshal([]byte(env.get("/api/rounds")), &api); e != nil {
@@ -90,9 +93,14 @@ func TestV2ExtraChallengesShowButDoNotRank(t *testing.T) {
 		t.Fatalf("/api/rounds: %+v", api)
 	}
 	for _, m := range api.Models {
-		want := map[string][4]int{"alpha": {1, 0, 3, 1}, "beta": {0, 0, 0, 2}}[m.Model]
+		want := map[string][4]int{"alpha": {1, 0, 3, 2}, "beta": {0, 1, 2, 1}}[m.Model]
 		if [4]int{m.Done, m.Solved, m.Graded, m.V2Place} != want {
 			t.Fatalf("/api/rounds %s: %+v", m.Model, m)
+		}
+		// alpha: 3 of 4 challenges solved every run; beta: 1, 1, 2/3 (x-001 not counted).
+		low := map[string]float64{"alpha": 0.75 * 0.9, "beta": 8.0 / 9 * 0.9}[m.Model]
+		if m.Score == nil || *m.Score < 100*low || *m.Score > 100*low/0.9 {
+			t.Fatalf("/api/rounds %s score: %v", m.Model, m.Score)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -92,7 +93,10 @@ func modelStream(model string) uint64 {
 // (all of which have graded runs on every challenge) share each resample's challenge draw and
 // get a rank range; the others resample only the challenges they cover and get no rank.
 // factor is each model's efficiency factor; a model with none is scored on its pass rate alone.
-func bootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64) map[string]scoreStats {
+// extra is each model's counted extra challenges (overallInput.Extra): a resample draws from
+// challenges and every model's extras together, and each model averages the draws in its own
+// scope, so a model's range follows the challenges its Score counts.
+func bootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64, extra map[string][]string) map[string]scoreStats {
 	scale := func(m string) float64 {
 		if f, ok := factor[m]; ok {
 			return f
@@ -110,10 +114,20 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 	sort.Strings(rankedModels)
 	sort.Strings(others)
 	out := map[string]scoreStats{}
-	k := len(challenges)
-	if k == 0 {
+	if len(challenges) == 0 {
 		return out
 	}
+	pool := slices.Clone(challenges) // challenges, then every model's extras
+	for _, x := range extra {
+		for _, id := range x {
+			if !slices.Contains(pool, id) {
+				pool = append(pool, id)
+			}
+		}
+	}
+	slices.Sort(pool[len(challenges):])
+	k := len(pool)
+	in := func(m string, c int) bool { return c < len(challenges) || slices.Contains(extra[m], pool[c]) }
 	scores := make([][]float64, len(rankedModels))
 	ranks := make([][]int, len(rankedModels))
 	streams := make([]*rand.Rand, len(rankedModels))
@@ -128,11 +142,16 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 			picks[j] = draw.IntN(k)
 		}
 		for i, m := range rankedModels {
-			sum := 0.0
+			sum, n := 0.0, 0
 			for _, p := range picks {
-				sum += resampledRate(streams[i], counts[m][challenges[p]])
+				if in(m, p) {
+					sum += resampledRate(streams[i], counts[m][pool[p]])
+					n++
+				}
 			}
-			scores[i][b] = 100 * sum / float64(k) * scale(m)
+			if n > 0 {
+				scores[i][b] = 100 * sum / float64(n) * scale(m)
+			}
 		}
 		for i := range rankedModels {
 			rank := 1
@@ -151,7 +170,7 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 	}
 	for _, m := range others {
 		var covered []overallCount
-		for _, c := range challenges {
+		for _, c := range append(slices.Clone(challenges), extra[m]...) {
 			if x := counts[m][c]; x.Graded > 0 {
 				covered = append(covered, x)
 			}
@@ -184,7 +203,7 @@ var bootstrapCache struct {
 const bootstrapCacheSize = 64
 
 // cachedBootstrapScores is bootstrapScores, cached. Callers must not change the result.
-func cachedBootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64) map[string]scoreStats {
+func cachedBootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64, extra map[string][]string) map[string]scoreStats {
 	var key strings.Builder
 	fmt.Fprintf(&key, "%q", challenges)
 	models := make([]string, 0, len(counts))
@@ -194,8 +213,8 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	sort.Strings(models)
 	for _, m := range models {
 		f, ok := factor[m]
-		fmt.Fprintf(&key, "\x00%q %t %t %v", m, ranked[m], ok, f)
-		for _, c := range challenges {
+		fmt.Fprintf(&key, "\x00%q %t %t %v %q", m, ranked[m], ok, f, extra[m])
+		for _, c := range append(slices.Clone(challenges), extra[m]...) {
 			x := counts[m][c]
 			fmt.Fprintf(&key, " %d/%d/%d", x.Solved, x.Repaired, x.Graded)
 		}
@@ -207,7 +226,7 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	if ok {
 		return hit
 	}
-	stats := bootstrapScores(challenges, counts, ranked, factor)
+	stats := bootstrapScores(challenges, counts, ranked, factor, extra)
 	bootstrapCache.Lock()
 	if bootstrapCache.m == nil || len(bootstrapCache.m) >= bootstrapCacheSize {
 		bootstrapCache.m = map[string]map[string]scoreStats{}

@@ -1118,7 +1118,7 @@ func median(values []int64) int64 {
 // any other prompt it is the best level over the board's own runs (scopeEffort).
 func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, onBoard bool) ([]benchRow, error) {
 	var round []string
-	var extra *rounds // the v2 rounds when every ranks v2 with PUDDLE_V2_EXTRA set: their runs join Rate
+	var extra []string // with every ranking v2: PUDDLE_V2_EXTRA, whose runs join Rate and, once counted, the Score
 	label := func(model, challenge string) string { return "" }
 	switch {
 	case every:
@@ -1127,17 +1127,15 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 		if round, which, e = a.homeRound(); e != nil {
 			return nil, e
 		}
+		if which == boardV2 {
+			extra = v2Config.Extra
+		}
 		if round != nil {
-			cond, more := challengeIn("r", round)
+			cond, more := challengeIn("r", append(slices.Clone(round), extra...))
 			scope, args = scope+cond, append(append([]any(nil), args...), more...)
 		}
 		scope += harnessCounted("r") + a.effortCond("r", which)
 		label = func(model, _ string) string { return a.effortLabel(which, "", model) }
-		if which == boardV2 && len(v2Config.Extra) > 0 {
-			if extra, e = a.loadRounds(); e != nil {
-				return nil, e
-			}
-		}
 	case onBoard:
 		scope += harnessCounted("r") + a.effortCond("r", effortByChallenge)
 		label = func(model, challenge string) string { return a.effortLabel(effortByChallenge, challenge, model) }
@@ -1229,6 +1227,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 	if e != nil {
 		return nil, e
 	}
+	in.splitExtra(extra)
 	if round != nil {
 		in.Challenges = slices.DeleteFunc(in.Challenges, func(id string) bool { return !slices.Contains(round, id) })
 	}
@@ -1255,10 +1254,9 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 			break
 		}
 		solved, runs := x.Solved, x.Runs
-		if extra != nil && !extraShown[x.Model] { // once per model, on its first row
-			if n, run := extra.extra(x.Model); n.Graded > 0 {
-				solved, runs, x.ExtraNote = solved+n.Solved, runs+n.Graded, extraNote(n, run)
-			}
+		if len(extra) > 0 && !extraShown[x.Model] { // once per model, on its first row
+			n, run := in.pendingExtra(x.Model, extra)
+			x.ExtraNote = extraNote(len(in.Extra[x.Model]), n, run)
 			extraShown[x.Model] = true
 		}
 		x.Rate = fmt.Sprintf("%d/%d", solved, runs)
