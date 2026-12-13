@@ -1,7 +1,7 @@
 id: abc-001
 status: draft
 title: Stop repeated profile requests
-difficulty: easy
+difficulty: very easy
 description: description.md
 node_version: 22.20.0
 allowed_paths: [src/]

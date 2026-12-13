@@ -2,7 +2,7 @@ id: dart-001
 kind: flutter
 status: draft
 title: Durations over an hour look wrong
-difficulty: easy
+difficulty: very easy
 description: description.md
 allowed_paths: [lib/]
 public_tests: tests/public

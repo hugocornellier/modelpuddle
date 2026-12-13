@@ -1,7 +1,7 @@
 id: abc-002
 status: draft
 title: Keep book search results current
-difficulty: medium
+difficulty: easy
 description: description.md
 node_version: 22.20.0
 allowed_paths: [src/]

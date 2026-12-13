@@ -2,7 +2,7 @@ id: dart-002
 kind: flutter
 status: draft
 title: Imported events lose spaces and backslashes
-difficulty: hard
+difficulty: medium
 description: description.md
 allowed_paths: [lib/]
 public_tests: tests/public

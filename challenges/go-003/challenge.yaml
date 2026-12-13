@@ -2,7 +2,7 @@ id: go-003
 kind: go
 status: draft
 title: Clients that retry quickly never get back in
-difficulty: medium
+difficulty: easy
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public

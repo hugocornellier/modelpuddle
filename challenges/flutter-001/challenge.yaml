@@ -2,7 +2,7 @@ id: flutter-001
 kind: flutter
 status: draft
 title: Added items don't show up
-difficulty: easy
+difficulty: very easy
 description: description.md
 allowed_paths: [lib/]
 public_tests: tests/public

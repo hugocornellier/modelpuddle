@@ -2,7 +2,7 @@ id: decompile-002
 kind: decompile
 status: draft
 title: Decompile a PowerPC delta codec
-difficulty: medium
+difficulty: easy
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public

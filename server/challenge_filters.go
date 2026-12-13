@@ -34,7 +34,21 @@ type filterGroup struct {
 	Active              bool // only some values are checked
 }
 
-var difficultyOrder = []string{"easy", "medium", "hard", "other"}
+// difficultyOrder lists the difficulty classes from easiest to hardest, then "other" for any
+// label the site does not know. A class is the label in lower case with its spaces as dashes
+// ("very easy" is class very-easy), so it works as a CSS class and as a ?difficulty= value.
+var difficultyOrder = []string{"very-easy", "easy", "medium", "hard", "very-hard", "other"}
+
+// difficultyClass maps a challenge's difficulty label to its class in difficultyOrder.
+func difficultyClass(label string) string {
+	class := strings.Join(strings.Fields(strings.ToLower(label)), "-")
+	for _, known := range difficultyOrder {
+		if class == known && class != "other" {
+			return class
+		}
+	}
+	return "other"
+}
 
 var challengeFilters = []challengeFilter{
 	{

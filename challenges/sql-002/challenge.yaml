@@ -2,7 +2,7 @@ id: sql-002
 kind: python
 status: draft
 title: Daily sales report shows the wrong days and revenue
-difficulty: medium
+difficulty: easy
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public

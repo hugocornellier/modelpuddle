@@ -111,11 +111,8 @@ func (a *app) challengeCards() ([]challengeCard, error) {
 		if e = rows.Scan(&x.ID, &x.Title, &x.Difficulty, &x.Passed, &x.Submitted, &best, &bestMS, &bestSource, &x.BestBusy, &x.BestDemo, &fastestMS, &x.FastestDemo, &leanFLOPs, &x.LeastComputeDemo); e != nil {
 			return nil, e
 		}
-		x.DifficultyClass = strings.ToLower(x.Difficulty)
+		x.DifficultyClass = difficultyClass(x.Difficulty)
 		x.Tags = tags[x.ID]
-		if x.DifficultyClass != "easy" && x.DifficultyClass != "medium" && x.DifficultyClass != "hard" {
-			x.DifficultyClass = "other"
-		}
 		x.Acceptance = "no runs"
 		if x.Submitted > 0 {
 			x.Acceptance = fmt.Sprintf("%.1f%%", 100*float64(x.Passed)/float64(x.Submitted))
@@ -323,10 +320,6 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	}
 	var publicTests sql.NullInt64
 	a.db.QueryRow("SELECT max(public_total) FROM runs WHERE challenge_id=?", id).Scan(&publicTests)
-	difficultyClass := strings.ToLower(difficulty)
-	if difficultyClass != "easy" && difficultyClass != "medium" && difficultyClass != "hard" {
-		difficultyClass = "other"
-	}
 	var passed, submitted int
 	if e = a.db.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN r.status='passed' THEN 1 ELSE 0 END),0) FROM runs r WHERE r.challenge_id=? AND r.status IN ('passed','failed') AND "+a.boardRuns("r"), id).Scan(&submitted, &passed); e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -336,7 +329,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if submitted > 0 {
 		acceptance = fmt.Sprintf("%d of %d benchmark runs solved (%.1f%%)", passed, submitted, 100*float64(passed)/float64(submitted))
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass, "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "Round": roundOf(id), "Cut": v2Config.Cut}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "Round": roundOf(id), "Cut": v2Config.Cut}
 	// ?preset= or ?prompt= (the links from /bench and from a run's prompt) opens the challenge's
 	// Benchmark board for that preset and prompt version.
 	if r.URL.Query().Has("preset") || r.URL.Query().Has("prompt") {

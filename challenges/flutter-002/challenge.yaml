@@ -2,7 +2,7 @@ id: flutter-002
 kind: flutter
 status: draft
 title: Sorting or hiding ticked items mixes up the list
-difficulty: medium
+difficulty: easy
 description: description.md
 allowed_paths: [lib/]
 public_tests: tests/public

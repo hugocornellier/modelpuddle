@@ -2,7 +2,7 @@ id: webdev-002
 kind: webdev
 status: draft
 title: Formulas show wrong results after edits
-difficulty: hard
+difficulty: medium
 description: description.md
 node_version: 22.20.0
 allowed_paths: [src/]

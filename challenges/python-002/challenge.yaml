@@ -2,7 +2,7 @@ id: python-002
 kind: python
 status: draft
 title: Shipping overcharged at exact weight limits
-difficulty: hard
+difficulty: medium
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public

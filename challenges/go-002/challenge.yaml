@@ -2,7 +2,7 @@ id: go-002
 kind: go
 status: draft
 title: Timed-out jobs retry forever, and stalled workers still get through
-difficulty: hard
+difficulty: medium
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public
