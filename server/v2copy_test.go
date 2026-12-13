@@ -111,8 +111,8 @@ func TestV2BoardSaysWhenNoModelFinished(t *testing.T) {
 	sameLines(t, "home ranks v2 once alpha finished", boardLines(t, env.get("/")), "1 alpha")
 }
 
-// The challenge lists and pages mark the round: home tags the v2-only challenges and says what
-// that means, and each challenge page says who runs it.
+// Each challenge page says who runs it. The home challenge list has no "v2 only" chip
+// (Hugo, 2026-12-13): the challenge page itself says so.
 func TestV2ChallengesMarkTheirRound(t *testing.T) {
 	env := roundsBeforeSwitch(t)
 	home := env.get("/")
@@ -122,7 +122,7 @@ func TestV2ChallengesMarkTheirRound(t *testing.T) {
 	for id, v2only := range map[string]bool{"q-001": false, "q-002": false, "n-001": true, "n-002": true} {
 		row := home[strings.Index(home, `<a class="strong-link" href="/c/`+id+`">`):]
 		row = row[:strings.Index(row, "</td>")]
-		if strings.Contains(row, `<span class="round-mark">v2 only</span>`) != v2only {
+		if strings.Contains(row, "round-mark") || strings.Contains(row, "v2 only") {
 			t.Errorf("home's %s row: %s", id, row)
 		}
 		page := env.get("/c/" + id)
