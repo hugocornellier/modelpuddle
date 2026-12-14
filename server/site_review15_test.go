@@ -136,16 +136,18 @@ func TestOutcomeWordsShareOneFunction(t *testing.T) {
 	run := env.bench(env.alice, benchOpts{model: "nr", patch: []byte(almostPatch)})
 	env.g.grade = pass
 	const detail = "The patch broke the build or the test setup, so the tests wrote no usable report."
+	// The run stopped on its own, so its failure label is Wrong fix.
+	const brokeTests = `<small title="It stopped on its own, but its patch broke the tests, so they could not run.">Wrong fix</small>`
 	link := `<a class="result-help" href="/about#no-usable-report" title="the patch broke the build or the test setup, so the tests wrote no usable report">Tests could not run</a>`
 	runPage := env.get("/r/" + run)
-	if !strings.Contains(runPage, "FAILED · Tests could not run<small>"+detail+"</small>") {
+	if !strings.Contains(runPage, "FAILED · Wrong fix · Tests could not run<small>"+detail+"</small>") {
 		t.Error("the run page verdict must give the shared detail")
 	}
-	if !strings.Contains(env.get("/model/nr"), `<td class="bad">`+link+`</td>`) {
+	if !strings.Contains(env.get("/model/nr"), `<td class="bad">`+link+brokeTests+`</td>`) {
 		t.Error("the model profile must link the same words")
 	}
 	player := regexp.MustCompile(`by <a href="(/u/[^"]+)"`).FindStringSubmatch(runPage)
-	if player == nil || !strings.Contains(env.get(player[1]), `<td class="result-cell">`+link+"<small>"+detail+"</small></td>") {
+	if player == nil || !strings.Contains(env.get(player[1]), `<td class="result-cell">`+link+brokeTests+"<small>"+detail+"</small></td>") {
 		t.Error("the player page must give the same words")
 	}
 	if !strings.Contains(env.get("/about"), `<div id="no-usable-report"><dt>No usable report</dt><dd>The patch broke the build or the test setup, so the tests wrote no usable report`) {

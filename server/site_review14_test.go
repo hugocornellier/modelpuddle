@@ -34,13 +34,13 @@ func TestNoPatchReadsTheSameEverywhere(t *testing.T) {
 	for _, sort := range []string{"", "?sort=time", "?sort=compute", "?sort=tokens", "?preset=minimal"} {
 		pages["/c/abc-001"+sort] = env.get("/c/abc-001" + sort)
 	}
-	if !strings.Contains(runPage, `FAILED · No patch<small>The model never edited a file, so there was nothing to test.</small>`) {
+	if !strings.Contains(runPage, `FAILED · Wrong fix · No patch<small>The model never edited a file, so there was nothing to test.</small><small>It stopped on its own without a patch.</small>`) {
 		t.Error("the run page verdict says No patch with why")
 	}
-	if !strings.Contains(model, `<td class="bad">`+link+`</td>`) || !strings.Contains(model, ": failed, no patch") {
+	if !strings.Contains(model, `<td class="bad">`+link+`<small title="It stopped on its own without a patch.">Wrong fix</small></td>`) || !strings.Contains(model, ": failed, wrong fix, no patch") {
 		t.Error("the model's run history and seed dots say No patch")
 	}
-	if !strings.Contains(pages[player[1]], `<td class="result-cell">`+link+"<small>The model never edited a file, so there was nothing to test.</small></td>") {
+	if !strings.Contains(pages[player[1]], `<td class="result-cell">`+link+`<small title="It stopped on its own without a patch.">Wrong fix</small>`+"<small>The model never edited a file, so there was nothing to test.</small></td>") {
 		t.Error("the player's recent runs say No patch")
 	}
 	for path, page := range pages {

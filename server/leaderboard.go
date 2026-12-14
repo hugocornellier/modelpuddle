@@ -313,7 +313,13 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if submitted > 0 {
 		acceptance = fmt.Sprintf("%d of %d benchmark runs solved (%.1f%%)", passed, submitted, 100*float64(passed)/float64(submitted))
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "Round": roundOf(id), "Cut": v2Config.Cut}
+	// Why the failed runs among those failed, from the same runs.
+	split, e := a.failSplitOf("r.challenge_id=? AND r.status='failed' AND "+a.boardRuns("r"), id)
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "FailSplit": split.String(), "Round": roundOf(id), "Cut": v2Config.Cut}
 	// ?preset= or ?prompt= (the links from /bench and from a run's prompt) opens the challenge's
 	// Benchmark board for that preset and prompt version.
 	if r.URL.Query().Has("preset") || r.URL.Query().Has("prompt") {

@@ -40,7 +40,7 @@ type modelChallengeRow struct {
 func (x modelChallengeRow) RepairNote() string { return repairNote(x.Repaired) }
 
 type modelSeed struct {
-	RunID, Label, Outcome string // Outcome: the mark's tooltip, "passed", "failed" or "failed, no patch"
+	RunID, Label, Outcome string // Outcome: the mark's tooltip, "passed", or "failed" with why ("failed, wrong fix")
 	Passed                bool
 }
 
@@ -52,6 +52,7 @@ type modelRun struct {
 	Nudges                                       int
 	EndNote                                      string // passedAtStop for a passed run a cap or the clock ended
 	Passed, Estimate, Older                      bool
+	Fail                                         failReason // why a failed run failed
 }
 
 type modelFacts struct {
@@ -232,7 +233,7 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 		seeds          []modelSeed
 	}
 	per := map[string]*agg{}
-	rows, e = a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,r.compute_flops,COALESCE(r.error_code,'') FROM runs r WHERE r.model_name=? AND r.status IN ('passed','failed') AND `+a.boardRuns("r")+` ORDER BY r.seed,r.submitted_at,r.id`, name)
+	rows, e = a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,r.compute_flops,COALESCE(r.error_code,''),`+failColumns("r")+` FROM runs r WHERE r.model_name=? AND r.status IN ('passed','failed') AND `+a.boardRuns("r")+` ORDER BY r.seed,r.submitted_at,r.id`, name)
 	if e != nil {
 		fail(w, 500, "model unavailable")
 		return
@@ -243,7 +244,8 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 		var source sql.NullString
 		var quiet sql.NullBool
 		var tokens int64
-		if e = rows.Scan(&id, &challenge, &status, &seed, &tokens, &ms, &source, &quiet, &flops, &code); e != nil {
+		var facts failFacts
+		if e = rows.Scan(append([]any{&id, &challenge, &status, &seed, &tokens, &ms, &source, &quiet, &flops, &code}, facts.scanFail()...)...); e != nil {
 			break
 		}
 		g := per[challenge]
@@ -256,8 +258,12 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 			label = fmt.Sprintf("seed %d", seed.Int64)
 		}
 		outcome := status
+		facts.runCaps(a.c.dataDir, id)
+		if why := failReasonOf(facts); why.Kind != "" {
+			outcome += ", " + strings.ToLower(why.Label)
+		}
 		if status == "failed" && code == "no_patch" {
-			outcome = "failed, no patch: " + editsOf(a.c.dataDir, id).noPatchWhy()
+			outcome += ", no patch: " + editsOf(a.c.dataDir, id).noPatchWhy()
 		}
 		g.seeds = append(g.seeds, modelSeed{RunID: id, Label: label, Outcome: outcome, Passed: status == "passed"})
 		if status == "passed" {
@@ -446,7 +452,7 @@ func (a *app) modelHistory(name string, offset int) (historyPage, error) {
 		return page, e
 	}
 	suites := suiteSizes(a.db)
-	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.preset_id,r.preset_sha256,r.tokens_in,r.tokens_out,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,COALESCE(r.end_reason,''),COALESCE(r.error_code,''),r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total FROM runs r WHERE r.model_name=? AND r.track='benchmark' AND r.status IN ('passed','failed') ORDER BY r.challenge_id,r.submitted_at DESC,r.id DESC LIMIT ? OFFSET ?`, name, modelHistoryPage, offset)
+	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.preset_id,r.preset_sha256,r.tokens_in,r.tokens_out,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,COALESCE(r.end_reason,''),COALESCE(r.error_code,''),r.submitted_at,r.public_passed,r.public_total,r.hidden_passed,r.hidden_total,`+failColumns("r")+` FROM runs r WHERE r.model_name=? AND r.track='benchmark' AND r.status IN ('passed','failed') ORDER BY r.challenge_id,r.submitted_at DESC,r.id DESC LIMIT ? OFFSET ?`, name, modelHistoryPage, offset)
 	if e != nil {
 		return page, e
 	}
@@ -458,12 +464,15 @@ func (a *app) modelHistory(name string, offset int) (historyPage, error) {
 		var preset, sha, source sql.NullString
 		var quiet sql.NullBool
 		var in, out, tokens, stamp int64
-		if e = rows.Scan(&x.RunID, &x.Challenge, &status, &seed, &preset, &sha, &in, &out, &tokens, &ms, &source, &quiet, &x.EndReason, &code, &stamp, &pp, &pt, &hp, &ht); e != nil {
+		var facts failFacts
+		if e = rows.Scan(append([]any{&x.RunID, &x.Challenge, &status, &seed, &preset, &sha, &in, &out, &tokens, &ms, &source, &quiet, &x.EndReason, &code, &stamp, &pp, &pt, &hp, &ht}, facts.scanFail()...)...); e != nil {
 			return page, e
 		}
 		x.Passed = status == "passed"
 		o := outcomeOf(status, code, pp, pt, hp, ht, suites[x.Challenge], editsOf(a.c.dataDir, x.RunID))
 		x.Result, x.Help = o.Result, o.Help
+		facts.runCaps(a.c.dataDir, x.RunID)
+		x.Fail = failReasonOf(facts)
 		x.Seed = "none"
 		if seed.Valid {
 			x.Seed = fmt.Sprint(seed.Int64)
@@ -512,7 +521,7 @@ func (a *app) modelHistory(name string, offset int) (historyPage, error) {
 
 // historyDefs are the run history's rows and its Load more line, shared by the profile and the
 // ?part=runs fragment. Without JavaScript the button is a plain link to the next page.
-const historyDefs = `{{define "historyRows"}}{{range .}}<tr data-run="{{.RunID}}"><td class="mono">{{.Date}}</td><td><a class="mono cid" href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td class="{{if .Passed}}good{{else}}bad{{end}}">{{if .Help.Anchor}}<a class="result-help" href="/about#{{.Help.Anchor}}" title="{{.Help.Title}}">{{.Result}}</a>{{else}}{{.Result}}{{end}}</td><td class="mono">{{.Seed}}</td><td>{{.Prompt}}{{if .Older}}<small>older version</small>{{end}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.TimeText}}</span>{{else}}{{.TimeText}}{{end}}</td><td class="mono">{{.Tokens}}<small class="token-io">{{.TokenSplit}}</small></td><td class="mono">{{.Machine}}</td><td class="mono">{{.Nudges}}</td><td class="mono">{{.EndReason}}{{with .EndNote}}<small class="end-note">{{.}}</small>{{end}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{end}}{{end}}{{define "historyMore"}}{{if .Next}}<p class="history-more" data-history-more><a class="button load-more" href="{{.PageURL}}" data-fragment="{{.FragmentURL}}">Load more</a><span class="muted">{{.LeftText}}</span></p>{{end}}{{end}}`
+const historyDefs = `{{define "historyRows"}}{{range .}}<tr data-run="{{.RunID}}"><td class="mono">{{.Date}}</td><td><a class="mono cid" href="/c/{{.Challenge}}">{{.Challenge}}</a></td><td class="{{if .Passed}}good{{else}}bad{{end}}">{{if .Help.Anchor}}<a class="result-help" href="/about#{{.Help.Anchor}}" title="{{.Help.Title}}">{{.Result}}</a>{{else}}{{.Result}}{{end}}{{with .Fail}}{{if .Label}}<small title="{{.Detail}}">{{.Label}}</small>{{end}}{{end}}</td><td class="mono">{{.Seed}}</td><td>{{.Prompt}}{{if .Older}}<small>older version</small>{{end}}</td><td class="mono">{{if .Estimate}}<span title="estimated from wall-clock latency; includes model load">{{.TimeText}}</span>{{else}}{{.TimeText}}{{end}}</td><td class="mono">{{.Tokens}}<small class="token-io">{{.TokenSplit}}</small></td><td class="mono">{{.Machine}}</td><td class="mono">{{.Nudges}}</td><td class="mono">{{.EndReason}}{{with .EndNote}}<small class="end-note">{{.}}</small>{{end}}</td><td><a href="/r/{{.RunID}}">View</a></td></tr>{{end}}{{end}}{{define "historyMore"}}{{if .Next}}<p class="history-more" data-history-more><a class="button load-more" href="{{.PageURL}}" data-fragment="{{.FragmentURL}}">Load more</a><span class="muted">{{.LeftText}}</span></p>{{end}}{{end}}`
 
 // scoreDefs are the Score cells the overall board and /bench share: the place ("=" for a tie
 // group); and the score, one plain number. The interval and rank range are on the profile.

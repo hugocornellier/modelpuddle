@@ -23,7 +23,7 @@ func TestNoPatchSaysEditsFailed(t *testing.T) {
 	never := env.bench(env.alice, benchOpts{model: "np"})
 	page := env.get("/r/" + tried)
 	for _, want := range []string{
-		"FAILED · No patch<small>No edit succeeded (2 attempts failed), so there was nothing to test.</small>",
+		"FAILED · Wrong fix · No patch<small>No edit succeeded (2 attempts failed), so there was nothing to test.</small>",
 		`<h2 class="section-label">Final patch</h2><pre class="diff empty">No patch: no edit succeeded (2 attempts failed).</pre>`,
 		`<summary>edit_file · src/a.js · <span class="bad">failed</span></summary>`,
 	} {
@@ -35,7 +35,7 @@ func TestNoPatchSaysEditsFailed(t *testing.T) {
 		t.Error("only the failed calls are marked, and the run must not say the model never edited a file")
 	}
 	model := env.get("/model/np")
-	if !strings.Contains(model, `title="no edit succeeded (2 attempts failed)">No patch</a>`) || !strings.Contains(model, ": failed, no patch: no edit succeeded (2 attempts failed)") || !strings.Contains(model, ": failed, no patch: the model never edited a file") {
+	if !strings.Contains(model, `title="no edit succeeded (2 attempts failed)">No patch</a>`) || !strings.Contains(model, ": failed, wrong fix, no patch: no edit succeeded (2 attempts failed)") || !strings.Contains(model, ": failed, wrong fix, no patch: the model never edited a file") {
 		t.Error("the model's run history and seed dots give each run's own reason")
 	}
 	if page = env.get("/r/" + never); !strings.Contains(page, "No patch: the model never edited a file.</pre>") || strings.Contains(page, "attempts failed") {

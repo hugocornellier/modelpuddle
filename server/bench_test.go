@@ -597,7 +597,7 @@ func TestBenchFailedRunsCountInDenominator(t *testing.T) {
 		t.Fatal("solve rate or acceptance missing")
 	}
 	run := env.get("/r/" + timeout)
-	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timed out</dd><dd>it ran out of time</dd>", "temperature 0.6 · top_k 20", "<dd>Ollama 0.40.0</dd>", "<dd>0.5.0</dd>", "FAILED · No patch<small>The model never edited a file, so there was nothing to test.</small>"} {
+	for _, want := range []string{"Benchmark run", "HARNESS · PRESET", "<dd class=\"big\">minimal</dd>", "<dd class=\"big\">7</dd>", "<dd class=\"big\">timed out</dd><dd>it ran out of time</dd>", "temperature 0.6 · top_k 20", "<dd>Ollama 0.40.0</dd>", "<dd>0.5.0</dd>", "FAILED · Ran out of time · No patch<small>The model never edited a file, so there was nothing to test.</small><small>It ran out of time before it had a patch.</small>"} {
 		if !strings.Contains(run, want) {
 			t.Fatalf("run page lacks %q", want)
 		}

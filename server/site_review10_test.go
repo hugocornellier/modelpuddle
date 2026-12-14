@@ -28,7 +28,7 @@ func TestCollapsedSuiteReadsCouldNotRun(t *testing.T) {
 	if strings.Contains(history, "0 of 1") || strings.Contains(history, "of 4 tests") {
 		t.Error("model history shows a collapsed suite size")
 	}
-	if !strings.Contains(history, `<td class="bad">`+link+`</td>`) || !strings.Contains(history, "5 of 6 tests passed") || !strings.Contains(history, "2 of 6 tests passed") {
+	if !strings.Contains(history, `<td class="bad">`+link+`<small title="It stopped on its own, but its patch failed the tests.">Wrong fix</small></td>`) || !strings.Contains(history, "5 of 6 tests passed") || !strings.Contains(history, "2 of 6 tests passed") {
 		t.Error("model history does not read could-not-run and full-suite counts")
 	}
 	runPage := env.get("/r/" + collapsed)
@@ -43,7 +43,7 @@ func TestCollapsedSuiteReadsCouldNotRun(t *testing.T) {
 		t.Fatal("run page names no player")
 	}
 	page := env.get(player[1])
-	if strings.Contains(page, "0 of 1") || strings.Contains(page, "of 4 tests") || !strings.Contains(page, `<td class="result-cell">`+link+"<small>"+couldNotRunDetail+"</small></td>") || !strings.Contains(page, "2 of 6 tests passed") {
+	if strings.Contains(page, "0 of 1") || strings.Contains(page, "of 4 tests") || !strings.Contains(page, `<td class="result-cell">`+link+`<small title="It stopped on its own, but its patch failed the tests.">Wrong fix</small><small>`+couldNotRunDetail+"</small></td>") || !strings.Contains(page, "2 of 6 tests passed") {
 		t.Error("player page does not read could-not-run and full-suite counts")
 	}
 }

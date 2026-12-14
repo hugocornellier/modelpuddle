@@ -232,8 +232,10 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		if text, ok := endReasonText[endReason.String]; ok {
 			bench.EndReason, bench.EndDetail = endReasonShort[endReason.String], text
 		}
-		if endReason.String == "cap_hit" && traceEndCap(trace) == contextFullCap {
-			bench.EndDetail = endReasonContextFull
+		if endReason.String == "cap_hit" {
+			if detail, ok := capEndText[traceEndCap(trace)]; ok {
+				bench.EndDetail = detail
+			}
 		}
 		if status == "passed" && endReason.String != "done" && endReason.String != "" {
 			bench.EndNote = passedAtStop
@@ -319,6 +321,10 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	outcomeWords := outcomeOf(status, errorCode, pp, pt, hp, ht, suiteSize(a.db, challengeID), edits)
 	result, resultDetail := outcomeWords.Result, outcomeWords.Detail
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
+	why := a.runFailReason(id)
+	if why.Kind != "" {
+		verdict = fmt.Sprintf("%s · %s · %s", strings.ToUpper(status), why.Label, result)
+	}
 	if status == "passed" && rep.state.String == "graded" && rep.status.String != "passed" && benchHarnesses[harness].Repair != nil {
 		verdict += " · " + repairedSolveText
 	}
@@ -349,7 +355,7 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	if badges, e := a.modelBadges(); e == nil {
 		badge = badges.of(model)
 	}
-	a.renderPage(w, r, modelDisplayName(model)+" · "+challengeID, runBody, map[string]any{"Badge": badge, "Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace, isOwner), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL, "Repair": a.repairFacts(rep, harness, status, challengeID, edits, isOwner)})
+	a.renderPage(w, r, modelDisplayName(model)+" · "+challengeID, runBody, map[string]any{"Badge": badge, "Outcome": outcome, "RankLines": rankLines, "Nudges": nudges, "ID": id, "Player": name, "Demo": demo, "Challenge": challengeID, "Model": model, "Quant": quant, "Mode": mode, "ModeTitle": modeTitle, "Status": status, "Verdict": verdict, "ResultDetail": resultDetail, "FailDetail": why.Detail, "VerdictClass": verdictClass, "Total": formatCount(total), "In": formatCount(in), "Out": formatCount(out), "Turns": turns, "Inference": inferenceText, "Estimate": estimate, "Hardware": hardware.String, "Date": time.Unix(0, submitted).UTC().Format("2006-01-02 15:04 UTC"), "Harness": harness, "ModelSize": sizeText, "Compute": computeText, "Params": params, "Blocks": traceBlocks(trace, isOwner), "Think": think, "ThinkUsed": thinkUsed, "ThinkingTotal": thinkingTotalText(trace), "Patch": string(patch), "NoPatch": noPatch, "Bench": bench, "BackURL": backURL, "Repair": a.repairFacts(rep, harness, status, challengeID, edits, isOwner)})
 }
 
 // rankLine is one line of a run's board rank: its rank on one board (Rank, linked), or with
@@ -369,6 +375,14 @@ func traceEndCap(b []byte) string {
 // endReasonContextFull is the end detail of a run that the full context window ended
 // (harness 0.2.1-dev on), a cap_hit of its own.
 const endReasonContextFull = "the conversation filled the context window"
+
+// capEndText is the end detail of a cap_hit run by run.end's cap, where the trace names it.
+var capEndText = map[string]string{
+	contextFullCap: endReasonContextFull,
+	requestCap:     "it used up its model requests for a turn",
+	tokenCap:       "it used up its token budget",
+	turnCap:        "it used up its turns",
+}
 
 // passedAtStop explains a passed run that a cap or the clock ended: the server grades the patch
 // the run had when it stopped.

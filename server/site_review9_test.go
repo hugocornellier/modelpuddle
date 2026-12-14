@@ -111,7 +111,8 @@ func TestCouldNotRunExplained(t *testing.T) {
 	run := env.bench(env.alice, benchOpts{model: "m", patch: []byte(almostPatch)})
 	env.g.grade = pass
 	link := `<a class="result-help" href="/about#could-not-run" title="the test container exited with an error">Tests could not run</a>`
-	if page := env.get("/model/m"); !strings.Contains(page, `<td class="bad">`+link+`</td>`) {
+	brokeTests := `<small title="It stopped on its own, but its patch broke the tests, so they could not run.">Wrong fix</small>`
+	if page := env.get("/model/m"); !strings.Contains(page, `<td class="bad">`+link+brokeTests+`</td>`) {
 		t.Error("model profile history does not explain Tests could not run")
 	}
 	runPage := env.get("/r/" + run)
@@ -122,7 +123,7 @@ func TestCouldNotRunExplained(t *testing.T) {
 	if player == nil {
 		t.Fatal("run page names no player")
 	}
-	if page := env.get(player[1]); !strings.Contains(page, `<td class="result-cell">`+link+"<small>"+patchGradeErrorText["grading_failed"]+"</small></td>") {
+	if page := env.get(player[1]); !strings.Contains(page, `<td class="result-cell">`+link+brokeTests+"<small>"+patchGradeErrorText["grading_failed"]+"</small></td>") {
 		t.Error("player page does not explain Tests could not run")
 	}
 	if !strings.Contains(string(mustAsset(t, "static/style.css")), ".result-help{color:inherit;text-decoration:underline dotted;") {
