@@ -79,7 +79,8 @@ func TestAboutUploadsSeedsAndGlossary(t *testing.T) {
 }
 
 // Back links all read "← back to <parent>", the nav marks the section that parent is in, and
-// a run's player is "by", never "Player".
+// a run's player is "by", never "Player". The model page has no back link (Hugo, Dec 14): the
+// nav's Leaderboard link is marked instead.
 func TestBackLinksAndByLine(t *testing.T) {
 	env := newBenchEnv(t)
 	run := env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch)})
@@ -93,7 +94,7 @@ func TestBackLinksAndByLine(t *testing.T) {
 		"/c/abc-001":        {"back to home", "Challenges"},
 		"/bench":            {"back to home", "Leaderboard"},
 		"/about":            {"back to home", "About"},
-		"/model/qwen3.5:9b": {"back to leaderboard", "Leaderboard"},
+		"/model/qwen3.5:9b": {"", "Leaderboard"},
 		"/r/" + run:         {"back to abc-001", "Challenges"},
 		player[1]:           {"back to home", ""},
 	} {
@@ -102,7 +103,7 @@ func TestBackLinksAndByLine(t *testing.T) {
 			t.Errorf("%s: nav marks %v, want %s", path, m, want[1])
 		}
 		links := back.FindAllStringSubmatch(page, -1)
-		if len(links) == 0 {
+		if len(links) == 0 && want[0] != "" {
 			t.Errorf("%s: no back link", path)
 		}
 		for _, l := range links {

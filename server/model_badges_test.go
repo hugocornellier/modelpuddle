@@ -422,7 +422,7 @@ func TestBadgesOnEveryPage(t *testing.T) {
 		t.Error("Best results carries the badge")
 	}
 	profile := env.get("/model/qwen3.5:9b")
-	if !strings.Contains(profile, `<div class="model-head"><span class="model-badge large c4" role="img" aria-label="Qwen (Alibaba)" title="Qwen (Alibaba)"><img src="/static/logos/qwen-color.svg" alt=""></span><div><p class="eyebrow">model profile</p><h1>qwen3.5:9b</h1><p class="model-maker">Qwen (Alibaba)</p></div></div>`) {
+	if !strings.Contains(profile, `<div class="model-head"><span class="model-badge large c4" role="img" aria-label="Qwen (Alibaba)" title="Qwen (Alibaba)"><img src="/static/logos/qwen-color.svg" alt=""></span><div><h1>qwen3.5:9b</h1><p class="model-maker">Qwen (Alibaba)</p></div></div>`) {
 		t.Error("the profile heads with the large badge and the maker")
 	}
 	if !strings.Contains(env.get("/model/mystery:7b"), `<span class="model-badge large c10 monogram" role="img" aria-label="mystery (maker not listed)" title="mystery (maker not listed)">M</span>`) {
