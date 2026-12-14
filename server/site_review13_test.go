@@ -116,7 +116,7 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	// The profile's overview has no score line (Hugo, 2026-12-13): its board row gives the
 	// Score, and the board's note says how it works.
 	profile := env.get("/model/mystery")
-	if !strings.Contains(profile, "60.00") || strings.Contains(profile, "score-summary") || !strings.Contains(profile, "<summary>How scoring works</summary>") {
+	if !strings.Contains(profile, "60.00") || strings.Contains(profile, "score-summary") || infoTip(profile, "How scoring works") == "" {
 		t.Error("the profile's board row gives the score, with the scoring note")
 	}
 }

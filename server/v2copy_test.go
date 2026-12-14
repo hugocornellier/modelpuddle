@@ -49,7 +49,7 @@ func (env *roundsEnv) finishV2() {
 // short form for phones.
 func TestV2PagesNameTheirRound(t *testing.T) {
 	env := roundsBeforeSwitch(t)
-	heading := regexp.MustCompile(`<h2 class="section-label table-title">([^<]+)</h2></div>`)
+	heading := regexp.MustCompile(`<h2 class="section-label table-title">([^<]+)</h2><a class="info-tip"`)
 	for path, want := range map[string]string{"/": "Leaderboard (coding general)", "/leaderboard": "Leaderboard (coding general)", "/leaderboard/qualifying": "Qualifying round (coding general)", "/leaderboard/v2": "v2 leaderboard (coding general)"} {
 		section := overallSection(env.get(path))
 		if m := heading.FindStringSubmatch(section); m == nil || m[1] != want || !strings.Contains(section, `aria-label="`+want+`"`) {

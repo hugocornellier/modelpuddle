@@ -57,7 +57,7 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 		t.Error("home: a See more link under the board")
 	}
 	inMain := home[strings.Index(home, "<main>"):]
-	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head"><h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
+	if !strings.HasPrefix(inMain, `<main><div class="home-layout"><section id="overall" class="overall"><div class="section-head help-head"><h2 class="section-label table-title">Leaderboard (coding general)</h2>`+helpTip("scoring", "How scoring works", "scoring")+`</div>`) {
 		t.Errorf("the home page must open with the board: %.200s", inMain)
 	}
 	for _, gone := range []string{`class="hero"`, "Sign in with Google", "<h1>Local models, real coding bugs, server-graded.</h1>", "Get started", "install.sh | sh", "puddle login", "Overall leaderboard", `id="tested-not-ranked"`, "How it works", `class="steps"`, "install the CLI", "every graded run on", "avg per challenge", "at 64K context</small>"} {
@@ -97,7 +97,7 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 			t.Errorf("/leaderboard row %d is %s, want %s", i+1, fullOrder[i][1], want)
 		}
 	}
-	if !strings.Contains(fullBoard, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7"><span class="unranked-note">Provisional (not placed)</span></td></tr>`) || !strings.Contains(fullBoard, "<summary>How scoring works</summary>") || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
+	if !strings.Contains(fullBoard, `<h2 class="section-label table-title">Leaderboard (coding general)</h2>`+helpTip("scoring", "How scoring works", "scoring")+`</div>`) || !strings.Contains(fullBoard, `<tr class="unranked-head"><td colspan="7"><span class="unranked-note">Provisional (not placed)</span></td></tr>`) || infoTip(fullBoard, "How scoring works") == "" || !strings.Contains(full, `<a class="mono" href="/">← back to home</a>`) {
 		t.Error("/leaderboard needs the same heading, provisional divider, notes and a way home")
 	}
 
@@ -115,7 +115,7 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 	if !strings.Contains(board, `<p class="board-more"><a class="see-more" href="/leaderboard">See more</a></p>`) || strings.Contains(board, `class="pager"`) {
 		t.Error("home needs the See more link under its 8 rows, and no pager")
 	}
-	if strings.Index(board, `class="board-more"`) < strings.Index(board, "</table>") || strings.Index(board, `class="board-more"`) > strings.Index(board, "<summary>How scoring works</summary>") {
+	if strings.Index(board, `class="board-more"`) < strings.Index(board, "</table>") || strings.Index(board, `class="board-more"`) > strings.Index(board, `<dialog class="info-dialog" id="help-scoring"`) {
 		t.Error("See more goes between the table and the scoring notes")
 	}
 	if rules := cssRules(t); !hasRule(rules, "", "a.see-more", "color:var(--muted)") {
@@ -125,7 +125,7 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 	// The model profile keeps the whole board under the new heading at its usual size, with no
 	// link.
 	profile := overallSection(env.get("/model/newcomer-13"))
-	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "See more") || strings.Contains(profile, `class="pager"`) || !strings.Contains(profile, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
+	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "See more") || strings.Contains(profile, `class="pager"`) || !strings.Contains(profile, `<h2 class="section-label table-title">Leaderboard (coding general)</h2>`+helpTip("scoring", "How scoring works", "scoring")+`</div>`) {
 		t.Errorf("profile board: %d rows, want 17 under the new heading with no See more or pager", got)
 	}
 
