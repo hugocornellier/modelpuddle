@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -211,48 +210,34 @@ func prefixed(order, alias string) string {
 	return strings.Join(parts, ",")
 }
 
-func (a *app) recordHistory(id, model string) ([]recordEntry, error) {
-	return a.recordHistorySorted(id, model, "tokens")
+func (a *app) recordHistory(id string) ([]recordEntry, error) {
+	return a.recordHistorySorted(id, "tokens")
 }
-func (a *app) recordHistorySorted(id, model, order string) ([]recordEntry, error) {
-	return a.recordHistorySized(id, model, order, 0)
+func (a *app) recordHistorySorted(id, order string) ([]recordEntry, error) {
+	return a.recordHistorySized(id, order, 0)
 }
 
-// recordHistorySized is the board's record history: each passing run that beat every earlier
-// one. Across all models it takes the runs the board ranks (category.Filter). For one model
-// (the board's model filter) it takes every run the board shows for it (category.board), so
-// a model whose passes the board only lists, such as all on a busy machine on Fastest or with
-// an unknown active parameter count on Least compute, still has its own progression: a ranked
-// run beats any unranked one, and within each kind the lower value wins (compute n/a is
-// compared by tokens).
-func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordEntry, error) {
+// recordHistorySized is the board's record history: each passing run, of the runs the board
+// ranks (category.Filter), that beat every earlier one.
+func (a *app) recordHistorySized(id, order string, size int64) ([]recordEntry, error) {
 	category, ok := rankingByKey(order)
 	if !ok {
 		return nil, fmt.Errorf("unknown ranking %q", order)
 	}
-	filter, ranked := category.Filter, "1"
-	args := []any{id}
-	if model != "" {
-		filter, ranked = category.board()
-		filter = " AND r.model_name=?" + filter
-		args = append(args, model)
-	}
-	filter += modelSizeFilter(size)
-	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0),COALESCE(`+ranked+`,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+a.boardRuns("r")+filter+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, args...)
+	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+a.boardRuns("r")+category.Filter+modelSizeFilter(size)+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var records []recordEntry
 	var best int64
-	bestRanked := false
 	for rows.Next() {
 		var runID, model, name string
-		var demo, busy, isRanked bool
+		var demo, busy bool
 		var tokens, submitted int64
 		var ms, flops sql.NullInt64
 		var source sql.NullString
-		if err := rows.Scan(&runID, &model, &name, &demo, &tokens, &ms, &source, &flops, &submitted, &busy, &isRanked); err != nil {
+		if err := rows.Scan(&runID, &model, &name, &demo, &tokens, &ms, &source, &flops, &submitted, &busy); err != nil {
 			return nil, err
 		}
 		value, byTokens := tokens, true
@@ -262,7 +247,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 		case order == "compute" && flops.Valid:
 			value, byTokens = flops.Int64, false
 		}
-		if len(records) > 0 && (bestRanked && !isRanked || bestRanked == isRanked && value >= best) {
+		if len(records) > 0 && value >= best {
 			continue
 		}
 		timeText, estimate := formatInference(ms, source)
@@ -270,8 +255,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 		if !flops.Valid {
 			record.ComputeText = "compute n/a"
 		}
-		// A first ranked run after unranked ones is a record of its own kind, not a margin.
-		if len(records) > 0 && bestRanked == isRanked {
+		if len(records) > 0 {
 			switch {
 			case order == "time":
 				record.Improvement, _ = formatInference(sql.NullInt64{Int64: best - value, Valid: true}, sql.NullString{String: "measured", Valid: true})
@@ -284,7 +268,7 @@ func (a *app) recordHistorySized(id, model, order string, size int64) ([]recordE
 			}
 		}
 		records = append(records, record)
-		best, bestRanked = value, isRanked
+		best = value
 	}
 	return records, rows.Err()
 }
@@ -363,11 +347,6 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if size != 0 {
 		sizeParam = "&size=" + strconv.FormatInt(size, 10)
 	}
-	model := r.URL.Query().Get("model")
-	if len(model) > 200 {
-		fail(w, 400, "invalid model")
-		return
-	}
 	colors, e := a.modelBadges()
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
@@ -376,11 +355,6 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	shown, ranked := category.board()
 	filter := shown + modelSizeFilter(size)
 	modelOrder, boardOrder := prefixed(category.Order, "r"), category.Order
-	args := []any{id}
-	if model != "" {
-		filter += " AND r.model_name=?"
-		args = append(args, model)
-	}
 	// One row per model: its best passing run in the category, with that run's player. (The
 	// freestyle boards kept one row per player; the benchmark runs mostly share one uploader.)
 	// A model's ranked run beats its unranked ones, and unranked rows come last. The thinking
@@ -392,7 +366,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	rows, e := a.db.Query(boardQuery, args...)
+	rows, e := a.db.Query(boardQuery, id)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
@@ -443,8 +417,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	// A column with the same value in every row says nothing: the board names it once above
-	// the table instead.
+	// A column with the same value in every row says nothing, so the board leaves it out.
 	samePlayer, sameHardware := "", ""
 	if len(board) > 0 {
 		samePlayer, sameHardware = board[0].Player, board[0].Hardware
@@ -464,48 +437,29 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	if order == "time" && sameHardware == "" {
 		columns++
 	}
-	models, e := a.db.Query("SELECT DISTINCT r.model_name FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND "+a.boardRuns("r")+shown+modelSizeFilter(size)+" ORDER BY r.model_name", id)
-	if e != nil {
-		fail(w, 500, "leaderboard unavailable")
-		return
-	}
-	defer models.Close()
+	// An old ?model= link (the board had a chip per model) still loads: the board ignores it.
 	type tab struct {
 		Name, URL string
 		Selected  bool
-		Dot       bool // a model tag: show its badge
-		Badge     modelBadge
-	}
-	modelParam := ""
-	if model != "" {
-		modelParam = "&model=" + url.QueryEscape(model)
-	}
-	tabs := []tab{{Name: "All models", URL: "/c/" + id + "?sort=" + order + sizeParam, Selected: model == ""}}
-	for models.Next() {
-		var name string
-		if models.Scan(&name) != nil {
-			continue
-		}
-		tabs = append(tabs, tab{Name: name, URL: "/c/" + id + "?sort=" + order + sizeParam + "&model=" + url.QueryEscape(name), Selected: model == name, Dot: true, Badge: colors.of(name)})
 	}
 	var sortTabs []tab
 	for _, c := range rankings {
-		sortTabs = append(sortTabs, tab{Name: c.Name, URL: "/c/" + id + "?sort=" + c.Key + modelParam + sizeParam, Selected: order == c.Key})
+		sortTabs = append(sortTabs, tab{Name: c.Name, URL: "/c/" + id + "?sort=" + c.Key + sizeParam, Selected: order == c.Key})
 	}
-	sizeTabs := []tab{{Name: "Any size", URL: "/c/" + id + "?sort=" + order + modelParam, Selected: size == 0}}
+	sizeTabs := []tab{{Name: "Any size", URL: "/c/" + id + "?sort=" + order, Selected: size == 0}}
 	for _, limit := range modelSizeClasses {
-		sizeTabs = append(sizeTabs, tab{Name: fmt.Sprintf("≤ %d GB", limit), URL: "/c/" + id + "?sort=" + order + modelParam + "&size=" + strconv.FormatInt(limit, 10), Selected: size == limit})
+		sizeTabs = append(sizeTabs, tab{Name: fmt.Sprintf("≤ %d GB", limit), URL: "/c/" + id + "?sort=" + order + "&size=" + strconv.FormatInt(limit, 10), Selected: size == limit})
 	}
 	sizeExplanation := ""
 	if size != 0 {
 		sizeExplanation = fmt.Sprintf("Models up to %d GB, the model files as Ollama stores them. The context cache is not included.", size)
 	}
-	records, e := a.recordHistorySized(id, model, order, size)
+	records, e := a.recordHistorySized(id, order, size)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "FewestTokens": order == "tokens", "RecordModel": model, "Tabs": tabs, "Board": board, "Unranked": len(board) - rankedRows, "UnrankedHead": category.UnrankedHead, "UnrankedTitle": category.UnrankedTitle, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
+	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "FewestTokens": order == "tokens", "Board": board, "Unranked": len(board) - rankedRows, "UnrankedHead": category.UnrankedHead, "UnrankedTitle": category.UnrankedTitle, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
 		data[key] = value
 	}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {

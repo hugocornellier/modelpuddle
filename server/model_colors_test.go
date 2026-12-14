@@ -63,9 +63,6 @@ func TestModelColorsPerChallenge(t *testing.T) {
 	if !strings.Contains(board, rowModel) || !strings.Contains(board, rowLate) || !strings.Contains(board, rowThird) {
 		t.Fatalf("board dots wrong: %s", board)
 	}
-	if !strings.Contains(board, `<span class="model-badge c6 monogram" title="model (maker not listed)" aria-hidden="true">M</span>model-late</a>`) || strings.Contains(board, `</span>All models</a>`) {
-		t.Fatal("model tags should carry the dot, All models should not")
-	}
 	if strings.Index(board, "<th>Model</th>") > strings.Index(board, "<th>By</th>") || !strings.Contains(board, "<th>Rank</th><th>Model</th>") || !strings.Contains(board, "<th>Tokens used</th><th>Quant</th><th>Size</th><th>By</th>") || !strings.Contains(board, `<td class="quant mono">Q4</td><td class="mono">`) {
 		t.Fatal("model column must come before the player column")
 	}

@@ -72,15 +72,15 @@ The total is &lt;wrong&gt;.</pre>`,
 	}
 }
 
-// A board collapses a column whose value is the same on every row into one line, and
-// brings it back when the rows differ.
+// A board leaves out a column whose value is the same on every row, with no line naming it,
+// and brings the column back when the rows differ.
 func TestBoardCollapsesConstantColumns(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "model-a", patch: []byte(fixPatch), tokens: 900, endFields: quietMachine(true)})
 	one := boardTable(t, env.get("/c/abc-001?sort=time"))
 	page := env.get("/c/abc-001?sort=time")
-	if strings.Contains(one, "<th>By</th>") || strings.Contains(one, "<th>Hardware</th>") || strings.Contains(one, "<th>Prompts</th>") || !strings.Contains(page, `Every run here is by <a href="/u/Alice" target="_top">Alice</a>, on Apple M4 Max.`) {
-		t.Errorf("one player on one machine needs one line, not columns: %s", one)
+	if strings.Contains(one, "<th>By</th>") || strings.Contains(one, "<th>Hardware</th>") || strings.Contains(one, "<th>Prompts</th>") || strings.Contains(page, "Every run here") {
+		t.Errorf("one player on one machine needs no columns and no line: %s", one)
 	}
 	env.bench(env.bob, benchOpts{model: "model-b", patch: []byte(fixPatch), tokens: 800, endFields: quietMachine(true)})
 	two := boardTable(t, env.get("/c/abc-001?sort=time"))

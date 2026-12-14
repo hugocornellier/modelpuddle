@@ -64,10 +64,7 @@ func TestComputeBoardListsUnknownParams(t *testing.T) {
 	if !strings.Contains(infoTip(board, "How this board works"), "A model whose active parameter count is unknown is listed under Not ranked, with its tokens.") || strings.Contains(board, "Unranked: no quiet run") {
 		t.Error("the compute board explains its unranked section, in its own words")
 	}
-	// The model chips list them too, and the other boards are unchanged.
-	if !strings.Contains(board, "model=riddle") || !strings.Contains(board, "model=mystery") {
-		t.Error("the model chips must list the unranked models")
-	}
+	// The other boards are unchanged.
 	if tokens := env.get("/c/abc-001?sort=tokens"); strings.Contains(tokens, "Not ranked:") || strings.Contains(tokens, `class="unranked"`) {
 		t.Error("Fewest tokens ranks every passing run and has no unranked section")
 	}

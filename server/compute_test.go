@@ -97,7 +97,7 @@ func TestLeastComputeBoardAndRunPage(t *testing.T) {
 	if strings.Contains(board, "<th>Hardware</th>") {
 		t.Fatal("compute board must not show hardware")
 	}
-	records, e := a.recordHistorySorted("abc-001", "", "compute")
+	records, e := a.recordHistorySorted("abc-001", "compute")
 	if e != nil || len(records) != 2 || records[0].ComputeText != "6.0 TFLOP" || records[1].ComputeText != "5.4 TFLOP" || records[1].Improvement != "0.6 TFLOP" {
 		t.Fatalf("compute record history wrong: %+v %v", records, e)
 	}

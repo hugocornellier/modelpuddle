@@ -209,7 +209,7 @@ func TestFastestBoardAndRunDisplay(t *testing.T) {
 	if strings.Contains(board, "/r/"+wall) || strings.Contains(board, "/r/"+bobWorse) || strings.Contains(board, "/r/"+first) {
 		t.Fatal("wall or unranked run included")
 	}
-	records, err := a.recordHistorySorted("abc-001", "model", "time")
+	records, err := a.recordHistorySorted("abc-001", "time")
 	if err != nil || len(records) != 2 || records[0].TimeText != "10.0 s" || records[1].TimeText != "9.0 s" || records[1].Improvement != "1.0 s" {
 		t.Fatalf("fastest record history: %v %+v", err, records)
 	}

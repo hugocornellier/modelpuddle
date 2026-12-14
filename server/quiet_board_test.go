@@ -51,11 +51,8 @@ func TestFastestShowsBusyOnlyModelsUnranked(t *testing.T) {
 	if !strings.Contains(infoTip(board, "How this board works"), "are ranked.</p><p>A model whose passing runs were all on a busy machine is listed under Not ranked, with its time.") {
 		t.Fatal("fastest note does not explain the unranked rows")
 	}
-	if !strings.Contains(board, `href="/c/abc-001?sort=time&amp;model=model-b"`) {
-		t.Fatal("an unranked model needs its model tag")
-	}
-	if one := boardTable(t, env.get("/c/abc-001?sort=time&model=model-b")); strings.Count(one, `<tr class="unranked">`) != 1 || !strings.Contains(one, "/r/"+fasterBusyB) {
-		t.Fatalf("model-b alone: %s", one)
+	if !strings.Contains(table, "/r/"+fasterBusyB) {
+		t.Fatalf("model-b is listed by its fastest busy run: %s", table)
 	}
 	// The record history and the home page's Fastest stay quiet only.
 	history := board[strings.Index(board, "Record history"):]
@@ -71,13 +68,6 @@ func TestFastestShowsBusyOnlyModelsUnranked(t *testing.T) {
 	tokens := boardTable(t, env.get("/c/abc-001?sort=tokens"))
 	if strings.Count(tokens, "<tr><td>") != 4 || strings.Contains(tokens, "unranked") {
 		t.Fatalf("tokens must rank every model: %s", tokens)
-	}
-	// With only unranked rows, the board shows them rather than "no passing runs".
-	if one := boardTable(t, env.get("/c/abc-001?sort=time&model=model-d")); strings.Contains(one, "No passing runs") || !strings.Contains(one, "/r/"+unrecordedD) {
-		t.Fatalf("model-d alone: %s", one)
-	}
-	if quiet := env.get("/c/abc-001?sort=time&model=model-c"); strings.Contains(quiet, "listed last") {
-		t.Fatal("the unranked note shows only when there are unranked rows")
 	}
 }
 

@@ -139,18 +139,19 @@ func TestAllModelsChoosesBestAcrossModels(t *testing.T) {
 		strings.Index(all, `href="/r/`+best+`">View</a>`) > strings.Index(all, `href="/r/`+first+`">View</a>`) {
 		t.Fatal("All models ranking or row count wrong")
 	}
-	if !strings.Contains(all, `>All models</a>`) || !strings.Contains(all, `>model</a>`) || !strings.Contains(all, `>other-model</a>`) {
-		t.Fatal("model filter tabs missing")
+	if strings.Contains(all, `>All models</a>`) || strings.Contains(all, `aria-label="Models"`) {
+		t.Fatal("the board has no model filter chips")
 	}
+	// An old ?model= link loads the whole board, and the tabs drop the old params.
 	filtered := get("/c/abc-001?sort=tokens&model=model")
-	if !strings.Contains(filtered, `href="/r/`+first+`">View</a>`) || strings.Contains(filtered, `href="/r/`+best+`">View</a>`) {
-		t.Fatal("old model link does not filter")
+	if !strings.Contains(filtered, `href="/r/`+first+`">View</a>`) || !strings.Contains(filtered, `href="/r/`+best+`">View</a>`) {
+		t.Fatal("an old model link must show every model")
 	}
 	other := get("/c/abc-001?board=blind&sort=tokens&model=other-model")
-	if !strings.Contains(other, `?sort=time&amp;model=other-model`) || strings.Contains(other, "board=") {
-		t.Fatal("sort link lost model filter or kept the old board")
+	if !strings.Contains(other, `href="/c/abc-001?sort=time"`) || strings.Contains(other, "model=other-model") || strings.Contains(other, "board=") {
+		t.Fatal("sort links must drop the old model and board params")
 	}
-	records, err := a.recordHistorySorted("abc-001", "", "tokens")
+	records, err := a.recordHistorySorted("abc-001", "tokens")
 	if err != nil || len(records) != 2 || records[0].Tokens != "100" || records[1].Tokens != "80" {
 		t.Fatalf("All models record history: %v %+v", err, records)
 	}

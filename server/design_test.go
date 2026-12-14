@@ -118,7 +118,7 @@ func TestRecordHistoryAndLedger(t *testing.T) {
 		}
 	}
 	asBoardRuns(t, db)
-	records, e := a.recordHistory("abc-001", "model")
+	records, e := a.recordHistory("abc-001")
 	if e != nil {
 		t.Fatal(e)
 	}

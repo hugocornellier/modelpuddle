@@ -135,7 +135,7 @@ func TestModelSizeBoardFiltersAndRanks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Passing runs on the other board and failed runs never supply tags for this selection.
+	// Passing runs on the other board and failed runs never show for this selection.
 	for _, tc := range []struct{ id, mode, status, model string }{{strings.Repeat("d", 24), "informed", "passed", "other-board"}, {strings.Repeat("e", 24), "blind", "failed", "failed-model"}} {
 		if _, err := db.Exec("INSERT INTO runs(id,challenge_id,user_id,status,mode,tokens_in,tokens_out,tokens_total,human_turns,model_name,model_quant,model_digest,harness_version,submitted_at,model_bytes) VALUES(?,'abc-001','user',?,?,1,1,2,1,?,'Q4','digest','v1',1,1)", tc.id, tc.status, tc.mode, tc.model); err != nil {
 			t.Fatal(err)
@@ -200,15 +200,8 @@ func TestModelSizeBoardFiltersAndRanks(t *testing.T) {
 				if limit == 0 && (!strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">not recorded</td>`) || !strings.Contains(page, `<td class="quant mono">Q4</td><td class="mono">18.6 GB</td>`)) {
 					t.Fatal("unknown or large size display missing")
 				}
-				tags := section(page, `aria-label="Models"`, "</nav>")
-				for i, model := range []string{"small", "large", "unknown"} {
-					included := limit == 0 || i == 0 || (limit >= 24 && i == 1)
-					if strings.Contains(tags, ">"+model+"</a>") != included {
-						t.Fatalf("wrong model tags: %s", tags)
-					}
-				}
-				if strings.Contains(tags, "other-board") || strings.Contains(tags, "failed-model") {
-					t.Fatal("tags include another board or failed run")
+				if strings.Contains(page, `aria-label="Models"`) {
+					t.Fatal("the board has no model chips")
 				}
 				history := section(page, `<div class="record-history">`, "</section>")
 				// Small is the first record in every ranking. Large improves time and tokens;
@@ -228,10 +221,10 @@ func TestModelSizeBoardFiltersAndRanks(t *testing.T) {
 			})
 		}
 	}
-	// Every tab preserves the other selections. A size tab replaces only size;
-	// All models intentionally clears model, and each ranking tab replaces its field.
+	// Every tab preserves the other selections. A size tab replaces only size, and each
+	// ranking tab replaces its field. An old ?model= is dropped.
 	page := get("sort=compute&size=24&model=large", true)
-	for _, label := range []string{"Ranking", "Model size", "Models"} {
+	for _, label := range []string{"Ranking", "Model size"} {
 		nav := section(page, `aria-label="`+label+`"`, "</nav>")
 		for _, match := range regexp.MustCompile(`href="([^"]+)"[^>]*>(.*?)</a>`).FindAllStringSubmatch(nav, -1) {
 			u, err := url.Parse(html.UnescapeString(match[1]))
@@ -248,16 +241,20 @@ func TestModelSizeBoardFiltersAndRanks(t *testing.T) {
 					t.Fatalf("wrong size tab: %s", match[0])
 				}
 			}
-			if q.Has("board") || label != "Ranking" && q.Get("sort") != "compute" || label != "Models" && q.Get("model") != "large" {
+			if q.Has("board") || q.Has("model") || label != "Ranking" && q.Get("sort") != "compute" {
 				t.Fatalf("selection lost in %s", u)
 			}
 		}
 	}
-	if !(strings.Index(page, `aria-label="Ranking"`) < strings.Index(page, `aria-label="Model size"`) && strings.Index(page, `aria-label="Model size"`) < strings.Index(page, `aria-label="Models"`)) {
-		t.Fatal("size tabs must sit between ranking and model tabs")
+	if !(strings.Index(page, `aria-label="Ranking"`) < strings.Index(page, `aria-label="Model size"`)) || strings.Contains(page, `aria-label="Models"`) {
+		t.Fatal("size tabs must follow the ranking tabs, with no model tabs")
+	}
+	// An empty selection keeps the table's column span: every recorded size over 4 GB.
+	if _, err := db.Exec("UPDATE runs SET model_bytes=model_bytes+5000000000"); err != nil {
+		t.Fatal(err)
 	}
 	for _, order := range []string{"time", "compute", "tokens"} {
-		empty := get("sort="+order+"&size=4&model=large", false)
+		empty := get("sort="+order+"&size=4", false)
 		span := "7"
 		if order == "time" {
 			span = "8"
@@ -265,6 +262,9 @@ func TestModelSizeBoardFiltersAndRanks(t *testing.T) {
 		if !strings.Contains(empty, `colspan="`+span+`">No passing runs`) {
 			t.Fatal("empty board column span wrong")
 		}
+	}
+	if _, err := db.Exec("UPDATE runs SET model_bytes=model_bytes-5000000000"); err != nil {
+		t.Fatal(err)
 	}
 	// Filtering must happen before per-model best selection, so a model's eligible
 	// smaller attempt is still shown when its overall best uses a larger file.

@@ -85,9 +85,9 @@ func TestMachineWhyStatesTheRule(t *testing.T) {
 	}
 }
 
-// With a model filter, the record history is that model's own progression on the board, even
-// when the board ranks none of its runs, and says whose it is; with none it says why.
-func TestModelFilteredRecordHistory(t *testing.T) {
+// The record history keeps to the runs the board ranks, across all models. The board has no
+// model filter any more: an old ?model= link gets the same history, under the plain heading.
+func TestRecordHistoryIgnoresModelParam(t *testing.T) {
 	env := newBenchEnv(t)
 	patch := []byte(fixPatch)
 	at := int64(1_700_000_000_000_000_000)
@@ -102,13 +102,6 @@ func TestModelFilteredRecordHistory(t *testing.T) {
 	other := bench(benchOpts{model: "fast-model", patch: patch, ms: 2000, endFields: quietMachine(true)})
 	busySlow := bench(benchOpts{model: "qwen3:8b", patch: patch, ms: 60000, endFields: quietMachine(false)})
 	busyFast := bench(benchOpts{model: "qwen3:8b", patch: patch, ms: 54600, endFields: quietMachine(false)})
-	busySlower := bench(benchOpts{model: "qwen3:8b", patch: patch, ms: 70000, endFields: quietMachine(false)})
-	ornithMore := bench(benchOpts{model: "ornith:35b", patch: patch, tokens: 3000, endFields: quietMachine(true)})
-	ornithLess := bench(benchOpts{model: "ornith:35b", patch: patch, tokens: 2000, endFields: quietMachine(true)})
-	bench(benchOpts{model: "never-passes", patch: []byte(almostPatch)})
-	if _, e := env.db.Exec("UPDATE runs SET active_params=NULL WHERE model_name='ornith:35b'"); e != nil {
-		t.Fatal(e)
-	}
 	history := func(path string) string {
 		page := env.get(path)
 		i := strings.Index(page, `<section class="records">`)
@@ -117,28 +110,14 @@ func TestModelFilteredRecordHistory(t *testing.T) {
 		}
 		return page[i : i+strings.Index(page[i:], "</section>")]
 	}
-	fastest := history("/c/abc-001?model=" + url.QueryEscape("qwen3:8b"))
-	if !strings.Contains(fastest, `<h2 class="section-label table-title">Record history for qwen3:8b</h2>`) || !strings.Contains(fastest, "/r/"+busySlow) || !strings.Contains(fastest, "/r/"+busyFast) || strings.Contains(fastest, "/r/"+busySlower) || strings.Contains(fastest, "/r/"+other) {
-		t.Errorf("qwen3:8b's busy-only Fastest history: %s", fastest)
+	all := history("/c/abc-001")
+	if strings.Contains(all, "/r/"+busySlow) || strings.Contains(all, "/r/"+busyFast) || !strings.Contains(all, "/r/"+other) || !strings.Contains(all, `<h2 class="section-label table-title">Record history</h2>`) {
+		t.Errorf("the history keeps to ranked runs: %s", all)
 	}
-	if !strings.Contains(fastest, `<span class="margin">(-5.4`) || strings.Count(fastest, `>busy</a>)`) != 2 || strings.Contains(fastest, "No passing runs") {
-		t.Errorf("qwen3:8b's records are marked busy with their margin: %s", fastest)
-	}
-	// A later quiet run is ranked, so it is a record however slow, with no margin over busy runs.
-	quiet := bench(benchOpts{model: "qwen3:8b", patch: patch, ms: 80000, endFields: quietMachine(true)})
-	fastest = history("/c/abc-001?model=" + url.QueryEscape("qwen3:8b"))
-	if i := strings.Index(fastest, "/r/"+quiet); i < 0 || strings.Contains(fastest[i:], `class="margin"`) {
-		t.Errorf("a first ranked run is a record without a margin: %s", fastest)
-	}
-	if all := history("/c/abc-001"); strings.Contains(all, "/r/"+busySlow) || strings.Contains(all, "/r/"+busyFast) || !strings.Contains(all, "/r/"+other) || strings.Contains(all, "Record history for") {
-		t.Errorf("the unfiltered history keeps to ranked runs: %s", all)
-	}
-	compute := history("/c/abc-001?sort=compute&model=" + url.QueryEscape("ornith:35b"))
-	if !strings.Contains(compute, "Record history for ornith:35b") || !strings.Contains(compute, "/r/"+ornithMore) || !strings.Contains(compute, "/r/"+ornithLess) || !strings.Contains(compute, "compute n/a · 2,000 tokens") || !strings.Contains(compute, `<span class="margin">(-1,000 tokens)</span>`) {
-		t.Errorf("ornith:35b's Least compute history with unknown compute: %s", compute)
-	}
-	if empty := history("/c/abc-001?sort=tokens&model=never-passes"); !strings.Contains(empty, "Record history for never-passes") || !strings.Contains(empty, `<p class="muted">never-passes has no passing run on this board.</p>`) {
-		t.Errorf("a model with no pass says so: %s", empty)
+	for _, old := range []string{"qwen3:8b", "never-passes"} {
+		if got := history("/c/abc-001?model=" + url.QueryEscape(old)); got != all {
+			t.Errorf("?model=%s must not change the history: %s", old, got)
+		}
 	}
 }
 

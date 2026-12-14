@@ -65,8 +65,6 @@ func TestModelDisplayNamePages(t *testing.T) {
 		`<a class="model-link" ` + link + `>` + cell + `</a>`,
 		// the record history
 		`<a ` + link + ` title="Ollama tag: ` + katTag + `">KAT-Coder-V2.5-Dev</a>`,
-		// the model tab
-		`data-turbo-frame="leaderboard"  title="Ollama tag: ` + katTag + `">`,
 	} {
 		if !strings.Contains(board, want) {
 			t.Errorf("challenge board lacks %q", want)

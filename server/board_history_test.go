@@ -52,14 +52,14 @@ func TestBoardShowsOnlyBestRowPerModel(t *testing.T) {
 		}
 		return string(body)
 	}
-	board := get("/c/abc-001?sort=tokens&model=model")
-	if strings.Count(board, `<tr><td>`) != 1 || !strings.Contains(board, "/r/"+bob) {
-		t.Fatal("expected one ranked row for the model: Bob's best run")
+	board := get("/c/abc-001?sort=tokens")
+	if strings.Count(board, `<tr><td>`) != 2 || !strings.Contains(withoutRecords(board), "/r/"+bob) {
+		t.Fatal("expected one ranked row per model, Bob's best run for model")
 	}
 	// The record history below the board links the runs that set each record; the board
 	// itself shows only the ranked row.
 	table := withoutRecords(board)
-	for _, id := range []string{best, worse, third, failed, otherBoard, otherModel} {
+	for _, id := range []string{best, worse, third, failed, otherBoard} {
 		if strings.Contains(table, "/r/"+id) {
 			t.Fatalf("unranked run %s appears on board", id)
 		}

@@ -90,8 +90,9 @@ func TestBoardRanksOneRowPerModel(t *testing.T) {
 			t.Fatalf("%s: acceptance must be passed of graded board runs", path)
 		}
 	}
-	if model := env.get("/c/abc-001?sort=tokens&model=model-a"); !strings.Contains(model, "/r/"+aliceBest) || strings.Contains(model, "/r/"+bobB) {
-		t.Fatal("model filter wrong")
+	// The board has no model filter: an old ?model= link still lists every model.
+	if model := env.get("/c/abc-001?sort=tokens&model=model-a"); !strings.Contains(model, "/r/"+aliceBest) || !strings.Contains(model, "/r/"+bobB) {
+		t.Fatal("an old ?model= link must load the whole board")
 	}
 	if run := env.get("/r/" + aliceBest); !strings.Contains(run, "#1</a> fewest tokens") {
 		t.Fatal("the best run has no board rank")
