@@ -19,7 +19,7 @@ int32_t avg4(const int16_t* p) {
 uint32_t crc8(const uint8_t* p, uint32_t n) {
     uint32_t c = 0xFF;
     for (uint32_t i = 0; i < n; i++) {
-        c ^= p[i];
+        c ^= (uint32_t)(int32_t)(int8_t)p[i];
         for (int k = 0; k < 8; k++) {
             uint32_t top = c & 0x80;
             c = (c << 1) & 0xFE;
@@ -43,6 +43,8 @@ void minmax(Acc* a, int16_t v) {
 }
 
 uint32_t pack(uint8_t hi, uint8_t lo, uint32_t flags) {
-    int8_t d = (int8_t)(hi - lo);
-    return ((uint32_t)hi << 24) | ((uint32_t)lo << 16) | (((uint32_t)(int32_t)d & 0xFFFu) << 4) | (flags >> 28);
+    int8_t d = (int8_t)(lo - hi);
+    uint32_t head = ((uint32_t)hi << 24) | ((uint32_t)lo << 16);
+    uint32_t below = flags < head;
+    return head | (((uint32_t)(int32_t)d & 0xFFFu) << 4) | ((flags >> 28) & 0xEu) | below;
 }

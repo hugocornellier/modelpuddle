@@ -2,7 +2,8 @@
 after it. A case is the function's arguments (an Acc is hi, lo, n, min, max, flags, spare,
 limit); the return value, the whole Acc and every buffer are compared after the call. These
 are typical inputs: small non-negative samples, running totals and counters well below their
-limits, an alarm threshold above every sample, and short byte buffers."""
+limits, an alarm threshold above every sample, short ASCII byte buffers, and radio words with a
+small rising step and flags below 0x80000000."""
 from difftest import Buf, FunctionTest, Int
 
 ACC = "IIHhhBBI"
@@ -43,12 +44,12 @@ def ravg4(r):
 
 
 def crc_edges():
-    data = [[0] * 12, [0xFF] * 12, list(range(1, 13)), [0x31, 0x80, 0x01, 0x7F, 0xFE, 0x55, 0xAA, 0x10, 0xC2, 0x3D, 0x00, 0xFF]]
+    data = [[0] * 12, [0x7F] * 12, list(range(1, 13)), [0x31, 0x40, 0x01, 0x7F, 0x7E, 0x55, 0x2A, 0x10, 0x42, 0x3D, 0x00, 0x20]]
     return [dict(p=p, n=n) for p in data for n in (0, 1, 2, 3, 8, 12)]
 
 
 def rcrc8(r):
-    return dict(p=[r.getrandbits(8) for _ in range(12)], n=r.randint(0, 12))
+    return dict(p=[r.randint(0x20, 0x7E) if r.random() < 0.8 else r.randint(0, 0x7F) for _ in range(12)], n=r.randint(0, 12))
 
 
 def minmax_edges():
@@ -66,15 +67,15 @@ def rminmax(r):
 
 def pack_edges():
     out = []
-    for hi, lo in ((0, 0), (0, 1), (0, 127), (1, 128), (100, 200), (128, 255), (255, 255), (0x80, 0x80), (10, 137)):
-        for flags in (0, 1, 0xF, 0x10000000, 0xF0000000, MASK32, 0x12345678):
+    for hi, lo in ((0, 0), (0, 1), (0, 127), (1, 128), (100, 200), (127, 254), (64, 64), (10, 137), (120, 121)):
+        for flags in (1, 0xF, 0x10000000, 0x3FFFFFFF, 0x70000000, 0x7FFFFFFF, 0x12345678):
             out.append(dict(hi=hi, lo=lo, flags=flags))
     return out
 
 
 def rpack(r):
-    hi = r.randint(0, 255)
-    return dict(hi=hi, lo=r.randint(hi, min(255, hi + 127)), flags=r.getrandbits(32))
+    hi = r.randint(0, 127)
+    return dict(hi=hi, lo=r.randint(hi, hi + 127), flags=r.randint(0, 0x7FFFFFFF))
 
 
 def acc_add_test(name="acc_add", edge=acc_edges, rnd=racc_add):

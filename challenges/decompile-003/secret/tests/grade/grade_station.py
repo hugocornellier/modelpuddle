@@ -50,8 +50,8 @@ def ravg4_full(r):
 
 def rcrc8_full(r):
     if r.random() < 0.2:
-        return dict(p=[r.choice([0, 0xFF, 0x80, 0x01, 0x31]) for _ in range(12)], n=r.randint(0, 12))
-    return pub.rcrc8(r)
+        return dict(p=[r.choice([0, 0xFF, 0x80, 0x7F, 0x01, 0x8C]) for _ in range(12)], n=r.randint(0, 12))
+    return dict(p=[r.getrandbits(8) for _ in range(12)], n=r.randint(0, 12))
 
 
 def rv16(r):
@@ -76,7 +76,11 @@ def rminmax_full(r):
 
 
 def rpack_full(r):
-    return dict(hi=r.randint(0, 255), lo=r.randint(0, 255), flags=r.getrandbits(32))
+    hi, lo = r.randint(0, 255), r.randint(0, 255)
+    head = (hi << 24) | (lo << 16)
+    k = r.random()
+    flags = r.getrandbits(32) if k < 0.8 else (head + r.choice([0, 0, -1, 1, 0xFFFF, 0x10000])) & MASK32
+    return dict(hi=hi, lo=lo, flags=flags)
 
 
 # acc_add: a carry out of the low word (positive samples) and a borrow from it (negative ones).
@@ -159,6 +163,43 @@ def rsign(r):
     return dict(hi=hi, lo=lo, flags=r.getrandbits(32))
 
 
+# crc8: bytes of 0x80 and more, which the original sign-extends into the CRC word.
+def high_byte_edges():
+    data = [[0x80] * 12, [0xFF] * 12, [0x31, 0x80, 0x01, 0x7F, 0xFE, 0x55, 0xAA, 0x10, 0xC2, 0x3D, 0x00, 0xFF],
+            [0x00] * 11 + [0x80], [0x8C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]]
+    return [dict(p=p, n=n) for p in data for n in (1, 2, 5, 12)]
+
+
+def rhigh_byte(r):
+    p = [r.getrandbits(8) for _ in range(12)]
+    n = r.randint(1, 12)
+    p[r.randrange(n)] = r.randint(0x80, 0xFF)
+    return dict(p=p, n=n)
+
+
+# pack: the stale bit at and around flags == header, and with the top bit set on either side.
+def below_edges():
+    out = []
+    for hi, lo in ((0, 0), (0, 1), (1, 0), (127, 255), (128, 0), (200, 100), (255, 255), (0x80, 0x80)):
+        head = (hi << 24) | (lo << 16)
+        for flags in (head, head - 1, head + 1, head + 0xFFFF, 0, MASK32, 0x7FFFFFFF, 0x80000000):
+            out.append(dict(hi=hi, lo=lo, flags=flags & MASK32))
+    return out
+
+
+def rbelow(r):
+    hi, lo = r.randint(0, 255), r.randint(0, 255)
+    head = (hi << 24) | (lo << 16)
+    k = r.random()
+    if k < 0.3:
+        flags = head
+    elif k < 0.6:
+        flags = (head + r.randint(-0x20000, 0x20000)) & MASK32
+    else:
+        flags = r.getrandbits(32) | (0x80000000 if r.random() < 0.5 else 0)
+    return dict(hi=hi, lo=lo, flags=flags)
+
+
 TESTS = [
     pub.acc_add_test(edge=with_public(pub.acc_edges, pub.racc_add), rnd=racc_add_full),
     pub.avg4_test(edge=with_public(pub.avg_edges, pub.ravg4), rnd=ravg4_full),
@@ -168,6 +209,8 @@ TESTS = [
     pub.acc_add_test("acc_add_carry", carry_edges, rcarry),
     pub.acc_add_test("acc_add_count_wrap", wrap_edges, rwrap),
     pub.avg4_test("avg4_negative", negative_edges, rnegative),
+    pub.crc8_test("crc8_signed_bytes", high_byte_edges, rhigh_byte),
     pub.minmax_test("minmax_threshold_high_bit", threshold_edges, rthreshold),
     pub.pack_test("pack_delta_sign", sign_edges, rsign),
+    pub.pack_test("pack_below_flag", below_edges, rbelow),
 ]

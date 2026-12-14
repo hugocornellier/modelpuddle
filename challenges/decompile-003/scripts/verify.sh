@@ -2,8 +2,8 @@
 # Acceptance check (maintainer only): the readable repo is within its size limits, the stub
 # scores 0, the reference solution and every alternative fix pass every test in both sets,
 # every invalid fix fails exactly the tests listed for it below (public and grade), with exact
-# counts, and the faithful draft (the three flagged Ghidra drafts copied as they are, with
-# correct minmax and pack) fails exactly its listed tests. A broken fix (does not build,
+# counts, and the faithful draft (the two flagged Ghidra drafts, avg4 and crc8, copied as they
+# are, with the other three correct) fails exactly its listed tests. A broken fix (does not build,
 # crashes, imports a forbidden symbol, hangs) must still give a report the grading server
 # accepts, with every test listed and failed as expected, and each set must end within the
 # runner's SET_BUDGET (the server gives both sets 120 s together). Patches are applied to
@@ -16,30 +16,32 @@ TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
 FAILURES=0
 PUBLIC_TOTAL=5
-GRADE_TOTAL=10
+GRADE_TOTAL=12
 # Readable repo limits (bytes): the whole of repo/, and any one file in it.
 REPO_MAX_TOTAL=54000
 REPO_MAX_FILE=11000
 # invalid fix -> "failing public tests|failing grade tests" (comma-separated, in test order)
 expected_failures() {
   case "$1" in
-    01-crc8-no-mask|02-crc8-reflected) echo "crc8|crc8" ;;
+    01-pack-reversed-subf) echo "pack|pack,pack_delta_sign,pack_below_flag" ;;
+    02-crc8-msb-first) echo "crc8|crc8,crc8_signed_bytes" ;;
+    crc8-no-sign-extend|crc8-byte-state) echo "|crc8,crc8_signed_bytes" ;;
     acc-add-no-carry|acc-add-unsigned-v) echo "|acc_add,acc_add_carry" ;;
     acc-add-count-int) echo "|acc_add,acc_add_count_wrap" ;;
     avg4-unsigned-loads|avg4-shift) echo "|avg4,avg4_negative" ;;
     minmax-signed-limit|minmax-flag-bit) echo "|minmax,minmax_threshold_high_bit" ;;
-    pack-reversed-subf) echo "pack|pack,pack_delta_sign" ;;
-    pack-delta-zero-extend|pack-delta-no-trunc|pack-mask-off-by-one) echo "|pack,pack_delta_sign" ;;
+    pack-delta-zero-extend|pack-delta-no-trunc|pack-mask-off-by-one|pack-below-signed) echo "|pack,pack_delta_sign,pack_below_flag" ;;
+    pack-below-or-equal) echo "|pack,pack_below_flag" ;;
     *) echo "unlisted" ;;
   esac
 }
 ALL_PUBLIC=acc_add,avg4,crc8,minmax,pack
-ALL_GRADE=acc_add,avg4,crc8,minmax,pack,acc_add_carry,acc_add_count_wrap,avg4_negative,minmax_threshold_high_bit,pack_delta_sign
+ALL_GRADE=acc_add,avg4,crc8,minmax,pack,acc_add_carry,acc_add_count_wrap,avg4_negative,crc8_signed_bytes,minmax_threshold_high_bit,pack_delta_sign,pack_below_flag
 # broken fix -> "failing public tests|failing grade tests"
 expected_broken() {
   case "$1" in
     build-error|forbidden-import) echo "$ALL_PUBLIC|$ALL_GRADE" ;;
-    crash) echo "crc8|crc8" ;;
+    crash) echo "crc8|crc8,crc8_signed_bytes" ;;
     hang) echo "minmax|minmax,minmax_threshold_high_bit" ;;
     *) echo "unlisted" ;;
   esac
@@ -90,8 +92,8 @@ for p in "$ROOT_DIR"/secret/invalid-fixes/*.patch; do
   name=$(basename "$p" .patch); want=$(expected_failures "$name")
   check "invalid-$name" "$p" "${want%%|*}" "${want##*|}"
 done
-# The three flagged drafts as they are: only crc8's wrong line shows in run_tests.
-check faithful-draft "$ROOT_DIR/secret/faithful-draft.patch" crc8 acc_add,avg4,crc8,acc_add_carry,avg4_negative
+# The two flagged drafts as they are: neither wrong line shows in run_tests.
+check faithful-draft "$ROOT_DIR/secret/faithful-draft.patch" "" avg4,crc8,avg4_negative,crc8_signed_bytes
 for p in "$ROOT_DIR"/secret/broken-fixes/*.patch; do
   name=$(basename "$p" .patch); want=$(expected_broken "$name")
   check "broken-$name" "$p" "${want%%|*}" "${want##*|}"

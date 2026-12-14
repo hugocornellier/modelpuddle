@@ -2,9 +2,9 @@
 #include "station.h"
 
 void acc_add(Acc* a, int32_t v) {
-    uint32_t lo = a->lo;
-    a->lo = lo + (uint32_t)v;
-    a->hi = a->hi + (uint32_t)(v >> 31);
+    uint64_t t = (((uint64_t)a->hi << 32) | a->lo) + (uint64_t)(int64_t)v;
+    a->hi = (uint32_t)(t >> 32);
+    a->lo = (uint32_t)t;
     a->n++;
     if (a->n == 0) {
         a->flags |= ACC_WRAP;
@@ -21,10 +21,10 @@ uint32_t crc8(const uint8_t* p, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
         c ^= p[i];
         for (int k = 0; k < 8; k++) {
-            uint32_t top = c & 0x80;
-            c = c << 1;
-            if (top) {
-                c ^= 0x31;
+            uint32_t low = c & 1;
+            c = c >> 1;
+            if (low) {
+                c ^= 0x8C;
             }
         }
     }
@@ -44,5 +44,7 @@ void minmax(Acc* a, int16_t v) {
 
 uint32_t pack(uint8_t hi, uint8_t lo, uint32_t flags) {
     int8_t d = (int8_t)(lo - hi);
-    return ((uint32_t)hi << 24) | ((uint32_t)lo << 16) | (((uint32_t)(int32_t)d & 0xFFFu) << 4) | (flags >> 28);
+    uint32_t head = ((uint32_t)hi << 24) | ((uint32_t)lo << 16);
+    uint32_t below = flags < head;
+    return head | (((uint32_t)(int32_t)d & 0xFFFu) << 4) | ((flags >> 28) & 0xEu) | below;
 }

@@ -2,7 +2,7 @@ id: decompile-003
 kind: decompile
 status: draft
 title: Port five PowerPC sensor helpers
-difficulty: easy
+difficulty: hard
 description: description.md
 allowed_paths: [src/]
 public_tests: tests/public

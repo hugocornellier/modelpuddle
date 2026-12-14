@@ -36,14 +36,16 @@ int32_t avg4(const int16_t *p) {
     return s / 4;
 }
 
-/* CRC-8, polynomial 0x31, initial value 0xFF, most significant bit first. */
+/* CRC-8, polynomial 0x31 taken least significant bit first (0x8C), initial value 0xFF. A quirk
+ * of the original: each byte is sign-extended into the 32-bit CRC word, so a byte of 0x80 or more
+ * brings set bits in above bit 7, and the right shifts walk them down into the result. */
 uint32_t crc8(const uint8_t *p, uint32_t n) {
-    uint8_t c = 0xFF;
+    uint32_t c = 0xFF;
     for (uint32_t i = 0; i < n; i++) {
-        c ^= p[i];
+        c ^= (uint32_t)(int32_t)(int8_t)p[i];
         int k = 8;
         do {
-            c = (c & 0x80) ? (uint8_t)((c << 1) ^ 0x31) : (uint8_t)(c << 1);
+            c = (c & 1) ? (c >> 1) ^ 0x8C : c >> 1;
         } while (--k);
     }
     return c;
@@ -63,8 +65,12 @@ void minmax(Acc *a, int16_t v) {
 }
 
 /* Radio word: hi in bits 31-24, lo in 23-16, the signed 8-bit step lo - hi sign-extended to
- * 12 bits in 15-4, and the top four bits of flags in 3-0. */
+ * 12 bits in 15-4, the top three bits of flags in 3-1, and in bit 0 a "stale" bit: set when
+ * flags, taken as unsigned, is below the header (hi and lo in the top half, low half zero).
+ * The stale bit is the borrow of a 64-bit subtraction, which clang emits as subfc + subfze. */
 uint32_t pack(uint8_t hi, uint8_t lo, uint32_t flags) {
     int8_t d = (int8_t)(lo - hi);
-    return ((uint32_t)hi << 24) | ((uint32_t)lo << 16) | (((uint32_t)(int32_t)d & 0xFFFu) << 4) | (flags >> 28);
+    uint32_t head = ((uint32_t)hi << 24) | ((uint32_t)lo << 16);
+    uint32_t borrow = (uint32_t)(((uint64_t)flags - head) >> 32);
+    return head | (((uint32_t)(int32_t)d & 0xFFFu) << 4) | ((flags >> 29) << 1) | (borrow & 1);
 }
