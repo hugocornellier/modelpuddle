@@ -15,7 +15,7 @@ func TestBench031ChangesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := ForBench(Overrides{})
+	c, err := ForChallenge("0.3.1-dev", Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}

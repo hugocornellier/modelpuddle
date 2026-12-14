@@ -322,10 +322,11 @@ func (c *Client) ResolveThink() error {
 }
 
 // ReplyCap is the num_predict of this run's requests: the harness cap, raised to
-// harness.ThinkReplyCap when thinking is on (or was seen, see ThinkingSeen).
+// the harness's think cap (Config.ThinkCap) when thinking is on (or was seen, see
+// ThinkingSeen).
 func (c *Client) ReplyCap() int {
-	if (c.Think || c.ThinkingSeen) && c.Config.NumPredict < harness.ThinkReplyCap {
-		return harness.ThinkReplyCap
+	if think := c.Config.ThinkCap(); (c.Think || c.ThinkingSeen) && c.Config.NumPredict < think {
+		return think
 	}
 	return c.Config.NumPredict
 }
@@ -361,14 +362,24 @@ func (c *Client) thinkValue() *api.ThinkValue {
 }
 
 func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, error) {
+	return c.request(messages, c.Config.Tools, c.ReplyCap())
+}
+
+// SummaryRequest is a context compaction's summary request (bench harness 0.3.2-dev on): the
+// run's sampler, window and thinking, no tools, and its own reply cap.
+func (c *Client) SummaryRequest(messages []api.Message, replyCap int) (*api.ChatRequest, string, error) {
+	return c.request(messages, nil, replyCap)
+}
+
+func (c *Client) request(messages []api.Message, tools api.Tools, replyCap int) (*api.ChatRequest, string, error) {
 	opts := map[string]any{}
 	for k, v := range c.EffectiveSampler() {
 		opts[k] = v
 	}
 	opts["num_ctx"] = c.Config.NumCtx
-	opts["num_predict"] = c.ReplyCap()
+	opts["num_predict"] = replyCap
 	stream := true
-	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: c.Config.Tools, Options: opts, Think: c.thinkValue()}
+	req := &api.ChatRequest{Model: c.Model, Messages: messages, Stream: &stream, Tools: tools, Options: opts, Think: c.thinkValue()}
 	if c.Config.EnforceContextWindow {
 		// The engine must neither drop old messages nor shift the window mid-reply: a full
 		// window ends the run instead (see agent.ErrContextFull).

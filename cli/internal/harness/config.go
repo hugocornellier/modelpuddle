@@ -49,6 +49,10 @@ type Config struct {
 	// tool.result's error_kind on a failed call, and run.start's engine_managed and runner
 	// on a bench run.
 	RunRecords bool `json:"run_records,omitempty"`
+	// ThinkReplyCap (harness 0.3.2-dev on) is the reply cap (num_predict) of a run with
+	// thinking on, because thinking tokens count toward it. 0 (older harnesses) means
+	// LegacyThinkReplyCap. See ThinkCap.
+	ThinkReplyCap int `json:"think_reply_cap,omitempty"`
 	// Bench holds the frozen rules of autonomous benchmark runs; only bench harnesses set it.
 	Bench *BenchRules `json:"bench,omitempty"`
 }
@@ -87,6 +91,79 @@ type BenchRules struct {
 	// result when the same call (tool name and arguments) has failed with the same error
 	// Count times in a row. Nil on older harnesses.
 	RepeatFailure *RepeatFailureRules `json:"repeat_failure,omitempty"`
+	// Compaction (bench harness 0.3.2-dev on) makes room in the context window when it is
+	// nearly full instead of ending the run: old tool output is dropped first, then the older
+	// conversation is summarized. Nil on older harnesses, whose runs end at a full window.
+	Compaction *CompactionRules `json:"compaction,omitempty"`
+}
+
+// CompactionRules are the frozen settings of context compaction. The server holds the same
+// values (server/bench.go) and checks every context.compact event against them.
+type CompactionRules struct {
+	// ThresholdPercent: before a request, the run compacts when the conversation fills this
+	// percent of num_ctx (the last reply's prompt plus reply, or the estimate of the
+	// messages about to be sent when that is larger).
+	ThresholdPercent int `json:"threshold_percent"`
+	// TargetPercent: compaction stops dropping once the estimate is under this percent.
+	TargetPercent int `json:"target_percent"`
+	// KeepToolResults is how many of the most recent tool results stay intact.
+	KeepToolResults int `json:"keep_tool_results"`
+	// MaxCompactions is how many compactions one run may make (attempt 1 and its repair
+	// round together); after that a full window ends the run as before.
+	MaxCompactions int `json:"max_compactions"`
+	// Stub replaces a dropped tool result; {{bytes}} is the size of what it replaced.
+	Stub string `json:"stub"`
+	// SummaryPrompt is the request for a summary when dropping old output is not enough.
+	SummaryPrompt string `json:"summary_prompt"`
+	// SummaryReplyCap is the summary request's num_predict.
+	SummaryReplyCap int `json:"summary_reply_cap"`
+	// SummaryKeepReplies is how many of the most recent replies (each with what followed
+	// it) stay intact after the summary.
+	SummaryKeepReplies int `json:"summary_keep_replies"`
+	// SummaryIntro opens the message that carries the summary.
+	SummaryIntro string `json:"summary_intro"`
+	// Notice is sent after a reply that filled the window was dropped to compact; {{window}}
+	// is the window ("64K").
+	Notice string `json:"notice"`
+}
+
+// CompactionBytes and CompactionWindow are the placeholders of CompactionRules' texts.
+const (
+	CompactionBytes  = "{{bytes}}"
+	CompactionWindow = "{{window}}"
+)
+
+// StubText is the stub for a dropped tool result of n bytes.
+func (r CompactionRules) StubText(n int) string {
+	return strings.ReplaceAll(r.Stub, CompactionBytes, fmt.Sprint(n))
+}
+
+// IsStub says whether a tool result is already a stub, so that a later compaction never
+// stubs a stub (and loses the size of the output it stands for).
+func (r CompactionRules) IsStub(s string) bool {
+	pre, post, ok := strings.Cut(r.Stub, CompactionBytes)
+	if !ok || len(s) <= len(pre)+len(post) || !strings.HasPrefix(s, pre) || !strings.HasSuffix(s, post) {
+		return false
+	}
+	for _, c := range s[len(pre) : len(s)-len(post)] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// NoticeText is the notice after a dropped window-filling reply, for a window of numCtx.
+func (r CompactionRules) NoticeText(numCtx int) string {
+	return strings.ReplaceAll(r.Notice, CompactionWindow, Tokens(numCtx))
+}
+
+// validCompaction: no rules, or a threshold above the target, at least one kept result and
+// one compaction, a stub with its placeholder, a summary prompt, cap and intro, and a notice.
+func validCompaction(r *CompactionRules) bool {
+	return r == nil || r.TargetPercent > 0 && r.ThresholdPercent > r.TargetPercent && r.ThresholdPercent < 100 &&
+		r.KeepToolResults >= 1 && r.MaxCompactions >= 1 && strings.Contains(r.Stub, CompactionBytes) &&
+		r.SummaryPrompt != "" && r.SummaryReplyCap > 0 && r.SummaryKeepReplies >= 1 && r.SummaryIntro != "" && r.Notice != ""
 }
 
 // RepeatFailureRules are the frozen texts of the repeated-failure notice. The server holds the
@@ -199,7 +276,10 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // 0.3.1-dev adds a notice when the same tool call fails the same way 3 times in a row
 // (RepeatFailure), reads "/workspace/..." paths as workspace paths (WorkspaceAlias), and
 // calls the task "Ticket", as the presets do, where the system prompt said "Problem".
-const BenchVersion = "0.3.1-dev"
+// 0.3.2-dev raises the reply cap of a thinking run from 8,192 to 32,768 tokens
+// (ThinkReplyCap) and compacts the conversation when it nearly fills the window
+// (Compaction) instead of ending the run there.
+const BenchVersion = "0.3.2-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {
@@ -225,6 +305,9 @@ func ForBench(o Overrides) (Config, error) {
 	}
 	if !validRepeat(c.Bench.RepeatFailure) {
 		return Config{}, fmt.Errorf("harness %s has incomplete repeat_failure rules", c.Version)
+	}
+	if !validCompaction(c.Bench.Compaction) || c.ThinkReplyCap < 0 {
+		return Config{}, fmt.Errorf("harness %s has incomplete compaction rules or a bad think_reply_cap", c.Version)
 	}
 	if !validAlias(c.WorkspaceAlias) {
 		return Config{}, fmt.Errorf("harness %s has an invalid workspace_alias %q", c.Version, c.WorkspaceAlias)
@@ -352,9 +435,19 @@ const (
 	ThinkOff  ThinkSetting = "off"
 )
 
-// ThinkReplyCap is the reply cap (num_predict) of a run with thinking on, because thinking
-// tokens count toward it; with thinking off the harness config's own cap applies.
+// ThinkReplyCap is the reply cap (num_predict) of a run with thinking on under a harness
+// without its own think_reply_cap (every harness before 0.3.2-dev), because thinking tokens
+// count toward it; with thinking off the harness config's own cap applies.
 const ThinkReplyCap = 8192
+
+// ThinkCap is the config's reply cap for a run with thinking on: its think_reply_cap, or
+// ThinkReplyCap when it has none.
+func (c Config) ThinkCap() int {
+	if c.ThinkReplyCap > 0 {
+		return c.ThinkReplyCap
+	}
+	return ThinkReplyCap
+}
 
 // ParseThink reads a setting as typed or saved: empty means auto; true/false are accepted.
 func ParseThink(s string) (ThinkSetting, error) {

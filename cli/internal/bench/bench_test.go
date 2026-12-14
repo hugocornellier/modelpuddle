@@ -230,6 +230,10 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	}
 }
 
+// benchThinkCap is the bench harness's reply cap for a thinking run (think_reply_cap,
+// 32,768 from 0.3.2-dev; 8,192 before).
+const benchThinkCap = 32768
+
 // A model without the thinking capability runs with think false; if it thinks anyway the
 // run is recorded as a thinking run, so no upload pairs think false with thinking text.
 func TestBenchRunThatThinksAnywayRecordsThinkTrue(t *testing.T) {
@@ -244,12 +248,12 @@ func TestBenchRunThatThinksAnywayRecordsThinkTrue(t *testing.T) {
 	if line.Reason != "done" || !line.Solved {
 		t.Fatalf("line: %+v", line)
 	}
-	if first, later := f.options[0]["num_predict"], f.options[1]["num_predict"]; first != float64(2048) || later != float64(harness.ThinkReplyCap) {
+	if first, later := f.options[0]["num_predict"], f.options[1]["num_predict"]; first != float64(2048) || later != float64(benchThinkCap) {
 		t.Fatalf("num_predict: first %v, later %v", first, later)
 	}
 	evs := events(t, line.RunDir)
 	start := evs[1]
-	if start["event"] != "run.start" || start["think"] != true || start["think_setting"] != "auto" || start["think_seen"] != true || start["reply_cap"] != float64(harness.ThinkReplyCap) {
+	if start["event"] != "run.start" || start["think"] != true || start["think_setting"] != "auto" || start["think_seen"] != true || start["reply_cap"] != float64(benchThinkCap) {
 		t.Fatalf("run.start: %v", start)
 	}
 	thinking := 0
@@ -276,10 +280,10 @@ func TestBenchRunAtAnEffortLevel(t *testing.T) {
 		on                          bool
 		cap                         float64
 	}{
-		{"low", `"low"`, "low", "high", true, harness.ThinkReplyCap},
-		{"high", `"high"`, "high", "high", true, harness.ThinkReplyCap},
+		{"low", `"low"`, "low", "high", true, benchThinkCap},
+		{"high", `"high"`, "high", "high", true, benchThinkCap},
 		{"off", `false`, "off", "high", false, 2048},
-		{"", `true`, "auto", "", true, harness.ThinkReplyCap},
+		{"", `true`, "auto", "", true, benchThinkCap},
 	} {
 		f := newFakeOllama(t, func(i int) string {
 			return []string{readCall, fixCall, testCall, stopReply}[min(i, 4)-1]
