@@ -163,8 +163,8 @@ func TestOverallScores(t *testing.T) {
 }
 
 // /model/<name>: found by its tag with ':' as is or escaped and with '/' in it, 404 for an
-// unknown or freestyle-only model, the overall board with its row marked, and links to the
-// profile from the boards, /bench, the home page and the run page.
+// unknown or freestyle-only model, no overall board of its own, and links to the profile from
+// the boards, /bench, the home page and the run page.
 func TestModelProfilePage(t *testing.T) {
 	env := newBenchEnv(t)
 	fix, almost := []byte(fixPatch), []byte(almostPatch)
@@ -181,22 +181,27 @@ func TestModelProfilePage(t *testing.T) {
 		// and 19.6 TFLOP (no peak memory): 0.828, so 75 × 0.9828 = 73.71.
 		// abc-001 1/1 and abc-002 1/2: (1 + 0.5)/2 = 75.
 		`<dt>Leaderboard rank</dt><dd class="big"><a href="/about#provisional">provisional</a></dd></div>`,
-		`<tr class="current-model" aria-current="true"><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-badge c4" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></small>`,
-		`<td class="model-name"><span class="model-line"><span class="model-badge c12 monogram" title="m (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`,
 		`<dd class="big">2/3</dd>`,
 		`<a class="mono cid" href="/c/abc-002">abc-002</a><small>Fix it abc-002</small></td><td><span class="token-value mono">1/2</span>`,
 		`<dd class="big">16K to 64K tokens</dd>`,
 		`href="/r/` + first + `"`, `href="/r/` + failed + `"`,
-		"<p>Provisional models are not yet run on every challenge, or have fewer than 3 runs on one. They come after the ranked models.</p>",
-		"<p>Score: the share of runs solved, averaged over the challenges, comes first. Each challenge counts the same. A task solved on the first try counts 1, solved after the one repair counts 0.75.</p>",
-		"<p>Then speed, compute and peak memory move it by up to 10%, each counting a third. So models that solve as much are ordered by how efficient they are. The top Score is 99.99.</p>",
-		`<p class="info-more"><a href="/about#scoring">Full details</a></p>`,
-		`<dt>Strongest</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd></div>`,
-		`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd></div>`,
 		`<td class="mono">not checked</td><td class="mono">0</td><td class="mono">cap hit</td>`,
 		// qwen3.5:9b is in model_params.json, so its runs carry compute from ingest.
 		"<th>Least compute</th>", `<p>Least compute: the fewest <a href="/about#compute">nominal FLOPs</a> of a solved run.</p>`,
 		`<br><a href="/c/abc-001?sort=compute">#1 of 1</a> <span class="muted">least compute</span><br><a href="/c/abc-001?sort=tokens">#1 of 2</a> <span class="muted">fewest tokens</span>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("profile lacks %q", want)
+		}
+	}
+	// The overall board is on /leaderboard, not on the profile (Hugo, Dec 13).
+	for _, want := range []string{
+		`<tr><td><span class="muted" title="provisional: only 1 run on abc-001, only 2 runs on abc-002">prov.</span></td><td class="model-name"><span class="model-line"><span class="model-badge c4" title="Qwen (Alibaba)" aria-hidden="true"><img src="/static/logos/qwen-color.svg" alt=""></span><a class="model-link" href="/model/qwen3.5:9b"><span>qwen3.5:9b</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, only 2 runs on <span class="cid">abc-002</span></small>`,
+		`<td class="model-name"><span class="model-line"><span class="model-badge c12 monogram" title="m (maker not listed)" aria-hidden="true">M</span><a class="model-link" href="/model/hf.co/org/m:q4"><span>hf.co/org/m:q4</span></a></span><small class="provisional">provisional: only 1 run on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`,
+		"<p>Provisional models are not yet run on every challenge, or have fewer than 3 runs on one. They come after the ranked models.</p>",
+		"<p>Score: the share of runs solved, averaged over the challenges, comes first. Each challenge counts the same. A task solved on the first try counts 1, solved after the one repair counts 0.75.</p>",
+		"<p>Then speed, compute and peak memory move it by up to 10%, each counting a third. So models that solve as much are ordered by how efficient they are. The top Score is 99.99.</p>",
+		`<p class="info-more"><a href="/about#scoring">Full details</a></p>`,
 		`<th title="solve rate (per-challenge average, each challenge weighs the same; a solve after the repair round counts 0.75) first; speed, compute and peak memory move it by up to 10%; max 99.99">Score</th><th>Solved</th><th title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run (part of the Score&#39;s efficiency)">Speed</th><th title="typical compute per solve, averaged per challenge: the geometric mean over challenges of each challenge&#39;s median solved run, in nominal compute (2 × active parameters × tokens; part of the Score&#39;s efficiency)">Compute</th><th title="the most memory the loaded model held (weights, context cache and buffers), as the engine reports it at the bench context length; a machine needs some headroom above it">Peak memory</th></tr>`,
 		// qwen3.5:9b: 2 × 8.95B active × 1,000 and 1,200 tokens, typical 19.6 TFLOP shown as 20,
 		// with no "~" and no rating line. hf.co/org/m:q4 has no parameter count.
@@ -204,12 +209,15 @@ func TestModelProfilePage(t *testing.T) {
 		`<td class="mono"><span class="muted">no quiet run</span></td><td class="mono"><span class="muted" title="active parameter count unknown, so the model's compute cannot be worked out">n/a, size unknown</span></td>`,
 		"<p>n/a, size unknown: no official active parameter count is known for the model. So it has no compute figure, and its efficiency uses speed and peak memory only.</p>",
 	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("profile lacks %q", want)
+		if !strings.Contains(env.get("/leaderboard"), want) {
+			t.Errorf("/leaderboard lacks %q", want)
+		}
+		if strings.Contains(page, want) {
+			t.Errorf("the profile still has the board's %q", want)
 		}
 	}
-	// The overview is nine label and value tiles at most (Hugo, 2026-12-13), with no line under
-	// any value. qwen3.5:9b has no verified release date, so it has no Released tile.
+	// The overview is six label and value tiles at most (Hugo, Dec 13), with no line under any
+	// value. qwen3.5:9b has no verified release date, so it has no Released tile.
 	overview := page[strings.Index(page, `<dl class="summary-grid overview-grid">`):]
 	overview = overview[:strings.Index(overview, "</dl>")]
 	for _, gone := range []string{"Peak memory", "Engine", "Thinking", "First try", "Nudges", "v2 place", "Overall place", " of 2", "score-summary", "<small", "Released", "<dd>"} {
@@ -221,7 +229,7 @@ func TestModelProfilePage(t *testing.T) {
 	for _, part := range strings.Split(overview, "<dt>")[1:] {
 		labels = append(labels, part[:strings.Index(part, "</dt>")])
 	}
-	if got := strings.Join(labels, ","); got != "Leaderboard rank,Solved,Parameters,Size on disk,Context window,Family,Strongest,Weakest" {
+	if got := strings.Join(labels, ","); got != "Leaderboard rank,Solved,Parameters,Size on disk,Context window" {
 		t.Errorf("overview tiles: %s", got)
 	}
 	// Run history groups by challenge, newest first within one.

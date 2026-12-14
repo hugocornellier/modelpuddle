@@ -82,7 +82,7 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 			csrf = a.csrf(w, r)
 		}
 	}
-	t := template.Must(template.New("page").Funcs(pageFuncs).Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}{{define "overall"}}` + overallBody + `{{end}}{{define "unranked"}}` + unrankedBody + `{{end}}{{define "pick"}}` + pickBody + `{{end}}` + scoreDefs + roundNote))
+	t := template.Must(template.New("page").Funcs(pageFuncs).Parse(shell + `{{define "body"}}` + body + `{{end}}{{define "leaderboard"}}` + leaderboardBody + `{{end}}{{define "overall"}}` + overallBody + `{{end}}{{define "unranked"}}` + unrankedBody + `{{end}}` + scoreDefs + roundNote + historyDefs))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	path := r.URL.Path
 	current := map[string]bool{

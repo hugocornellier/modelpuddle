@@ -428,8 +428,8 @@ func TestHomeBoardListsOnlyV2CompleteModels(t *testing.T) {
 		t.Fatalf("/api/rounds home_board: %v %q", e, api.HomeBoard)
 	}
 	beta := env.get("/model/beta")
-	if !strings.Contains(overallSection(beta), "<span>beta</span>") || !strings.Contains(beta, `<span class="rank-hash">#</span><span class="rank-num">2</span></dd>`) || !strings.Contains(beta, "<dt>Qualifying place</dt>") {
-		t.Errorf("beta's profile keeps its row on the whole board and its qualifying place: %s", beta[strings.Index(beta, "place</dt>"):][:300])
+	if strings.Contains(beta, `id="overall"`) || !strings.Contains(beta, `<span class="rank-hash">#</span><span class="rank-num">2</span></dd>`) || !strings.Contains(beta, "<dt>Qualifying place</dt>") {
+		t.Errorf("beta's profile has no board and keeps its qualifying place: %s", beta[strings.Index(beta, "place</dt>"):][:300])
 	}
 
 	env.runs("beta", "n-001", 3, 3)

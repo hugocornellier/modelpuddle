@@ -34,7 +34,7 @@ func TestExplanationsFoldedInInfoTips(t *testing.T) {
 		{"/c/abc-001", "How this board works", "<p>Fastest ranks by inference time, which depends on the hardware."},
 		{"/c/abc-001?sort=compute", "How this board works", "<p>Least compute ranks by "},
 		{"/c/abc-001?preset=minimal", "How this board works", "<p>One row per model, ranked by Score"},
-		{"/model/solid", "How scoring works", "So models that solve as much are ordered by how efficient they are."},
+		{"/leaderboard", "How scoring works", "So models that solve as much are ordered by how efficient they are."},
 		{"/model/solid", "What the columns mean", "<p>Best time: the fastest solved run on a "},
 	} {
 		page := env.get(tc.path)

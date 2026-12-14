@@ -51,11 +51,13 @@ func TestModelDisplayNamePages(t *testing.T) {
 		"<title>KAT-Coder-V2.5-Dev · ModelPuddle</title>",
 		"<h1>KAT-Coder-V2.5-Dev</h1>",
 		`<small>Ollama tag: <span class="mono">` + katTag + `</span></small></p>`,
-		`<a class="model-link" ` + link + `>` + cell + `</a>`,
 	} {
 		if !strings.Contains(profile, want) {
 			t.Errorf("profile lacks %q", want)
 		}
+	}
+	if !strings.Contains(env.get("/leaderboard"), `<a class="model-link" `+link+`>`+cell+`</a>`) {
+		t.Error("/leaderboard lacks the display name linked to the profile")
 	}
 	board := env.get("/c/abc-001")
 	for _, want := range []string{

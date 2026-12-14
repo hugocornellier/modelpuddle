@@ -143,7 +143,7 @@ func TestModelFilteredRecordHistory(t *testing.T) {
 }
 
 // Small fixes from the round 16 review: the Fewest tokens explainer, phone size tabs that wrap,
-// tie wording, the sampler kept whole, a timed-out empty reply, the compute rank's reason and
+// the sampler kept whole, a timed-out empty reply, the compute rank's reason and
 // the glossary's two kinds of source build.
 func TestSiteReview16SmallFixes(t *testing.T) {
 	env := newBenchEnv(t)
@@ -157,12 +157,6 @@ func TestSiteReview16SmallFixes(t *testing.T) {
 	}
 	if rules := cssRules(t); !hasRule(rules, phoneMedia, ".tabs.size-tabs", "flex-wrap:wrap", "overflow:visible") {
 		t.Error("on a phone the size tabs wrap instead of scrolling")
-	}
-	row := func(id string, solved, graded int) modelChallengeRow {
-		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, Solved: solved, Graded: graded, rate: float64(solved) / float64(graded)}
-	}
-	if p := ratePick([]modelChallengeRow{row("a-001", 3, 3), row("b-001", 2, 2), row("c-001", 1, 3)}, true); p.Detail != "tied at 100% solved with 1 other challenge" {
-		t.Errorf("a tie of 3/3 and 2/2: %q", p.Detail)
 	}
 	if page := env.get("/r/" + solved); !strings.Contains(page, nbsp("top_p~0.95")) {
 		t.Error("the sampler keeps each key with its value")

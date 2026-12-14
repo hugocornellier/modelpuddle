@@ -160,7 +160,7 @@ func TestPlainScoreOnPages(t *testing.T) {
 	solid := `<td><span class="place" title="` + rule + `">1</span></td><td class="model-name">`
 	tied := `<td><span class="place tie-place" title="shared: another model has the same score · ` + rule + `">=2</span></td>`
 	cell := func(score string) string { return `<td><span class="token-value mono">` + score + `</span></td>` }
-	for _, path := range []string{"/", "/bench", "/model/weak"} {
+	for _, path := range []string{"/", "/bench", "/leaderboard"} {
 		page := env.get(path)
 		for _, want := range []string{solid, tied, cell("90.00"), cell("0.00"), `href="/about#tied"`, `<th>Place</th>`} {
 			if !strings.Contains(page, want) {
@@ -212,9 +212,18 @@ func TestPlainScoreOnPages(t *testing.T) {
 	if !strings.Contains(css, "max-width:11rem;box-shadow:1px 0 0 var(--border)}") || !strings.Contains(css, ".table-scroll td.model-name .model-line{display:block;overflow:hidden;text-overflow:ellipsis}") {
 		t.Error("style: long model names keep to their column")
 	}
-	tail := css[strings.Index(css, ".tie-place{"):]
-	if strings.Contains(tail, "width") {
-		t.Error("the tie styles must not set a width")
+	// Only the tie rules themselves: later, unrelated rules (a phone media query) may name a width.
+	ties := 0
+	for _, r := range cssRules(t) {
+		if strings.Contains(r.selector, "tie") {
+			ties++
+			if strings.Contains(r.body, "width") {
+				t.Errorf("the tie styles must not set a width: %s{%s}", r.selector, r.body)
+			}
+		}
+	}
+	if ties == 0 {
+		t.Error("style: no tie rule found")
 	}
 }
 

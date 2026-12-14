@@ -125,7 +125,7 @@ func TestBackLinksAndByLine(t *testing.T) {
 func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
 	env := newBenchEnv(t)
 	env.bench(env.alice, benchOpts{model: "qwen3.5:9b", patch: []byte(fixPatch), endFields: quietMachine(true)})
-	for _, path := range []string{"/", "/model/qwen3.5:9b"} {
+	for _, path := range []string{"/", "/leaderboard"} {
 		page := env.get(path)
 		if strings.Contains(page, `<small class="board-place"`) || !strings.Contains(page, `">2.0 s</span><small title="typical time: the geometric mean over challenges of each challenge&#39;s median quiet solved run`) || !strings.Contains(page, `">avg per solve</small>`) {
 			t.Errorf("%s: speed shows its typical time, with no rating line", path)
@@ -135,35 +135,6 @@ func TestBoardPlaceHintsAndProfileLabels(t *testing.T) {
 	if !strings.Contains(profile, `<th title="median tokens of a solved run">Median tokens/solve</th>`) || !strings.Contains(profile, `<th title="each board ranks the model's best run">Board rank · best run</th>`) &&
 		!strings.Contains(profile, `<th title="each board ranks the model&#39;s best run">Board rank · best run</th>`) {
 		t.Error("the profile must label median tokens apart from best-run ranks")
-	}
-}
-
-// A Weakest pick goes by solve rate alone: challenges that share the rate are named as tied
-// with it, never split by a hidden tokens tie-break, and an unsolved pick no longer says "not
-// on the Fewest tokens board".
-func TestWeakestPickListsTies(t *testing.T) {
-	row := func(id string, rate float64, rateText string, solved int, rank string) modelChallengeRow {
-		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: rateText, Solved: solved, TokensRank: rank, rate: rate, Graded: 3}
-	}
-	played := []modelChallengeRow{row("a-001", 1, "3/3", 3, "#1"), row("b-001", 0, "0/3", 0, "·"), row("c-001", 0, "0/3", 0, "·")}
-	weak := ratePick(played, false)
-	if weak.Label != "Weakest" || len(weak.Links) != 1 || weak.Links[0].ID != "b-001" || len(weak.Others) != 1 || weak.Others[0].ID != "c-001" || weak.Detail != "tied at 0% solved with 1 other challenge" {
-		t.Errorf("tied unsolved weakest: %+v", weak)
-	}
-	strong := ratePick(played, true)
-	if len(strong.Links) != 1 || strong.Links[0].ID != "a-001" || len(strong.Others) != 0 || strong.Detail != "3/3 solved, its highest solve rate" {
-		t.Errorf("strongest: %+v", strong)
-	}
-	// Tied on rate with different board places: still tied, the places are not a tie-break.
-	split := []modelChallengeRow{row("a-001", .5, "1/2", 1, "#1"), row("b-001", .5, "2/4", 2, "#3"), row("c-001", 1, "2/2", 2, "#2")}
-	if p := ratePick(split, false); len(p.Links) != 1 || p.Links[0].ID != "a-001" || len(p.Others) != 1 || p.Detail != "tied at 50% solved with 1 other challenge" {
-		t.Errorf("rate tie must stay a tie: %+v", p)
-	}
-	env := newBenchEnv(t)
-	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "m", patch: []byte(fixPatch)})
-	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "m", patch: []byte(almostPatch)})
-	if page := env.get("/model/m"); !strings.Contains(page, `<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a></dd></div>`) || strings.Contains(page, "not on the Fewest tokens board") {
-		t.Error("profile pick markup wrong")
 	}
 }
 

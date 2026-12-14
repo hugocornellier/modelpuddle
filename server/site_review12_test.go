@@ -111,9 +111,9 @@ func TestTieOrderHiddenShareThenName(t *testing.T) {
 			t.Errorf("%s: the four models at 50.0 share =2 whatever their hidden share", path)
 		}
 	}
-	profile := env.get("/model/a-mid")
-	if got := strings.Join(order(profile[strings.Index(profile, `id="overall"`):]), " "); !strings.HasPrefix(got, want) {
-		t.Errorf("profile board order %q, want %q", got, want)
+	full := env.get("/leaderboard")
+	if got := strings.Join(order(full[strings.Index(full, `id="overall"`):]), " "); !strings.HasPrefix(got, want) {
+		t.Errorf("/leaderboard order %q, want %q", got, want)
 	}
 	// The order itself: ranked first, shown score, shown typical time (shorter first, none last),
 	// speed rating (none last), hidden share, name.
@@ -216,13 +216,13 @@ func TestTieOrderFasterFirst(t *testing.T) {
 	if got := speedShown(t, env); got["z-fast"] != 100 || got["a-slow"] != 0 || got["a-none"] != -1 {
 		t.Errorf("speed values %v, want z-fast 100, a-slow 0, a-none none", got)
 	}
-	profile := env.get("/model/a-slow")
-	board := profile[strings.Index(profile, `id="overall"`):]
+	full := env.get("/leaderboard")
+	board := full[strings.Index(full, `id="overall"`):]
 	if got := strings.Join(order(board), " "); !strings.HasPrefix(got, want) {
-		t.Errorf("profile board order %q, want %q", got, want)
+		t.Errorf("/leaderboard order %q, want %q", got, want)
 	}
 	if got := strings.Join(placesOf(board), " "); strings.Contains(board, tied) || !strings.HasPrefix(got, "1 2 3 4") {
-		t.Errorf("profile board: efficiency parts the three models at a 50%% solve rate: places %q", got)
+		t.Errorf("/leaderboard: efficiency parts the three models at a 50%% solve rate: places %q", got)
 	}
 }
 
@@ -260,9 +260,9 @@ func TestTieOrderShownTimeOverRating(t *testing.T) {
 	}
 	want := "solid z-time a-rating m-third"
 	tied := `<span class="place tie-place" title="shared: another model has the same score · place = 1 &#43; the number of models with a higher score">=2</span>`
-	for _, path := range []string{"/", "/bench", "/model/m-third"} {
+	for _, path := range []string{"/", "/bench", "/leaderboard"} {
 		page := env.get(path)
-		if i := strings.Index(page, `id="overall"`); path == "/model/m-third" && i >= 0 {
+		if i := strings.Index(page, `id="overall"`); path == "/leaderboard" && i >= 0 {
 			page = page[i:]
 		}
 		if got := strings.Join(order(page), " "); !strings.HasPrefix(got, want) {
@@ -340,7 +340,7 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 			env.bench(env.alice, benchOpts{challenge: c, model: "solid", patch: []byte(fixPatch)})
 		}
 	}
-	for _, path := range []string{"/", "/bench", "/model/solid"} {
+	for _, path := range []string{"/", "/bench", "/leaderboard"} {
 		page := env.get(path)
 		line := `Same Score, <a href="/about#tied">same place</a> (=2). The next place skips a number.`
 		if path == "/bench" {
@@ -366,36 +366,23 @@ func TestPlaceWordingOnBoards(t *testing.T) {
 	}
 }
 
-// Strongest and Weakest go by solve rate; a shared rate is named as a tie, every challenge at
-// one rate is one card, and the board-place cards are gone.
-func TestProfilePicksAlwaysBySolveRate(t *testing.T) {
+// The profile has no pick tiles: no Strongest, Weakest or Every challenge card (Hugo, Dec 13),
+// and the board-place cards stay gone.
+func TestProfileHasNoPickTiles(t *testing.T) {
 	env := newBenchEnv(t)
 	for _, c := range []string{"abc-001", "abc-002"} {
 		env.bench(env.alice, benchOpts{challenge: c, model: "even", patch: []byte(fixPatch)})
 	}
-	page := env.get("/model/even")
-	for _, want := range []string{
-		`<dt>Every challenge</dt><dd class="big">1/1 solved</dd></div>`,
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("profile lacks %q", want)
+	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "split", patch: []byte(fixPatch)})
+	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "split", patch: []byte(almostPatch)})
+	env.bench(env.alice, benchOpts{model: "solo", patch: []byte(fixPatch)})
+	for _, model := range []string{"even", "split", "solo"} {
+		page := env.get("/model/" + model)
+		for _, gone := range []string{"<dt>Strongest</dt>", "<dt>Weakest</dt>", "<dt>Every challenge</dt>", "<dt>Only challenge run</dt>", "board place</dt>", "Best board place", "Worst board place"} {
+			if strings.Contains(page, gone) {
+				t.Errorf("/model/%s still has %q", model, gone)
+			}
 		}
-	}
-	if strings.Contains(page, "<dt>Strongest</dt>") || strings.Contains(page, "<dt>Weakest</dt>") {
-		t.Error("when every challenge ties, one card replaces Strongest and Weakest")
-	}
-	if strings.Contains(page, "board place</dt>") || strings.Contains(page, "Best board place") || strings.Contains(page, "Worst board place") {
-		t.Error("the board-place cards must be gone")
-	}
-	row := func(id string, rate float64, text string) modelChallengeRow {
-		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: text, rate: rate, Graded: 3}
-	}
-	five := []modelChallengeRow{row("a", 1, "3/3"), row("b", 1, "3/3"), row("c", 2.0/3, "2/3"), row("d", 1, "3/3"), row("e", 1, "3/3"), row("f", 1, "3/3")}
-	if p := ratePick(five, true); p.Links[0].ID != "a" || len(p.Others) != 4 || p.Detail != "tied at 100% solved with 4 other challenges" {
-		t.Errorf("five-way strongest: %+v", p)
-	}
-	if p := ratePick(five, false); p.Links[0].ID != "c" || len(p.Others) != 0 || p.Detail != "2/3 solved, its lowest solve rate" {
-		t.Errorf("weakest: %+v", p)
 	}
 }
 
@@ -475,8 +462,10 @@ func TestProvisionalDividerAndRuns(t *testing.T) {
 			t.Errorf("%s: no interval or run line under a Score", path)
 		}
 	}
-	// The profile's tile is the word alone (Hugo, 2026-12-13); its board row says why.
-	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd class="big"><a href="/about#provisional">provisional</a></dd></div>`) || !strings.Contains(page, `<small class="provisional">provisional: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`) || strings.Contains(page, "score-summary") {
+	// The profile's tile is the word alone (Hugo, 2026-12-13); the board row on /leaderboard
+	// says why (the profile has no board since Dec 13).
+	why := `<small class="provisional">provisional: only 2 runs on <span class="cid">abc-001</span>, not run on <span class="cid">abc-002</span></small>`
+	if page := env.get("/model/newcomer"); !strings.Contains(page, `<dd class="big"><a href="/about#provisional">provisional</a></dd></div>`) || strings.Contains(page, why) || strings.Contains(page, "score-summary") || !strings.Contains(env.get("/leaderboard"), why) {
 		t.Error("the provisional profile must say provisional, with why on its board row")
 	}
 	// Too many gaps to list one by one: both reasons are counted.

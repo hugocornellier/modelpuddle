@@ -45,7 +45,7 @@ type effortPick struct {
 	Level   string // "" the default
 	Levels  int    // levels with board runs on the round
 	Default string // the model's default level by name, as a run at another level reported it; "" unknown
-	Why     string // why this level, for the model page
+	Why     string // why this level was picked
 }
 
 // Label is the level as a board row shows it under the model's name: "effort: xhigh" for

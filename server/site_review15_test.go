@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"io"
 	"regexp"
 	"strings"
@@ -35,7 +34,8 @@ func cssRules(t *testing.T) []cssRule {
 			continue
 		}
 		head := strings.TrimSpace(css[i : i+open])
-		if strings.HasPrefix(head, "@media") {
+		// Any at-rule block (@media, @keyframes) holds rules; its own braces are not a rule.
+		if strings.HasPrefix(head, "@") {
 			media, depth = head, depth+1
 			i += open + 1
 			continue
@@ -233,21 +233,11 @@ func TestChallengeIDsStayWhole(t *testing.T) {
 	}
 }
 
-// Trivia: the thinking tag and the ledger's running total never wrap, ties read as solved/runs,
-// and the CLI is one form on both the card and the summary.
+// Trivia: the thinking tag and the ledger's running total never wrap, and the CLI is one form on both the card and the summary.
 func TestTriviaOneForm(t *testing.T) {
 	rules := cssRules(t)
 	if !hasRule(rules, "", ".transcript .ledger strong", "white-space:nowrap") || !hasRule(rules, "", ".tag", "white-space:nowrap") || !hasRule(rules, wideMedia, ".fastest-table td.model-name", "white-space:nowrap") || !hasRule(rules, wideMedia, ".fastest-table td.model-name small", "white-space:normal") {
 		t.Error("the ledger total and the thinking tag must stay on one line")
-	}
-	row := func(id string, solved, graded int) modelChallengeRow {
-		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: fmt.Sprintf("%d/%d", solved, graded), Solved: solved, Graded: graded, rate: float64(solved) / float64(graded)}
-	}
-	if p := ratePick([]modelChallengeRow{row("a-001", 3, 3), row("b-001", 2, 2), row("c-001", 0, 2)}, true); p.Detail != "tied at 100% solved with 1 other challenge" {
-		t.Errorf("a tie with different run counts: %+v", p)
-	}
-	if p := ratePick([]modelChallengeRow{row("a-001", 1, 2), row("b-001", 2, 4)}, true); p.Big != "3/6 solved" || strings.Contains(p.Big+p.Detail, "%") {
-		t.Errorf("every challenge tied: %+v", p)
 	}
 	for version, want := range map[string]struct {
 		text      string

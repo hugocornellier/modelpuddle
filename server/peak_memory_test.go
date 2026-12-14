@@ -69,16 +69,16 @@ func TestPeakMemoryFromBenchRuns(t *testing.T) {
 	cell := ` title="22.2 GB at 64K context, Q4_K_M, 20.1 GB of it in GPU memory">22.2 GB</span><small>at 64K context</small></td>`
 	overallCell := ` title="22.2 GB at 64K context, Q4_K_M, 20.1 GB of it in GPU memory">22.2 GB</span></td>`
 	unknown := `<td class="mono"><a href="/about#peak-memory" target="_top" title="peak memory not measured yet for this model; it is never estimated">n/a</a></td>`
-	for _, path := range []string{"/", "/bench", "/c/abc-001?preset=minimal", "/model/ornith:35b"} {
+	for _, path := range []string{"/", "/bench", "/c/abc-001?preset=minimal", "/leaderboard"} {
 		page := env.get(path)
 		want := cell
-		if path == "/" || strings.HasPrefix(path, "/model/") {
+		if path == "/" || path == "/leaderboard" {
 			want = overallCell
 		}
 		if !strings.Contains(page, want) || !strings.Contains(page, unknown) {
 			t.Errorf("%s: peak memory cells missing", path)
 		}
-		if big := strings.Contains(page, `<span class="token-value" title="22.2 GB`); big != (path == "/" || strings.HasPrefix(path, "/model/")) {
+		if big := strings.Contains(page, `<span class="token-value" title="22.2 GB`); big != (path == "/" || path == "/leaderboard") {
 			t.Errorf("%s: peak memory styled like the other overall values: %v", path, big)
 		}
 	}
@@ -181,7 +181,7 @@ func TestPeakMemoryTrustedUploaders(t *testing.T) {
 		t.Fatal("bobonly:7b has only Bob's reading")
 	}
 	cell := ` title="22.0 GB at 64K context, Q4_K_M">22.0 GB</span>`
-	for _, path := range []string{"/", "/bench", "/model/ornith:35b"} {
+	for _, path := range []string{"/", "/bench", "/leaderboard"} {
 		if page := env.get(path); !strings.Contains(page, cell) || strings.Contains(page, "90.0 GB") {
 			t.Errorf("%s: shows an unlisted player's reading", path)
 		}
@@ -293,7 +293,7 @@ func TestImportPeakMemory(t *testing.T) {
 		t.Fatalf("import: %d rows, %v, %s", count(), e, out.String())
 	}
 	cell := ` title="22.2 GB at 64K context, Q4_K_M">22.2 GB</span>`
-	for _, path := range []string{"/", "/bench", "/model/ornith:35b"} {
+	for _, path := range []string{"/", "/bench", "/leaderboard"} {
 		if !strings.Contains(env.get(path), cell) {
 			t.Errorf("%s: imported peak not shown", path)
 		}

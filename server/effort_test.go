@@ -213,8 +213,8 @@ func TestEffortBoardsShowEachModelOnceNeverPooled(t *testing.T) {
 	}
 }
 
-// The model page lists each level side by side and which one the boards use; a model with
-// only its default level has no such section.
+// The model page lists each level side by side and marks the one the boards use, with no
+// notes under the table (Hugo, Dec 13); a model with only its default level has no such section.
 func TestEffortModelPageSection(t *testing.T) {
 	env := newRoundsEnv(t, "c-001", "c-002")
 	both := []string{"c-001", "c-002"}
@@ -228,9 +228,14 @@ func TestEffortModelPageSection(t *testing.T) {
 	}
 	section := page[start : start+strings.Index(page[start:], "</section>")]
 	text := tagRe.ReplaceAllString(section, " ")
-	for _, want := range []string{"high (default)", "xhigh on the boards", "4/6", "6/6", "The boards show xhigh : its Score", "beats the default level", "by more than 2.00"} {
+	for _, want := range []string{"high (default)", "xhigh on the boards", "4/6", "6/6", "How the level is chosen", "by more than 2.00"} {
 		if !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
 			t.Errorf("section lacks %q: %s", want, strings.Join(strings.Fields(text), " "))
+		}
+	}
+	for _, gone := range []string{"effort-uses", "boards show <b>", "beats the default level", "no other complete level beats"} {
+		if strings.Contains(section, gone) {
+			t.Errorf("section still has the level notes: %q", gone)
 		}
 	}
 	if strings.Index(section, "high (default)") > strings.Index(section, "xhigh") {
@@ -356,7 +361,7 @@ func TestEffortPickUsesTheRepairCredit(t *testing.T) {
 			t.Errorf("%s at %q: score base %v", name, level, base)
 		}
 	}
-	if s := env.get("/model/alpha"); !strings.Contains(s, `<section id="effort">`) || !strings.Contains(s, "<b>xhigh</b>") {
+	if s := env.get("/model/alpha"); !strings.Contains(s, `<section id="effort">`) || !strings.Contains(s, "xhigh<small>on the boards</small>") {
 		t.Fatal("alpha's model page has no effort section")
 	}
 }

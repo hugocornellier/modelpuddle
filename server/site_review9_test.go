@@ -30,7 +30,6 @@ func TestChallengeIDsNeverBreak(t *testing.T) {
 	for path, want := range map[string][]string{
 		"/model/m": {
 			`<td><a class="mono cid" href="/c/abc-001">abc-001</a><small>`,
-			`<dt>Weakest</dt><dd class="big"><a class="cid" href="/c/abc-002">abc-002</a>`,
 			`<td><a class="mono cid" href="/c/abc-002">abc-002</a></td>`,
 		},
 		"/":          {`<td class="mono"><a class="cid" href="/c/abc-001">abc-001</a></td>`},

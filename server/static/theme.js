@@ -183,11 +183,70 @@
     });
   });
 
+  // Run history (model_profile.go): Load more fetches the next page of runs as an HTML fragment
+  // (?part=runs) and appends its rows, skipping any already shown; it also loads by itself as
+  // it nears the screen. Without JavaScript it is a plain link to the next page.
+  var runsObserver = null;
+  function loadMoreRuns(link) {
+    var more = link.closest("[data-history-more]");
+    var rows = document.querySelector("[data-history-rows]");
+    if (!more || !rows || link.dataset.loading) return;
+    link.dataset.loading = "1";
+    link.setAttribute("aria-busy", "true");
+    fetch(link.dataset.fragment, { credentials: "same-origin" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("run history page failed");
+        return response.text();
+      })
+      .then(function (html) {
+        if (!more.isConnected) return;
+        var page = new DOMParser().parseFromString(html, "text/html");
+        page.querySelectorAll("tbody > tr").forEach(function (row) {
+          var id = row.getAttribute("data-run");
+          if (id && rows.querySelector('tr[data-run="' + id + '"]')) return;
+          rows.appendChild(document.importNode(row, true));
+        });
+        var next = page.querySelector("[data-history-more]");
+        if (next) more.replaceWith(document.importNode(next, true));
+        else more.remove();
+        watchRuns();
+        markScrollers();
+      })
+      .catch(function () {
+        delete link.dataset.loading;
+        link.removeAttribute("aria-busy");
+      });
+  }
+
+  function watchRuns() {
+    if (runsObserver) runsObserver.disconnect();
+    runsObserver = null;
+    var link = document.querySelector("[data-history-more] a[data-fragment]");
+    if (!link) return;
+    delete link.dataset.loading;
+    link.removeAttribute("aria-busy");
+    if (!("IntersectionObserver" in window)) return;
+    runsObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) loadMoreRuns(entry.target);
+      });
+    }, { rootMargin: "0px 0px 600px 0px" });
+    runsObserver.observe(link);
+  }
+
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("[data-history-more] a[data-fragment]");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    loadMoreRuns(link);
+  });
+
   function updateShell() {
     updateButton();
     updateHeader();
     syncLeaderboard();
     markScrollers();
+    watchRuns();
   }
 
   document.addEventListener("click", function (event) {

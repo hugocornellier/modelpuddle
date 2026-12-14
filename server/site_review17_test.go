@@ -21,7 +21,7 @@ func TestBoardsHaveNoChallengesColumn(t *testing.T) {
 		env.bench(env.alice, benchOpts{challenge: "abc-001", model: "pv", patch: fix})
 	}
 	missing := `provisional: not run on <span class="cid">abc-002</span></small>`
-	for _, path := range []string{"/", "/bench", "/model/pm"} {
+	for _, path := range []string{"/", "/bench", "/leaderboard"} {
 		page := env.get(path)
 		if strings.Contains(page, "<th>Challenges</th>") || strings.Contains(page, `<td class="mono">2/2</td>`) || strings.Contains(page, `<td class="mono">1/2</td>`) {
 			t.Errorf("%s still has a Challenges column", path)

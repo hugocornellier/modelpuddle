@@ -33,15 +33,9 @@ type effortLevelRow struct {
 	CapHits        int
 }
 
-// effortUse is the level one round's boards show, and why.
-type effortUse struct {
-	Round, Level, Why string
-}
-
 // effortSection is the section's data; nil when the model has only its default level.
 type effortSection struct {
 	Rows   []effortLevelRow
-	Uses   []effortUse
 	Rounds []string // the Score columns' rounds: "Qualifying" and "v2", or "" for the only one
 	Margin float64  // effortMargin
 }
@@ -152,7 +146,6 @@ func (a *app) modelEffort(name string) (*effortSection, error) {
 		}
 		def = cmp0(def, p.Default)
 		shown[p.Level] = true
-		s.Uses = append(s.Uses, effortUse{Round: round[1], Level: effortLevelName(p.Level, p.Default), Why: p.Why})
 	}
 	for _, level := range order {
 		g := levels[level]
@@ -212,4 +205,4 @@ func cmp0(a, b string) string {
 }
 
 // effortBody is the section's template, after the Overview.
-const effortBody = `{{with .Effort}}<section id="effort"><h2 class="section-label table-title">Reasoning effort</h2><div class="table-scroll" role="region" aria-label="Reasoning effort" tabindex="0"><table class="fastest-table model-effort"><thead><tr><th>Level</th>{{range .Rounds}}<th>{{with .}}{{.}} Score{{else}}Score{{end}}</th>{{end}}<th>Solved</th><th title="median tokens of a run">Median tokens</th><th title="median estimated thinking tokens of a run">Median thinking</th><th title="{{typicalMeaning}}">Typical time</th><th><a href="/about#cap-hit">Cap hits</a></th></tr></thead><tbody>{{range .Rows}}<tr{{if .Shown}} class="current-model"{{end}}><td class="mono">{{.Level}}{{if .Shown}}<small>on the boards</small>{{end}}</td>{{range .Scores}}<td class="mono">{{.Text}}</td>{{end}}<td><span class="token-value mono">{{.Rate}}</span><small class="mono">{{.Percent}} solved</small></td><td class="mono">{{.MedianTokens}}</td><td class="mono">{{.MedianThinking}}</td><td class="mono">{{with .TypicalTime}}{{.}}{{else}}<span class="muted">no quiet solve</span>{{end}}</td><td class="mono">{{.CapHits}} of {{.Runs}}</td></tr>{{end}}</tbody></table></div><ul class="board-note effort-uses">{{range .Uses}}<li>{{with .Round}}{{.}} boards{{else}}The boards{{end}} show <b>{{.Level}}</b>: {{.Why}}.</li>{{end}}</ul><details class="info-tip"><summary>How the level is chosen</summary><div class="info-body"><p>Each level is scored on its own runs, as if it were a model of its own. The boards show one row per model, at one level. Levels are never pooled.</p><p>The default level stays unless another complete level's Score beats it by more than {{printf "%.2f" .Margin}}. That margin guards against a level that only looks better by luck. Ties go to the default, then the faster level, then the one with less compute.</p><p class="info-more"><a href="/about#effort">Full details</a></p></div></details></section>{{end}}`
+const effortBody = `{{with .Effort}}<section id="effort"><h2 class="section-label table-title">Reasoning effort</h2><div class="table-scroll" role="region" aria-label="Reasoning effort" tabindex="0"><table class="fastest-table model-effort"><thead><tr><th>Level</th>{{range .Rounds}}<th>{{with .}}{{.}} Score{{else}}Score{{end}}</th>{{end}}<th>Solved</th><th title="median tokens of a run">Median tokens</th><th title="median estimated thinking tokens of a run">Median thinking</th><th title="{{typicalMeaning}}">Typical time</th><th><a href="/about#cap-hit">Cap hits</a></th></tr></thead><tbody>{{range .Rows}}<tr{{if .Shown}} class="current-model"{{end}}><td class="mono">{{.Level}}{{if .Shown}}<small>on the boards</small>{{end}}</td>{{range .Scores}}<td class="mono">{{.Text}}</td>{{end}}<td><span class="token-value mono">{{.Rate}}</span><small class="mono">{{.Percent}} solved</small></td><td class="mono">{{.MedianTokens}}</td><td class="mono">{{.MedianThinking}}</td><td class="mono">{{with .TypicalTime}}{{.}}{{else}}<span class="muted">no quiet solve</span>{{end}}</td><td class="mono">{{.CapHits}} of {{.Runs}}</td></tr>{{end}}</tbody></table></div><details class="info-tip"><summary>How the level is chosen</summary><div class="info-body"><p>Each level is scored on its own runs, as if it were a model of its own. The boards show one row per model, at one level. Levels are never pooled.</p><p>The default level stays unless another complete level's Score beats it by more than {{printf "%.2f" .Margin}}. That margin guards against a level that only looks better by luck. Ties go to the default, then the faster level, then the one with less compute.</p><p class="info-more"><a href="/about#effort">Full details</a></p></div></details></section>{{end}}`

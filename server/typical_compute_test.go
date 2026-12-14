@@ -139,7 +139,7 @@ func TestTypicalComputeOnBoards(t *testing.T) {
 	}
 	all := strings.ReplaceAll(computeTitle(2, 2), "'", "&#39;")
 	part := strings.ReplaceAll(computeTitle(1, 2), "'", "&#39;")
-	for _, path := range []string{"/", "/bench", "/model/lean"} {
+	for _, path := range []string{"/", "/bench", "/leaderboard"} {
 		page := env.get(path)
 		cell := func(model string) string {
 			m := regexp.MustCompile(`<a class="model-link" href="/model/` + model + `"[^>]*><span>` + model + `</span></a>.*?</tr>`).FindString(page)

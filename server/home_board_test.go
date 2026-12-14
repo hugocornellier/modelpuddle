@@ -122,11 +122,10 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 		t.Error("See more is grey")
 	}
 
-	// The model profile keeps the whole board under the new heading at its usual size, with no
-	// link.
-	profile := overallSection(env.get("/model/newcomer-13"))
-	if got := len(boardModelRe.FindAllStringSubmatch(profile, -1)); got != 17 || strings.Contains(profile, "See more") || strings.Contains(profile, `class="pager"`) || !strings.Contains(profile, `<h2 class="section-label table-title">Leaderboard (coding general)</h2></div>`) {
-		t.Errorf("profile board: %d rows, want 17 under the new heading with no See more or pager", got)
+	// The model profile has no board of its own (Hugo, Dec 13): the home page and /leaderboard
+	// keep theirs.
+	if profile := env.get("/model/newcomer-13"); strings.Contains(profile, `id="overall"`) || strings.Contains(profile, "Leaderboard (coding general)") || strings.Contains(profile, "How scoring works") {
+		t.Error("the profile must not show the leaderboard section")
 	}
 
 	about := env.get("/about")
@@ -135,7 +134,7 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 	}
 
 	tag := `<span class="tag thinking">thinking</span>`
-	for path, board := range map[string]string{"/": board, "/leaderboard": fullBoard, "/model/newcomer-13": profile} {
+	for path, board := range map[string]string{"/": board, "/leaderboard": fullBoard} {
 		if !strings.Contains(board, `href="/model/newcomer-0"`) || strings.Contains(board, tag) || strings.Contains(board, "thinking") {
 			t.Errorf("%s: the overall board must list newcomer-0 with no thinking tag", path)
 		}

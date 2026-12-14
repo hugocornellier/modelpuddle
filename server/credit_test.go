@@ -239,10 +239,13 @@ func TestRepairCreditBoards(t *testing.T) {
 	}
 
 	// The profile's overview is labels and values only (Hugo, 2026-12-13): the repair credit is
-	// said once, in the board's scoring note, and the First try card is gone.
-	profile := env.get("/model/fixer")
-	if !strings.Contains(profile, "solved after the one repair counts 0.75.") {
-		t.Error("/model/fixer lacks the scoring note's repair credit")
+	// said once, in the board's scoring note on /leaderboard (the profile has no board), and the
+	// First try card is gone.
+	if !strings.Contains(env.get("/leaderboard"), "solved after the one repair counts 0.75.") {
+		t.Error("/leaderboard lacks the scoring note's repair credit")
+	}
+	if strings.Contains(env.get("/model/fixer"), "solved after the one repair counts 0.75.") {
+		t.Error("/model/fixer still has the board's scoring note")
 	}
 	for _, path := range []string{"/model/fixer", "/model/stuck"} {
 		profile := env.get(path)

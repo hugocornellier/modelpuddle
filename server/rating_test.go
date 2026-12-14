@@ -50,7 +50,7 @@ func TestOverallSpeedComputeCellsTwoLines(t *testing.T) {
 	speed := regexp.MustCompile(`^<span(?: class="token-value")? title="typical time: [^"~]*">\d+\.\d s</span><small title="typical time: [^"~]*">avg per solve</small>$`)
 	compute := regexp.MustCompile(`^<span(?: class="token-value")? title="typical compute per solve, averaged per challenge: [^"~]*">\d[\d.,]* TFLOP</span><small title="typical compute per solve, averaged per challenge: [^"~]*">avg per solve</small>$`)
 	single := regexp.MustCompile(`^(?:<span class="muted"(?: title="[^"]*")?>)?(no quiet run|no quiet solve|no solves|n/a, size unknown)(?:</span>)?$`)
-	for _, c := range []struct{ path, anchor string }{{"/", `id="overall"`}, {"/model/qwen3.5:9b", `id="overall"`}, {"/bench", `aria-label="Benchmark"`}} {
+	for _, c := range []struct{ path, anchor string }{{"/", `id="overall"`}, {"/leaderboard", `id="overall"`}, {"/bench", `aria-label="Benchmark"`}} {
 		page := env.get(c.path)
 		cells := overallCells(t, page, c.anchor)
 		if len(cells) != 4 {

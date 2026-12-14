@@ -113,11 +113,11 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	}
 	// mystery: 3/3 and 1/3, so 4 of 6 runs but a solve rate of (100 + 33.3)/2 = 66.7; no quiet
 	// run, no size and no peak memory, so no efficiency figure: 66.67 × 0.90 = 60.00.
-	// The profile's overview has no score line (Hugo, 2026-12-13): its board row gives the
-	// Score, and the board's note says how it works.
-	profile := env.get("/model/mystery")
-	if !strings.Contains(profile, "60.00") || strings.Contains(profile, "score-summary") || !strings.Contains(profile, "<summary>How scoring works</summary>") {
-		t.Error("the profile's board row gives the score, with the scoring note")
+	// The profile has no score line and no board (Hugo, Dec 13): /leaderboard's row gives the
+	// Score, and its note says how it works.
+	profile, full := env.get("/model/mystery"), env.get("/leaderboard")
+	if strings.Contains(profile, "score-summary") || strings.Contains(profile, "<summary>How scoring works</summary>") || !strings.Contains(full, "60.00") || !strings.Contains(full, "<summary>How scoring works</summary>") {
+		t.Error("the leaderboard row gives the score, with the scoring note, and the profile has neither")
 	}
 }
 
@@ -150,8 +150,8 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 			t.Errorf("%s: the place tooltip", path)
 		}
 	}
-	// The profile's card says provisional alone; its board row gives the same reason.
-	if late := env.get("/model/late"); !strings.Contains(late, `<dd class="big"><a href="/about#provisional">provisional</a></dd></div>`) || !strings.Contains(late, `<small class="provisional">provisional: `+shown+`</small>`) {
+	// The profile's card says provisional alone; the row on /leaderboard gives the same reason.
+	if late := env.get("/model/late"); !strings.Contains(late, `<dd class="big"><a href="/about#provisional">provisional</a></dd></div>`) || !strings.Contains(env.get("/leaderboard"), `<small class="provisional">provisional: `+shown+`</small>`) {
 		t.Error("the profile gives the same reason")
 	}
 	// Too many reasons to list keep the counted form.
@@ -165,26 +165,6 @@ func TestProvisionalReasonAndPlaceTitle(t *testing.T) {
 	about := env.get("/about")
 	if !strings.Contains(about, "has no compute figure. It is left unranked on compute rather than put last") || strings.Contains(about, "parameter count is missing") {
 		t.Error("/about must use the same compute wording")
-	}
-}
-
-// Every challenge at one solve rate is one card, not identical Strongest and Weakest; a single
-// challenge run is one card too.
-func TestOneCardWhenEveryChallengeTies(t *testing.T) {
-	row := func(id string, rate float64, text string) modelChallengeRow {
-		return modelChallengeRow{ID: id, BoardURL: "/c/" + id, RateText: text, rate: rate, Graded: 3}
-	}
-	if p := ratePick([]modelChallengeRow{row("a", 1, "3/3"), row("b", 1, "3/3"), row("c", 1, "3/3")}, true); p.Label != "Every challenge" || p.Big != "3/3 solved" || p.Detail != "the same solve rate on all 3 challenges run" || len(p.Links) != 0 {
-		t.Errorf("all tied: %+v", p)
-	}
-	if p := ratePick([]modelChallengeRow{row("a", 1, "3/3")}, true); p.Label != "Only challenge run" || p.Detail != "3/3 solved" || len(p.Links) != 1 {
-		t.Errorf("one challenge: %+v", p)
-	}
-	env := newBenchEnv(t)
-	env.bench(env.alice, benchOpts{model: "solo", patch: []byte(fixPatch)})
-	page := env.get("/model/solo")
-	if !strings.Contains(page, `<dt>Only challenge run</dt><dd class="big"><a class="cid" href="/c/abc-001">abc-001</a></dd></div>`) || strings.Contains(page, "<dt>Strongest</dt>") || strings.Contains(page, "<dt>Weakest</dt>") {
-		t.Error("one challenge run is one card")
 	}
 }
 
