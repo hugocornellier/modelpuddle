@@ -112,7 +112,7 @@ func TestProfileEffortHasNoLevelNotes(t *testing.T) {
 			t.Errorf("the effort section still has the level notes: %q", gone)
 		}
 	}
-	for _, want := range []string{`<table class="fastest-table model-effort">`, "xhigh<small>on the boards</small>", "<summary>How the level is chosen</summary>"} {
+	for _, want := range []string{`<table class="fastest-table model-effort">`, "xhigh<small>on the boards</small>", `<h2 id="help-effort-title">How the level is chosen</h2>`} {
 		if !strings.Contains(section, want) {
 			t.Errorf("the effort section lacks %q", want)
 		}

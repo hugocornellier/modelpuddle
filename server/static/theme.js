@@ -370,6 +370,43 @@
     if (event.target.closest && event.target.closest(".search-item")) { closeSearch(); return; }
     if (!event.target.closest || !event.target.closest(".site-search")) closeSearch();
   });
+  // Help dialogs (help_dialog.go): a section's "(i) How ... works" link opens its <dialog> as a
+  // modal. Esc closes it natively; the close button and a click on the backdrop (which lands on
+  // the dialog itself, since its box fills it) close it too, and focus goes back to the link.
+  // Without JS, or with a modified click, the link goes to the /about section instead.
+  document.addEventListener("click", function (event) {
+    if (!event.target.closest) return;
+    var trigger = event.target.closest("a[data-help]");
+    if (trigger) {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var dialog = document.getElementById(trigger.getAttribute("data-help"));
+      if (!dialog || typeof dialog.showModal !== "function") return;
+      event.preventDefault();
+      if (!dialog.open) dialog.showModal();
+      return;
+    }
+    var closer = event.target.closest("[data-help-close]");
+    if (closer) {
+      closer.closest("dialog").close();
+      return;
+    }
+    if (event.target === helpPressed && event.target.matches("dialog.info-dialog[open]")) event.target.close();
+  });
+  // A backdrop click both starts and ends on the dialog, so a text selection dragged out of the
+  // box does not close it.
+  var helpPressed = null;
+  document.addEventListener("pointerdown", function (event) { helpPressed = event.target; }, true);
+  document.addEventListener("close", function (event) {
+    var dialog = event.target;
+    if (!dialog.matches || !dialog.matches("dialog.info-dialog")) return;
+    var trigger = document.querySelector('a[data-help="' + dialog.id + '"]');
+    if (trigger) trigger.focus();
+  }, true);
+  // Never keep an open dialog in Turbo's page snapshot: back would show it inline.
+  document.addEventListener("turbo:before-cache", function () {
+    document.querySelectorAll("dialog.info-dialog[open]").forEach(function (dialog) { dialog.close(); });
+  });
+
   document.addEventListener("turbo:before-visit", closeSearch);
   document.addEventListener("turbo:load", updateShell);
   document.addEventListener("turbo:frame-load", markScrollers);

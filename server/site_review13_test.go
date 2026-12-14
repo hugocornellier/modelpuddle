@@ -116,7 +116,7 @@ func TestSizeUnknownAndScoreMeaning(t *testing.T) {
 	// The profile has no score line and no board (Hugo, Dec 13): /leaderboard's row gives the
 	// Score, and its note says how it works.
 	profile, full := env.get("/model/mystery"), env.get("/leaderboard")
-	if strings.Contains(profile, "score-summary") || strings.Contains(profile, "<summary>How scoring works</summary>") || !strings.Contains(full, "60.00") || !strings.Contains(full, "<summary>How scoring works</summary>") {
+	if strings.Contains(profile, "score-summary") || strings.Contains(profile, "How scoring works") || !strings.Contains(full, "60.00") || infoTip(full, "How scoring works") == "" {
 		t.Error("the leaderboard row gives the score, with the scoring note, and the profile has neither")
 	}
 }
