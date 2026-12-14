@@ -114,6 +114,10 @@ type benchRules struct {
 	// Compaction, from harness 0.3.2-dev, is context compaction (compaction.go): the run
 	// makes room when the window nears full instead of ending there. Nil on older harnesses.
 	Compaction *compactionRules
+	// RepairStartWall, from harness 0.3.2-dev, is whether a repair upload's repair.start must
+	// state the harness's repair wall_seconds (submitRepair). Older harnesses' CLIs wrote it
+	// too, but the server never checked it, so their uploads are taken as before.
+	RepairStartWall bool
 }
 
 // thinkCap is the harness's reply cap with thinking on.
@@ -257,10 +261,19 @@ var benchRules031 = func() benchRules {
 }()
 
 // benchRules032 are the rules of 0.3.2-dev: 0.3.1-dev's, plus a thinking reply cap of 32,768
-// tokens (8,192 cut a reply in about one run of three) and context compaction instead of
-// ending the run when the window fills.
+// tokens (8,192 cut a reply in about one run of three), context compaction instead of
+// ending the run when the window fills, and a 20-minute run limit instead of 15: a request
+// may take 800 s (a 32,768-token thinking reply at 40 tokens/s takes about 820 s) and the
+// repair round 600 s, still half the run limit. The grade wait stays 900 s.
 var benchRules032 = func() benchRules {
 	r := benchRules031
+	r.RunTimeoutSeconds = 1200
+	r.RequestTimeoutSeconds = 800
+	repair := *benchRules031.Repair
+	repair.TriggerReasons = append([]string(nil), repair.TriggerReasons...)
+	repair.WallSeconds = 600
+	r.Repair = &repair
+	r.RepairStartWall = true
 	r.ThinkReplyCap = 32768
 	r.Compaction = &compactionRules{
 		ThresholdPercent:   90,

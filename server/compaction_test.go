@@ -4,19 +4,27 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
 
-// rules032 are the bench_rules a 0.3.2-dev run reports: 0.3.1-dev's plus compaction.
+// rules032 are the bench_rules a 0.3.2-dev run reports: 0.3.1-dev's plus compaction, with
+// the 20-minute run limit (request 800 s, repair round 600 s).
 func rules032() map[string]any {
 	rules := rules031()
 	b, _ := json.Marshal(benchRules032.Compaction)
 	var v map[string]any
 	json.Unmarshal(b, &v)
 	rules["compaction"] = v
+	rules["run_timeout_seconds"] = 1200
+	rules["request_timeout_seconds"] = 800
+	repair := repairRulesJSON()
+	repair["wall_seconds"] = 600
+	rules["repair"] = repair
 	return rules
 }
 
@@ -197,6 +205,12 @@ func TestBench032Refused(t *testing.T) {
 	thinking := func(eval int) []map[string]any {
 		return []map[string]any{{"event": "llm.response", "text": "x", "thinking": "hmm", "prompt_eval_count": 1200, "eval_count": eval, "prompt_eval_duration_ms": 1, "eval_duration_ms": 1}}
 	}
+	limits := func(run, request, wall int) map[string]any {
+		r := rules032()
+		r["run_timeout_seconds"], r["request_timeout_seconds"] = run, request
+		r["repair"].(map[string]any)["wall_seconds"] = wall
+		return r
+	}
 	for _, tc := range []struct {
 		name string
 		o    benchOpts
@@ -234,6 +248,14 @@ func TestBench032Refused(t *testing.T) {
 		{"another summary prompt", on032(benchOpts{start: map[string]any{"bench_rules": rules(func(r map[string]any) { r["summary_prompt"] = "Summarize." })}})},
 		{"an unknown compaction field", on032(benchOpts{start: map[string]any{"bench_rules": rules(func(r map[string]any) { r["keep_all"] = true })}})},
 		{"no compaction rules", on032(benchOpts{start: map[string]any{"bench_rules": rules031()}})},
+		{"0.3.1-dev's run limit", on032(benchOpts{start: map[string]any{"bench_rules": limits(900, 800, 600)}})},
+		{"0.3.1-dev's request limit", on032(benchOpts{start: map[string]any{"bench_rules": limits(1200, 600, 600)}})},
+		{"0.3.1-dev's repair wall", on032(benchOpts{start: map[string]any{"bench_rules": limits(1200, 800, 450)}})},
+		{"0.3.1-dev's three limits", on032(benchOpts{start: map[string]any{"bench_rules": limits(900, 600, 450)}})},
+		{"a run limit past 20 minutes", on032(benchOpts{start: map[string]any{"bench_rules": limits(1500, 800, 600)}})},
+		{"a request limit past 800 s", on032(benchOpts{start: map[string]any{"bench_rules": limits(1200, 1200, 600)}})},
+		{"a repair wall past 600 s", on032(benchOpts{start: map[string]any{"bench_rules": limits(1200, 800, 900)}})},
+		{"the run limit as text", on032(benchOpts{start: map[string]any{"bench_rules": func() map[string]any { r := rules032(); r["run_timeout_seconds"] = "1200"; return r }()}})},
 	} {
 		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), tc.o.patch, "bench", "1")
 		e, _ := v["error"].(map[string]any)
@@ -252,6 +274,10 @@ func TestBench031KeepsItsRules(t *testing.T) {
 		return []map[string]any{{"event": "llm.response", "text": "x", "thinking": "hmm", "prompt_eval_count": 1200, "eval_count": eval, "prompt_eval_duration_ms": 1, "eval_duration_ms": 1}}
 	}
 	ok := on031(benchOpts{think: true, patch: []byte(fixPatch), late: thinking(8000), end: map[string]any{"prompt_tokens": 1100, "completion_tokens": 8100, "total_tokens": 9200, "inference_ms": 2002}})
+	// It keeps the 15-minute run limit (request 600 s, repair round 450 s).
+	if r := ok.start["bench_rules"].(map[string]any); fmt.Sprint(r["run_timeout_seconds"], r["request_timeout_seconds"], r["repair"].(map[string]any)["wall_seconds"]) != "900 600 450" {
+		t.Fatalf("0.3.1-dev bench_rules %v", r)
+	}
 	env.bench(env.alice, ok)
 	for _, tc := range []struct {
 		name string
@@ -262,6 +288,13 @@ func TestBench031KeepsItsRules(t *testing.T) {
 		{"a compaction", on031(benchOpts{late: []map[string]any{reply(59000, 100), compact(1, "threshold", "elide", 59500, nil), reply(30000, 100)}, end: totalsWithout(recount([]map[string]any{reply(59000, 100), reply(30000, 100)}), "compactions")})},
 		{"a compactions total", on031(benchOpts{end: map[string]any{"compactions": 0}})},
 		{"compaction rules", on031(benchOpts{start: map[string]any{"bench_rules": rules032()}})},
+		{"0.3.2-dev's time limits", on031(benchOpts{start: map[string]any{"bench_rules": func() map[string]any {
+			r := rules031()
+			r["run_timeout_seconds"], r["request_timeout_seconds"] = 1200, 800
+			r["repair"].(map[string]any)["wall_seconds"] = 600
+			return r
+		}()}})},
+		{"0.3.2-dev's run limit", on031(benchOpts{start: map[string]any{"bench_rules": func() map[string]any { r := rules031(); r["run_timeout_seconds"] = 1200; return r }()}})},
 		{"a summary reply", on031(benchOpts{late: []map[string]any{summaryRequest(), summaryResponse(1200, 100, summaryText)}, end: map[string]any{"prompt_tokens": 1100, "completion_tokens": 200, "total_tokens": 1300, "inference_ms": 2002}})},
 	} {
 		tc.o.patch = []byte(fixPatch)
@@ -283,6 +316,79 @@ func TestWindowTokens(t *testing.T) {
 	}
 	if !strings.Contains(notice64K, "the 64K context window") {
 		t.Fatalf("notice %q", notice64K)
+	}
+}
+
+// 0.3.2-dev's time limits are 1200 s a run, 800 s a request and 600 s for the repair round
+// (the grade wait stays 900 s) on both sides; 0.3.1-dev and older keep 900, 600 and 450.
+func TestBench032TimeLimits(t *testing.T) {
+	r := benchRules032
+	if r.RunTimeoutSeconds != 1200 || r.RequestTimeoutSeconds != 800 || r.Repair == nil || r.Repair.WallSeconds != 600 || r.Repair.GradeWaitSeconds != 900 || !r.RepairStartWall {
+		t.Fatalf("0.3.2-dev: run %d, request %d, repair %+v, repair.start checked %v", r.RunTimeoutSeconds, r.RequestTimeoutSeconds, r.Repair, r.RepairStartWall)
+	}
+	for _, v := range []string{"0.2.0-dev", "0.2.3-dev", "0.2.4-dev", "0.2.5-dev", "0.3.0-dev", "0.3.1-dev"} {
+		old := benchHarnesses[v]
+		if old.RunTimeoutSeconds != 900 || old.RequestTimeoutSeconds != 600 || old.RepairStartWall || (old.Repair != nil && old.Repair.WallSeconds != 450) {
+			t.Errorf("%s: run %d, request %d, repair %+v, repair.start checked %v", v, old.RunTimeoutSeconds, old.RequestTimeoutSeconds, old.Repair, old.RepairStartWall)
+		}
+	}
+	// Everything else in the repair round is 0.3.1-dev's.
+	other := *r.Repair
+	other.WallSeconds = benchRules031.Repair.WallSeconds
+	if !reflect.DeepEqual(other, *benchRules031.Repair) {
+		t.Fatalf("0.3.2-dev repair %+v, 0.3.1-dev %+v", *r.Repair, *benchRules031.Repair)
+	}
+	b, err := os.ReadFile(filepath.Join("..", "cli", "internal", "harness", "configs", "0.3.2-dev.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Bench struct {
+			RunTimeoutSeconds     int64 `json:"run_timeout_seconds"`
+			RequestTimeoutSeconds int64 `json:"request_timeout_seconds"`
+			Repair                struct {
+				WallSeconds      int64 `json:"wall_seconds"`
+				GradeWaitSeconds int64 `json:"grade_wait_seconds"`
+			} `json:"repair"`
+		} `json:"bench"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if c := cfg.Bench; c.RunTimeoutSeconds != r.RunTimeoutSeconds || c.RequestTimeoutSeconds != r.RequestTimeoutSeconds || c.Repair.WallSeconds != r.Repair.WallSeconds || c.Repair.GradeWaitSeconds != r.Repair.GradeWaitSeconds {
+		t.Fatalf("CLI config %+v, server run %d, request %d, repair %+v", c, r.RunTimeoutSeconds, r.RequestTimeoutSeconds, *r.Repair)
+	}
+}
+
+// A repair upload's repair.start must state 600 s from 0.3.2-dev; older harnesses' are not
+// checked, as before.
+func TestRepairStartWallCheckedFrom032(t *testing.T) {
+	stored := []byte("{\"event\":\"run.start\"}\n{\"event\":\"run.end\"}\n")
+	trace := func(start string) []byte {
+		return append(append([]byte(nil), stored...), start+"\n{\"event\":\"run.end\"}\n"...)
+	}
+	for _, tc := range []struct {
+		harness, start string
+		ok             bool
+	}{
+		{"0.3.2-dev", `{"event":"repair.start","wall_seconds":600}`, true},
+		{"0.3.2-dev", `{"event":"repair.start","wall_seconds":450}`, false},
+		{"0.3.2-dev", `{"event":"repair.start","wall_seconds":900}`, false},
+		{"0.3.2-dev", `{"event":"repair.start","wall_seconds":600.5}`, false},
+		{"0.3.2-dev", `{"event":"repair.start","wall_seconds":"600"}`, false},
+		{"0.3.2-dev", `{"event":"repair.start"}`, false},
+		{"0.3.1-dev", `{"event":"repair.start","wall_seconds":450}`, true},
+		{"0.3.1-dev", `{"event":"repair.start","wall_seconds":600}`, true},
+		{"0.3.1-dev", `{"event":"repair.start"}`, true},
+		{"0.3.0-dev", `{"event":"repair.start","wall_seconds":450}`, true},
+	} {
+		e := checkRepairStartWall(trace(tc.start), stored, benchHarnesses[tc.harness])
+		if (e == nil) != tc.ok {
+			t.Errorf("%s %s: %v, want ok %v", tc.harness, tc.start, e, tc.ok)
+		}
+	}
+	if e := checkRepairStartWall(stored, stored, benchRules032); e == nil {
+		t.Error("0.3.2-dev with no repair.start: ok")
 	}
 }
 
@@ -329,10 +435,11 @@ func TestBench032RepairCountsCompactionsAcrossAttempts(t *testing.T) {
 		t.Fatalf("no repair offer: %v", got)
 	}
 	repairID, report := offer["id"].(string), offer["report"].(string)
+	wall := any(600)
 	upload := func(second []map[string]any, edit func(map[string]any)) (int, map[string]any) {
 		sum, patchSum := sha256.Sum256([]byte(report)), sha256.Sum256([]byte(fixPatch))
 		lines := []map[string]any{
-			{"event": "repair.start", "remote_run_id": id, "repair_id": repairID, "report_sha256": hex.EncodeToString(sum[:]), "wall_seconds": 450, "first_try": map[string]any{"status": "failed"}},
+			{"event": "repair.start", "remote_run_id": id, "repair_id": repairID, "report_sha256": hex.EncodeToString(sum[:]), "wall_seconds": wall, "first_try": map[string]any{"status": "failed"}},
 			{"event": "harness.msg", "kind": "repair", "text": report, "turn": 2},
 		}
 		lines = append(lines, second...)
@@ -360,6 +467,16 @@ func TestBench032RepairCountsCompactionsAcrossAttempts(t *testing.T) {
 		}
 		t.Logf("a repair %s: %v", name, v["error"])
 	}
+	// A repair.start that does not state 0.3.2-dev's 600 s repair wall is refused too.
+	for name, w := range map[string]any{"0.3.1-dev's 450 s": 450, "900 s": 900, "no": nil, "text": "600", "a fraction": 600.5} {
+		wall = w
+		status, v := upload(second, func(map[string]any) {})
+		e, _ := v["error"].(map[string]any)
+		if status != 400 || e["code"] != "invalid_bench_run" || !strings.Contains(fmt.Sprint(e["message"]), "wall_seconds") {
+			t.Fatalf("a repair.start with %s wall_seconds: %d %v", name, status, v)
+		}
+	}
+	wall = 600
 	if status, v := upload(second, func(map[string]any) {}); status != 202 {
 		t.Fatalf("repair upload: %d %v", status, v)
 	}

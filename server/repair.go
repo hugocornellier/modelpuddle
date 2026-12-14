@@ -10,7 +10,8 @@ package main
 //	          no  ─▶ repair_state none; the grade stands (first try = final)
 //	          yes ─▶ status failed, repair_state offered, repair_id + bug report stored
 //	                                  │ GET /api/runs/<id> (owner only) returns repair{id,report}
-//	CLI: same conversation, report sent once (harness.msg kind repair), up to 450 s
+//	CLI: same conversation, report sent once (harness.msg kind repair), up to the
+//	     harness's repair wall_seconds (450 s; 600 s from 0.3.2-dev)
 //	     ──upload with repair_of=<id>, repair_id=<id>──▶ server: checks the offer, the
 //	        trace prefix (attempt 1 as stored) and the report; the same row is requeued
 //	        (repair_state submitted) and graded again (repair_state graded).
@@ -42,8 +43,9 @@ import (
 )
 
 // repairWindow is how long an offered repair waits for its upload. The CLI starts the repair
-// as soon as it reads the offer and has 450 s for it, so a day only matters for an upload that
-// failed and is retried later (puddle submit --bench --all-unsubmitted).
+// as soon as it reads the offer and has its harness's repair wall_seconds for it (450 s, 600 s
+// from 0.3.2-dev), so a day only matters for an upload that failed and is retried later
+// (puddle submit --bench --all-unsubmitted).
 var repairWindow = 24 * time.Hour
 
 // repairMessageBytes caps one failure message in the report, and repairNameBytes its name.
@@ -285,6 +287,25 @@ func splitRepairTrace(trace, stored []byte, runID, repairID, report string) ([]b
 	return append(bytes.Join(view, []byte("\n")), '\n'), nil
 }
 
+// checkRepairStartWall checks, from harness 0.3.2-dev (RepairStartWall), that a repair
+// upload's repair.start (the line after attempt 1, as splitRepairTrace found it) states the
+// harness's repair wall_seconds, the budget the CLI gave the round.
+func checkRepairStartWall(trace, stored []byte, rules benchRules) error {
+	if !rules.RepairStartWall || rules.Repair == nil {
+		return nil
+	}
+	lines := bytes.Split(bytes.TrimSuffix(trace, []byte("\n")), []byte("\n"))
+	at := len(bytes.Split(bytes.TrimSuffix(stored, []byte("\n")), []byte("\n")))
+	var start struct {
+		WallSeconds json.RawMessage `json:"wall_seconds"`
+	}
+	var wall int64
+	if at >= len(lines) || json.Unmarshal(lines[at], &start) != nil || json.Unmarshal(start.WallSeconds, &wall) != nil || wall != rules.Repair.WallSeconds {
+		return fmt.Errorf("bench run: repair.start wall_seconds is not the harness's %d", rules.Repair.WallSeconds)
+	}
+	return nil
+}
+
 // sameStart is whether two run.start lines match but for startKeysAllowedToChange.
 func sameStart(a, b []byte) bool {
 	var x, y map[string]any
@@ -346,6 +367,9 @@ func submitRepair(c config, db *sql.DB, userID, id string, trace, patch []byte, 
 		return submissionError{code: "server_error", stage: "bench pins", err: e}
 	}
 	if e = validateBench(s, pins); e != nil {
+		return submissionError{code: "invalid_bench_run", err: e, message: e.Error()}
+	}
+	if e = checkRepairStartWall(trace, stored, benchHarnesses[s.Harness]); e != nil {
 		return submissionError{code: "invalid_bench_run", err: e, message: e.Error()}
 	}
 	if e = validatePatchForKind(patch, filepath.Join(c.dataDir, "challenges", id, "repo"), kind); e != nil {
