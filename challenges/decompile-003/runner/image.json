@@ -1,0 +1,27 @@
+{
+ "base": 268435456,
+ "code": "image.bin",
+ "size": 296,
+ "symbols": {
+  "acc_add": {
+   "address": 268435456,
+   "size": 64
+  },
+  "avg4": {
+   "address": 268435520,
+   "size": 40
+  },
+  "crc8": {
+   "address": 268435560,
+   "size": 88
+  },
+  "minmax": {
+   "address": 268435648,
+   "size": 72
+  },
+  "pack": {
+   "address": 268435720,
+   "size": 32
+  }
+ }
+}

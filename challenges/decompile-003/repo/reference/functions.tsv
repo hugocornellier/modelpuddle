@@ -1,0 +1,6 @@
+address	size	name
+0x10000000	64	acc_add
+0x10000040	40	avg4
+0x10000068	88	crc8
+0x100000c0	72	minmax
+0x10000108	32	pack
