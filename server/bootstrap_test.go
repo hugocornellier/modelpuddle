@@ -212,9 +212,10 @@ func TestPlainScoreOnPages(t *testing.T) {
 	if !strings.Contains(css, "max-width:11rem;box-shadow:1px 0 0 var(--border)}") || !strings.Contains(css, ".table-scroll td.model-name .model-line{display:block;overflow:hidden;text-overflow:ellipsis}") {
 		t.Error("style: long model names keep to their column")
 	}
-	tail := css[strings.Index(css, ".tie-place{"):]
-	if strings.Contains(tail, "width") {
-		t.Error("the tie styles must not set a width")
+	for _, r := range cssRules(t) {
+		if strings.Contains(r.selector, "tie") && strings.Contains(r.body, "width") {
+			t.Errorf("the tie styles must not set a width: %s{%s}", r.selector, r.body)
+		}
 	}
 }
 
