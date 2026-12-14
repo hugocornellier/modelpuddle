@@ -664,12 +664,80 @@ func TestBenchRequestsTurnOffTruncateAndShift(t *testing.T) {
 	}
 }
 
-// A reply whose prompt plus reply reaches num_ctx ends the run as cap_hit "context window
-// full": the reply is recorded, its tool call is not run, and the patch is what came before.
+// fullReply is a reply whose prompt plus reply reaches the abc-001 window (16K), with a tool call.
+const fullReply = `raw:{"message":` + fixCall + `,"done":true,"done_reason":"length","prompt_eval_count":16000,"eval_count":384,"prompt_eval_duration":2000000,"eval_duration":3000000}` + "\n"
+
+// compactions is the run's context.compact events.
+func compactions(evs []map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, ev := range evs {
+		if ev["event"] == "context.compact" {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// From harness 0.3.2-dev a reply whose prompt plus reply reaches num_ctx does not end the run:
+// the reply is recorded and dropped, its tool call is not run, the conversation is compacted
+// (trigger context_full, with the notice), and the model goes on from there.
+func TestFullContextWindowCompactsAndTheRunGoesOn(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		return []string{readCall, fullReply, fixCall, testCall, stopReply}[min(i, 5)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "done" || line.Error != "" || len(f.requests) != 5 {
+		t.Fatalf("line %+v after %d requests", line, len(f.requests))
+	}
+	evs := events(t, line.RunDir)
+	cs := compactions(evs)
+	// The fake's counts say the prompt alone was 16000 tokens and there is too little to
+	// summarize, so the harness falls back to stubbing every tool output.
+	if len(cs) != 1 || cs[0]["trigger"] != "context_full" || cs[0]["step"] != "elide_all" || cs[0]["summary_failed"] != "nothing to summarize" || !strings.Contains(fmt.Sprint(cs[0]["notice"]), "filled the 16K context window") {
+		t.Fatalf("compactions: %v", cs)
+	}
+	// The third request no longer has the full reply, and ends with the notice.
+	third := f.messages[2]
+	if notice := third[len(third)-1]; notice != cs[0]["notice"] {
+		t.Fatalf("third request did not end with the notice: %q", third)
+	}
+	if msgs := f.requests[2]["messages"].([]any); strings.Contains(fmt.Sprint(msgs), "[userId]") {
+		t.Fatalf("the dropped reply is still in the conversation: %v", msgs)
+	}
+	var full map[string]any
+	for i, ev := range evs {
+		if ev["event"] == "llm.response" && ev["context_full"] == true {
+			full = ev
+			if next := evs[i+1]; next["event"] != "context.compact" {
+				t.Fatalf("the full reply is followed by %v", next)
+			}
+		}
+	}
+	if full == nil || full["prompt_eval_count"] != float64(16000) || full["tool_calls"] == nil {
+		t.Fatalf("full reply: %v", full)
+	}
+	if count(evs, "tool.call") != 3 {
+		t.Fatalf("%d tool calls, want 3 (the full reply's was not run)", count(evs, "tool.call"))
+	}
+	end := evs[len(evs)-1]
+	if totals, _ := end["totals"].(map[string]any); end["event"] != "run.end" || end["reason"] != "done" || totals["compactions"] != float64(1) {
+		t.Fatalf("run.end: %v", end)
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A reply that fills the window again right after a compaction ends the run as cap_hit
+// "context window full", as every full reply did before 0.3.2-dev: the reply is recorded, its
+// tool call is not run, and the patch is what came before.
 func TestFullContextWindowEndsTheRunOnACap(t *testing.T) {
 	f := newFakeOllama(t, func(i int) string {
-		if i == 2 {
-			return `raw:{"message":` + fixCall + `,"done":true,"done_reason":"length","prompt_eval_count":16000,"eval_count":384,"prompt_eval_duration":2000000,"eval_duration":3000000}` + "\n"
+		if i == 2 || i == 3 {
+			return fullReply
 		}
 		return readCall
 	})
@@ -677,7 +745,7 @@ func TestFullContextWindowEndsTheRunOnACap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Solved || line.Error != "" || len(f.requests) != 2 {
+	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Solved || line.Error != "" || len(f.requests) != 3 {
 		t.Fatalf("line %+v after %d requests", line, len(f.requests))
 	}
 	if !strings.Contains(describe(line), "cap_hit") || !strings.Contains(describe(line), "(context window full)") {
@@ -698,10 +766,11 @@ func TestFullContextWindowEndsTheRunOnACap(t *testing.T) {
 	if last["context_full"] != true || last["prompt_eval_count"] != float64(16000) || last["eval_count"] != float64(384) || last["tool_calls"] == nil {
 		t.Fatalf("last reply: %v", last)
 	}
-	if count(evs, "fs.diff") != 0 || count(evs, "tool.call") != 1 {
-		t.Fatalf("the reply's edit ran: %d diffs, %d tool calls", count(evs, "fs.diff"), count(evs, "tool.call"))
+	if count(evs, "fs.diff") != 0 || count(evs, "tool.call") != 1 || len(compactions(evs)) != 1 {
+		t.Fatalf("%d diffs, %d tool calls, %d compactions", count(evs, "fs.diff"), count(evs, "tool.call"), len(compactions(evs)))
 	}
-	if end := evs[len(evs)-1]; end["event"] != "run.end" || end["reason"] != "cap_hit" || end["cap"] != "context window full" {
+	end := evs[len(evs)-1]
+	if totals, _ := end["totals"].(map[string]any); end["event"] != "run.end" || end["reason"] != "cap_hit" || end["cap"] != "context window full" || totals["compactions"] != float64(1) {
 		t.Fatalf("run.end: %v", end)
 	}
 	if patch, err := os.ReadFile(filepath.Join(line.RunDir, "final.patch")); err != nil || len(patch) != 0 {
@@ -712,8 +781,9 @@ func TestFullContextWindowEndsTheRunOnACap(t *testing.T) {
 	}
 }
 
-// When the prompt alone no longer fits, the engine answers 400 and sends no reply: the run
-// still ends as cap_hit "context window full", and the refused request is recorded.
+// When the prompt alone no longer fits, the engine answers 400 and sends no reply: the refused
+// request is recorded and the conversation compacted (no notice: there was no reply to drop);
+// refused again right after, the run ends as cap_hit "context window full".
 func TestPromptTooLongEndsTheRunOnACap(t *testing.T) {
 	// The refusal comes as an HTTP 400, or as an error line when the stream had begun.
 	for _, refusal := range []string{"400:" + promptTooLong, `raw:{"error":"` + promptTooLong + `"}` + "\n"} {
@@ -724,7 +794,7 @@ func TestPromptTooLongEndsTheRunOnACap(t *testing.T) {
 func promptTooLongEndsTheRun(t *testing.T, refusal string) {
 	t.Helper()
 	f := newFakeOllama(t, func(i int) string {
-		if i == 2 {
+		if i == 2 || i == 3 {
 			return refusal
 		}
 		return readCall
@@ -733,7 +803,7 @@ func promptTooLongEndsTheRun(t *testing.T, refusal string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Error != "" || len(f.requests) != 2 {
+	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Error != "" || len(f.requests) != 3 {
 		t.Fatalf("line %+v after %d requests", line, len(f.requests))
 	}
 	evs := events(t, line.RunDir)
@@ -741,6 +811,9 @@ func promptTooLongEndsTheRun(t *testing.T, refusal string) {
 	last := evs[len(evs)-2]
 	if last["event"] != "llm.response" || last["context_full"] != true || last["prompt_eval_count"] != nil || last["eval_count"] != nil || !strings.Contains(fmt.Sprint(last["engine_error"]), "the prompt is longer than the context length") {
 		t.Fatalf("refused request: %v", last)
+	}
+	if cs := compactions(evs); len(cs) != 1 || cs[0]["trigger"] != "context_full" || cs[0]["notice"] != nil {
+		t.Fatalf("compactions: %v", cs)
 	}
 	if end["event"] != "run.end" || end["reason"] != "cap_hit" || end["cap"] != "context window full" {
 		t.Fatalf("run.end: %v", end)
@@ -752,7 +825,8 @@ func promptTooLongEndsTheRun(t *testing.T, refusal string) {
 
 // A call the full window cut off reaches the client only as the llama-server runner's message,
 // with no counts (qwen3:4b-instruct webdev-001 seed 2, Dec 5): the model is told, and when the
-// next prompt no longer fits the run ends on the context cap, as an uploadable run.
+// next prompt no longer fits, even after a compaction, the run ends on the context cap, as an
+// uploadable run.
 func TestCutLlamaServerCallThenFullWindowEndsOnACap(t *testing.T) {
 	cut := `llama-server returned invalid tool call arguments for "edit_file": unexpected end of JSON input`
 	f := newFakeOllama(t, func(i int) string {
@@ -762,15 +836,15 @@ func TestCutLlamaServerCallThenFullWindowEndsOnACap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Error != "" || len(f.requests) != 3 {
+	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Error != "" || len(f.requests) != 4 {
 		t.Fatalf("line %+v after %d requests", line, len(f.requests))
 	}
 	if notice := f.messages[2][len(f.messages[2])-1]; !strings.HasPrefix(notice, "Malformed tool call") || !strings.Contains(notice, cut) {
 		t.Fatalf("third request did not tell the model: %q", f.messages[2])
 	}
 	evs := events(t, line.RunDir)
-	if count(evs, "llm.malformed") != 1 {
-		t.Fatalf("%d llm.malformed events", count(evs, "llm.malformed"))
+	if count(evs, "llm.malformed") != 1 || len(compactions(evs)) != 1 {
+		t.Fatalf("%d llm.malformed events, %d compactions", count(evs, "llm.malformed"), len(compactions(evs)))
 	}
 	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
 		t.Fatal(err)

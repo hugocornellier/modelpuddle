@@ -29,12 +29,13 @@ func toolResults(evs []map[string]any) []map[string]any {
 	return out
 }
 
-// A 0.3.1-dev run: the third identical failure in a row gets the notice naming the missing
-// argument (once), every failed result records its error_kind, /workspace paths reach the
-// workspace, run.start records runner and engine_managed, run.end engine_memory keeps the
-// runner, and the trace passes the bench submission checks.
+// A 0.3.1-dev run (and a 0.3.2-dev one, which keeps these rules): the third identical failure
+// in a row gets the notice naming the missing argument (once), every failed result records its
+// error_kind, /workspace paths reach the workspace, run.start records runner and
+// engine_managed, run.end engine_memory keeps the runner, and the trace passes the bench
+// submission checks.
 func TestBench031RepeatNoticeAliasAndRecords(t *testing.T) {
-	if harness.BenchVersion != "0.3.1-dev" {
+	if harness.BenchVersion != "0.3.1-dev" && harness.BenchVersion != "0.3.2-dev" {
 		t.Fatalf("bench version %s", harness.BenchVersion)
 	}
 	replies := []string{noNewText, noNewText, noNewText, noNewText, aliasRead, aliasFix, testCall, stopReply}
@@ -46,7 +47,7 @@ func TestBench031RepeatNoticeAliasAndRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line.Reason != "done" || line.HarnessVersion != "0.3.1-dev" {
+	if line.Reason != "done" || line.HarnessVersion != harness.BenchVersion {
 		t.Fatalf("line: %+v", line)
 	}
 	evs := events(t, line.RunDir)
@@ -83,7 +84,7 @@ func TestBench031RepeatNoticeAliasAndRecords(t *testing.T) {
 	start := evs[1]
 	rules := start["bench_rules"].(map[string]any)
 	rf, _ := rules["repeat_failure"].(map[string]any)
-	if start["event"] != "run.start" || start["harness_version"] != "0.3.1-dev" || start["engine_managed"] != true || start["runner"] != "llamacpp" || start["workspace_alias"] != "/workspace" || rf["count"] != float64(3) {
+	if start["event"] != "run.start" || start["harness_version"] != harness.BenchVersion || start["engine_managed"] != true || start["runner"] != "llamacpp" || start["workspace_alias"] != "/workspace" || rf["count"] != float64(3) {
 		t.Fatalf("run.start: %v", start)
 	}
 	m, _ := evs[len(evs)-1]["engine_memory"].(map[string]any)
