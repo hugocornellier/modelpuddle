@@ -101,7 +101,7 @@ func TestRepairRoundRunsInTheSameConversation(t *testing.T) {
 	}
 	last = evs[len(evs)-1]
 	sum := sha256.Sum256([]byte(repairReport))
-	if rs["remote_run_id"] != "srvrun" || rs["repair_id"] != "rep1" || rs["report_sha256"] != hex.EncodeToString(sum[:]) || rs["wall_seconds"] != float64(450) {
+	if rs["remote_run_id"] != "srvrun" || rs["repair_id"] != "rep1" || rs["report_sha256"] != hex.EncodeToString(sum[:]) || rs["wall_seconds"] != float64(600) {
 		t.Fatalf("repair.start: %v", rs)
 	}
 	if report["text"] != repairReport {

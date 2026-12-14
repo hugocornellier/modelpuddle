@@ -212,7 +212,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	}
 	assertBenchOrder(t, evs)
 	rules := start["bench_rules"].(map[string]any)
-	if rules["max_nudges"] != float64(3) || rules["run_timeout_seconds"] != float64(900) {
+	if rules["max_nudges"] != float64(3) || rules["run_timeout_seconds"] != float64(1200) || rules["request_timeout_seconds"] != float64(800) {
 		t.Fatalf("bench_rules: %v", rules)
 	}
 	totals := end["totals"].(map[string]any)

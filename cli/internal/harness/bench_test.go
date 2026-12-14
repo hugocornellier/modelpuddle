@@ -27,7 +27,7 @@ func TestBenchPresetTextIsFrozen(t *testing.T) {
 	if !reflect.DeepEqual(b.Presets, want) {
 		t.Fatalf("presets changed: %q", b.Presets)
 	}
-	if b.Nudge != "The tests are not passing yet. Keep working until they all pass." || b.NudgeUntested != "The tests have not run yet. Run them and keep working until they all pass." || b.NudgeEdited != "You edited files after the last test run. Run the tests again and keep working until they all pass." || b.NudgeThinkingCall != "Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking." || b.MaxNudges != 3 || b.RunTimeoutSeconds != 900 || b.RequestTimeoutSeconds != 600 || b.SamplerSource != "model-defaults" {
+	if b.Nudge != "The tests are not passing yet. Keep working until they all pass." || b.NudgeUntested != "The tests have not run yet. Run them and keep working until they all pass." || b.NudgeEdited != "You edited files after the last test run. Run the tests again and keep working until they all pass." || b.NudgeThinkingCall != "Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking." || b.MaxNudges != 3 || b.RunTimeoutSeconds != 1200 || b.RequestTimeoutSeconds != 800 || b.SamplerSource != "model-defaults" {
 		t.Fatalf("bench rules changed: %+v", b)
 	}
 }

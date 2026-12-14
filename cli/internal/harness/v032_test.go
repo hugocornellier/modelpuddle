@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// 0.3.2-dev is 0.3.1-dev with a thinking run's reply cap raised to 32,768 and the
-// compaction rules, nothing else: the system prompt, tools and presets stay the same.
+// 0.3.2-dev is 0.3.1-dev with a thinking run's reply cap raised to 32,768, the compaction
+// rules and a 20-minute run limit (request 800 s, repair round 600 s), nothing else: the
+// system prompt, tools and presets stay the same.
 func TestBench032ChangesOnly(t *testing.T) {
 	old, err := ForChallenge("0.3.1-dev", Overrides{})
 	if err != nil {
@@ -32,9 +33,16 @@ func TestBench032ChangesOnly(t *testing.T) {
 	if got := r.NoticeText(65536); got != "Your last reply was cut off because the conversation filled the 64K context window, so it was dropped and its tool calls were not run. Older tool output was dropped to make room. Go on from where you were and keep your replies short." {
 		t.Fatalf("notice %q", got)
 	}
+	if b := c.Bench; b.RunTimeoutSeconds != 1200 || b.RequestTimeoutSeconds != 800 || b.Repair == nil || b.Repair.WallSeconds != 600 || b.Repair.GradeWaitSeconds != 900 {
+		t.Fatalf("0.3.2-dev run %d s, request %d s, repair %+v; want 1200, 800, wall 600 and grade wait 900", b.RunTimeoutSeconds, b.RequestTimeoutSeconds, b.Repair)
+	}
+	if b := old.Bench; b.RunTimeoutSeconds != 900 || b.RequestTimeoutSeconds != 600 || b.Repair == nil || b.Repair.WallSeconds != 450 {
+		t.Fatalf("0.3.1-dev must keep run 900 s, request 600 s and repair 450 s: %d, %d, %+v", b.RunTimeoutSeconds, b.RequestTimeoutSeconds, b.Repair)
+	}
 	c.Version, c.ThinkReplyCap, c.Bench.Compaction = old.Version, 0, nil
+	c.Bench.RunTimeoutSeconds, c.Bench.RequestTimeoutSeconds, c.Bench.Repair.WallSeconds = old.Bench.RunTimeoutSeconds, old.Bench.RequestTimeoutSeconds, old.Bench.Repair.WallSeconds
 	if !reflect.DeepEqual(old, c) {
-		t.Fatal("0.3.2-dev must differ from 0.3.1-dev only by its version, think_reply_cap and compaction")
+		t.Fatal("0.3.2-dev must differ from 0.3.1-dev only by its version, think_reply_cap, compaction and time limits")
 	}
 }
 
