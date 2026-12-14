@@ -23,7 +23,7 @@ func infoTip(page, label string) string {
 }
 
 // helpTriggerRe is a help dialog trigger: its dialog id and label.
-var helpTriggerRe = regexp.MustCompile(`<a class="info-tip" href="/about#[a-z-]+" data-help="(help-[a-z-]+)" aria-haspopup="dialog" aria-controls="help-[a-z-]+" data-turbo-prefetch="false">([^<]+)</a>`)
+var helpTriggerRe = regexp.MustCompile(`<a class="info-tip" href="/about#[a-z-]+" data-help="(help-[a-z-]+)" aria-haspopup="dialog" aria-controls="help-[a-z-]+" aria-label="([^"]+)" title="[^"]+" data-turbo-prefetch="false"></a>`)
 
 // Every page's explanation sits in a help dialog with a short label; the tables stay as they
 // are, no board-explanation paragraph carries the long text any more, and /about keeps its full
@@ -168,6 +168,7 @@ func TestHelpDialogStyleAndScript(t *testing.T) {
 		decl            []string
 	}{
 		{"", ".info-tip", []string{"display:inline-flex", "font:12px/1.2 var(--font-mono)", "cursor:pointer"}},
+		{"", ".info-tip", []string{"min-width:32px", "justify-content:center"}},
 		{"", ".info-tip::before", []string{`content:"i"`, "border-radius:50%"}},
 		{"", ".help-head", []string{"display:flex", "flex-wrap:wrap"}},
 		{"", ".help-head>h1,.help-head>h2", []string{"flex:1 1 auto"}},

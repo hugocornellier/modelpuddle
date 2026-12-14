@@ -12,7 +12,7 @@ package main
 
 // helpTip is the trigger that opens dialog help-<id>, or without JS goes to /about#<about>.
 func helpTip(id, label, about string) string {
-	return `<a class="info-tip" href="/about#` + about + `" data-help="help-` + id + `" aria-haspopup="dialog" aria-controls="help-` + id + `" data-turbo-prefetch="false">` + label + `</a>`
+	return `<a class="info-tip" href="/about#` + about + `" data-help="help-` + id + `" aria-haspopup="dialog" aria-controls="help-` + id + `" aria-label="` + label + `" title="` + label + `" data-turbo-prefetch="false"></a>`
 }
 
 // helpDialog is the dialog help-<id> titled label, holding body (template text).
