@@ -153,8 +153,14 @@ func TestHarnessCeilingSettingIsChecked(t *testing.T) {
 		t.Fatalf("unknown ceiling: %v", e)
 	}
 	floor(t, "0.3.1-dev", "")
-	if e := setBenchCeiling("0.3.0-dev"); e == nil || !strings.Contains(e.Error(), "below") {
+	if e := setBenchCeiling("0.3.0-dev"); e == nil || !strings.Contains(e.Error(), "below PUDDLE_BENCH_MIN_HARNESS") {
 		t.Fatalf("ceiling below the floor: %v", e)
+	}
+	v2Floor = "0.3.2-dev"
+	e := setBenchCeiling("0.3.1-dev")
+	v2Floor = ""
+	if e == nil || !strings.Contains(e.Error(), "below PUDDLE_V2_MIN_HARNESS") {
+		t.Fatalf("ceiling below the v2 floor: %v", e)
 	}
 	if e := setBenchCeiling("0.3.1-dev"); e != nil || ceilingCond("r") != "r.harness_version IN ('0.2.0-dev','0.2.1-dev','0.2.2-dev','0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev')" {
 		t.Fatalf("0.3.1-dev ceiling: %v %s", e, ceilingCond("r"))

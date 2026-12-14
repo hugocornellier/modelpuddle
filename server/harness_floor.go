@@ -61,7 +61,8 @@ func floorHarnesses() string {
 var benchCeiling string
 
 // setBenchCeiling checks and sets the harness ceiling; an empty version clears it. It may not
-// be below the floor (setBenchFloor first).
+// be below the floor or the v2 floor (setBenchFloor and setV2Floor first), or a board would
+// count nothing.
 func setBenchCeiling(version string) error {
 	if version != "" {
 		if _, ok := benchHarnesses[version]; !ok {
@@ -69,6 +70,9 @@ func setBenchCeiling(version string) error {
 		}
 		if benchFloor != "" && versionLess(version, benchFloor) {
 			return fmt.Errorf("PUDDLE_BENCH_MAX_HARNESS %s is below PUDDLE_BENCH_MIN_HARNESS %s", version, benchFloor)
+		}
+		if v2Floor != "" && versionLess(version, v2Floor) {
+			return fmt.Errorf("PUDDLE_BENCH_MAX_HARNESS %s is below PUDDLE_V2_MIN_HARNESS %s", version, v2Floor)
 		}
 	}
 	benchCeiling = version
