@@ -61,6 +61,7 @@ var harnessBases = map[string]harnessBase{
 	"0.2.5-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.0-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.1-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.3.2-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -106,6 +107,21 @@ type benchRules struct {
 	// RunRecords, from harness 0.3.1-dev, is whether the run records error_kind on every
 	// failed tool.result and engine_managed and runner in run.start (run_records.go).
 	RunRecords bool
+	// ThinkReplyCap, from harness 0.3.2-dev, is the reply cap of a run with thinking on (the
+	// CLI config's think_reply_cap), and its run.start must report reply_cap; 0 on older
+	// harnesses, which use thinkReplyCap and may leave reply_cap out.
+	ThinkReplyCap int64
+	// Compaction, from harness 0.3.2-dev, is context compaction (compaction.go): the run
+	// makes room when the window nears full instead of ending there. Nil on older harnesses.
+	Compaction *compactionRules
+}
+
+// thinkCap is the harness's reply cap with thinking on.
+func (r benchRules) thinkCap() int64 {
+	if r.ThinkReplyCap > 0 {
+		return r.ThinkReplyCap
+	}
+	return thinkReplyCap
 }
 
 // tokenCountNew is the bench rule token_count "new" (the CLI's harness.TokenCountNew).
@@ -240,6 +256,27 @@ var benchRules031 = func() benchRules {
 	return r
 }()
 
+// benchRules032 are the rules of 0.3.2-dev: 0.3.1-dev's, plus a thinking reply cap of 32,768
+// tokens (8,192 cut a reply in about one run of three) and context compaction instead of
+// ending the run when the window fills.
+var benchRules032 = func() benchRules {
+	r := benchRules031
+	r.ThinkReplyCap = 32768
+	r.Compaction = &compactionRules{
+		ThresholdPercent:   90,
+		TargetPercent:      50,
+		KeepToolResults:    4,
+		MaxCompactions:     4,
+		Stub:               "[output dropped to save context: {{bytes}} bytes]",
+		SummaryPrompt:      "The conversation is too long for the context window, so its older part will be replaced by your summary. Do not call any tools now. Write the summary you will continue from: the task, what you found in the code (files, functions, the root cause), every change you made (file and what changed), the last test results with the tests that still fail, and what is left to do.",
+		SummaryReplyCap:    8192,
+		SummaryKeepReplies: 2,
+		SummaryIntro:       "The older part of this conversation was dropped to save context. Your summary of it:\n\n",
+		Notice:             "Your last reply was cut off because the conversation filled the {{window}} context window, so it was dropped and its tool calls were not run. Older tool output was dropped to make room. Go on from where you were and keep your replies short.",
+	}
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
@@ -249,6 +286,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.2.5-dev": benchRules024,
 	"0.3.0-dev": benchRules030,
 	"0.3.1-dev": benchRules031,
+	"0.3.2-dev": benchRules032,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -261,6 +299,7 @@ var benchEngines = map[string]string{
 	"0.2.5-dev": "0.40.21",
 	"0.3.0-dev": "0.40.21",
 	"0.3.1-dev": "0.40.21",
+	"0.3.2-dev": "0.40.21",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -373,8 +412,9 @@ func startInt(s score, key string) (int64, bool) {
 	return n, true
 }
 
-// thinkReplyCap is the reply cap of a run with thinking on (the CLI's harness.ThinkReplyCap):
-// num_predict, raised to this when it is lower.
+// thinkReplyCap is the reply cap of a run with thinking on (the CLI's harness.ThinkReplyCap)
+// up to harness 0.3.1-dev: num_predict, raised to this when it is lower. Harness 0.3.2-dev
+// on sets its own (benchRules.ThinkReplyCap).
 const thinkReplyCap = 8192
 
 // validateBench checks a bench trace against the challenge's pins. Every message names the
@@ -430,6 +470,9 @@ func validateBench(s score, pins benchPins) error {
 		return e
 	}
 	if e := checkRunRecords(s, rules); e != nil {
+		return e
+	}
+	if e := checkCompaction(s, rules, pins.NumCtx); e != nil {
 		return e
 	}
 	if rules.TokenCount == tokenCountNew {
@@ -530,10 +573,10 @@ func validateBench(s score, pins benchPins) error {
 	// The replies must fit the settings run.start reports: Ollama never evaluates a prompt
 	// longer than num_ctx or a reply longer than the reply cap, and think false has no thinking.
 	replyCap := pins.NumPredict
-	if s.Think && replyCap < thinkReplyCap {
-		replyCap = thinkReplyCap
+	if s.Think && replyCap < rules.thinkCap() {
+		replyCap = rules.thinkCap()
 	}
-	if _, present := s.Start["reply_cap"]; present {
+	if _, present := s.Start["reply_cap"]; present || rules.ThinkReplyCap > 0 {
 		if n, ok := startInt(s, "reply_cap"); !ok || n != replyCap {
 			return fmt.Errorf("bench run: reply_cap %s does not match %d", rawOrMissing(s.Start["reply_cap"]), replyCap)
 		}
@@ -542,7 +585,7 @@ func validateBench(s score, pins benchPins) error {
 		if s.MaxPromptEval > pins.NumCtx {
 			return fmt.Errorf("bench run: a reply's prompt_eval_count %d is over num_ctx %d", s.MaxPromptEval, pins.NumCtx)
 		}
-	} else if e := checkContextWindow(s, pins.NumCtx); e != nil {
+	} else if e := checkContextWindow(s, pins.NumCtx, compactionExempt(s)); e != nil {
 		return e
 	}
 	if s.MaxEval > replyCap {
@@ -656,10 +699,11 @@ const maxMachineRecord = 4096
 // checkContextWindow is the window rule of harness 0.2.1-dev on: prompt plus reply is at most
 // num_ctx on every reply. The one exception is the last reply of a run that ended cap_hit
 // "context window full" (the CLI ends the run on it), and no tool result may follow it, since
-// the CLI does not run that reply's tool calls.
-func checkContextWindow(s score, numCtx int64) error {
+// the CLI does not run that reply's tool calls. From harness 0.3.2-dev the replies in exempt
+// (compactionExempt: a full reply the next compaction dropped, and summaries) may fill it too.
+func checkContextWindow(s score, numCtx int64, exempt map[int]bool) error {
 	for _, r := range s.Replies {
-		if r.Prompt+r.Eval <= numCtx {
+		if r.Prompt+r.Eval <= numCtx || exempt[r.Line] {
 			continue
 		}
 		if r.Line == s.LastReply && s.EndReason == "cap_hit" && s.EndCap == contextFullCap && s.LastToolResult < r.Line {

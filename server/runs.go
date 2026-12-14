@@ -78,12 +78,18 @@ type score struct {
 	// Tools are a bench run's tool.call and tool.result events in trace order, for the
 	// repeated-failure and error_kind checks of harness 0.3.1-dev on (run_records.go).
 	Tools []toolEvent
+	// Compaction is what the compaction checks of harness 0.3.2-dev on read (compaction.go):
+	// the trace's events in order, its context.compact events and summary replies, and
+	// run.end totals.compactions.
+	Compaction compactionTrace
 }
 
 // replyWindow is one counted reply at trace line Line: its prompt and reply token counts.
+// Summary is a summary reply of a compaction (harness 0.3.2-dev on).
 type replyWindow struct {
 	Line         int
 	Prompt, Eval int64
+	Summary      bool
 }
 
 // harnessMessage is a message the CLI sent itself (kind "preset" or "nudge"), never a human's,
@@ -176,6 +182,7 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 		if seenEnd {
 			return score{}, errors.New("events after run.end")
 		}
+		result.Compaction.note(event, v, i)
 		if event == "run.start" {
 			if seenStart || i != 1 || field(v, "challenge_id") != challengeID {
 				return score{}, errors.New("invalid run.start")
@@ -264,6 +271,11 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			if result.In+result.Out != result.Total {
 				return score{}, errors.New("inconsistent token totals")
 			}
+			if bench {
+				if result.Compaction.Total, e = compactionTotal(totals); e != nil {
+					return score{}, e
+				}
+			}
 			if raw, ok := totals["inference_ms"]; ok {
 				value, present, err := optionalNonnegative(raw)
 				if err != nil || !present {
@@ -281,15 +293,17 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 			}
 			result.LastReply = i
 			// A reply cut off by a time limit has null counts, which leave these unchanged.
+			// A compaction's summary reply has its own cap (checkCompaction), not the reply cap.
+			summary := summaryFlag(v)
 			var in, out int64
 			if json.Unmarshal(v["prompt_eval_count"], &in) == nil && in > result.MaxPromptEval {
 				result.MaxPromptEval = in
 			}
-			if json.Unmarshal(v["eval_count"], &out) == nil && out > result.MaxEval {
+			if json.Unmarshal(v["eval_count"], &out) == nil && out > result.MaxEval && !summary {
 				result.MaxEval = out
 			}
 			if json.Unmarshal(v["prompt_eval_count"], &in) == nil && !jsonNull(v["prompt_eval_count"]) && json.Unmarshal(v["eval_count"], &out) == nil && !jsonNull(v["eval_count"]) {
-				result.Replies = append(result.Replies, replyWindow{Line: i, Prompt: in, Eval: out})
+				result.Replies = append(result.Replies, replyWindow{Line: i, Prompt: in, Eval: out, Summary: summary})
 			}
 			if nonEmptyJSON(v["thinking"]) || nonEmptyJSON(v["reasoning"]) {
 				result.ThinkingSeen = true

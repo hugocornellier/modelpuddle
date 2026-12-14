@@ -43,6 +43,9 @@ func traceBlocks(b []byte, showReport bool) []traceBlock {
 	// prompt token once, as the run's totals do: the last counted reply's counts, if any.
 	countNew, counted := false, false
 	var lastPrompt, lastEval int64
+	// fullBlock is the "context window full" block of the latest reply that filled the window
+	// (-1 when none), which a compaction right after it (harness 0.3.2-dev on) rewords.
+	fullBlock := -1
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		if len(line) == 0 {
 			continue
@@ -79,6 +82,9 @@ func traceBlocks(b []byte, showReport bool) []traceBlock {
 			blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · REPLY CUT", Text: field(v, "text"), User: true})
 		case "llm.response":
 			block := traceBlock{Kind: "MODEL", Text: strings.TrimSpace(field(v, "text")), Detail: strings.TrimSpace(field(v, "thinking")), Model: true}
+			if summaryFlag(v) {
+				block.Kind = "MODEL · SUMMARY FOR COMPACTION"
+			}
 			block.HTML = modelMarkdown(block.Text)
 			block.ThinkingHTML = modelMarkdown(block.Detail)
 			timing := replyInference(v)
@@ -106,8 +112,18 @@ func traceBlocks(b []byte, showReport bool) []traceBlock {
 				block.Thinking = "~" + formatCount(thinking)
 			}
 			blocks = append(blocks, block)
-			if string(v["context_full"]) == "true" {
+			if string(v["context_full"]) == "true" && !summaryFlag(v) {
+				fullBlock = len(blocks)
 				blocks = append(blocks, traceBlock{Kind: "CONTEXT WINDOW FULL", Text: "The context window is full: the run ended here, and this reply's tool calls were not run", Test: true})
+			}
+		case "context.compact":
+			if field(v, "trigger") == "context_full" && fullBlock >= 0 {
+				blocks[fullBlock].Text = "The context window is full: this reply was dropped and its tool calls were not run"
+			}
+			fullBlock = -1
+			blocks = append(blocks, traceBlock{Kind: "CONTEXT COMPACTED", Text: compactionText(v), Test: true})
+			if notice := field(v, "notice"); notice != "" {
+				blocks = append(blocks, traceBlock{Kind: "❯ HARNESS · CONTEXT NOTICE", Text: notice, User: true})
 			}
 		case "tool.call":
 			var args map[string]json.RawMessage
@@ -142,6 +158,20 @@ func traceBlocks(b []byte, showReport bool) []traceBlock {
 		}
 	}
 	return blocks
+}
+
+// compactionText says what a context.compact event did (harness 0.3.2-dev on).
+func compactionText(v map[string]json.RawMessage) string {
+	var before int64
+	json.Unmarshal(v["tokens_before"], &before)
+	what := "the oldest tool output was dropped"
+	switch field(v, "step") {
+	case "summarize":
+		what = "the model summarized the older conversation, which was dropped"
+	case "elide_all":
+		what = "the summary did not work, so all older tool output was dropped"
+	}
+	return fmt.Sprintf("Context compaction %s: the conversation reached %s tokens, so %s", string(v["compaction"]), formatCount(before), what)
 }
 
 // toolFailed is whether a tool result is an error: the CLI's tools answer a call they could
