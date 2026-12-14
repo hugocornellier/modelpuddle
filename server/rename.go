@@ -29,6 +29,9 @@ func renameChallenge(ctx context.Context, c config, db *sql.DB, oldID, newID str
 	if e := db.QueryRow("SELECT count(*) FROM challenges WHERE id=?", newID).Scan(&taken); e != nil || taken > 0 {
 		return fmt.Errorf("challenge id %s is already published", newID)
 	}
+	if e := refuseRemovedChallenge(db, newID); e != nil {
+		return e
+	}
 	if e := db.QueryRow("SELECT count(*) FROM runs WHERE challenge_id=? AND status='grading'", oldID).Scan(&grading); e != nil || grading > 0 {
 		return errors.New("a run of this challenge is being graded; try again later")
 	}

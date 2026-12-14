@@ -287,6 +287,9 @@ func publishChallenge(ctx context.Context, c config, db *sql.DB, source string, 
 	if e != nil {
 		return m, e
 	}
+	if e = refuseRemovedChallenge(db, m.ID); e != nil {
+		return m, e
+	}
 	paths, e := releaseFiles(source)
 	if e != nil {
 		return m, e

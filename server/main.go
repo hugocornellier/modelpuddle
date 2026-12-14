@@ -81,6 +81,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	if err = applyRemovedChallenges(db); err != nil {
+		log.Fatal(err)
+	}
 	if role == "admin" {
 		if err := adminCommand(context.Background(), c, db, os.Args[1:]); err != nil {
 			log.Fatal(err)
