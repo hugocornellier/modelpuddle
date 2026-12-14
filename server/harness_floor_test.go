@@ -36,10 +36,10 @@ func TestHarnessFloorSettingIsChecked(t *testing.T) {
 	if e := setBenchFloor("0.2.2-dev", ""); e != nil || benchFloorMode != "strict" {
 		t.Fatalf("default mode: %v %q", e, benchFloorMode)
 	}
-	if got := floorHarnesses(); got != "('0.2.2-dev','0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev')" {
+	if got := floorHarnesses(); got != "('0.2.2-dev','0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev')" {
 		t.Fatalf("harnesses at the floor: %s", got)
 	}
-	if e := setBenchFloor("0.2.3-dev", "switch"); e != nil || floorHarnesses() != "('0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev')" {
+	if e := setBenchFloor("0.2.3-dev", "switch"); e != nil || floorHarnesses() != "('0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev')" {
 		t.Fatalf("0.2.3-dev floor: %v %s", e, floorHarnesses())
 	}
 	if e := setBenchFloor("", ""); e != nil || harnessCounted("r") != "" {
@@ -134,5 +134,62 @@ func TestBenchSeedRepeatsOnNewHarness(t *testing.T) {
 	status, v := env.post(env.alice, "abc-001", benchTrace(o), o.patch, "bench", "1")
 	if errorBody, _ := v["error"].(map[string]any); status != 409 || errorBody["code"] != "duplicate_run" || !strings.Contains(errorBody["message"].(string), "harness") {
 		t.Fatalf("same seed and harness: %d %v, want 409 duplicate_run", status, v)
+	}
+}
+
+// ceiling sets the harness ceiling for one test.
+func ceiling(t *testing.T, version string) {
+	t.Helper()
+	if e := setBenchCeiling(version); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { benchCeiling = "" })
+}
+
+// The ceiling must name a harness the server knows, at the floor or newer.
+func TestHarnessCeilingSettingIsChecked(t *testing.T) {
+	t.Cleanup(func() { benchCeiling = "" })
+	if e := setBenchCeiling("0.9.9-dev"); e == nil || !strings.Contains(e.Error(), "not a benchmark harness") {
+		t.Fatalf("unknown ceiling: %v", e)
+	}
+	floor(t, "0.3.1-dev", "")
+	if e := setBenchCeiling("0.3.0-dev"); e == nil || !strings.Contains(e.Error(), "below") {
+		t.Fatalf("ceiling below the floor: %v", e)
+	}
+	if e := setBenchCeiling("0.3.1-dev"); e != nil || ceilingCond("r") != "r.harness_version IN ('0.2.0-dev','0.2.1-dev','0.2.2-dev','0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev')" {
+		t.Fatalf("0.3.1-dev ceiling: %v %s", e, ceilingCond("r"))
+	}
+	if e := setBenchCeiling(""); e != nil || ceilingCond("r") != "" {
+		t.Fatalf("cleared ceiling: %v %q", e, ceilingCond("r"))
+	}
+}
+
+// With production's floor (0.3.1-dev, strict) and a 0.3.1-dev ceiling, 0.3.2-dev runs are
+// taken but change nothing on the boards, not even a seed they rerun; unset, the ceiling
+// changes nothing; and the switch is raising the floor with the ceiling unset.
+func TestHarnessCeilingHoldsNewRunsBack(t *testing.T) {
+	env := newBenchEnv(t)
+	floor(t, "0.3.1-dev", "")
+	board := func() string { return rateOf(benchRows(t, env.get("/c/abc-001?preset=minimal")), "qwen3:8b") }
+	env.bench(env.alice, on031(benchOpts{patch: []byte(fixPatch), seed: 7}))
+	env.bench(env.alice, on031(benchOpts{patch: []byte(fixPatch), seed: 8}))
+	ceiling(t, "0.3.1-dev")
+	rerun := on032(benchOpts{seed: 7})
+	rerun.patch = []byte(almostPatch)
+	held := env.bench(env.alice, rerun)
+	env.bench(env.alice, on032(benchOpts{seed: 9}))
+	if rate := board(); rate != "2/2" {
+		t.Fatalf("ceiling 0.3.1-dev: challenge board %q, want 2/2 (the 0.3.1-dev runs alone)", rate)
+	}
+	if run := env.get("/r/" + held); !strings.Contains(run, "not counted yet: harness 0.3.2-dev runs are held back until the boards switch to it") {
+		t.Fatal("ceiling: the held-back run's page has no note")
+	}
+	benchCeiling = ""
+	if rate := board(); rate != "2/3" {
+		t.Fatalf("no ceiling, floor 0.3.1-dev: challenge board %q, want 2/3 (seed 7 replaced by its failed 0.3.2-dev run)", rate)
+	}
+	floor(t, "0.3.2-dev", "")
+	if rate := board(); rate != "1/2" {
+		t.Fatalf("floor 0.3.2-dev: challenge board %q, want 1/2 (the 0.3.2-dev runs alone)", rate)
 	}
 }

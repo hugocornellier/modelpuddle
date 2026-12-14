@@ -229,7 +229,7 @@ func (a *app) effortFingerprint() (string, bool, error) {
 	if e != nil {
 		return "", false, e
 	}
-	settings := fmt.Sprintf("%s|%s|%s|%q|%q|%q|%d", benchFloor, benchFloorMode, v2Floor, v2Config.Qualifying, v2Config.Challenges, v2Config.Extra, v2Config.Cut)
+	settings := fmt.Sprintf("%s|%s|%s|%s|%q|%q|%q|%d", benchFloor, benchFloorMode, benchCeiling, v2Floor, v2Config.Qualifying, v2Config.Challenges, v2Config.Extra, v2Config.Cut)
 	return runs + "|" + other + "|" + settings, levels > 0, nil
 }
 
