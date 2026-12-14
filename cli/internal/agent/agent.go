@@ -81,6 +81,16 @@ type Agent struct {
 	// Paused is time the run spent waiting outside the model and its tools (a bench run
 	// waiting for the server to grade attempt 1); run.end's wall_ms leaves it out.
 	Paused time.Duration
+	// Compactions counts the run's context compactions (bench harness 0.3.2-dev on, see
+	// compact.go), attempt 1 and its repair round together.
+	Compactions int
+	// compacted is whether a compaction was made since the last reply was added; a reply that
+	// fills the window then ends the run.
+	compacted bool
+	// ctxPrompt and ctxEval are the last counted reply's prompt and reply (ctxEval 0 when the
+	// reply was dropped), ctxBytes the bytes its request was built from, replyAt where the
+	// messages added after it start, and sentBytes the bytes of the request in flight.
+	ctxPrompt, ctxEval, ctxBytes, replyAt, sentBytes int
 }
 
 // Bench describes an autonomous benchmark run: the harness sends every message, so every
@@ -102,7 +112,10 @@ func (e *TimeoutError) Error() string { return e.Limit + " timeout reached" }
 // ErrContextFull ends a run whose harness enforces the context window (harness 0.2.1-dev on)
 // once the conversation fills num_ctx: a reply's prompt plus reply reaches num_ctx, or the
 // engine refuses a prompt that no longer fits. That reply is recorded, but its tool calls are
-// not run, so the run's patch is whatever was applied before it.
+// not run, so the run's patch is whatever was applied before it. Under the bench rule
+// compaction (harness 0.3.2-dev on) the run first compacts and goes on (compact.go), and
+// ErrContextFull ends it only when the window fills right after a compaction or the run has
+// no compactions left.
 var ErrContextFull = errors.New("context window full")
 
 // ContextFullNotice is how the REPL and TUI tell the player that a full window ended the run.
@@ -215,6 +228,9 @@ func newAgent(ctx context.Context, c challenge.Challenge, cfg harness.Config, cl
 		}
 		if cfg.Bench.RepeatFailure != nil {
 			rules["repeat_failure"] = cfg.Bench.RepeatFailure
+		}
+		if cfg.Bench.Compaction != nil {
+			rules["compaction"] = cfg.Bench.Compaction
 		}
 		start["bench_rules"] = rules
 		if cfg.RunRecords {
@@ -434,6 +450,10 @@ func (a *Agent) work(ctx context.Context) error {
 		if a.Total() >= a.Config.Caps.MaxTotalTokens {
 			return fmt.Errorf("token cap reached")
 		}
+		if e := a.maybeCompact(ctx); e != nil {
+			return e
+		}
+		a.noteSent()
 		req, serialized, e := a.Client.Request(a.Messages)
 		if e != nil {
 			return e
@@ -473,7 +493,14 @@ func (a *Agent) work(ctx context.Context) error {
 			if a.Config.EnforceContextWindow && ollama.PromptTooLong(e) {
 				// The prompt alone no longer fits the window: the engine sent no reply.
 				a.Trace.Event("llm.response", map[string]any{"text": nil, "thinking": nil, "tool_calls": nil, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks, "context_full": true, "engine_error": e.Error()})
-				return ErrContextFull
+				if !a.canCompactFull() {
+					return ErrContextFull
+				}
+				size := max(a.contextNow(), a.Config.NumCtx)
+				if e := a.compact(ctx, "context_full", size, size, nil); e != nil {
+					return e
+				}
+				continue
 			}
 			if !ollama.ToolCallParseError(e) {
 				return e
@@ -503,7 +530,26 @@ func (a *Agent) work(ctx context.Context) error {
 			reply["context_full"] = true
 		}
 		a.Trace.Event("llm.response", reply)
+		if full && a.canCompactFull() {
+			// Drop the reply that filled the window, make room and go on: its tool calls are
+			// not run, and the model is told.
+			a.noteCounted(resp.PromptEvalCount, resp.EvalCount, false)
+			a.noteContext(resp)
+			notice := a.Config.Bench.Compaction.NoticeText(a.Config.NumCtx)
+			if e := a.compact(ctx, "context_full", resp.PromptEvalCount+resp.EvalCount, resp.PromptEvalCount, map[string]any{"notice": notice}); e != nil {
+				return e
+			}
+			a.Messages = append(a.Messages, api.Message{Role: "user", Content: notice})
+			if a.OnReply != nil {
+				a.OnReply()
+			}
+			continue
+		}
 		a.Messages = append(a.Messages, resp.Message)
+		a.noteCounted(resp.PromptEvalCount, resp.EvalCount, true)
+		if !full {
+			a.compacted = false
+		}
 		if parseErr == nil {
 			a.noteContext(resp)
 		}
@@ -816,6 +862,9 @@ func (a *Agent) EndWith(reason string, extra map[string]any) (string, error) {
 	if a.Bench != nil {
 		totals["harness_turns"] = a.HarnessTurns
 		end["wall_ms"] = a.Wall().Milliseconds()
+		if a.Config.Bench != nil && a.Config.Bench.Compaction != nil {
+			totals["compactions"] = a.Compactions
+		}
 	}
 	for k, v := range extra {
 		end[k] = v
