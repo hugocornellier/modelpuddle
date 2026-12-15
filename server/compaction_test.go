@@ -481,3 +481,60 @@ func TestBench032RepairCountsCompactionsAcrossAttempts(t *testing.T) {
 		t.Fatalf("repair upload: %d %v", status, v)
 	}
 }
+
+// overWindowThenTime is the end of a 0.3.2-dev run like 20261215T075928 (a thinking run): a
+// reply that went over the 64K window (50,622 + 21,814 = 72,436), the summary request of the
+// compaction it set off, and that summary cut by the time limit (limit "run" or "request").
+func overWindowThenTime(limit string) []map[string]any {
+	full := fullReply(50622, 21814)
+	full["thinking"], full["done_reason"] = "hmm", "stop"
+	full["tool_calls"] = []map[string]any{{"id": "call_3_1", "function": map[string]any{"index": 0, "name": "read_file", "arguments": map[string]any{"path": "src/a.ts"}}}}
+	cut := map[string]any{"event": "llm.response", "text": "## Task", "thinking": "summing up", "tool_calls": nil, "prompt_eval_count": nil, "eval_count": nil, "done_reason": nil, "cancelled": true, "timed_out": limit, "summary": true}
+	return []map[string]any{reply(30000, 300), full, summaryRequest(), cut}
+}
+
+// From 0.3.2-dev the server takes a run whose last counted reply went over the window when
+// the run then ended on a time limit (the run's, or a request's) before it could compact.
+func TestBench032OverWindowLastReplyOnTime(t *testing.T) {
+	env := newBenchEnv(t)
+	for i, limit := range []string{"run", "request"} {
+		o := on032(benchOpts{think: true, seed: int64(i + 1), reason: "timeout", endFields: map[string]any{"timeout": limit}, late: overWindowThenTime(limit)})
+		status, v := env.post(env.alice, "abc-001", benchTrace(o), o.patch, "bench", "1")
+		if status != 202 {
+			t.Errorf("%s timeout: %d %v", limit, status, v)
+		}
+	}
+}
+
+// Every other over-window reply is still refused: the same run on 0.3.1-dev (under its
+// 8,192-token thinking cap), a 0.3.2-dev over-window reply with another reply after it and
+// no compaction, one whose tool ran, and an over-window last reply in a run that ended done.
+func TestOverWindowLastReplyRefusedOtherwise(t *testing.T) {
+	env := newBenchEnv(t)
+	over := func(prompt, eval int) map[string]any {
+		r := fullReply(prompt, eval)
+		r["thinking"], r["done_reason"] = "hmm", "stop"
+		return r
+	}
+	late031 := []map[string]any{reply(30000, 300), over(60000, 6000)}
+	notLast := []map[string]any{reply(30000, 300), over(50622, 21814), reply(50700, 100)}
+	toolRan := []map[string]any{reply(30000, 300), over(50622, 21814), toolCall("read_file", map[string]any{"path": "src/a.ts"}), toolResult("read_file", "export const x = 1\n", "", "")}
+	done := []map[string]any{reply(30000, 300), over(50622, 21814)}
+	for _, tc := range []struct {
+		name string
+		o    benchOpts
+		want string
+	}{
+		{"0.3.1-dev: the last reply over the window, then the run's time limit", on031(benchOpts{think: true, patch: []byte(fixPatch), reason: "timeout", endFields: map[string]any{"timeout": "run"}, late: late031, end: totalsWithout(recount(late031), "compactions")}), "prompt_eval_count 60000 plus eval_count 6000 is over num_ctx 65536"},
+		{"0.3.2-dev: a reply over the window that is not the last, no compaction", on032(benchOpts{think: true, reason: "timeout", endFields: map[string]any{"timeout": "run"}, late: notLast}), "prompt_eval_count 50622 plus eval_count 21814 is over num_ctx 65536"},
+		{"0.3.2-dev: the last reply over the window, its tool run", on032(benchOpts{think: true, reason: "timeout", endFields: map[string]any{"timeout": "run"}, late: toolRan}), "prompt_eval_count 50622 plus eval_count 21814 is over num_ctx 65536"},
+		{"0.3.2-dev: the last reply over the window, the run done", on032(benchOpts{think: true, late: done}), "prompt_eval_count 50622 plus eval_count 21814 is over num_ctx 65536"},
+	} {
+		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), tc.o.patch, "bench", "1")
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		if status != 400 || !strings.Contains(message, tc.want) {
+			t.Errorf("%s: %d %v, want a message with %q", tc.name, status, v, tc.want)
+		}
+	}
+}

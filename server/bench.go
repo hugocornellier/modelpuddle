@@ -598,7 +598,7 @@ func validateBench(s score, pins benchPins) error {
 		if s.MaxPromptEval > pins.NumCtx {
 			return fmt.Errorf("bench run: a reply's prompt_eval_count %d is over num_ctx %d", s.MaxPromptEval, pins.NumCtx)
 		}
-	} else if e := checkContextWindow(s, pins.NumCtx, compactionExempt(s)); e != nil {
+	} else if e := checkContextWindow(s, pins.NumCtx, compactionExempt(s), rules.Compaction != nil); e != nil {
 		return e
 	}
 	if s.MaxEval > replyCap {
@@ -712,14 +712,20 @@ const maxMachineRecord = 4096
 // checkContextWindow is the window rule of harness 0.2.1-dev on: prompt plus reply is at most
 // num_ctx on every reply. The one exception is the last reply of a run that ended cap_hit
 // "context window full" (the CLI ends the run on it), and no tool result may follow it, since
-// the CLI does not run that reply's tool calls. From harness 0.3.2-dev the replies in exempt
-// (compactionExempt: a full reply the next compaction dropped, and summaries) may fill it too.
-func checkContextWindow(s score, numCtx int64, exempt map[int]bool) error {
-	for _, r := range s.Replies {
+// the CLI does not run that reply's tool calls. From harness 0.3.2-dev (compacting) the
+// replies in exempt (compactionExempt: a full reply the next compaction dropped, and
+// summaries) may fill it too, and so may the last counted reply of a run that ended on a
+// time limit, again with no tool result after it: the CLI dropped that reply and was
+// compacting when time ran out (a summary cut off by the limit has no counts).
+func checkContextWindow(s score, numCtx int64, exempt map[int]bool, compacting bool) error {
+	for i, r := range s.Replies {
 		if r.Prompt+r.Eval <= numCtx || exempt[r.Line] {
 			continue
 		}
 		if r.Line == s.LastReply && s.EndReason == "cap_hit" && s.EndCap == contextFullCap && s.LastToolResult < r.Line {
+			continue
+		}
+		if compacting && i == len(s.Replies)-1 && s.EndReason == "timeout" && s.LastToolResult < r.Line {
 			continue
 		}
 		return fmt.Errorf("bench run: a reply's prompt_eval_count %d plus eval_count %d is over num_ctx %d", r.Prompt, r.Eval, numCtx)
