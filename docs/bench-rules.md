@@ -1,0 +1,125 @@
+# Bench rules
+
+The standing rules for challenges, runs and the Score. Every one of them is a decision of the owner; the date
+of the decision is given with each. When a rule changes, change this file in the same commit or the same day.
+The running log with the evidence behind each decision is `bench-v2/PLAN.md` in the owner's local notes.
+
+Last updated: 2026-12-15.
+
+## 1. What "hard" means (2026-12-13)
+
+A hard challenge is a true test of what the model can work out. Its failures must be wrong fixes: the run ends
+"done" and the hidden tests fail. A run that ends on the time limit, on the context window or on an engine error
+measures the budget, not the model. A challenge that models fail mostly that way is too big or too slow, not
+hard, and does not belong in the Score.
+
+The same goes for the labels: "easy", "medium" and "hard" are only as good as the runs behind them. A challenge
+labeled easy on which a mid-board model times out is mislabeled.
+
+## 2. Size rule: short challenges (2026-12-13)
+
+The readable repo is every file the model can read (usually `challenges/<id>/repo`).
+
+- Hard cap: 54,000 bytes in all (15k tokens at 3.6 bytes per token).
+- Aim: 36,000 to 43,000 bytes for ordinary challenges.
+- New hard challenges: about 12,000 bytes. Small and difficult, not large and slow.
+- No single file over 11,000 bytes.
+- No lockfiles and no generated files in the readable repo.
+- Check: `bash tools/size-check.sh <repo-dir>` on a clean checkout (exit 0 inside the limits, 1 over). Put the
+  output in the challenge README.
+
+The rule applies to every challenge in the Score, not only to new ones. Challenges built before the rule have to
+be measured too (this was missed for webdev-003, webdev-004 and webdev-005, see section 7).
+
+Measured 2026-12-15 (bytes, lockfiles left out, with the lockfile in brackets where there is one):
+
+| Challenge | Readable repo | Inside the rule |
+|---|---|---|
+| webdev-001 | 4,289 (+ 76,640 package-lock.json) | source yes, lockfile no |
+| flutter-002 | 18,990 (+ 5,384 pubspec.lock) | source yes, lockfile no |
+| ruby-001 | 30,337 | yes |
+| sql-002 | 32,006 | yes |
+| webdev-005 | 40,938 (+ 76,648 package-lock.json) | source yes, lockfile no |
+| webdev-004 | 42,512 (+ 76,652 package-lock.json) | source yes, lockfile no |
+| python-002 | 51,098 | yes |
+| rust-001 | 56,716 | no, 2,716 bytes over |
+| webdev-003 | 75,473 (+ 76,646 package-lock.json) | no |
+| decompile-003 | about 10,000 | yes |
+
+Open: the lockfiles (traces show models list them but do not open them) and rust-001's 2.7 KB overshoot. The
+owner decides whether these get trimmed.
+
+## 3. Run limits: bench harness 0.3.2-dev (2026-12-14)
+
+- Run: 1,200 s (20 minutes; the owner's minimum). One request: 800 s. Repair round: 600 s.
+- Context window: 65,536 tokens.
+- Reply cap: 32,768 tokens (it was 8,192, which cut long thinkers off in the middle of a reply).
+- Compaction: when the conversation reaches 90% of the window, its older part is replaced by the model's own
+  summary, down to about 50%, at most 4 times per run. A run no longer just ends when the window fills.
+- Sampler: the model's own defaults; seed = the seed number.
+- Engine: Ollama only, the pinned version, one bench at a time on the machine.
+- Quiet gate: each run waits up to 10 minutes for other programs to use under 2.0 cores; a wait that runs out
+  flags the run as busy.
+
+A change to any of these is a new harness version and means re-running the board on it.
+
+## 4. Runs per challenge (2026-12-14)
+
+- Board: 3 seeds (1, 2, 3) per model per challenge.
+- Pilots: 5 runs per model.
+- Every model gets a compute value (TFLOP): add the official parameter count before benching it.
+
+## 5. Pilot gate: before a challenge may join the Score (2026-12-13, three models since 2026-12-14)
+
+Run three models 5 times each on the pilot server: the fastest and leanest model on the board, a slow long
+thinker near the top, and one mid-board model. The challenge passes only when all of these hold:
+
+- for each of the three models, at most 1 of 5 first tries ends on time, on context or on an engine error;
+- the fastest model's solved runs use at most about half the budget (half the context window at the peak, half
+  the run limit);
+- the failures are wrong fixes.
+
+A gate on the fastest model alone cannot see a budget problem: decompile-003 passed such a gate on 2026-12-14
+and every other model then ran out of time or context on it.
+
+Also: `verify.sh` passes 10 of 10 alone before a challenge is trusted. A trimmed or changed challenge needs a
+fresh pilot home, because the resume key does not include the challenge content.
+
+Passing the gate makes a challenge a candidate only. The owner picks what goes on the public board.
+
+## 6. How the Score updates
+
+- A challenge counts in the Score only once every ranked model has its 3 runs on it (2026-12-14, ruby-001).
+  Until then its runs upload and show on the challenge page but stay out of the Score. Why: on 2026-12-15 one
+  model was the only one with counted runs on three extra challenges and fell from 4th to 9th for about 12
+  minutes.
+- Within the counted challenges, scores update as runs arrive; there is no hold (2026-12-15). When a model has
+  run the same seed of the same challenge on a newer harness, the newer run replaces the older one, seed by
+  seed. Models not yet re-run keep their older scores.
+- Settings on the server (2026-12-15): `PUDDLE_BENCH_MIN_HARNESS=0.3.1-dev` (strict),
+  `PUDDLE_V2_MIN_HARNESS=0.3.1-dev`, no `PUDDLE_BENCH_MAX_HARNESS`, `PUDDLE_V2_EXTRA=rust-001`.
+
+## 7. What is in and out of the Score (2026-12-15)
+
+In:
+- Qualifying: dart-001, decompile-001, flutter-001, go-001, python-001, sql-001, webdev-001.
+- v2: flutter-002, python-002, sql-002.
+- Extra: rust-001.
+
+Out, still published, runs kept:
+- go-003, go-002, dart-002 (2026-12-14): too slow to be a fair comparison. Not run any more.
+- webdev-003, webdev-004, webdev-005 (2026-12-15): the one model that ran them (mid-board, 3 seeds each) ended
+  8 of 9 runs on the time limit and handed in no wrong fix, so they fail section 1 and the gate of section 5.
+  webdev-003 is also over the size cap. Not run any more.
+- decompile-003 (out since 2026-12-14): all models are running it on 0.3.2-dev on 2026-12-15; whether it goes
+  back in is the owner's call once all have 3 runs.
+- ruby-001: in the re-run; joins the Score when every ranked model has 3 runs (section 6).
+
+Built, waiting for the pilot gate on 0.3.2-dev: decompile-005, python-006, go-006, dart-006.
+
+## 8. Who decides
+
+Only the owner decides: what goes on or off the public board, any change to the Score's settings, permanent
+removal of a challenge (`admin remove-challenges`), and deleting or stripping stored runs. Taking a challenge out
+of the Score keeps its runs and its page; permanent removal does not, and has not been approved for any
+challenge.
