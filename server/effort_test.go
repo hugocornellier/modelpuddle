@@ -365,3 +365,20 @@ func TestEffortPickUsesTheRepairCredit(t *testing.T) {
 		t.Fatal("alpha's model page has no effort section")
 	}
 }
+
+// A held-back run does not name a model's default level: with a 0.3.1-dev ceiling, a 0.3.2-dev
+// run reporting another default leaves the label as the counted runs report it, and with no
+// ceiling it is the newest run's.
+func TestHarnessCeilingHoldsEffortDefaultBack(t *testing.T) {
+	env := newRoundsEnv(t, "c-001", "c-002")
+	for _, id := range []string{"c-001", "c-002"} {
+		env.levelRuns("gamma", "", "", id, "0.3.1-dev", int64(env.n+1)*100, 3, 3)
+		env.levelRuns("gamma", "low", "high", id, "0.3.1-dev", int64(env.n+1)*100, 3, 3)
+	}
+	sameLines(t, "labels", effortTags(env.get("/")), "gamma: effort: high (default)")
+	ceiling(t, "0.3.1-dev")
+	env.levelRuns("gamma", "low", "medium", "c-001", "0.3.2-dev", int64(env.n+1)*100, 1, 1)
+	sameLines(t, "labels, ceiling 0.3.1-dev", effortTags(env.get("/")), "gamma: effort: high (default)")
+	benchCeiling = ""
+	sameLines(t, "labels, no ceiling", effortTags(env.get("/")), "gamma: effort: medium (default)")
+}

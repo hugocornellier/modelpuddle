@@ -400,9 +400,9 @@ func (a *app) scopeEffort(where string, args []any, played bool) (string, map[st
 }
 
 // effortDefaults is each model's default level by name, as its newest run at another level
-// reported it.
+// reported it, leaving out the runs the harness ceiling holds back.
 func (a *app) effortDefaults() (map[string]string, error) {
-	rows, e := a.db.Query(`SELECT r.model_name,r.think_default FROM runs r WHERE r.track='benchmark' AND r.think_default IS NOT NULL AND r.think_default!='' ORDER BY r.submitted_at,r.id`)
+	rows, e := a.db.Query(`SELECT r.model_name,r.think_default FROM runs r WHERE r.track='benchmark' AND r.think_default IS NOT NULL AND r.think_default!=''` + andCond(ceilingCond("r")) + ` ORDER BY r.submitted_at,r.id`)
 	if e != nil {
 		return nil, e
 	}

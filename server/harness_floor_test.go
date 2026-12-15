@@ -199,3 +199,53 @@ func TestHarnessCeilingHoldsNewRunsBack(t *testing.T) {
 		t.Fatalf("floor 0.3.2-dev: challenge board %q, want 1/2 (the 0.3.2-dev runs alone)", rate)
 	}
 }
+
+// A held-back run gives no peak memory reading: with production's floor and ceiling, a
+// 0.3.2-dev run with a larger reading leaves the shown peak, and every board and Score it
+// feeds, exactly as they were without it; with no ceiling it counts.
+func TestHarnessCeilingHoldsPeakMemoryBack(t *testing.T) {
+	env := newBenchEnv(t)
+	floor(t, "0.3.1-dev", "")
+	addPeakUploader(t, env.db, "Alice")
+	for seed, size := range map[int64]int64{7: 31600000000, 8: 31000000000} {
+		env.bench(env.alice, on031(benchOpts{model: "ornith:35b", patch: []byte(fixPatch), seed: seed, endFields: withMemory(true, ornithMemory(size, size, 65536))}))
+	}
+	env.bench(env.alice, on031(benchOpts{patch: []byte(fixPatch), seed: 7, endFields: withMemory(true, ornithMemory(9000000000, 9000000000, 65536))}))
+	paths := []string{"/", "/leaderboard", "/bench", "/c/abc-001?preset=minimal", "/challenges", "/api/challenges", "/api/rounds"}
+	pages := func() map[string]string {
+		out := map[string]string{}
+		for _, path := range paths {
+			out[path] = env.get(path)
+		}
+		return out
+	}
+	peak := func() peakMemory {
+		t.Helper()
+		peaks, _, e := peakMemories(env.db)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return peaks["ornith:35b"]
+	}
+	ceiling(t, "0.3.1-dev")
+	before, beforePages := peak(), pages()
+	if before.Bytes != 31600000000 {
+		t.Fatalf("counted peak %+v, want 31.6 GB", before)
+	}
+	env.bench(env.alice, on032(benchOpts{model: "ornith:35b", seed: 9, endFields: withMemory(true, ornithMemory(33900000000, 33900000000, 65536))}))
+	if p := peak(); p != before {
+		t.Fatalf("ceiling 0.3.1-dev: peak %+v, want %+v (the held-back run left out)", p, before)
+	}
+	for path, page := range pages() {
+		if page != beforePages[path] {
+			t.Errorf("ceiling 0.3.1-dev: %s changed with a held-back run", path)
+		}
+	}
+	benchCeiling = ""
+	if p := peak(); p.Bytes != 33900000000 {
+		t.Fatalf("no ceiling: peak %+v, want the 0.3.2-dev run's 33.9 GB", p)
+	}
+	if page := env.get("/leaderboard"); !strings.Contains(page, ">33.9 GB</span>") {
+		t.Fatal("no ceiling: /leaderboard does not show the 0.3.2-dev run's peak")
+	}
+}

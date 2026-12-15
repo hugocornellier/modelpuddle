@@ -122,14 +122,15 @@ func benchContext(db *sql.DB) (int64, error) {
 	return n, nil
 }
 
-// peakMemories is every model's shown peak, by peakKey, with the context it is shown at.
+// peakMemories is every model's shown peak, by peakKey, with the context it is shown at. A
+// run the harness ceiling holds back gives no reading until the boards count its harness.
 func peakMemories(db *sql.DB) (map[string]peakMemory, int64, error) {
 	numCtx, e := benchContext(db)
 	if e != nil {
 		return nil, 0, e
 	}
 	peaks := map[string]peakMemory{}
-	rows, e := db.Query(`SELECT r.model_name,r.peak_mem_bytes,r.peak_mem_vram_bytes,r.peak_mem_context,COALESCE(r.model_quant,'') FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND r.machine_quiet=1 AND r.peak_mem_bytes IS NOT NULL AND r.peak_mem_num_ctx=? AND r.user_id IN (SELECT user_id FROM peak_memory_uploaders)
+	rows, e := db.Query(`SELECT r.model_name,r.peak_mem_bytes,r.peak_mem_vram_bytes,r.peak_mem_context,COALESCE(r.model_quant,'') FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND r.machine_quiet=1 AND r.peak_mem_bytes IS NOT NULL AND r.peak_mem_num_ctx=? AND r.user_id IN (SELECT user_id FROM peak_memory_uploaders)`+andCond(ceilingCond("r"))+`
 		UNION ALL SELECT model_name,size_bytes,size_vram_bytes,context_length,quant FROM model_peak_memory WHERE num_ctx=?`, numCtx, numCtx)
 	if e != nil {
 		return nil, 0, e
