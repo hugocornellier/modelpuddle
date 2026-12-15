@@ -42,12 +42,16 @@ Measured 2026-12-15 (bytes, lockfiles left out, with the lockfile in brackets wh
 | webdev-005 | 40,938 (+ 76,648 package-lock.json) | source yes, lockfile no |
 | webdev-004 | 42,512 (+ 76,652 package-lock.json) | source yes, lockfile no |
 | python-002 | 51,098 | yes |
-| rust-001 | 56,716 | no, 2,716 bytes over |
+| rust-001 | 56,716 | no, 2,716 bytes over; kept, see below |
 | webdev-003 | 75,473 (+ 76,646 package-lock.json) | no |
 | decompile-003 | about 10,000 | yes |
 
-Open: the lockfiles (traces show models list them but do not open them) and rust-001's 2.7 KB overshoot. The
-owner decides whether these get trimmed.
+rust-001 stays as it is, 2.7 KB over (owner, 2026-12-15). It is judged on how the other models do on it in the
+0.3.2-dev re-run: if they mostly end on time rather than on wrong fixes, it goes the way of the webdev three
+(section 7). The one model measured so far solved it 3 of 3, in 14 to 20 minutes.
+
+Open: the lockfiles (traces show models list them but do not open them). The owner decides whether they get
+trimmed.
 
 ## 3. Run limits: bench harness 0.3.2-dev (2026-12-14)
 
