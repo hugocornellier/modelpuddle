@@ -62,6 +62,7 @@ var harnessBases = map[string]harnessBase{
 	"0.3.0-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.1-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.2-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.3.3-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -260,7 +261,7 @@ var benchRules031 = func() benchRules {
 	return r
 }()
 
-// benchRules032 are the rules of 0.3.2-dev: 0.3.1-dev's, plus a thinking reply cap of 32,768
+// benchRules032 are the rules of 0.3.2-dev (and 0.3.3-dev): 0.3.1-dev's, plus a thinking reply cap of 32,768
 // tokens (8,192 cut a reply in about one run of three), context compaction instead of
 // ending the run when the window fills, and a 20-minute run limit instead of 15: a request
 // may take 800 s (a 32,768-token thinking reply at 40 tokens/s takes about 820 s) and the
@@ -300,6 +301,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.3.0-dev": benchRules030,
 	"0.3.1-dev": benchRules031,
 	"0.3.2-dev": benchRules032,
+	"0.3.3-dev": benchRules032,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -307,12 +309,15 @@ var benchHarnesses = map[string]benchRules{
 // Ollama v0.40.21 (the 0.2.4-dev runs used v0.40.18), so a 0.2.5-dev run must say it ran
 // there (run.start engine_version, as the engine's /api/version gives it). The boards count a
 // newer harness's run of a seed instead of an older one's (harness_floor.go), which is only
-// right when the newer harness really is the newer engine.
+// right when the newer harness really is the newer engine. 0.3.3-dev is the same: 0.3.2-dev's
+// rules on Ollama v0.40.22, so a 0.3.2-dev run on v0.40.22 and a 0.3.3-dev run on v0.40.21
+// are both refused.
 var benchEngines = map[string]string{
 	"0.2.5-dev": "0.40.21",
 	"0.3.0-dev": "0.40.21",
 	"0.3.1-dev": "0.40.21",
 	"0.3.2-dev": "0.40.21",
+	"0.3.3-dev": "0.40.22",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
