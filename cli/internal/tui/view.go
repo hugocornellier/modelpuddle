@@ -372,7 +372,14 @@ func (m *Model) chatView() ([]string, string) {
 		}
 		if m.workApprovalPreview != "" {
 			for _, line := range strings.Split(m.workApprovalPreview, "\n") {
-				content = append(content, physicalLines("  "+t.subtle(line), w)...)
+				style := t.subtle
+				// An edit's preview marks removed and added lines.
+				if m.workApprovalDiff && strings.HasPrefix(line, "- ") {
+					style = t.bad
+				} else if m.workApprovalDiff && strings.HasPrefix(line, "+ ") {
+					style = t.good
+				}
+				content = append(content, physicalLines("  "+style(line), w)...)
 			}
 		}
 		hint := "y approve · n / enter deny"

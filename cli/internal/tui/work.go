@@ -195,7 +195,7 @@ func (m *Model) workKey(k string) (tea.Model, tea.Cmd) {
 		}
 		m.workApproval <- decision
 		m.workApproval = nil
-		m.workApprovalAction, m.workApprovalPreview, m.workApprovalAlways = "", "", ""
+		m.workApprovalAction, m.workApprovalPreview, m.workApprovalAlways, m.workApprovalDiff = "", "", "", false
 		return m, nil
 	}
 	if m.workChoosingResume {
