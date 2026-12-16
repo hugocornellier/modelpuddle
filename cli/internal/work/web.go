@@ -25,8 +25,8 @@ import (
 // Web tools exist only in work mode; challenge runs never get them.
 
 // pageChars is how much of a page the model reads, as in Claude Code. Prose
-// this long fits work mode's 32,768-token context with the question and a
-// 2,048-token answer; denser pages are cut further when Ollama says they do
+// this long fits work mode's 65,536-token context with the question and an
+// 8,192-token answer; denser pages are cut further when Ollama says they do
 // not fit.
 const pageChars = 100000
 
@@ -294,6 +294,11 @@ var contextOverflow = regexp.MustCompile(`request \((\d+) tokens\) exceeds the a
 // fit the context, leaving room for an answer of answerTokens, and 0 for any
 // other error.
 func fitContext(err error, length, answerTokens int) int {
+	if ollama.PromptTooLong(err) {
+		// Work mode does not let the engine truncate (EnforceContextWindow), so a page
+		// that does not fit comes back as a prompt that is too long, with no sizes.
+		return length / 2
+	}
 	if !strings.Contains(err.Error(), "context size") {
 		return 0
 	}
