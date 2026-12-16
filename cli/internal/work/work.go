@@ -25,7 +25,8 @@ const workTools = `[
  {"type":"function","function":{"name":"list_directory","description":"List entries in a directory on this computer.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path or path relative to the current directory."}},"required":["path"]}}},
  {"type":"function","function":{"name":"read_file","description":"Read up to 20 KB of a file on this computer.","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},
  {"type":"function","function":{"name":"change_directory","description":"Change the working directory for this session.","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},
- {"type":"function","function":{"name":"write_file","description":"Write text to a file. Requires the user's approval before making a change.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},
+ {"type":"function","function":{"name":"write_file","description":"Create a new file, or replace a whole file with new text. To change part of an existing file, use edit_file instead. Requires the user's approval before making a change.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},
+ {"type":"function","function":{"name":"edit_file","description":"Change an existing file by replacing one exact piece of text. old_text must match the file exactly, including indentation, and occur only once. Requires the user's approval before making a change.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path or path relative to the current directory."},"old_text":{"type":"string","description":"The exact text to replace, copied from the file, with enough surrounding lines to occur only once."},"new_text":{"type":"string","description":"The text to put in its place. Use an empty string to delete old_text."}},"required":["path","old_text","new_text"]}}},
  {"type":"function","function":{"name":"run_command","description":"Run a shell command in the session directory. Requires the user's approval. Use this to inspect, build, test, or work with programs and files.","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}},
  {"type":"function","function":{"name":"web_search","description":"Search the web. Returns titles, URLs and short snippets. Read a result with web_fetch, and cite the URLs you use.","parameters":{"type":"object","properties":{"query":{"type":"string"},"allowed_domains":{"type":"array","items":{"type":"string"},"description":"Only include results from these domains."},"blocked_domains":{"type":"array","items":{"type":"string"},"description":"Never include results from these domains."}},"required":["query"]}}},
  {"type":"function","function":{"name":"web_fetch","description":"Read a web page and answer a question about it. Returns the answer, not the whole page.","parameters":{"type":"object","properties":{"url":{"type":"string","description":"The page's https URL."},"prompt":{"type":"string","description":"What to find out from the page."}},"required":["url","prompt"]}}}
@@ -233,9 +234,11 @@ func turn(ctx context.Context, home, rawURL string, s *Session, inputLine string
 }
 
 // Approval asks the user to allow one action. When Always is set, the user can
-// also allow every later request for it, such as one web site.
+// also allow every later request for it, such as one web site. Diff marks a
+// preview whose lines start with "- " (removed), "+ " (added) or two spaces.
 type Approval struct {
 	Action, Preview, Always string
+	Diff                    bool
 }
 
 type Decision int
@@ -508,6 +511,8 @@ func executeToolWithApproval(ctx context.Context, home, rawURL string, s *Sessio
 			return "error: " + err.Error()
 		}
 		return fmt.Sprintf("wrote %d bytes to %s", len(content), path)
+	case "edit_file":
+		return editFile(s, args, ask)
 	case "run_command":
 		command, err := stringArg(args, "command")
 		if err != nil {
