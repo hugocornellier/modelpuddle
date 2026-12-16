@@ -4,13 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/ollama/ollama/api"
+	"modelpuddle.com/puddle/internal/compaction"
 	"modelpuddle.com/puddle/internal/harness"
 	"modelpuddle.com/puddle/internal/ollama"
 )
@@ -36,7 +35,9 @@ import (
 // The estimate needs no tokenizer: the engine's last prompt_eval_count over the bytes sent
 // with that request gives the run's own tokens per byte. Bytes counted include thinking,
 // which chat templates often leave out, so the rate errs low and the harness drops more,
-// never less, than it needs; savings from dropped thinking are not counted at all.
+// never less, than it needs; savings from dropped thinking are not counted at all. The
+// estimate, the stubbing and the rebuild around a summary are shared with work mode
+// (internal/compaction).
 
 // compaction is the run's compaction rules, or nil when it has none: interactive runs and
 // bench harnesses before 0.3.2-dev, or a harness that does not enforce the window.
@@ -47,64 +48,24 @@ func (a *Agent) compaction() *harness.CompactionRules {
 	return a.Config.Bench.Compaction
 }
 
-// messageBytes is a message's size as the estimate counts it: its text, thinking and tool
-// calls.
-func messageBytes(m api.Message) int {
-	n := len(m.Content) + len(m.Thinking) + len(m.ToolName)
-	if len(m.ToolCalls) > 0 {
-		b, _ := json.Marshal(m.ToolCalls)
-		n += len(b)
-	}
-	return n
-}
-
-func messagesBytes(ms []api.Message) int {
-	n := 0
-	for _, m := range ms {
-		n += messageBytes(m)
-	}
-	return n
-}
-
 // toolsBytes is the size of the tool definitions sent with every request.
-func (a *Agent) toolsBytes() int {
-	if len(a.Config.Tools) == 0 {
-		return 0
-	}
-	b, _ := json.Marshal(a.Config.Tools)
-	return len(b)
-}
+func (a *Agent) toolsBytes() int { return compaction.ToolsBytes(a.Config.Tools) }
 
-// fallbackTokensPerByte is the rate before the engine has reported a prompt: about 3 bytes a
-// token, more tokens than code and English usually take.
-const fallbackTokensPerByte = 1.0 / 3
+// counts is the run's last counted reply, for the shared estimate (internal/compaction).
+func (a *Agent) counts() compaction.Counts {
+	return compaction.Counts{Prompt: a.ctxPrompt, Eval: a.ctxEval, Bytes: a.ctxBytes, ReplyAt: a.replyAt}
+}
 
 // tokensPerByte is the run's own rate: the last counted prompt over the bytes it was built
 // from.
-func (a *Agent) tokensPerByte() float64 {
-	if a.ctxBytes <= 0 || a.ctxPrompt <= 0 {
-		return fallbackTokensPerByte
-	}
-	return float64(a.ctxPrompt) / float64(a.ctxBytes)
-}
-
-func tokensFor(bytes int, rate float64) int { return int(math.Ceil(float64(bytes) * rate)) }
+func (a *Agent) tokensPerByte() float64 { return a.counts().Rate() }
 
 // contextNow estimates the conversation's size in tokens as the next request would send it:
 // the last counted reply's prompt and reply, plus what was added after that reply.
-func (a *Agent) contextNow() int {
-	if a.ctxPrompt <= 0 {
-		return tokensFor(messagesBytes(a.Messages)+a.toolsBytes(), a.tokensPerByte())
-	}
-	added := 0
-	if a.replyAt <= len(a.Messages) {
-		added = messagesBytes(a.Messages[a.replyAt:])
-	}
-	return a.ctxPrompt + a.ctxEval + tokensFor(added, a.tokensPerByte())
-}
+func (a *Agent) contextNow() int { return a.counts().Now(a.Messages, a.toolsBytes()) }
 
 // noteSent records the bytes of a request about to be sent, for the rate.
-func (a *Agent) noteSent() { a.sentBytes = messagesBytes(a.Messages) + a.toolsBytes() }
+func (a *Agent) noteSent() { a.sentBytes = compaction.MessagesBytes(a.Messages) + a.toolsBytes() }
 
 // noteCounted records a reply with counts that was added to the conversation (or, with
 // appended false, dropped from it).
@@ -188,50 +149,7 @@ func (a *Agent) compact(ctx context.Context, trigger string, before, base int, f
 // keep results, and with keep 0 all but those after the last reply. It drops the thinking of
 // the replies before the first result it keeps, and lowers est by the stubs' savings.
 func (a *Agent) elide(r *harness.CompactionRules, keep, target int, rate float64, est *int) (stubbed, thinking int) {
-	var results []int
-	last := -1
-	for i, m := range a.Messages {
-		switch m.Role {
-		case "tool":
-			results = append(results, i)
-		case "assistant":
-			last = i
-		}
-	}
-	limit := len(a.Messages)
-	if keep > 0 {
-		if len(results) <= keep {
-			return 0, 0
-		}
-		limit = results[len(results)-keep]
-	} else if last >= 0 {
-		limit = last
-	}
-	for i := range a.Messages[:limit] {
-		m := &a.Messages[i]
-		if *est <= target {
-			break
-		}
-		switch m.Role {
-		case "assistant":
-			if m.Thinking != "" {
-				m.Thinking = ""
-				thinking++
-			}
-		case "tool":
-			if r.IsStub(m.Content) {
-				continue
-			}
-			stub := r.StubText(len(m.Content))
-			if len(stub) >= len(m.Content) {
-				continue
-			}
-			*est -= tokensFor(len(m.Content)-len(stub), rate)
-			m.Content = stub
-			stubbed++
-		}
-	}
-	return stubbed, thinking
+	return compaction.Elide(a.Messages, r, keep, target, rate, est)
 }
 
 // summarize asks the model for a summary of the conversation before its last
@@ -247,23 +165,14 @@ func (a *Agent) summarize(ctx context.Context, r *harness.CompactionRules, targe
 			break
 		}
 	}
-	tail, replies := -1, 0
-	for i := len(a.Messages) - 1; i > task && task >= 0; i-- {
-		if a.Messages[i].Role == "assistant" {
-			replies++
-			if replies == r.SummaryKeepReplies {
-				tail = i
-				break
-			}
-		}
-	}
+	tail := compaction.SummaryTail(a.Messages, task, r.SummaryKeepReplies)
 	if tail <= task+1 {
 		event["summary_failed"] = "nothing to summarize"
 		return false, event, nil
 	}
 	prompt := api.Message{Role: "user", Content: r.SummaryPrompt}
 	msgs := append(append([]api.Message{}, a.Messages[:tail]...), prompt)
-	sendEst := *est - tokensFor(nonThinkingBytes(a.Messages[tail:]), rate) + tokensFor(messageBytes(prompt), rate)
+	sendEst := *est - compaction.TokensFor(compaction.NonThinkingBytes(a.Messages[tail:]), rate) + compaction.TokensFor(compaction.MessageBytes(prompt), rate)
 	if sendEst+r.SummaryReplyCap > a.Config.NumCtx {
 		event["summary_failed"] = "no room"
 		return false, event, nil
@@ -323,19 +232,9 @@ func (a *Agent) summarize(ctx context.Context, r *harness.CompactionRules, targe
 	}
 	carrier := api.Message{Role: "user", Content: r.SummaryIntro + summary}
 	dropped := a.Messages[task+1 : tail]
-	*est += tokensFor(messageBytes(carrier), rate) - tokensFor(nonThinkingBytes(dropped), rate)
-	rebuilt := append(append(append([]api.Message{}, a.Messages[:task+1]...), carrier), a.Messages[tail:]...)
+	*est += compaction.TokensFor(compaction.MessageBytes(carrier), rate) - compaction.TokensFor(compaction.NonThinkingBytes(dropped), rate)
+	rebuilt := compaction.Rebuild(a.Messages, task, tail, carrier)
 	event["messages_dropped"], event["summary_bytes"] = len(dropped), len(carrier.Content)
 	a.Messages = rebuilt
 	return true, event, nil
-}
-
-// nonThinkingBytes is messagesBytes without thinking, which the prompt may not have held: a
-// saving counted from it is never more than the real one.
-func nonThinkingBytes(ms []api.Message) int {
-	n := 0
-	for _, m := range ms {
-		n += messageBytes(m) - len(m.Thinking)
-	}
-	return n
 }
