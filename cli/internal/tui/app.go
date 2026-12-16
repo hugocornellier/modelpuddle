@@ -106,6 +106,8 @@ type Model struct {
 	runStarted           time.Time
 	deliver              func(tea.Msg)
 	workSession          *work.Session
+	workContext          int // estimate of how full work mode's window is, 0 until known
+	workWindow           int
 	workDirectory        string
 	workResume           []work.Session
 	workResumeIndex      int
@@ -172,6 +174,8 @@ type workApprovalMsg struct {
 }
 type workToolMsg struct{ name, result string }
 type workDoneMsg struct{ err error }
+type workCompactMsg string
+type workContextMsg struct{ used, window int }
 type workWarmMsg struct{ id int }
 type tickMsg time.Time
 type identityMsg struct {
@@ -740,6 +744,12 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case workToolMsg:
 		m.items = append(m.items, transcriptItem{Kind: "tool", Name: msg.name, Summary: short(msg.result, 140)})
+		return m, nil
+	case workCompactMsg:
+		m.items = appendWorkMarker(m.items, string(msg))
+		return m, nil
+	case workContextMsg:
+		m.workContext, m.workWindow = msg.used, msg.window
 		return m, nil
 	case workApprovalMsg:
 		m.workApproval = msg.reply

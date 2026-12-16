@@ -69,6 +69,7 @@ func (m *Model) newWorkSession(directory string) {
 	m.queued = nil
 	m.scroll = 0
 	m.turns = 0
+	m.workContext, m.workWindow = 0, 0
 	m.notice = "New session " + s.ID
 }
 
@@ -102,7 +103,14 @@ func (m *Model) resumeWork(id string) tea.Cmd {
 	m.scroll = 0
 	m.items = nil
 	m.turns = 0
-	for _, message := range s.Messages {
+	// The transcript is the whole conversation, with a marker where it was compacted; the
+	// model goes on from the compacted form (Session.Messages).
+	compactions := s.Compactions
+	for i, message := range s.Transcript() {
+		for len(compactions) > 0 && compactions[0].At <= i {
+			m.items = appendWorkMarker(m.items, work.CompactionNote(compactions[0]))
+			compactions = compactions[1:]
+		}
 		switch message.Role {
 		case "user":
 			m.items = append(m.items, transcriptItem{Kind: "user", Text: work.StripTime(message.Content)})
@@ -115,6 +123,10 @@ func (m *Model) resumeWork(id string) tea.Cmd {
 			m.items = append(m.items, transcriptItem{Kind: "tool", Name: message.ToolName, Summary: short(message.Content, 140)})
 		}
 	}
+	for _, c := range compactions {
+		m.items = appendWorkMarker(m.items, work.CompactionNote(c))
+	}
+	m.workContext, m.workWindow = s.ContextUsed(), work.NumCtx
 	m.notice = "Resumed " + s.ID
 	return m.warmWork()
 }
@@ -144,8 +156,10 @@ func (m *Model) sendWork(raw string) tea.Cmd {
 	}
 	return tea.Batch(func() tea.Msg {
 		err := work.Turn(ctx, home, url, s, raw, work.Hooks{
-			OnText: func(chunk string) { m.deliver(streamMsg(chunk)) },
-			OnTool: func(name, result string) { m.deliver(workToolMsg{name, result}) },
+			OnText:    func(chunk string) { m.deliver(streamMsg(chunk)) },
+			OnTool:    func(name, result string) { m.deliver(workToolMsg{name, result}) },
+			OnCompact: func(note string) { m.deliver(workCompactMsg(note)) },
+			OnContext: func(used, window int) { m.deliver(workContextMsg{used, window}) },
 			Approve: func(a work.Approval) work.Decision {
 				reply := make(chan work.Decision, 1)
 				m.deliver(workApprovalMsg{a, reply})
@@ -325,4 +339,14 @@ func (m *Model) workStatus() string {
 		return "Setting up work session…"
 	}
 	return fmt.Sprintf("session %s  ·  %s", m.workSession.ID, m.workDirectory)
+}
+
+// appendWorkMarker adds a marker line to the transcript. While a reply is awaited its empty
+// item stays last, so that the reply streams in below the marker.
+func appendWorkMarker(items []transcriptItem, text string) []transcriptItem {
+	marker := transcriptItem{Kind: "marker", Text: text}
+	if n := len(items); n > 0 && items[n-1].Kind == "assistant" && items[n-1].Text == "" && !items[n-1].Complete {
+		return append(items[:n-1], marker, items[n-1])
+	}
+	return append(items, marker)
 }
