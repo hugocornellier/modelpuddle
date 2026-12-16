@@ -8,7 +8,7 @@
                                                                                                    
   ID         TITLE                                        DIFFICULTY STATUS       BEST             
                                                                                                    
-❯ abc-001    Stop repeated profile requests               EASY                   -                 
+❯ abc-001    Stop repeated profile requests               VERY EASY              -                 
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
   1 challenge  ·  local progress                                                                   

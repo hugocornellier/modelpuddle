@@ -8,7 +8,7 @@
                                                                                                    
   ID         TITLE                                        DIFFICULTY STATUS       BEST             
                                                                                                    
-❯ abc-001    Stop repeated profile requests               EASY      ✓ Solved     9,636             
+❯ abc-001    Stop repeated profile requests               VERY EASY ✓ Solved     9,636             
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
   1 challenge  ·  local progress                                                                   

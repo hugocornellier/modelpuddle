@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ollama/ollama/api"
 )
@@ -258,6 +260,13 @@ func TestMissingModelFolderIsTypedForTheApp(t *testing.T) {
 }
 
 func TestSetupOffersNewFolderWhenModelFolderIsMissing(t *testing.T) {
+	// Setup reuses any engine on the default port, so the test needs the port free. A busy
+	// engine can take longer to list its models than Probe waits and still answer setup's
+	// own probe a moment later, so a port that takes a connection counts as taken too.
+	if conn, err := net.DialTimeout("tcp", strings.TrimPrefix(defaultURL, "http://"), time.Second); err == nil {
+		conn.Close()
+		t.Skip("an engine is listening on the default port")
+	}
 	if _, err := Probe(context.Background(), defaultURL); err == nil {
 		t.Skip("an engine is running on the default port")
 	}

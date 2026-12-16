@@ -1,7 +1,7 @@
  ≋ modelpuddle  /  CHALLENGE                    not signed in · puddle login   ◆ qwen3:4b-instruct 
                                                                                                    
   abc-001                                                                                          
-  Stop repeated profile requests  EASY                                                             
+  Stop repeated profile requests  VERY EASY                                                        
                                                                                                    
 ───────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                    
