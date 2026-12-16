@@ -72,6 +72,11 @@ A change to any of these is a new harness version and means re-running the board
 ## 4. Runs per challenge (2026-12-14)
 
 - Board: 3 seeds (1, 2, 3) per model per challenge.
+- Only seeds 1, 2 and 3 count (owner, 2026-12-16): the boards, the Score and the stats leave out every run of
+  seed 4 and up, on every harness (server setting `PUDDLE_BENCH_MAX_SEED=3`). Why: the two oldest counted
+  harnesses ran 5 seeds and the newer ones run 3, so a model's re-run seeds 1 to 3 were mixed with its old
+  seeds 4 and 5, and models were scored on different numbers of runs. Nothing is deleted: a seed 4 or 5 run
+  keeps its page, which says it is not counted.
 - Pilots: 5 runs per model.
 - Every model gets a compute value (TFLOP): add the official parameter count before benching it.
 
@@ -103,7 +108,8 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
   run the same seed of the same challenge on a newer harness, the newer run replaces the older one, seed by
   seed. Models not yet re-run keep their older scores.
 - Settings on the server (2026-12-15): `PUDDLE_BENCH_MIN_HARNESS=0.3.1-dev` (strict),
-  `PUDDLE_V2_MIN_HARNESS=0.3.1-dev`, no `PUDDLE_BENCH_MAX_HARNESS`, `PUDDLE_V2_EXTRA=rust-001`.
+  `PUDDLE_V2_MIN_HARNESS=0.3.1-dev`, no `PUDDLE_BENCH_MAX_HARNESS`, `PUDDLE_V2_EXTRA=rust-001`; from 2026-12-16 also
+  `PUDDLE_BENCH_MAX_SEED=3`.
 
 ## 7. What is in and out of the Score (2026-12-15)
 

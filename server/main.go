@@ -70,6 +70,9 @@ func main() {
 	if err = setBenchCeiling(os.Getenv("PUDDLE_BENCH_MAX_HARNESS")); err != nil {
 		log.Fatal(err)
 	}
+	if err = setBenchMaxSeed(os.Getenv("PUDDLE_BENCH_MAX_SEED")); err != nil {
+		log.Fatal(err)
+	}
 	if err = requireDataDir(c.dataDir); err != nil {
 		log.Fatal(err)
 	}

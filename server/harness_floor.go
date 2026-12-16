@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -95,9 +96,40 @@ func ceilingCond(alias string) string {
 	return alias + ".harness_version IN (" + strings.Join(in, ",") + ")"
 }
 
+// The seed limit (PUDDLE_BENCH_MAX_SEED, unset by default) is the highest seed whose runs the
+// boards, Score and the profile stats count: with 3, a model's seeds 1, 2 and 3 of a challenge
+// count and its seeds 4 and up do not, on every harness. It keeps every model at the same
+// number of runs per challenge once the benchmark runs fewer seeds than it used to. Runs of a
+// higher seed are still taken and graded, and their run pages say they are not counted. Unset
+// (0), every seed counts.
+var benchMaxSeed int
+
+// setBenchMaxSeed checks and sets the seed limit; an empty value clears it.
+func setBenchMaxSeed(value string) error {
+	if value == "" {
+		benchMaxSeed = 0
+		return nil
+	}
+	n, e := strconv.Atoi(value)
+	if e != nil || n < 1 {
+		return fmt.Errorf("PUDDLE_BENCH_MAX_SEED must be a whole number from 1 up, not %q", value)
+	}
+	benchMaxSeed = n
+	return nil
+}
+
+// seedCond is the SQL condition that alias is a run of a seed the boards count, or "" with no
+// seed limit.
+func seedCond(alias string) string {
+	if benchMaxSeed == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s.seed<=%d", alias, benchMaxSeed)
+}
+
 // harnessCounted is the SQL condition (with a leading AND, or empty with no floor, no v2
-// floor and no ceiling) for the bench runs alias the harness floors and ceiling let the boards
-// count.
+// floor, no ceiling and no seed limit) for the bench runs alias the harness floors and ceiling
+// and the seed limit let the boards count.
 //
 // With a floor set, one seed of a cell is counted once, on its newest harness: a graded run
 // is left out when the same model ran the same seed of the same challenge and prompt again,
@@ -126,7 +158,7 @@ func harnessCounted(alias string) string {
 	if cond := v2FloorCond(alias); cond != "" {
 		c += " AND " + cond
 	}
-	return c + andCond(ceilingCond(alias))
+	return c + andCond(ceilingCond(alias)) + andCond(seedCond(alias))
 }
 
 // andCond is cond with a leading AND, or "".
@@ -212,15 +244,24 @@ func v2FloorCond(alias string) string {
 	return "(" + alias + ".challenge_id IN ('" + strings.Join(v2Config.Qualifying, "','") + "') OR " + alias + ".harness_version IN (" + strings.Join(in, ",") + "))"
 }
 
-// harnessNote says why the harness floors leave a graded bench run out of the boards, or ""
-// when it counts.
+// harnessNote says why the harness floors or the seed limit leave a graded bench run out of
+// the boards, or "" when it counts.
 func (a *app) harnessNote(id, harness string) (string, error) {
-	if benchFloor == "" && v2Floor == "" && benchCeiling == "" {
+	if benchFloor == "" && v2Floor == "" && benchCeiling == "" && benchMaxSeed == 0 {
 		return "", nil
 	}
 	var counted bool
 	if e := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM runs r WHERE r.id=?"+harnessCounted("r")+")", id).Scan(&counted); e != nil || counted {
 		return "", e
+	}
+	if benchMaxSeed > 0 {
+		var seed sql.NullInt64
+		if e := a.db.QueryRow("SELECT seed FROM runs WHERE id=?", id).Scan(&seed); e != nil {
+			return "", e
+		}
+		if seed.Valid && seed.Int64 > int64(benchMaxSeed) {
+			return fmt.Sprintf("not counted: seed %d; the boards count seeds up to %d of each challenge", seed.Int64, benchMaxSeed), nil
+		}
 	}
 	if benchCeiling != "" && versionLess(benchCeiling, harness) {
 		return fmt.Sprintf("not counted yet: harness %s runs are held back until the boards switch to it; they count harness %s and older", harness, benchCeiling), nil

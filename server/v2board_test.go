@@ -208,7 +208,7 @@ func TestV2OffLeavesBoardsAsBefore(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, status, to)
 		}
 	}
-	if body := env.get("/api/rounds"); strings.TrimSpace(body) != `{"bench_harnesses":`+harnessList(t)+`,"enabled":false,"harness_ceiling":"","harness_floor":""}` {
+	if body := env.get("/api/rounds"); strings.TrimSpace(body) != `{"bench_harnesses":`+harnessList(t)+`,"enabled":false,"harness_ceiling":"","harness_floor":"","max_seed":0}` {
 		t.Fatalf("/api/rounds: %s", body)
 	}
 	if about := env.get("/about"); strings.Contains(about, `id="rounds"`) || strings.Contains(about, `id="qualifying"`) {
