@@ -116,6 +116,7 @@ type Model struct {
 	workApprovalAction   string
 	workApprovalPreview  string
 	workApprovalAlways   string
+	workApprovalDiff     bool
 	workWarming          bool
 	warmID               int
 }
@@ -756,6 +757,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.workApprovalAction = msg.approval.Action
 		m.workApprovalPreview = msg.approval.Preview
 		m.workApprovalAlways = msg.approval.Always
+		m.workApprovalDiff = msg.approval.Diff
 		return m, nil
 	case workWarmMsg:
 		if msg.id == m.warmID {
@@ -766,7 +768,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.busy = false
 		m.cancel = nil
 		m.workApproval = nil
-		m.workApprovalAction, m.workApprovalPreview, m.workApprovalAlways = "", "", ""
+		m.workApprovalAction, m.workApprovalPreview, m.workApprovalAlways, m.workApprovalDiff = "", "", "", false
 		if m.workSession != nil {
 			m.workDirectory = m.workSession.Directory
 		}
