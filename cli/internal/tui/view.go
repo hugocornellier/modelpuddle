@@ -435,6 +435,10 @@ func (m *Model) chatView() ([]string, string) {
 	if m.screen == workScreen {
 		status = fmt.Sprintf("%d turns · /new · /resume · /exit", m.turns)
 		shortHint = "  ·  ↵ send  ^J newline  esc stop"
+		// Context use shows once it is known. It fits the minimum width (80 columns).
+		if m.workContext > 0 && m.workWindow > 0 {
+			status = fmt.Sprintf("%d turns · context %s / %s · /new · /resume · /exit", m.turns, harness.Tokens(m.workContext), harness.Tokens(m.workWindow))
+		}
 	} else if m.agent != nil {
 		last := m.lastTest
 		turnsLabel := "turns"
