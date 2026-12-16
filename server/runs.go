@@ -668,7 +668,17 @@ func (a *app) getRun(w http.ResponseWriter, r *http.Request) {
 	if result.Track == "benchmark" && (status == "passed" || status == "failed") {
 		// What the run counts in the Score: 1 solved on the first try, repairCredit solved after
 		// the repair round, 0 not solved (an open repair offer counts its failed first try).
-		response["credit"] = runCredit(status == "passed", result.RepairState.String == "graded" && result.Attempt1Status.String != "passed")
+		// With partial credit on, a failed run counts its partial credit.
+		credit := runCredit(status == "passed", result.RepairState.String == "graded" && result.Attempt1Status.String != "passed")
+		if status == "failed" && benchPartialCredit {
+			partial, e := runPartialCredit(a.db, result.ID)
+			if e != nil {
+				apiError(w, 500, "run unavailable")
+				return
+			}
+			credit = partial
+		}
+		response["credit"] = credit
 	}
 	addRepairFields(response, result)
 	jsonReply(w, 200, response)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -626,5 +627,166 @@ func TestPartialCreditEffortFingerprint(t *testing.T) {
 	benchPartialCredit = false
 	if key() != off {
 		t.Fatal("off again: the key differs")
+	}
+}
+
+// On, the run page of a counted failed run with partial credit says what it counts in the
+// Score instead of "not ranked: the run did not pass", and changes nothing else; a failed run
+// without credit and a solved run keep their pages. GET /api/runs/<id> gives a failed run its
+// credit. Off, both are as before.
+func TestPartialCreditRunPageAndAPI(t *testing.T) {
+	env := newBenchEnv(t)
+	floor(t, "0.3.1-dev", "")
+	runs := partialBoard(env)
+	env.storeBaselineOf("abc-001", 2, 6)
+	const notPassed = `<dd><span class="muted">not ranked: the run did not pass</span></dd>`
+	pages := []string{"q1-1", "q1-2", "q1-3", "g1-1", "g1-2", "g1-3", "g2-1"}
+	off := map[string]string{}
+	for _, name := range pages {
+		off[name] = env.get("/r/" + runs[name])
+	}
+	credits := func() map[string]any {
+		got := map[string]any{}
+		for _, name := range pages {
+			_, v := env.runAPI(env.alice, runs[name])
+			got[name] = v["credit"]
+		}
+		return got
+	}
+	if got, want := credits(), map[string]any{"q1-1": 0.0, "q1-2": 0.0, "q1-3": 0.0, "g1-1": 1.0, "g1-2": 0.0, "g1-3": 0.0, "g2-1": 0.0}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("off: credits %v, want %v", got, want)
+	}
+	if !strings.Contains(off["q1-1"], notPassed) {
+		t.Fatal("off: the failed run's page lacks its rank line")
+	}
+
+	partialOn(t, "1")
+	lines := map[string]string{"q1-1": "not solved; counts 0.38 in the Score (partial credit)", "g1-3": "not solved; counts 0.25 in the Score (partial credit)"}
+	for _, name := range pages {
+		page := env.get("/r/" + runs[name])
+		want := off[name]
+		if line, ok := lines[name]; ok {
+			want = strings.Replace(want, notPassed, `<dd><span class="muted">`+line+`</span></dd>`, 1)
+			if want == off[name] {
+				t.Fatalf("%s: no rank line to replace", name)
+			}
+		}
+		if page != want {
+			t.Errorf("on: %s's page differs beyond its rank line", name)
+		}
+		if strings.Contains(page, "\u2014") {
+			t.Errorf("on: %s's page has an em dash", name)
+		}
+	}
+	if got, want := credits(), map[string]any{"q1-1": 0.375, "q1-2": 0.0, "q1-3": 0.0, "g1-1": 1.0, "g1-2": 0.0, "g1-3": 0.25, "g2-1": 0.0}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("on: credits %v, want %v", got, want)
+	}
+
+	benchPartialCredit = false
+	for _, name := range pages {
+		if env.get("/r/"+runs[name]) != off[name] {
+			t.Errorf("off again: %s's page differs", name)
+		}
+	}
+}
+
+// /api/rounds names the setting as partial_credit (the most a failed run counts) only when
+// on, with the rounds off and on; off, the reply is as before.
+func TestPartialCreditRoundsField(t *testing.T) {
+	env := newBenchEnv(t)
+	maxSeed(t, "3")
+	check := func(what string) {
+		t.Helper()
+		off := env.get("/api/rounds")
+		if strings.Contains(off, "partial_credit") || !strings.Contains(off, `"max_seed":3,"time_all_seeds":false}`) && !strings.Contains(off, `"max_seed":3,"min_models":1`) {
+			t.Fatalf("%s off: %s", what, off)
+		}
+		partialOn(t, "1")
+		var v map[string]any
+		on := env.get("/api/rounds")
+		if e := json.Unmarshal([]byte(on), &v); e != nil || v["partial_credit"] != 0.5 || v["max_seed"] != 3.0 {
+			t.Fatalf("%s on: %v %s", what, e, on)
+		}
+		delete(v, "partial_credit")
+		var was map[string]any
+		json.Unmarshal([]byte(off), &was)
+		if !reflect.DeepEqual(v, was) {
+			t.Fatalf("%s on: more than partial_credit changed:\n%s\nwas\n%s", what, on, off)
+		}
+		benchPartialCredit = false
+		if again := env.get("/api/rounds"); again != off {
+			t.Fatalf("%s off again: %s", what, again)
+		}
+	}
+	check("rounds off")
+	v2Rounds(t, "abc-001", "", "")
+	check("rounds on")
+}
+
+// On, the scoring texts (the score tooltips, the About page, the board's help and the
+// profile's score summary) say an unsolved run counts up to 0.5 by the hidden tests it passes
+// beyond the untouched code; off, they are as before.
+func TestPartialCreditTexts(t *testing.T) {
+	env := newBenchEnv(t)
+	floor(t, "0.3.1-dev", "")
+	partialBoard(env)
+	paths := []string{"/about", "/", "/leaderboard", "/bench", "/c/abc-001?preset=minimal", "/model/qwen3:8b"}
+	off := map[string]string{}
+	for _, path := range paths {
+		off[path] = env.get(path)
+	}
+	const words = "by the share of hidden tests it passes beyond those the untouched code passes"
+	for path, page := range off {
+		if strings.Contains(page, "untouched code") {
+			t.Fatalf("off: %s mentions partial credit", path)
+		}
+	}
+	summary := overallRow{Graded: 6, ScoreText: "50.00", IntervalText: "40.00 to 60.00"}
+	offSummary := summary.ScoreSummary()
+
+	partialOn(t, "1")
+	about := env.get("/about")
+	for _, want := range []string{
+		`A task solved on the first try counts 1, solved after the one <a href="#repair">repair</a> counts 0.75, and not solved up to 0.5, ` + words + ` (the run still counts as not solved everywhere else).`,
+		"In the Score, a task solved on the first try counts 1, solved after the one repair counts 0.75, and still failing counts up to 0.5, " + words + ".",
+		"the share of its runs solved (a solve after the repair counts 0.75; an unsolved run up to 0.5, " + words + ")",
+	} {
+		if !strings.Contains(about, want) {
+			t.Errorf("on: /about lacks %q", want)
+		}
+	}
+	meaning := "a solve after the repair round counts 0.75; an unsolved run up to 0.5, " + words + ")"
+	for _, path := range []string{"/", "/leaderboard"} {
+		page := env.get(path)
+		if !strings.Contains(page, "solved after the one repair counts 0.75. A task not solved counts up to 0.5, "+words+". It is still a failed run everywhere else.</p>") {
+			t.Errorf("on: %s's scoring help lacks the partial credit", path)
+		}
+		if !strings.Contains(page, meaning) {
+			t.Errorf("on: %s's score tooltip lacks the partial credit", path)
+		}
+	}
+	if !strings.Contains(env.get("/bench"), `<th title="solve rate (per-challenge average, each challenge weighs the same; `+meaning) {
+		t.Error("on: /bench's score tooltip lacks the partial credit")
+	}
+	if !strings.Contains(env.get("/c/abc-001?preset=minimal"), "solve rate on this challenge ("+meaning) {
+		t.Error("on: the challenge board's score tooltip lacks the partial credit")
+	}
+	if got := summary.ScoreSummary(); got != offSummary+" An unsolved run counts up to 0.5, "+words+"." {
+		t.Errorf("on: score summary %q", got)
+	}
+	for _, path := range paths {
+		if strings.Contains(env.get(path), "\u2014") {
+			t.Errorf("on: %s has an em dash", path)
+		}
+	}
+
+	benchPartialCredit = false
+	for _, path := range paths {
+		if env.get(path) != off[path] {
+			t.Errorf("off again: %s differs", path)
+		}
+	}
+	if summary.ScoreSummary() != offSummary || withPartialCredit(scoreMeaning) != scoreMeaning {
+		t.Error("off again: the texts differ")
 	}
 }

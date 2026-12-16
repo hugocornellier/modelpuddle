@@ -265,7 +265,11 @@ func (x overallRow) ScoreSummary() string {
 	if x.Qualifying {
 		score = "Qualifying Score"
 	}
-	return fmt.Sprintf("%s %s. 95%% range %s over %s.", score, x.ScoreText, x.IntervalText, runs)
+	summary := fmt.Sprintf("%s %s. 95%% range %s over %s.", score, x.ScoreText, x.IntervalText, runs)
+	if benchPartialCredit {
+		summary += " An unsolved run counts up to " + partialCreditShown() + ", " + partialCreditWords + "."
+	}
+	return summary
 }
 
 // RankSummary says where the model ranked in the redraws behind its range, for the profile:

@@ -137,6 +137,27 @@ func partialCreditShown() string {
 	return partialCreditText(partialCreditMax)
 }
 
+// partialCreditWords is how the texts say what an unsolved run's partial credit follows.
+const partialCreditWords = "by the share of hidden tests it passes beyond those the untouched code passes"
+
+// withPartialCredit is a score meaning (scoreMeaning, challengeScoreMeaning) with, when the
+// setting is on, what an unsolved run counts beside what a repaired solve counts.
+func withPartialCredit(meaning string) string {
+	if !benchPartialCredit {
+		return meaning
+	}
+	repaired := "a solve after the repair round counts " + creditText(repairCredit)
+	return strings.Replace(meaning, repaired, repaired+"; an unsolved run up to "+partialCreditShown()+", "+partialCreditWords, 1)
+}
+
+// addPartialCredit adds the setting to the /api/rounds reply when on: partial_credit, the
+// most a failed run counts.
+func addPartialCredit(reply map[string]any) {
+	if benchPartialCredit {
+		reply["partial_credit"] = partialCreditMax
+	}
+}
+
 // partialFingerprint is the part of the effort cache key that partial credit adds: the
 // baselines and the challenges' content hashes they are checked against; "" when off.
 func (a *app) partialFingerprint() (string, error) {

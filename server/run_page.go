@@ -309,6 +309,17 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 		rankLines = []rankLine{{Label: harnessLine}}
 	case status != "passed":
 		rankLines = []rankLine{{Label: "not ranked: the run did not pass"}}
+		// With partial credit on, a failed run the Score counts says what it counts there.
+		if benchPartialCredit && boardRun && a.effortShown(challengeID, model) == thinkEffort.String {
+			credit, e := runPartialCredit(a.db, id)
+			if e != nil {
+				fail(w, 500, "run unavailable")
+				return
+			}
+			if credit > 0 {
+				rankLines = []rankLine{{Label: "not solved; counts " + partialCreditText(credit) + " in the Score (partial credit)"}}
+			}
+		}
 	case !boardRun:
 		rankLines = []rankLine{{Label: "not ranked: the boards count the current minimal prompt only"}}
 	case a.effortShown(challengeID, model) != thinkEffort.String:
