@@ -226,14 +226,15 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 
 	// The board runs, per challenge: seeds, and over solved runs the best quiet time, the
-	// median tokens and the least compute.
+	// median tokens and the least compute. With timeAllSeeds on, a quiet solved run above the
+	// seed limit (timedRuns) counts for the best time only.
 	type agg struct {
 		tokens         []int64
 		bestMS, leanFL sql.NullInt64
 		seeds          []modelSeed
 	}
 	per := map[string]*agg{}
-	rows, e = a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,r.compute_flops,COALESCE(r.error_code,''),`+failColumns("r")+` FROM runs r WHERE r.model_name=? AND r.status IN ('passed','failed') AND `+a.boardRuns("r")+` ORDER BY r.seed,r.submitted_at,r.id`, name)
+	rows, e = a.db.Query(`SELECT r.id,r.challenge_id,r.status,r.seed,r.tokens_total,r.inference_ms,r.inference_source,r.machine_quiet,r.compute_flops,COALESCE(r.error_code,''),`+failColumns("r")+` FROM runs r WHERE r.model_name=? AND r.status IN ('passed','failed') AND `+timedRuns(a.boardRuns("r"))+` ORDER BY r.seed,r.submitted_at,r.id`, name)
 	if e != nil {
 		fail(w, 500, "model unavailable")
 		return
@@ -252,6 +253,12 @@ func (a *app) modelPage(w http.ResponseWriter, r *http.Request) {
 		if g == nil {
 			g = &agg{}
 			per[challenge] = g
+		}
+		if aboveSeedLimit(seed) { // passed and quiet, with a measured time
+			if !g.bestMS.Valid || ms.Int64 < g.bestMS.Int64 {
+				g.bestMS = ms
+			}
+			continue
 		}
 		label := "run"
 		if seed.Valid {

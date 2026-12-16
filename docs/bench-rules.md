@@ -77,6 +77,11 @@ A change to any of these is a new harness version and means re-running the board
   harnesses ran 5 seeds and the newer ones run 3, so a model's re-run seeds 1 to 3 were mixed with its old
   seeds 4 and 5, and models were scored on different numbers of runs. Nothing is deleted: a seed 4 or 5 run
   keeps its page, which says it is not counted.
+- Times count every seed (owner, 2026-12-16; proposed, not live): solving still counts only seeds 1, 2 and 3,
+  but a model's quiet solved runs of seed 4 and up also count for its speed (typical time, Fastest boards,
+  speed part of Score), and only on a challenge where it solved at least one of seeds 1, 2 and 3. A failed or
+  busy seed 4 or 5 run counts for nothing. Why: a quiet solved run is a fair time sample whatever its seed, so
+  dropping it only makes times noisier. Server setting `PUDDLE_BENCH_TIME_ALL_SEEDS=1`, off by default.
 - Pilots: 5 runs per model.
 - Every model gets a compute value (TFLOP): add the official parameter count before benching it.
 

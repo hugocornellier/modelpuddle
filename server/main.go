@@ -73,6 +73,9 @@ func main() {
 	if err = setBenchMaxSeed(os.Getenv("PUDDLE_BENCH_MAX_SEED")); err != nil {
 		log.Fatal(err)
 	}
+	if err = setBenchTimeAllSeeds(os.Getenv("PUDDLE_BENCH_TIME_ALL_SEEDS")); err != nil {
+		log.Fatal(err)
+	}
 	if err = requireDataDir(c.dataDir); err != nil {
 		log.Fatal(err)
 	}

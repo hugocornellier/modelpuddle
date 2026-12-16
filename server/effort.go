@@ -214,7 +214,7 @@ type effortCache struct {
 
 // effortFingerprint changes whenever anything the picks depend on changes: the bench runs'
 // grades, levels, times, compute, quiet flags, hidden tests and harnesses, the challenges,
-// the peak memory figures, and the server's floor and round settings.
+// the peak memory figures, and the server's floor, seed and round settings.
 func (a *app) effortFingerprint() (string, bool, error) {
 	var runs string
 	var levels int64
@@ -229,7 +229,7 @@ func (a *app) effortFingerprint() (string, bool, error) {
 	if e != nil {
 		return "", false, e
 	}
-	settings := fmt.Sprintf("%s|%s|%s|%s|%q|%q|%q|%d", benchFloor, benchFloorMode, benchCeiling, v2Floor, v2Config.Qualifying, v2Config.Challenges, v2Config.Extra, v2Config.Cut)
+	settings := fmt.Sprintf("%s|%s|%s|%s|%q|%q|%q|%d|%d|%t", benchFloor, benchFloorMode, benchCeiling, v2Floor, v2Config.Qualifying, v2Config.Challenges, v2Config.Extra, v2Config.Cut, benchMaxSeed, benchTimeAllSeeds)
 	return runs + "|" + other + "|" + settings, levels > 0, nil
 }
 

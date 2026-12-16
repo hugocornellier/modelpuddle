@@ -189,7 +189,7 @@ func (a *app) runRank(challengeID, runID, order string) (int, error) {
 	if !ok {
 		return 0, fmt.Errorf("unknown ranking %q", order)
 	}
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND `+a.boardRuns("r")+category.Filter+`) SELECT id FROM best WHERE model_rank=1 ORDER BY `+category.Order, challengeID)
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.user_id,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.challenge_id=? AND r.status='passed' AND `+category.runs(a.boardRuns("r"))+category.Filter+`) SELECT id FROM best WHERE model_rank=1 ORDER BY `+category.Order, challengeID)
 	if e != nil {
 		return 0, e
 	}

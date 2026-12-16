@@ -781,20 +781,25 @@ func (a *app) loadOverallKeyed(key, where string, args []any, played bool) (over
 		return in, e
 	}
 	// Typical values, per challenge: every solved run's compute, and the inference time of the
-	// quiet ones that the Fastest boards count (quietTime).
-	rows, e = a.db.Query(`SELECT `+key+`,r.challenge_id,r.compute_flops,r.inference_ms,COALESCE(1`+quietTime+`,0) FROM runs r WHERE r.status='passed' AND `+where, args...)
+	// quiet ones that the Fastest boards count (quietTime). With timeAllSeeds on, a quiet solved
+	// run above the seed limit (timedRuns) adds its time but not its compute.
+	counted := "1"
+	if timeAllSeeds() {
+		counted = "COALESCE(" + seedCond("r") + ",0)"
+	}
+	rows, e = a.db.Query(`SELECT `+key+`,r.challenge_id,r.compute_flops,r.inference_ms,COALESCE(1`+quietTime+`,0),`+counted+` FROM runs r WHERE r.status='passed' AND `+timedRuns(where), args...)
 	if e != nil {
 		return in, e
 	}
 	for rows.Next() {
 		var model, challenge string
 		var flops, ms sql.NullInt64
-		var quiet bool
-		if e = rows.Scan(&model, &challenge, &flops, &ms, &quiet); e != nil {
+		var quiet, inLimit bool
+		if e = rows.Scan(&model, &challenge, &flops, &ms, &quiet, &inLimit); e != nil {
 			rows.Close()
 			return in, e
 		}
-		if flops.Valid {
+		if flops.Valid && inLimit {
 			if in.SolvedCompute[model] == nil {
 				in.SolvedCompute[model] = map[string][]int64{}
 			}
@@ -835,7 +840,7 @@ func (a *app) loadOverallKeyed(key, where string, args []any, played bool) (over
 // ordered and filtered exactly as runRank does. Rows are keyed by the SQL expression key, as
 // loadOverallKeyed keys them.
 func (a *app) boardOrdersKeyed(key string, category ranking, where string, args []any) (map[string][]string, error) {
-	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.challenge_id,`+key+` AS board_key,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,`+key+` ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.status='passed' AND `+where+category.Filter+`) SELECT challenge_id,board_key FROM best WHERE model_rank=1 ORDER BY challenge_id,`+category.Order, args...)
+	rows, e := a.db.Query(`WITH best AS (SELECT r.id,r.challenge_id,`+key+` AS board_key,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.compute_flops,ROW_NUMBER() OVER (PARTITION BY r.challenge_id,`+key+` ORDER BY `+prefixed(category.Order, "r")+`) AS model_rank FROM runs r WHERE r.status='passed' AND `+category.runs(where)+category.Filter+`) SELECT challenge_id,board_key FROM best WHERE model_rank=1 ORDER BY challenge_id,`+category.Order, args...)
 	if e != nil {
 		return nil, e
 	}

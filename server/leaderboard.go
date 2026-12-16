@@ -83,13 +83,13 @@ const (
 // and the best, fastest and least-compute runs come from the board's passing runs.
 func (a *app) challengeCardsQuery() string {
 	scope := a.boardRuns("r")
-	pick := func(filter, order string) string {
-		return `(SELECT r.id FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + filter + ` ORDER BY ` + prefixed(order, "r") + ` LIMIT 1)`
+	pick := func(category ranking) string {
+		return `(SELECT r.id FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + category.runs(scope) + category.Filter + ` ORDER BY ` + prefixed(category.Order, "r") + ` LIMIT 1)`
 	}
 	fastest, _ := rankingByKey("time")
 	compute, _ := rankingByKey("compute")
 	tokens, _ := rankingByKey("tokens")
-	return `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + `),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status IN ('passed','failed') AND ` + scope + `),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(best.machine_quiet=0,0),COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=` + pick(tokens.Filter, tokens.Order) + ` LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=` + pick(fastest.Filter, fastest.Order) + ` LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=` + pick(compute.Filter, compute.Order) + ` LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.id`
+	return `SELECT c.id,c.title,c.difficulty,(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status='passed' AND ` + scope + `),(SELECT count(*) FROM runs r WHERE r.challenge_id=c.id AND r.status IN ('passed','failed') AND ` + scope + `),best.tokens_total,best.inference_ms,best.inference_source,COALESCE(best.machine_quiet=0,0),COALESCE(bu.demo,0),fast.inference_ms,COALESCE(fu.demo,0),lean.compute_flops,COALESCE(lu.demo,0) FROM challenges c LEFT JOIN runs best ON best.id=` + pick(tokens) + ` LEFT JOIN users bu ON bu.id=best.user_id LEFT JOIN runs fast ON fast.id=` + pick(fastest) + ` LEFT JOIN users fu ON fu.id=fast.user_id LEFT JOIN runs lean ON lean.id=` + pick(compute) + ` LEFT JOIN users lu ON lu.id=lean.user_id ORDER BY c.id`
 }
 
 func (a *app) challengeCards() ([]challengeCard, error) {
@@ -176,6 +176,15 @@ type ranking struct {
 	UnrankedTitle            string // the tooltip of an unranked row's "not ranked"
 }
 
+// runs is where (a condition over the runs r) for the category's board: Fastest reads quiet
+// solved times, so it lifts the seed limit as timedRuns does; the others keep where.
+func (c ranking) runs(where string) string {
+	if c.Key == "time" {
+		return timedRuns(where)
+	}
+	return where
+}
+
 // board is the filter of the rows the board shows, and the SQL test that ranks a row.
 func (c ranking) board() (filter, ranked string) {
 	if c.Ranked == "" {
@@ -224,7 +233,7 @@ func (a *app) recordHistorySized(id, order string, size int64) ([]recordEntry, e
 	if !ok {
 		return nil, fmt.Errorf("unknown ranking %q", order)
 	}
-	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+a.boardRuns("r")+category.Filter+modelSizeFilter(size)+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, id)
+	rows, err := a.db.Query(`SELECT r.id,r.model_name,u.name,u.demo,r.tokens_total,r.inference_ms,r.inference_source,r.compute_flops,COALESCE(r.completed_at,r.submitted_at),COALESCE(r.machine_quiet=0,0) FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND `+category.runs(a.boardRuns("r"))+category.Filter+modelSizeFilter(size)+` ORDER BY COALESCE(r.completed_at,r.submitted_at),r.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +375,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	// A model's ranked run beats its unranked ones, and unranked rows come last. The thinking
 	// tag follows what the run showed (thinking_seen); runs from before that was recorded
 	// fall back to the thinking setting.
-	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,COALESCE(r.thinking_seen,r.think) AS thinking,r.active_params,r.compute_flops,r.model_bytes,(` + ranked + `) AS ranked,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY (` + ranked + `) DESC,` + modelOrder + `) AS model_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND ` + a.boardRuns("r") + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,thinking,active_params,compute_flops,model_bytes,ranked FROM ranked WHERE model_rank=1 ORDER BY ranked DESC,` + boardOrder
+	boardQuery := `WITH ranked AS (SELECT r.id,r.user_id,u.name,u.demo,r.model_name,r.model_quant,r.tokens_in,r.tokens_out,r.tokens_total,r.human_turns,r.submitted_at,r.inference_ms,r.inference_source,r.hardware,COALESCE(r.thinking_seen,r.think) AS thinking,r.active_params,r.compute_flops,r.model_bytes,(` + ranked + `) AS ranked,ROW_NUMBER() OVER (PARTITION BY r.model_name ORDER BY (` + ranked + `) DESC,` + modelOrder + `) AS model_rank FROM runs r JOIN users u ON u.id=r.user_id WHERE r.challenge_id=? AND r.status='passed' AND ` + category.runs(a.boardRuns("r")) + filter + `) SELECT id,user_id,name,demo,model_name,model_quant,tokens_in,tokens_out,tokens_total,human_turns,submitted_at,inference_ms,inference_source,hardware,thinking,active_params,compute_flops,model_bytes,ranked FROM ranked WHERE model_rank=1 ORDER BY ranked DESC,` + boardOrder
 	picks, e := a.loadEffortPicks() // read before the query: the database has one connection
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")

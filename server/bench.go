@@ -1091,6 +1091,7 @@ type benchRun struct {
 	sampler, samplerSHA                               sql.NullString
 	thinkingSeen                                      sql.NullBool
 	repaired                                          bool // solved only after the repair round (repairedSolve)
+	seed                                              sql.NullInt64
 }
 
 type benchRow struct {
@@ -1216,7 +1217,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 		scope += cond
 		label = func(model, _ string) string { return picks[model].Label() }
 	}
-	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen,r.compute_flops,COALESCE(`+repairedSolve+`,0) FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+scope+` ORDER BY r.submitted_at,r.id`, args...)
+	rows, e := a.db.Query(`SELECT r.id,r.challenge_id,r.model_name,r.model_digest,r.model_quant,r.think,r.status,r.user_id,r.tokens_total,r.inference_ms,r.inference_source,r.hardware,r.machine_quiet,r.sampler,r.sampler_sha256,r.thinking_seen,r.compute_flops,COALESCE(`+repairedSolve+`,0),r.seed FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND `+timedRuns(scope)+` ORDER BY r.submitted_at,r.id`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -1234,15 +1235,24 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 	}
 	groups := map[string]*group{}
 	var order []string
+	type timed struct {
+		key, challenge string
+		ms             int64
+	}
+	var timedOnly []timed // quiet solved runs above the seed limit (timedRuns): their time only
 	for rows.Next() {
 		var x benchRun
-		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet, &x.sampler, &x.samplerSHA, &x.thinkingSeen, &x.flops, &x.repaired); e != nil {
+		if e = rows.Scan(&x.id, &x.challenge, &x.model, &x.digest, &x.quant, &x.think, &x.status, &x.user, &x.tokens, &x.ms, &x.source, &x.hardware, &x.quiet, &x.sampler, &x.samplerSHA, &x.thinkingSeen, &x.flops, &x.repaired, &x.seed); e != nil {
 			return nil, e
 		}
 		if !x.samplerSHA.Valid && x.sampler.Valid { // a run stored before migration 020
 			x.samplerSHA.String, _ = samplerSHA256([]byte(x.sampler.String))
 		}
 		key := x.model + "\x00" + x.digest + "\x00" + x.quant + "\x00" + strconv.FormatBool(x.think) + "\x00" + x.samplerSHA.String
+		if aboveSeedLimit(x.seed) {
+			timedOnly = append(timedOnly, timed{key, x.challenge, x.ms.Int64})
+			continue
+		}
 		g := groups[key]
 		if g == nil {
 			g = &group{row: benchRow{Model: x.model, Digest: x.digest, Quant: x.quant, Think: x.think, Badge: colors.of(x.model), Sampler: samplerText(x.sampler)}, users: map[string]bool{}, challenges: map[string]bool{}, seenHardware: map[string]bool{}, flops: map[string][]int64{}, ms: map[string][]int64{}, samplerSHA: x.samplerSHA.String}
@@ -1281,6 +1291,13 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 	}
 	if e = rows.Err(); e != nil {
 		return nil, e
+	}
+	// A higher seed's time joins its row's quiet solves, on a row its counted runs made.
+	for _, x := range timedOnly {
+		if g := groups[x.key]; g != nil {
+			g.row.QuietSolved++
+			g.ms[x.challenge] = append(g.ms[x.challenge], x.ms)
+		}
 	}
 	samplers := map[string]map[string]bool{} // model name -> its rows' sampler hashes
 	digests := map[string]map[string]bool{}  // model name -> its rows' digests

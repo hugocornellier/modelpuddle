@@ -127,6 +127,60 @@ func seedCond(alias string) string {
 	return fmt.Sprintf("%s.seed<=%d", alias, benchMaxSeed)
 }
 
+// The time-all-seeds setting (PUDDLE_BENCH_TIME_ALL_SEEDS, off by default) lets the timing
+// use the runs of seeds above the seed limit too: the quiet solved runs of seeds 4 and up
+// (with a limit of 3) count for the typical time, the Fastest boards and speed ratings and the
+// challenge cards' Fastest figure, while solving and every other stat still count only seeds up
+// to the limit. Such a time counts only for a model with a counted solve (a seed within the
+// limit) on that challenge, and a failed higher-seed run stays out of everything. It does
+// nothing without a seed limit.
+var benchTimeAllSeeds bool
+
+// setBenchTimeAllSeeds checks and sets the time-all-seeds setting: empty is off, 1 is on.
+func setBenchTimeAllSeeds(value string) error {
+	switch value {
+	case "":
+		benchTimeAllSeeds = false
+	case "1":
+		benchTimeAllSeeds = true
+	default:
+		return fmt.Errorf("PUDDLE_BENCH_TIME_ALL_SEEDS must be empty or 1, not %q", value)
+	}
+	return nil
+}
+
+// timeAllSeeds is whether the timing counts the quiet solved runs of seeds above the limit.
+func timeAllSeeds() bool {
+	return benchTimeAllSeeds && benchMaxSeed > 0
+}
+
+// timedSeedCond is the SQL condition, over the runs r, that replaces seedCond("r") where a
+// quiet solved time is read with timeAllSeeds on: a seed within the limit, or a higher seed's
+// run that is passed, quiet and has a measured time (quietTime), of a model with a counted
+// solve on the challenge: a passed run of the same model, reasoning effort level, challenge
+// and prompt that harnessCounted counts (so a seed within the limit).
+func timedSeedCond() string {
+	guard := "EXISTS(SELECT 1 FROM runs seed_solve WHERE seed_solve.track='benchmark' AND seed_solve.status='passed' AND seed_solve.challenge_id=r.challenge_id AND seed_solve.model_name=r.model_name AND COALESCE(seed_solve.think_effort,'')=COALESCE(r.think_effort,'') AND seed_solve.preset_id=r.preset_id AND seed_solve.preset_sha256=r.preset_sha256" + harnessCounted("seed_solve") + ")"
+	return fmt.Sprintf("(r.seed<=%[1]d OR (r.seed>%[1]d AND r.status='passed'%[2]s AND %[3]s))", benchMaxSeed, quietTime, guard)
+}
+
+// timedRuns is where, a condition over the runs r that holds harnessCounted("r"), for a query
+// that reads a quiet solved time: with timeAllSeeds on, its seed limit is lifted for the quiet
+// solved runs timedSeedCond keeps; otherwise where as it is. Every query that reads such a
+// time from runs r also keeps only passed runs with quietTime, or (the model page and /bench)
+// takes nothing but the time from a run above the limit (aboveSeedLimit).
+func timedRuns(where string) string {
+	if !timeAllSeeds() {
+		return where
+	}
+	return strings.ReplaceAll(where, andCond(seedCond("r")), " AND "+timedSeedCond())
+}
+
+// aboveSeedLimit is whether a run of seed counts only for its time (timedRuns let it in).
+func aboveSeedLimit(seed sql.NullInt64) bool {
+	return timeAllSeeds() && seed.Valid && seed.Int64 > int64(benchMaxSeed)
+}
+
 // harnessCounted is the SQL condition (with a leading AND, or empty with no floor, no v2
 // floor, no ceiling and no seed limit) for the bench runs alias the harness floors and ceiling
 // and the seed limit let the boards count.
@@ -260,6 +314,17 @@ func (a *app) harnessNote(id, harness string) (string, error) {
 			return "", e
 		}
 		if seed.Valid && seed.Int64 > int64(benchMaxSeed) {
+			if timeAllSeeds() {
+				// A quiet solved run whose model has a counted solve on the challenge: its time
+				// counts (timedRuns).
+				var timed bool
+				if e := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM runs r WHERE r.id=?"+timedRuns(harnessCounted("r"))+")", id).Scan(&timed); e != nil {
+					return "", e
+				}
+				if timed {
+					return fmt.Sprintf("counts for speed only: seed %d; solving counts seeds up to %d of each challenge", seed.Int64, benchMaxSeed), nil
+				}
+			}
 			return fmt.Sprintf("not counted: seed %d; the boards count seeds up to %d of each challenge", seed.Int64, benchMaxSeed), nil
 		}
 	}
