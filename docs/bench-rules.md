@@ -117,6 +117,18 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
 - Settings on the server (2026-12-15): `PUDDLE_BENCH_MIN_HARNESS=0.3.1-dev` (strict),
   `PUDDLE_V2_MIN_HARNESS=0.3.1-dev`, no `PUDDLE_BENCH_MAX_HARNESS`, `PUDDLE_V2_EXTRA=rust-001`; from 2026-12-16 also
   `PUDDLE_BENCH_MAX_SEED=3` and `PUDDLE_BENCH_TIME_ALL_SEEDS=1`.
+- Partial credit for failed runs (owner, 2026-12-16): a solved run counts 1, or 0.75 when solved after the repair
+  round, as before. A graded run that did not solve its task counts 0.5 x (h - b) / (t - b), and never below 0:
+  h is the hidden tests its final patch passes, t the hidden total, and b the hidden tests the challenge's
+  untouched code passes (its baseline, measured with the same grader by `admin measure-baselines`, or set by
+  hand with `admin set-baseline`). It counts 0 when the challenge has no baseline for its current version,
+  when the run's hidden total differs from the baseline's, or when it passes no more hidden tests than the
+  untouched code. The run is still a failure everywhere else: solved counts, solve rates, times, compute,
+  tokens and repair statistics do not change; only the Score's base (each challenge's mean credit per run) and
+  its 95% range take the credit. A solve always beats a failed run. Why: a model that gets most of the way
+  deserves more than one that gets nowhere; the run is still a failure. Server setting
+  `PUDDLE_BENCH_PARTIAL_CREDIT=1`, off by default. Not live yet: the owner decides after a before and after
+  preview.
 
 ## 7. What is in and out of the Score (2026-12-15)
 
