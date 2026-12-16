@@ -142,6 +142,47 @@ func TestWorkRequestsKeepTheWholeWindow(t *testing.T) {
 	}
 }
 
+// The threshold is 85% of the 64K window (55,706 tokens), so that one full reply of 8,192
+// tokens still fits: a conversation at 86% is compacted, one at 83% is sent whole.
+func TestWorkCompactsAt85PercentOfTheWindow(t *testing.T) {
+	if workRules.ThresholdPercent != 85 {
+		t.Fatalf("threshold %d%%", workRules.ThresholdPercent)
+	}
+	cfg, err := config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if room := cfg.NumCtx - cfg.NumCtx*workRules.ThresholdPercent/100; room < cfg.NumPredict {
+		t.Fatalf("the threshold leaves %d tokens, less than one reply of %d", room, cfg.NumPredict)
+	}
+	for _, c := range []struct {
+		prompt  int
+		compact bool
+	}{{56500, true}, {54500, false}} {
+		e := &workEngine{reply: func(req map[string]any, summary bool, n int) (string, int) {
+			if summary {
+				t.Errorf("at %d tokens: asked for a summary", c.prompt)
+			}
+			return answer("Nothing else in the logs.", 31000, 6), http.StatusOK
+		}}
+		url := e.start(t)
+		home := t.TempDir()
+		s := grownSession(t, home, 10, 6000, c.prompt)
+		var output bytes.Buffer
+		if err := turn(context.Background(), home, url, s, "Anything else?", bufio.NewReader(strings.NewReader("")), &output); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.requests) != 1 {
+			t.Fatalf("at %d tokens: %d requests", c.prompt, len(e.requests))
+		}
+		stubs := stubbed(messagesOf(t, e.requests[0]))
+		said := strings.Contains(output.String(), "Context compacted")
+		if c.compact != (stubs > 0) || c.compact != said {
+			t.Fatalf("at %d tokens: %d stubs, compaction line %v, want compaction %v", c.prompt, stubs, said, c.compact)
+		}
+	}
+}
+
 func TestWorkCompactsOldToolResultsAtTheThreshold(t *testing.T) {
 	e := &workEngine{reply: func(req map[string]any, summary bool, n int) (string, int) {
 		if summary {
