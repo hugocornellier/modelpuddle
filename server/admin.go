@@ -16,9 +16,25 @@ var safeProbe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 func adminCommand(ctx context.Context, c config, db *sql.DB, args []string) error {
 	if len(args) < 2 || args[0] != "admin" {
-		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes] | admin tags [<challenge-id>] | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin scrap-freestyle [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin import-peak-memory <peak.tsv> [--yes] | admin peak-memory-uploader list | admin peak-memory-uploader add|remove <name> [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes] | admin update-runner <challenge-id> <challenge-dir> [--yes] | admin import-unranked <file.tsv> [--yes] | admin remove-challenges <challenge-id>... [--yes]")
+		return errors.New("usage: modelpuddle-server admin publish <challenge-dir> | admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes] | admin tags [<challenge-id>] | admin build-bundles [--yes] | admin selftest <id> | admin storage-probe | admin delete-run <run-id> [--yes] | admin set-run-mode <run-id> blind|informed [--yes] | admin demo-user create [<display-name>] | admin demo-submit <display-name> blind|informed <run-dir> | admin demo-list | admin demo-purge [--yes] | admin scrap-freestyle [--yes] | admin backfill-inference [--yes] | admin backfill-compute [--yes] | admin backfill-model-size [--yes] | admin import-peak-memory <peak.tsv> [--yes] | admin peak-memory-uploader list | admin peak-memory-uploader add|remove <name> [--yes] | admin assign-generated-names [--yes] | admin assign-demo-names [--yes] | admin remove-avatar <name> [--yes] | admin rename-challenge <old-id> <new-id> [--yes] | admin update-runner <challenge-id> <challenge-dir> [--yes] | admin import-unranked <file.tsv> [--yes] | admin remove-challenges <challenge-id>... [--yes] | admin measure-baselines [<challenge-id>...] [--yes] | admin set-baseline <challenge-id> <passed> <total> [--yes] | admin baselines")
 	}
 	switch args[1] {
+	case "measure-baselines":
+		ids, apply := args[2:], false
+		if len(ids) > 0 && ids[len(ids)-1] == "--yes" {
+			ids, apply = ids[:len(ids)-1], true
+		}
+		return measureBaselines(ctx, c, db, ids, apply, os.Stdout, dockerBaselineGrade)
+	case "set-baseline":
+		if len(args) != 5 && (len(args) != 6 || args[5] != "--yes") {
+			return errors.New("usage: admin set-baseline <challenge-id> <passed> <total> [--yes]")
+		}
+		return setBaseline(db, args[2], args[3], args[4], len(args) == 6, os.Stdout)
+	case "baselines":
+		if len(args) != 2 {
+			return errors.New("usage: admin baselines")
+		}
+		return listBaselines(db, os.Stdout)
 	case "set-tags":
 		const usage = "usage: admin set-tags <challenge-id> <tag-id>... [--yes] | admin set-tags <challenge-id> --clear [--yes]"
 		if len(args) < 4 {

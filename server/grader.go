@@ -430,39 +430,53 @@ func (g *grader) gradeClaimDetail(ctx context.Context, job claimedRun) (gradingR
 	return result, failures, nil
 }
 
-func (g *grader) gradeClaimInner(ctx context.Context, job claimedRun, failures *[]testFailure) (gradingResult, error) {
-	if !safeID.MatchString(job.challengeID) {
-		return gradingResult{}, gradeError{"invalid_job", errors.New("invalid challenge id")}
+// gradingTarget is a published challenge as the grader uses it: its directory, its image and
+// its kind, after the checks that the stored hash, the image name and the files on disk all
+// agree. The errors are gradeErrors with the codes a run's grade would get.
+type gradingTarget struct{ dir, image, kind, digest string }
+
+func checkedGradingTarget(c config, db *sql.DB, challengeID string) (gradingTarget, error) {
+	if !safeID.MatchString(challengeID) {
+		return gradingTarget{}, gradeError{"invalid_job", errors.New("invalid challenge id")}
 	}
 	var digest, storedImage, kind string
-	e := g.db.QueryRow("SELECT content_hash,image,kind FROM challenges WHERE id=?", job.challengeID).Scan(&digest, &storedImage, &kind)
+	e := db.QueryRow("SELECT content_hash,image,kind FROM challenges WHERE id=?", challengeID).Scan(&digest, &storedImage, &kind)
 	if e != nil || len(digest) != 64 {
-		return gradingResult{}, gradeError{"invalid_job", errors.New("missing published challenge hash")}
+		return gradingTarget{}, gradeError{"invalid_job", errors.New("missing published challenge hash")}
 	}
 	for _, ch := range digest {
 		if !strings.ContainsRune("0123456789abcdef", ch) {
-			return gradingResult{}, gradeError{"invalid_job", errors.New("invalid published challenge hash")}
+			return gradingTarget{}, gradeError{"invalid_job", errors.New("invalid published challenge hash")}
 		}
 	}
-	image := "modelpuddle-challenge-" + job.challengeID + ":" + digest[:16]
+	image := "modelpuddle-challenge-" + challengeID + ":" + digest[:16]
 	if storedImage != image {
-		return gradingResult{}, gradeError{"image_tampered", errors.New("stored image name differs from published content hash")}
+		return gradingTarget{}, gradeError{"image_tampered", errors.New("stored image name differs from published content hash")}
 	}
-	dir := filepath.Join(g.c.dataDir, "challenges", job.challengeID)
-	if e = noLink(filepath.Join(g.c.dataDir, "challenges"), true); e != nil {
-		return gradingResult{}, gradeError{"invalid_job", e}
+	dir := filepath.Join(c.dataDir, "challenges", challengeID)
+	if e = noLink(filepath.Join(c.dataDir, "challenges"), true); e != nil {
+		return gradingTarget{}, gradeError{"invalid_job", e}
 	}
 	if e = noLink(dir, true); e != nil {
-		return gradingResult{}, gradeError{"invalid_job", e}
+		return gradingTarget{}, gradeError{"invalid_job", e}
 	}
 	files, e := releaseFiles(dir)
 	if e != nil {
-		return gradingResult{}, gradeError{"invalid_job", e}
+		return gradingTarget{}, gradeError{"invalid_job", e}
 	}
 	actual, e := challengeHash(dir, files)
 	if e != nil || actual != digest {
-		return gradingResult{}, gradeError{"challenge_tampered", errors.New("published challenge content hash mismatch")}
+		return gradingTarget{}, gradeError{"challenge_tampered", errors.New("published challenge content hash mismatch")}
 	}
+	return gradingTarget{dir: dir, image: image, kind: kind, digest: digest}, nil
+}
+
+func (g *grader) gradeClaimInner(ctx context.Context, job claimedRun, failures *[]testFailure) (gradingResult, error) {
+	target, e := checkedGradingTarget(g.c, g.db, job.challengeID)
+	if e != nil {
+		return gradingResult{}, e
+	}
+	dir, image, kind := target.dir, target.image, target.kind
 	patch, e := readQueuedPatch(g.c.dataDir, job.id)
 	if e != nil {
 		return gradingResult{}, gradeError{"invalid_patch", e}
