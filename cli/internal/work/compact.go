@@ -32,10 +32,12 @@ import (
 // compacts once and tries again; when that is not enough it tells the user to start a new
 // session. Compacting never destroys the conversation: Session.History keeps all of it.
 
-// workRules are work mode's compaction rules. The numbers are the benchmark's; the summary
-// prompt asks about any task, not a coding challenge. MaxCompactions and Notice are not used.
+// workRules are work mode's compaction rules. The numbers are the benchmark's, except the
+// threshold: 85% of the 64K window leaves room for one full reply (8,192 tokens), where the
+// benchmark's 90% would leave less (owner, 2026-12-16). The summary prompt asks about any
+// task, not a coding challenge. MaxCompactions and Notice are not used.
 var workRules = harness.CompactionRules{
-	ThresholdPercent:   90,
+	ThresholdPercent:   85,
 	TargetPercent:      50,
 	KeepToolResults:    4,
 	Stub:               "[output dropped to save context: {{bytes}} bytes]",
