@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
+	"math/rand/v2"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -301,5 +305,326 @@ func TestSetBaselineAndList(t *testing.T) {
 	}
 	if after := dbDigest(t, env.db); after != before {
 		t.Fatalf("another table changed:\n%s\nwas\n%s", after, before)
+	}
+}
+
+// partialOn sets the partial-credit setting for one test.
+func partialOn(t *testing.T, value string) {
+	t.Helper()
+	if e := setBenchPartialCredit(value); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { benchPartialCredit = false })
+}
+
+// hidden sets a graded run's final hidden tests passed of total (nil: NULL).
+func (env *benchEnv) hidden(id string, passed, total any) {
+	env.t.Helper()
+	if _, e := env.db.Exec("UPDATE runs SET hidden_passed=?,hidden_total=? WHERE id=?", passed, total, id); e != nil {
+		env.t.Fatal(e)
+	}
+}
+
+// storeBaselineOf stores a manual baseline for a test.
+func (env *benchEnv) storeBaselineOf(id string, passed, total int) {
+	env.t.Helper()
+	if e := setBaseline(env.db, id, fmt.Sprint(passed), fmt.Sprint(total), true, &bytes.Buffer{}); e != nil {
+		env.t.Fatal(e)
+	}
+}
+
+// The setting is empty or 1; the formula is partialCreditMax times the share of the hidden
+// tests beyond the baseline, 0 without a hidden result or baseline, or at or under the
+// baseline; its most is under a repaired solve's credit.
+func TestPartialCreditFormula(t *testing.T) {
+	t.Cleanup(func() { benchPartialCredit = false })
+	for _, bad := range []string{"0", "2", "true", "yes", "on", "0.5", " 1", "1 "} {
+		if e := setBenchPartialCredit(bad); e == nil || !strings.Contains(e.Error(), "PUDDLE_BENCH_PARTIAL_CREDIT must be empty or 1") {
+			t.Fatalf("%q: %v", bad, e)
+		}
+	}
+	if e := setBenchPartialCredit("1"); e != nil || !benchPartialCredit || partialCreditShown() != "0.5" {
+		t.Fatalf("on: %v %q", e, partialCreditShown())
+	}
+	if e := setBenchPartialCredit(""); e != nil || benchPartialCredit || partialCreditShown() != "" {
+		t.Fatalf("off: %v %q", e, partialCreditShown())
+	}
+	n := func(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: true} }
+	null := sql.NullInt64{}
+	for _, c := range []struct {
+		h, t, b sql.NullInt64
+		want    float64
+	}{
+		{n(5), n(6), n(2), 0.375},
+		{n(4), n(6), n(2), 0.25},
+		{n(6), n(6), n(2), 0.5}, // every hidden test, so its public tests failed
+		{n(3), n(6), n(0), 0.25},
+		{n(2), n(6), n(2), 0},   // no more than the untouched repo
+		{n(1), n(6), n(2), 0},   // fewer
+		{n(6), n(6), n(6), 0},   // the untouched repo passes them all
+		{n(5), n(6), null, 0},   // no baseline (or one for another total or version)
+		{null, n(6), n(2), 0},   // no hidden result
+		{n(5), null, n(2), 0},   // no hidden total
+		{n(9), n(6), n(2), 0.5}, // a count above the total counts as the total
+	} {
+		if got := partialCredit(c.h, c.t, c.b); math.Abs(got-c.want) > 1e-12 {
+			t.Errorf("h %v t %v b %v: %v, want %v", c.h, c.t, c.b, got, c.want)
+		}
+	}
+	if partialCreditMax >= repairCredit {
+		t.Fatal("a failed run can count as much as a repaired solve")
+	}
+	for credit, want := range map[float64]string{0.375: "0.38", 0.5: "0.5", 1.0 / 6: "0.17", 0.25: "0.25", 0.1: "0.1", 0.004: "under 0.01", 0.005: "0.01"} {
+		if got := partialCreditText(credit); got != want {
+			t.Errorf("%v shows %q, want %q", credit, got, want)
+		}
+	}
+}
+
+// partialBoard is qwen3:8b failing abc-001 three times and solving abc-002 three times, and
+// gemma4:12b solving abc-001 once, failing it twice, and failing abc-002 three times, with a
+// baseline of 2 of 6 on abc-001 and none on abc-002. It returns the runs by name.
+func partialBoard(env *benchEnv) map[string]string {
+	env.t.Helper()
+	runs := map[string]string{}
+	for seed := int64(1); seed <= 3; seed++ {
+		s := fmt.Sprint(seed)
+		runs["q1-"+s] = env.bench(env.alice, on031(benchOpts{patch: []byte(almostPatch), seed: seed, ms: 30000, endFields: quietMachine(true)}))
+		runs["q2-"+s] = env.bench(env.alice, on031(benchOpts{challenge: "abc-002", patch: []byte(fixPatch), seed: seed, ms: 30000, endFields: quietMachine(true)}))
+		patch := almostPatch
+		if seed == 1 {
+			patch = fixPatch
+		}
+		runs["g1-"+s] = env.bench(env.alice, on031(benchOpts{model: "gemma4:12b", patch: []byte(patch), seed: seed, ms: 20000, endFields: quietMachine(true)}))
+		runs["g2-"+s] = env.bench(env.alice, on031(benchOpts{model: "gemma4:12b", challenge: "abc-002", patch: []byte(almostPatch), seed: seed, ms: 20000, endFields: quietMachine(true)}))
+	}
+	env.hidden(runs["q1-1"], 5, 6) // 0.5*3/4 = 0.375
+	env.hidden(runs["q1-2"], 2, 6) // the baseline: 0
+	env.hidden(runs["q1-3"], 6, 7) // another total: 0
+	env.hidden(runs["g1-2"], nil, nil)
+	env.hidden(runs["g1-3"], 4, 6) // 0.5*2/4 = 0.25
+	return runs
+}
+
+// Off, stored baselines change nothing. On, a failed run's Score credit follows the formula
+// (no baseline, another total, at the baseline, between, no hidden result), the overall board,
+// the challenge's Benchmark board and /bench take it, and solving, times, compute and tokens
+// stay as they were. Off again, everything is as before.
+func TestPartialCreditScores(t *testing.T) {
+	env := newBenchEnv(t)
+	floor(t, "0.3.1-dev", "")
+	partialBoard(env)
+	none, offPages := env.overallOf(t), env.pagesOf()
+	env.storeBaselineOf("abc-001", 2, 6)
+	before := env.overallOf(t)
+	if !reflect.DeepEqual(before, none) || before.Partials != nil {
+		t.Fatal("off: a stored baseline changed the overall input")
+	}
+	samePages(t, "off with baselines", offPages, env.pagesOf())
+
+	partialOn(t, "1")
+	in := env.overallOf(t)
+	want := map[string]map[string][]float64{"qwen3:8b": {"abc-001": {0.375}}, "gemma4:12b": {"abc-001": {0.25}}}
+	if !reflect.DeepEqual(in.Partials, want) {
+		t.Fatalf("on: partials %v, want %v", in.Partials, want)
+	}
+	if !reflect.DeepEqual(in.Counts, before.Counts) || !reflect.DeepEqual(in.SolvedCompute, before.SolvedCompute) || !reflect.DeepEqual(in.QuietMS, before.QuietMS) || !reflect.DeepEqual(in.Hidden, before.Hidden) || !reflect.DeepEqual(in.Boards, before.Boards) {
+		t.Fatal("on: partial credit changed solving, times, compute, tokens or hidden tests")
+	}
+	wantBase := map[string][2]float64{"qwen3:8b": {50, 100 * (0.375/3 + 1) / 2}, "gemma4:12b": {100 * (1.0 / 3) / 2, 100 * (1.25 / 3) / 2}}
+	for model, base := range wantBase {
+		was, now := rowOf(t, before, model), rowOf(t, in, model)
+		if got := was.Score / efficiencyFactor(was.Efficiency); math.Abs(got-base[0]) > 1e-9 {
+			t.Errorf("off: %s base %v, want %v", model, got, base[0])
+		}
+		if got := now.Score / efficiencyFactor(now.Efficiency); math.Abs(got-base[1]) > 1e-9 {
+			t.Errorf("on: %s base %v, want %v", model, got, base[1])
+		}
+		if now.Solved != was.Solved || now.Graded != was.Graded || now.Repaired != was.Repaired || now.RateText != was.RateText || now.SolveRate != was.SolveRate || now.TypicalTime != was.TypicalTime || now.TypicalCompute != was.TypicalCompute || now.Efficiency != was.Efficiency || now.Speed != was.Speed || now.Compute != was.Compute || now.HiddenShare != was.HiddenShare {
+			t.Errorf("on: %s row changed beyond its score: %+v\nwas %+v", model, now, was)
+		}
+	}
+
+	// The challenge's Benchmark board and /bench score a failed run's credit, and the solved
+	// counts stay whole runs; a solve still beats the failed runs.
+	for _, path := range []string{"/c/abc-001?preset=minimal", "/bench"} {
+		offRows, onRows := benchRows(t, offPages[path]), benchRows(t, env.get(path))
+		if len(offRows) == 0 || len(onRows) != len(offRows) {
+			t.Fatalf("%s: %d rows off, %d on", path, len(offRows), len(onRows))
+		}
+		for _, model := range []string{"qwen3:8b", "gemma4:12b"} {
+			if rateOf(onRows, model) != rateOf(offRows, model) {
+				t.Errorf("%s: %s solved %q, was %q", path, model, rateOf(onRows, model), rateOf(offRows, model))
+			}
+		}
+		score := func(rows []parsedRow, model string) float64 {
+			for _, r := range rows {
+				if r.model == model {
+					v, _ := strconv.ParseFloat(r.score, 64)
+					return v
+				}
+			}
+			t.Fatalf("%s: no row for %s", path, model)
+			return 0
+		}
+		if path == "/c/abc-001?preset=minimal" {
+			// qwen3:8b: 0.375 of 3 runs, 12.5 less up to 10%; gemma4:12b: 1.25 of 3, 41.67 less up to 10%.
+			if s := score(onRows, "qwen3:8b"); s < 11.25 || s > 12.5 || score(offRows, "qwen3:8b") != 0 {
+				t.Errorf("%s: qwen3:8b scores %v (off %v)", path, s, score(offRows, "qwen3:8b"))
+			}
+			if s, was := score(onRows, "gemma4:12b"), score(offRows, "gemma4:12b"); s < 37.5 || s > 41.67 || s <= was {
+				t.Errorf("%s: gemma4:12b scores %v (off %v)", path, s, was)
+			}
+			if onRows[0].model != "gemma4:12b" {
+				t.Errorf("%s: %s leads, not the model with a solve", path, onRows[0].model)
+			}
+		} else if score(onRows, "qwen3:8b") <= score(offRows, "qwen3:8b") {
+			t.Errorf("%s: qwen3:8b scores %v, off %v", path, score(onRows, "qwen3:8b"), score(offRows, "qwen3:8b"))
+		}
+	}
+	if page := env.get("/model/qwen3:8b"); !strings.Contains(page, `<dt>Solved</dt><dd class="big">3/6</dd>`) {
+		t.Error("on: the model page's solved count changed")
+	}
+
+	// A baseline on abc-002 gives gemma4:12b's failed runs there credit; a stale one does not.
+	env.storeBaselineOf("abc-002", 4, 6) // the runs pass 5 of 6: 0.5*1/2 = 0.25 each
+	if got := env.overallOf(t).Partials["gemma4:12b"]["abc-002"]; !reflect.DeepEqual(got, []float64{0.25, 0.25, 0.25}) {
+		t.Fatalf("abc-002 partials %v", got)
+	}
+	env.db.Exec("UPDATE challenge_baselines SET content_hash='old' WHERE challenge_id='abc-002'")
+	if got := env.overallOf(t).Partials["gemma4:12b"]["abc-002"]; got != nil {
+		t.Fatalf("a baseline from an older version counted: %v", got)
+	}
+	benchPartialCredit = false
+	if after := env.overallOf(t); !reflect.DeepEqual(after, before) {
+		t.Fatal("off again: the overall input differs")
+	}
+	samePages(t, "off again", offPages, env.pagesOf())
+}
+
+// A failed run after the repair round counts its final hidden result, not its first try's.
+func TestPartialCreditRepairedFailedRun(t *testing.T) {
+	env := newRepairEnv(t)
+	floor(t, "", "")
+	stuck := env.repaired("stuck", 1, rejectPatch) // first try 4 of 6, the repair 2 of 6
+	var h, a1 sql.NullInt64
+	if e := env.db.QueryRow("SELECT hidden_passed,attempt1_hidden_passed FROM runs WHERE id=?", stuck).Scan(&h, &a1); e != nil || h.Int64 != 2 || a1.Int64 != 4 {
+		t.Fatalf("hidden %v, first try %v: %v", h, a1, e)
+	}
+	env.storeBaselineOf("abc-001", 1, 6)
+	partialOn(t, "1")
+	in := env.overallOf(t)
+	if got := in.Partials["stuck"]["abc-001"]; len(got) != 1 || math.Abs(got[0]-0.1) > 1e-12 { // 0.5*(2-1)/5, not 0.5*(4-1)/5
+		t.Fatalf("partials %v, want [0.1]", got)
+	}
+	if x := rowOf(t, in, "stuck"); x.Solved != 0 || x.Repaired != 0 || math.Abs(x.Score/efficiencyFactor(x.Efficiency)-10) > 1e-9 {
+		t.Fatalf("row: solved %d repaired %d score %v", x.Solved, x.Repaired, x.Score)
+	}
+	// The repair statistics still count it as a failed repair.
+	if c := in.Counts["stuck"]["abc-001"]; c != (overallCount{1, 0, 0}) {
+		t.Fatalf("counts %+v", c)
+	}
+}
+
+// The bootstrap draws each failed run's own credit: the same input gives the same interval,
+// the interval holds the score, a draw's mean is about the credit rate, and without partial
+// credits the draws are as before.
+func TestPartialCreditBootstrap(t *testing.T) {
+	x := overallCount{6, 2, 1}
+	partials := []float64{0.1, 0.375}
+	rng, twin := rand.New(rand.NewPCG(1, 2)), rand.New(rand.NewPCG(1, 2))
+	if a, b := resampledCredit(rng, x, nil), resampledRate(twin, x); a != b || rng.Uint64() != twin.Uint64() {
+		t.Fatal("without partial credits the draws differ")
+	}
+	if got, want := creditRate(x, partials), (1+0.75+0.475)/6; math.Abs(got-want) > 1e-12 {
+		t.Fatalf("credit rate %v, want %v", got, want)
+	}
+	sum := 0.0
+	const draws = 20000
+	for range draws {
+		// A draw is the mean of 6 runs' credits, each 1, 0.75, 0.1, 0.375 or 0: a multiple
+		// of 0.005/6 within 0 to 1.
+		r := resampledCredit(rng, x, partials)
+		if steps := r * 6 / 0.005; r < 0 || r > 1 || math.Abs(steps-math.Round(steps)) > 1e-6 {
+			t.Fatalf("draw %v is not a mean of 6 credits", r)
+		}
+		sum += r
+	}
+	if mean := sum / draws; math.Abs(mean-creditRate(x, partials)) > 0.01 {
+		t.Fatalf("mean draw %v, want about %v", mean, creditRate(x, partials))
+	}
+	// All failed and none with credit: nothing to draw, as before.
+	if got := resampledCredit(rng, overallCount{3, 0, 0}, nil); got != 0 {
+		t.Fatalf("no credit: %v", got)
+	}
+	if got := resampledCredit(rng, overallCount{3, 0, 0}, []float64{0.5, 0.5, 0.5}); got != 0.5 {
+		t.Fatalf("three equal credits: %v", got)
+	}
+
+	// On a board: deterministic, the score inside the interval, and the cache tells partial
+	// credits apart.
+	env := newBenchEnv(t)
+	floor(t, "0.3.1-dev", "")
+	partialBoard(env)
+	env.storeBaselineOf("abc-001", 2, 6)
+	partialOn(t, "1")
+	in := env.overallOf(t)
+	factors := map[string]float64{}
+	ranked := map[string]bool{}
+	for _, row := range overallScores(in) {
+		factors[row.Model], ranked[row.Model] = efficiencyFactor(row.Efficiency), row.Provisional == ""
+		if row.Low > row.Score+1e-9 || row.High < row.Score-1e-9 {
+			t.Errorf("%s: score %v outside %v to %v", row.Model, row.Score, row.Low, row.High)
+		}
+	}
+	first := bootstrapCredits(in.Challenges, in.Counts, ranked, factors, in.Extra, in.Partials)
+	second := bootstrapCredits(in.Challenges, in.Counts, ranked, factors, in.Extra, in.Partials)
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("two bootstraps differ: %v %v", first, second)
+	}
+	plain := bootstrapCredits(in.Challenges, in.Counts, ranked, factors, in.Extra, nil)
+	if !reflect.DeepEqual(plain, bootstrapScores(in.Challenges, in.Counts, ranked, factors, in.Extra)) {
+		t.Fatal("without partial credits the bootstrap differs from bootstrapScores")
+	}
+	if first["qwen3:8b"] == plain["qwen3:8b"] {
+		t.Fatalf("the partial credits did not move qwen3:8b's interval: %v", first["qwen3:8b"])
+	}
+	if cached := cachedBootstrapCredits(in.Challenges, in.Counts, ranked, factors, in.Extra, in.Partials); !reflect.DeepEqual(cached, first) {
+		t.Fatal("the cache returned another input's bootstrap")
+	}
+	if cached := cachedBootstrapScores(in.Challenges, in.Counts, ranked, factors, in.Extra); !reflect.DeepEqual(cached, plain) {
+		t.Fatal("the cache returned the partial-credit bootstrap without partial credits")
+	}
+}
+
+// The effort picks' cache key takes the setting and the baselines only when on.
+func TestPartialCreditEffortFingerprint(t *testing.T) {
+	env := newBenchEnv(t)
+	a := &app{c: env.c, db: env.db}
+	key := func() string {
+		t.Helper()
+		k, _, e := a.effortFingerprint()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return k
+	}
+	off := key()
+	env.storeBaselineOf("abc-001", 2, 6)
+	if key() != off {
+		t.Fatal("off: a baseline changed the key")
+	}
+	partialOn(t, "1")
+	on := key()
+	if on == off || !strings.HasPrefix(on, off+"|partial|0.5|abc-001:2:6:") {
+		t.Fatalf("on: %q (off %q)", on, off)
+	}
+	env.storeBaselineOf("abc-001", 3, 6)
+	if key() == on {
+		t.Fatal("on: a new baseline kept the key")
+	}
+	benchPartialCredit = false
+	if key() != off {
+		t.Fatal("off again: the key differs")
 	}
 }

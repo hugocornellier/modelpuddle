@@ -128,6 +128,7 @@ type overallInput struct {
 	SolvedCompute map[string]map[string][]int64      // model -> challenge -> nominal FLOPs of each solved run with a parameter count
 	QuietMS       map[string]map[string][]int64      // model -> challenge -> inference ms of each quiet solved run
 	Hidden        map[string]map[string]float64      // model -> challenge -> hidden tests passed over its graded runs, 0 to 1 (hiddenCredit)
+	Partials      map[string]map[string][]float64    // model -> challenge -> each failed run's partial credit above 0, in order (loadPartials); nil when off
 	Peaks         map[string]peakMemory              // peakKey(model) -> its shown peak memory (peakMemories)
 	// Extra is model -> the PUDDLE_V2_EXTRA challenges its Score counts on top of Challenges:
 	// those it has overallMinRuns graded runs on (splitExtra).
@@ -621,7 +622,7 @@ func overallScores(in overallInput) []overallRow {
 		if p, ok := in.Peaks[peakKey(model)]; ok {
 			gb = float64(p.Bytes) / 1e9
 		}
-		x.Score, _ = passRateScore(counts, scope)
+		x.Score, _ = creditScore(counts, in.Partials[model], scope)
 		x.Efficiency = efficiency(seconds, tflop, gb)
 		x.Score *= efficiencyFactor(x.Efficiency)
 		x.Shown, x.ScoreText, x.order = shownHundredths(x.Score), scoreText(x.Score), x.Score
@@ -655,7 +656,7 @@ func overallScores(in overallInput) []overallRow {
 	for _, x := range rows {
 		factors[x.Model] = efficiencyFactor(x.Efficiency)
 	}
-	stats := cachedBootstrapScores(in.Challenges, in.Counts, isRanked, factors, in.Extra)
+	stats := cachedBootstrapCredits(in.Challenges, in.Counts, isRanked, factors, in.Extra, in.Partials)
 	for i := range rows {
 		x, s := &rows[i], stats[rows[i].Model]
 		x.Low, x.High, x.RankLow, x.RankHigh = s.Low, s.High, s.RankLow, s.RankHigh
@@ -778,6 +779,10 @@ func (a *app) loadOverallKeyed(key, where string, args []any, played bool) (over
 	}
 	rows.Close()
 	if e = rows.Err(); e != nil {
+		return in, e
+	}
+	// With partial credit on, the failed runs among the same graded runs that earned some.
+	if in.Partials, e = a.loadPartials(key, where, args); e != nil {
 		return in, e
 	}
 	// Typical values, per challenge: every solved run's compute, and the inference time of the

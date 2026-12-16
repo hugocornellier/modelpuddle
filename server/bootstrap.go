@@ -23,6 +23,8 @@ import (
 // Resampling the seeds of a challenge where the model passed s of n is the same as counting
 // the passes in n draws of a seed index below n, so the counts are all the bootstrap needs; a
 // solve after the repair round is drawn the same way and counts repairCredit (passRateScore).
+// With partial credit (PUDDLE_BENCH_PARTIAL_CREDIT) the failed runs that earned some are drawn
+// the same way too, each with its own credit (resampledCredit).
 // The RNG seeds are fixed, so a page shows the same interval until its runs change, and each
 // model draws its seeds from its own stream, so adding a model leaves the others' intervals.
 // The efficiency is not redrawn: each resampled solve rate is multiplied by the model's
@@ -44,10 +46,16 @@ type scoreStats struct {
 // whatever its seed count, and how many challenges that is. On a harness without a repair
 // round the credit rate is the pass rate.
 func passRateScore(counts map[string]overallCount, challenges []string) (float64, int) {
+	return creditScore(counts, nil, challenges)
+}
+
+// creditScore is passRateScore with each challenge's failed runs' partial credits (challenge
+// -> credits; nil without partial credit) added to its credit.
+func creditScore(counts map[string]overallCount, partials map[string][]float64, challenges []string) (float64, int) {
 	sum, n := 0.0, 0
 	for _, c := range challenges {
 		if x := counts[c]; x.Graded > 0 {
-			sum += x.CreditRate()
+			sum += creditRate(x, partials[c])
 			n++
 		}
 	}
@@ -62,6 +70,27 @@ func passRateScore(counts map[string]overallCount, challenges []string) (float64
 // after the repair round (repairCredit), the rest unsolved (0). A run set of one kind only
 // always resamples to itself, so it draws nothing.
 func resampledRate(rng *rand.Rand, x overallCount) float64 {
+	return resampledCredit(rng, x, nil)
+}
+
+// resampledCredit is resampledRate with the failed runs' partial credits (each above 0): the
+// seeds after the solved ones are those failed runs with their credits, the rest 0. With
+// partial credits it always draws, since the runs differ.
+func resampledCredit(rng *rand.Rand, x overallCount, partials []float64) float64 {
+	if len(partials) > 0 {
+		sum := 0.0
+		for range x.Graded {
+			switch i := rng.IntN(x.Graded); {
+			case i < x.Solved-x.Repaired:
+				sum++
+			case i < x.Solved:
+				sum += repairCredit
+			case i-x.Solved < len(partials):
+				sum += partials[i-x.Solved]
+			}
+		}
+		return sum / float64(x.Graded)
+	}
 	first := x.Solved - x.Repaired
 	if first == x.Graded || x.Repaired == x.Graded || x.Solved == 0 {
 		return x.CreditRate()
@@ -97,6 +126,12 @@ func modelStream(model string) uint64 {
 // challenges and every model's extras together, and each model averages the draws in its own
 // scope, so a model's range follows the challenges its Score counts.
 func bootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64, extra map[string][]string) map[string]scoreStats {
+	return bootstrapCredits(challenges, counts, ranked, factor, extra, nil)
+}
+
+// bootstrapCredits is bootstrapScores with the failed runs' partial credits (model ->
+// challenge -> credits, overallInput.Partials; nil without partial credit).
+func bootstrapCredits(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64, extra map[string][]string, partials map[string]map[string][]float64) map[string]scoreStats {
 	scale := func(m string) float64 {
 		if f, ok := factor[m]; ok {
 			return f
@@ -145,7 +180,7 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 			sum, n := 0.0, 0
 			for _, p := range picks {
 				if in(m, p) {
-					sum += resampledRate(streams[i], counts[m][pool[p]])
+					sum += resampledCredit(streams[i], counts[m][pool[p]], partials[m][pool[p]])
 					n++
 				}
 			}
@@ -170,9 +205,11 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 	}
 	for _, m := range others {
 		var covered []overallCount
+		var coveredPartials [][]float64
 		for _, c := range append(slices.Clone(challenges), extra[m]...) {
 			if x := counts[m][c]; x.Graded > 0 {
 				covered = append(covered, x)
+				coveredPartials = append(coveredPartials, partials[m][c])
 			}
 		}
 		if len(covered) == 0 {
@@ -183,7 +220,8 @@ func bootstrapScores(challenges []string, counts map[string]map[string]overallCo
 		for b := range samples {
 			sum := 0.0
 			for range covered {
-				sum += resampledRate(rng, covered[rng.IntN(len(covered))])
+				j := rng.IntN(len(covered))
+				sum += resampledCredit(rng, covered[j], coveredPartials[j])
 			}
 			samples[b] = 100 * sum / float64(len(covered)) * scale(m)
 		}
@@ -204,6 +242,12 @@ const bootstrapCacheSize = 64
 
 // cachedBootstrapScores is bootstrapScores, cached. Callers must not change the result.
 func cachedBootstrapScores(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64, extra map[string][]string) map[string]scoreStats {
+	return cachedBootstrapCredits(challenges, counts, ranked, factor, extra, nil)
+}
+
+// cachedBootstrapCredits is bootstrapCredits, cached. A challenge's partial credits join its
+// key only when it has some, so the key without partial credit is as before.
+func cachedBootstrapCredits(challenges []string, counts map[string]map[string]overallCount, ranked map[string]bool, factor map[string]float64, extra map[string][]string, partials map[string]map[string][]float64) map[string]scoreStats {
 	var key strings.Builder
 	fmt.Fprintf(&key, "%q", challenges)
 	models := make([]string, 0, len(counts))
@@ -217,6 +261,9 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 		for _, c := range append(slices.Clone(challenges), extra[m]...) {
 			x := counts[m][c]
 			fmt.Fprintf(&key, " %d/%d/%d", x.Solved, x.Repaired, x.Graded)
+			if p := partials[m][c]; len(p) > 0 {
+				fmt.Fprintf(&key, "+%v", p)
+			}
 		}
 	}
 	k := key.String()
@@ -226,7 +273,7 @@ func cachedBootstrapScores(challenges []string, counts map[string]map[string]ove
 	if ok {
 		return hit
 	}
-	stats := bootstrapScores(challenges, counts, ranked, factor, extra)
+	stats := bootstrapCredits(challenges, counts, ranked, factor, extra, partials)
 	bootstrapCache.Lock()
 	if bootstrapCache.m == nil || len(bootstrapCache.m) >= bootstrapCacheSize {
 		bootstrapCache.m = map[string]map[string]scoreStats{}
