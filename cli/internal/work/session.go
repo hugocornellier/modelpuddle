@@ -13,15 +13,69 @@ import (
 	"time"
 
 	"github.com/ollama/ollama/api"
+	"modelpuddle.com/puddle/internal/compaction"
 )
 
 type Session struct {
-	ID        string        `json:"id"`
-	CreatedAt time.Time     `json:"created_at"`
-	UpdatedAt time.Time     `json:"updated_at"`
-	Directory string        `json:"directory"`
-	Model     string        `json:"model"`
-	Messages  []api.Message `json:"messages"`
+	ID        string    `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Directory string    `json:"directory"`
+	Model     string    `json:"model"`
+	// Messages is the conversation as the model sees it: after a compaction, with old tool
+	// results stubbed or older messages replaced by a summary (compact.go).
+	Messages []api.Message `json:"messages"`
+	// History is the whole conversation as it happened, kept from the first compaction on so
+	// that compacting never destroys anything: nil until then, when Messages is the whole
+	// conversation. Every message added to Messages after that is added here too.
+	History []api.Message `json:"history,omitempty"`
+	// Compactions records each compaction, in order.
+	Compactions []CompactionRecord `json:"compactions,omitempty"`
+	// Context is the last counted reply, for the estimate of how full the window is; nil
+	// before the first one (and in session files from before compaction).
+	Context *compaction.Counts `json:"context,omitempty"`
+}
+
+// CompactionRecord is one compaction of a session's conversation.
+type CompactionRecord struct {
+	// At is the length of History when it happened: the compaction came after History[:At].
+	At   int       `json:"at"`
+	Time time.Time `json:"time"`
+	// Trigger is "threshold" (the window reached ThresholdPercent before a request) or
+	// "context_full" (the engine refused the prompt as too long, or a reply filled the window).
+	Trigger string `json:"trigger"`
+	// Step is how room was made: "elide" (old tool results stubbed), "summarize" (older
+	// messages replaced by a summary) or "elide_all" (every tool result before the last reply
+	// stubbed, after the summary failed).
+	Step         string `json:"step"`
+	TokensBefore int    `json:"tokens_before"`
+	TokensAfter  int    `json:"tokens_after_est"`
+}
+
+// add appends m to the conversation, and to History once there is one.
+func (s *Session) add(m api.Message) {
+	s.Messages = append(s.Messages, m)
+	if s.History != nil {
+		s.History = append(s.History, m)
+	}
+}
+
+// Transcript is the whole conversation as it happened, for showing it to the user: History
+// once the session has been compacted, else Messages.
+func (s *Session) Transcript() []api.Message {
+	if s.History != nil {
+		return s.History
+	}
+	return s.Messages
+}
+
+// ContextUsed is the estimate of how many tokens of the window the conversation fills, from
+// the last counted reply; 0 when there is none yet.
+func (s *Session) ContextUsed() int {
+	if s.Context == nil {
+		return 0
+	}
+	return s.Context.Now(s.Messages, toolsBytes())
 }
 
 var validID = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$`)

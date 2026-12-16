@@ -58,7 +58,7 @@ func TestWebFetchAsksPerSiteAndAnswersInASeparateRequest(t *testing.T) {
 	}
 	side := requests[0]
 	content := side.Messages[0].Content
-	if len(requests) != 1 || len(side.Messages) != 1 || side.Messages[0].Role != "user" || len(side.Tools) != 0 || side.Options["num_ctx"] != float64(32768) {
+	if len(requests) != 1 || len(side.Messages) != 1 || side.Messages[0].Role != "user" || len(side.Tools) != 0 || side.Options["num_ctx"] != float64(NumCtx) {
 		t.Fatalf("page was not read in a separate request with the work context size: %+v", side)
 	}
 	fence := regexp.MustCompile(`<(untrusted-content-[0-9a-f]{12})>`).FindStringSubmatch(content)
@@ -121,10 +121,11 @@ func TestWebFetchCutsDensePagesToFitTheContext(t *testing.T) {
 		}
 		content := req.Messages[0].Content
 		lengths = append(lengths, len(content))
-		// Checksums take about 1.6 characters per token.
-		if tokens := len(content) * 10 / 16; tokens > 32768 {
+		// Dense text such as checksums and minified code can take about 1.2 characters
+		// per token.
+		if tokens := len(content) * 10 / 12; tokens > NumCtx {
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprintf(w, `{"error":{"code":400,"message":"request (%d tokens) exceeds the available context size (32768 tokens), try increasing it","type":"exceed_context_size_error"}}`, tokens)
+			fmt.Fprintf(w, `{"error":{"code":400,"message":"request (%d tokens) exceeds the available context size (%d tokens), try increasing it","type":"exceed_context_size_error"}}`, tokens, NumCtx)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
@@ -139,7 +140,7 @@ func TestWebFetchCutsDensePagesToFitTheContext(t *testing.T) {
 	if !strings.Contains(got, "Go 1.27.1 is the newest release.") || len(lengths) != 2 || lengths[1] >= lengths[0] {
 		t.Fatalf("dense page was not cut to fit (%v): %q", lengths, got)
 	}
-	if tokens := lengths[1] * 10 / 16; tokens > 32768-2048 {
+	if tokens := lengths[1] * 10 / 12; tokens > NumCtx-ReplyCap {
 		t.Fatalf("second request (%d tokens) leaves no room for the answer", tokens)
 	}
 
@@ -197,5 +198,16 @@ func TestWorkModeOffersWebTools(t *testing.T) {
 	}
 	if !names["web_search"] || !names["web_fetch"] {
 		t.Fatalf("work tools: %v", names)
+	}
+}
+
+func TestWebFetchHalvesAPageThePromptLimitRefuses(t *testing.T) {
+	// Work mode sends truncate:false, so Ollama refuses a page that does not fit without
+	// saying by how much.
+	if got := fitContext(errors.New(`chat: the prompt is longer than the context length`), 100000, ReplyCap); got != 50000 {
+		t.Fatalf("prompt too long: %d", got)
+	}
+	if got := fitContext(errors.New("model crashed"), 100000, ReplyCap); got != 0 {
+		t.Fatalf("other error: %d", got)
 	}
 }
