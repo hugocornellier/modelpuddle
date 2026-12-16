@@ -279,7 +279,9 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // 0.3.2-dev raises the reply cap of a thinking run from 8,192 to 32,768 tokens
 // (ThinkReplyCap) and compacts the conversation when it nearly fills the window
 // (Compaction) instead of ending the run there.
-const BenchVersion = "0.3.2-dev"
+// 0.3.3-dev has 0.3.2-dev's settings unchanged; it marks the runs made on the managed engine
+// Ollama v0.40.22 (0.2.5-dev to 0.3.2-dev ran on v0.40.21), so a board can tell them apart.
+const BenchVersion = "0.3.3-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

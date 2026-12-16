@@ -102,8 +102,8 @@ func chatLine(content string, calls string, prompt, eval int, reason string) str
 
 const readCall = `[{"function":{"name":"read_file","arguments":{"path":"src/api.ts"}}}]`
 
-// benchAgent starts a 0.3.2-dev bench run on abc-001 against a fake engine, with numCtx as
-// the window the harness enforces.
+// benchAgent starts a bench run (0.3.3-dev: 0.3.2-dev's rules on engine v0.40.22) on abc-001
+// against a fake engine, with numCtx as the window the harness enforces.
 func benchAgent(t *testing.T, f *fakeEngine, numCtx int) *Agent {
 	t.Helper()
 	c, err := challenge.Load("../../../challenges/abc-001")
@@ -114,7 +114,7 @@ func benchAgent(t *testing.T, f *fakeEngine, numCtx int) *Agent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Version != "0.3.2-dev" || cfg.Bench.Compaction == nil {
+	if cfg.Version != "0.3.3-dev" || cfg.Bench.Compaction == nil {
 		t.Fatalf("bench harness %s has no compaction rules", cfg.Version)
 	}
 	f.t = t
@@ -270,9 +270,9 @@ func TestPromptTooLongCompactsOnce(t *testing.T) {
 	}
 }
 
-// manualAgent is a 0.3.2-dev bench agent with a conversation of n tool rounds whose results
-// are size bytes each, and the engine's counts set so that the rate is one token a byte and
-// the conversation stands at before tokens. engine may be nil when no request is expected.
+// manualAgent is a bench agent (0.3.3-dev, 0.3.2-dev's rules) with a conversation of n tool
+// rounds whose results are size bytes each, and the engine's counts set so that the rate is
+// one token a byte and the conversation stands at before tokens. engine may be nil when no request is expected.
 func manualAgent(t *testing.T, n, size, numCtx, before int, f *fakeEngine) *Agent {
 	t.Helper()
 	cfg, err := harness.ForBench(harness.Overrides{})

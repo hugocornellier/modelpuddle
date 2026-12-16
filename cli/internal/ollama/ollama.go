@@ -59,8 +59,8 @@ func FriendlyError(err error) error {
 //     produce valid JSON arguments"), or a call with no "call:" prefix or no '{'. Each is
 //     matched whole and is the parser's own, so it counts however it came.
 //   - The engine's llama-server runner (llm/llama_server.go, accumulatedToolCalls; the same
-//     message in engines v0.40.18 and v0.40.21): llama-server streams each call's arguments as
-//     text, and once the reply is done the runner reads them as JSON; when the model's
+//     message in engines v0.40.18, v0.40.21 and v0.40.22): llama-server streams each call's
+//     arguments as text, and once the reply is done the runner reads them as JSON; when the model's
 //     arguments are not JSON it ends the stream with "llama-server returned invalid tool call
 //     arguments for \"edit_file\": unexpected end of JSON input" (a call cut off by the
 //     reply cap or the full window) or encoding/json's "invalid character ..." message. The runner reads the arguments only
@@ -138,7 +138,8 @@ func engineMessage(err error) (msg string, streamed, ok bool) {
 
 // PromptTooLong says the engine refused a request because the prompt alone does not fit the
 // context window. With shift:false Ollama answers HTTP 400 "the prompt is longer than the
-// context length currently available to the model; ..." (llm/llama_server.go, v0.40.18 and v0.40.21).
+// context length currently available to the model; ..." (llm/llama_server.go, v0.40.18, v0.40.21
+// and v0.40.22).
 func PromptTooLong(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "the prompt is longer than the context length")
 }
