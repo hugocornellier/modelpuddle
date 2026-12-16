@@ -77,11 +77,13 @@ A change to any of these is a new harness version and means re-running the board
   harnesses ran 5 seeds and the newer ones run 3, so a model's re-run seeds 1 to 3 were mixed with its old
   seeds 4 and 5, and models were scored on different numbers of runs. Nothing is deleted: a seed 4 or 5 run
   keeps its page, which says it is not counted.
-- Times count every seed (owner, 2026-12-16; proposed, not live): solving still counts only seeds 1, 2 and 3,
-  but a model's quiet solved runs of seed 4 and up also count for its speed (typical time, Fastest boards,
-  speed part of Score), and only on a challenge where it solved at least one of seeds 1, 2 and 3. A failed or
-  busy seed 4 or 5 run counts for nothing. Why: a quiet solved run is a fair time sample whatever its seed, so
-  dropping it only makes times noisier. Server setting `PUDDLE_BENCH_TIME_ALL_SEEDS=1`, off by default.
+- Times count every seed (owner, 2026-12-16): solving still counts only seeds 1, 2 and 3, but a model's quiet
+  solved runs of seed 4 and up also count for its speed (typical time, Fastest boards, speed part of Score),
+  and only on a challenge where it solved at least one of seeds 1, 2 and 3. A failed or busy seed 4 or 5 run
+  counts for nothing. Why: a re-run on a busy machine replaces the older quiet run of the same seed, which left
+  models with no time on some challenges (often their slowest), and a quiet solved run is a fair time sample
+  whatever its seed. Server setting `PUDDLE_BENCH_TIME_ALL_SEEDS=1`, off by default. To review once the quiet
+  rerun pass has given every model quiet times for seeds 1 to 3 on one harness (the owner decides then).
 - Pilots: 5 runs per model.
 - Every model gets a compute value (TFLOP): add the official parameter count before benching it.
 
@@ -114,7 +116,7 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
   seed. Models not yet re-run keep their older scores.
 - Settings on the server (2026-12-15): `PUDDLE_BENCH_MIN_HARNESS=0.3.1-dev` (strict),
   `PUDDLE_V2_MIN_HARNESS=0.3.1-dev`, no `PUDDLE_BENCH_MAX_HARNESS`, `PUDDLE_V2_EXTRA=rust-001`; from 2026-12-16 also
-  `PUDDLE_BENCH_MAX_SEED=3`.
+  `PUDDLE_BENCH_MAX_SEED=3` and `PUDDLE_BENCH_TIME_ALL_SEEDS=1`.
 
 ## 7. What is in and out of the Score (2026-12-15)
 
