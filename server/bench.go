@@ -261,7 +261,7 @@ var benchRules031 = func() benchRules {
 	return r
 }()
 
-// benchRules032 are the rules of 0.3.2-dev (and 0.3.3-dev): 0.3.1-dev's, plus a thinking reply cap of 32,768
+// benchRules032 are the rules of 0.3.2-dev: 0.3.1-dev's, plus a thinking reply cap of 32,768
 // tokens (8,192 cut a reply in about one run of three), context compaction instead of
 // ending the run when the window fills, and a 20-minute run limit instead of 15: a request
 // may take 800 s (a 32,768-token thinking reply at 40 tokens/s takes about 820 s) and the
@@ -291,6 +291,15 @@ var benchRules032 = func() benchRules {
 	return r
 }()
 
+// benchRules033 are the rules of 0.3.3-dev: 0.3.2-dev's with no limit on a single model
+// request (request_timeout_seconds 0, owner 2026-12-16): only the run limit, and the repair
+// round's, ends a run, so a long reply that is still streaming is no longer cut on its own.
+var benchRules033 = func() benchRules {
+	r := benchRules032
+	r.RequestTimeoutSeconds = 0
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
@@ -301,7 +310,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.3.0-dev": benchRules030,
 	"0.3.1-dev": benchRules031,
 	"0.3.2-dev": benchRules032,
-	"0.3.3-dev": benchRules032,
+	"0.3.3-dev": benchRules033,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark

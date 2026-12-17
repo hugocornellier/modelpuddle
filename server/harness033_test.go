@@ -9,10 +9,19 @@ import (
 	"testing"
 )
 
-// on033 is a 0.3.3-dev run of o: on032's run (0.3.2-dev's rules, reply cap and records) on
-// the engine 0.3.3-dev pins, Ollama 0.40.22. o.start overrides as in on032.
+// rules033 are the bench_rules a 0.3.3-dev run reports: 0.3.2-dev's with no request limit
+// (request_timeout_seconds 0).
+func rules033() map[string]any {
+	rules := rules032()
+	rules["request_timeout_seconds"] = 0
+	return rules
+}
+
+// on033 is a 0.3.3-dev run of o: on032's run (0.3.2-dev's reply cap and records, and its rules
+// with no request limit) on the engine 0.3.3-dev pins, Ollama 0.40.22. o.start overrides as in
+// on032.
 func on033(o benchOpts) benchOpts {
-	start := map[string]any{"engine_version": "0.40.22"}
+	start := map[string]any{"engine_version": "0.40.22", "bench_rules": rules033()}
 	for k, v := range o.start {
 		start[k] = v
 	}
@@ -57,12 +66,17 @@ func TestBench033NeedsItsEngine(t *testing.T) {
 	}
 }
 
-// 0.3.3-dev has 0.3.2-dev's rules, base settings and CLI config (thinking cap and compaction),
-// and orders after it: it is the newest harness, the floor and rank put it after 0.3.2-dev,
-// and the presets (and so the current preset shas) are 0.3.2-dev's.
+// 0.3.3-dev has 0.3.2-dev's rules (but the request limit), base settings and CLI config
+// (thinking cap and compaction), and orders after it: it is the newest harness, the floor and
+// rank put it after 0.3.2-dev, and the presets (and so the current preset shas) are 0.3.2-dev's.
 func TestBench033OrdersAfter032(t *testing.T) {
-	if !reflect.DeepEqual(benchHarnesses["0.3.3-dev"], benchRules032) || harnessBases["0.3.3-dev"] != harnessBases["0.3.2-dev"] {
-		t.Fatal("0.3.3-dev's rules or base settings are not 0.3.2-dev's")
+	r := benchHarnesses["0.3.3-dev"]
+	if r.RequestTimeoutSeconds != 0 || benchHarnesses["0.3.2-dev"].RequestTimeoutSeconds != 800 {
+		t.Fatalf("request limits: 0.3.2-dev %d s, 0.3.3-dev %d s; want 800 and 0", benchHarnesses["0.3.2-dev"].RequestTimeoutSeconds, r.RequestTimeoutSeconds)
+	}
+	r.RequestTimeoutSeconds = benchRules032.RequestTimeoutSeconds
+	if !reflect.DeepEqual(r, benchRules032) || harnessBases["0.3.3-dev"] != harnessBases["0.3.2-dev"] {
+		t.Fatal("0.3.3-dev's rules (but the request limit) or base settings are not 0.3.2-dev's")
 	}
 	if benchEngines["0.3.3-dev"] != "0.40.22" || benchEngines["0.3.2-dev"] != "0.40.21" {
 		t.Fatalf("engines: 0.3.2-dev %q, 0.3.3-dev %q", benchEngines["0.3.2-dev"], benchEngines["0.3.3-dev"])
@@ -96,6 +110,34 @@ func TestBench033OrdersAfter032(t *testing.T) {
 	}
 	if cfg.Version != "0.3.3-dev" || cfg.ThinkReplyCap != benchRules032.ThinkReplyCap || cfg.Bench.Compaction == nil || *cfg.Bench.Compaction != *benchRules032.Compaction {
 		t.Fatalf("CLI 0.3.3-dev config: version %q, think_reply_cap %d, compaction %+v", cfg.Version, cfg.ThinkReplyCap, cfg.Bench.Compaction)
+	}
+}
+
+// From 0.3.3-dev a model request has no time limit (owner, 2026-12-16): a 0.3.3-dev run must
+// report request_timeout_seconds 0, so one from a CLI built before the change (800) is
+// refused, and a 0.3.2-dev run must still report 800.
+func TestBench033HasNoRequestLimit(t *testing.T) {
+	env := newBenchEnv(t)
+	with := func(rules map[string]any, request int) map[string]any {
+		rules["request_timeout_seconds"] = request
+		return map[string]any{"bench_rules": rules}
+	}
+	env.bench(env.alice, on033(benchOpts{start: with(rules033(), 0)}))
+	env.bench(env.alice, on032(benchOpts{start: with(rules032(), 800)}))
+	for _, tc := range []struct {
+		name string
+		o    benchOpts
+	}{
+		{"0.3.3-dev with the 800 s request limit", on033(benchOpts{start: with(rules033(), 800)})},
+		{"0.3.2-dev with no request limit", on032(benchOpts{start: with(rules032(), 0)})},
+		{"0.3.3-dev with no request_timeout_seconds", on033(benchOpts{start: map[string]any{"bench_rules": func() map[string]any { r := rules033(); delete(r, "request_timeout_seconds"); return r }()}})},
+	} {
+		status, v := env.post(env.alice, "abc-001", benchTrace(tc.o), tc.o.patch, "bench", "1")
+		failure, _ := v["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		if status != 400 || failure["code"] != "invalid_bench_run" || !strings.Contains(message, "bench_rules do not match harness") {
+			t.Errorf("%s: %d %v, want invalid_bench_run with bench_rules do not match harness", tc.name, status, v)
+		}
 	}
 }
 
