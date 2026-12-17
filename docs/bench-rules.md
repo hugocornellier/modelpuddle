@@ -127,8 +127,8 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
   tokens and repair statistics do not change; only the Score's base (each challenge's mean credit per run) and
   its 95% range take the credit. A solve always beats a failed run. Why: a model that gets most of the way
   deserves more than one that gets nowhere; the run is still a failure. Server setting
-  `PUDDLE_BENCH_PARTIAL_CREDIT=1`, off by default. Not live yet: the owner decides after a before and after
-  preview.
+  `PUDDLE_BENCH_PARTIAL_CREDIT=1`, off by default. Live from 2026-12-16 (owner's yes after a before and after
+  preview: no place changed, two ranked Scores rose by 3 to 4 points).
 
 ## 7. What is in and out of the Score (2026-12-15)
 
