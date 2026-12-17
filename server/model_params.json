@@ -170,6 +170,17 @@
   "released_source": "https://huggingface.co/thinkingmachines/Inkling-2-Mini (card: Date of release: November 20, 2026)"
  },
  {
+  "active_params": 5400000000,
+  "digest": "b6b13c34a25b382583e82c4603e60953e50ac618507630c89bf089dfc0527bba",
+  "size_bytes": 19569275920,
+  "name": "inkling-2-mini:latest",
+  "quantization_level": "nvfp4",
+  "total_params": 26388641280,
+  "source": "MoE with looped layers; card: 26.4B, 3.4B active, and with its three passes through the looped layers 5.4B effective active parameters per token (used here) https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+  "released": "2026-11-20",
+  "released_source": "https://huggingface.co/thinkingmachines/Inkling-2-Mini (card: Date of release: November 20, 2026)"
+ },
+ {
   "active_params": 3000000000,
   "digest": "",
   "size_bytes": 0,
@@ -501,6 +512,17 @@
   "active_params": 3000000000,
   "digest": "8669a5d169d3bcf633bb3b7fa6e2cfde3ec41d81468e213e4a1738958d256d91",
   "size_bytes": 35891786705,
+  "name": "qwen4:35b-a3b",
+  "quantization_level": "nvfp4",
+  "total_params": 35000000000,
+  "source": "MoE; card: 35B with 3B activated, plus 20B n-gram embedding and 2B MTP (embedding lookups and MTP not counted) https://huggingface.co/Qwen/Qwen4-35B-A3B",
+  "released": "2026-12-04",
+  "released_source": "https://huggingface.co/Qwen/Qwen4-35B-A3B (Hugging Face repo made public Dec 4, 2026)"
+ },
+ {
+  "active_params": 3000000000,
+  "digest": "a6ea9e374c39046922154cfe03772610b8b22ad245155809f066b0467efb9a65",
+  "size_bytes": 36682127728,
   "name": "qwen4:35b-a3b",
   "quantization_level": "nvfp4",
   "total_params": 35000000000,
