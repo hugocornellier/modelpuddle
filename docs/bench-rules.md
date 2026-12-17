@@ -6,12 +6,17 @@ The running log with the evidence behind each decision is `bench-v2/PLAN.md` in 
 
 Last updated: 2026-12-16.
 
-## 1. What "hard" means (2026-12-13)
+## 1. What "hard" means (2026-12-13, changed 2026-12-16)
 
-A hard challenge is a true test of what the model can work out. Its failures must be wrong fixes: the run ends
-"done" and the hidden tests fail. A run that ends on the time limit, on the context window or on an engine error
-measures the budget, not the model. A challenge that models fail mostly that way is too big or too slow, not
-hard, and does not belong in the Score.
+A hard challenge is a true test of what the model can work out. Its failed runs must show how far the model
+got: they pass different numbers of hidden tests, from model to model and from run to run. A challenge on which
+every failed run lands on the same count (all at the untouched code's count, or all on one step) tells pass
+from fail and nothing more, and does not belong in the Score.
+
+A run that ends on the time limit is no longer a reason on its own to keep a challenge out (owner, 2026-12-16).
+Until then such a run counted 0 and was read as measuring the budget, not the model. With partial credit
+(section 6) it counts for the hidden tests its patch passes, like any other failed run. A run that ends on the
+context window or on an engine error still measures the budget, not the model.
 
 The same goes for the labels: "easy", "medium" and "hard" are only as good as the runs behind them. A challenge
 labeled easy on which a mid-board model times out is mislabeled.
@@ -87,15 +92,17 @@ A change to any of these is a new harness version and means re-running the board
 - Pilots: 5 runs per model.
 - Every model gets a compute value (TFLOP): add the official parameter count before benching it.
 
-## 5. Pilot gate: before a challenge may join the Score (2026-12-13, three models since 2026-12-14)
+## 5. Pilot gate: before a challenge may join the Score (2026-12-13, three models since 2026-12-14, changed 2026-12-16)
 
 Run three models 5 times each on the pilot server: the fastest and leanest model on the board, a slow long
 thinker near the top, and one mid-board model. The challenge passes only when all of these hold:
 
-- for each of the three models, at most 1 of 5 first tries ends on time, on context or on an engine error;
+- for each of the three models, at most 1 of 5 first tries ends on context or on an engine error (until
+  2026-12-16 this also counted runs that ended on the time limit; the owner dropped that part, see section 1);
 - the fastest model's solved runs use at most about half the budget (half the context window at the peak, half
   the run limit);
-- the failures are wrong fixes.
+- the failed runs land on different hidden-test counts: not all on one count, and not all on the untouched
+  code's count.
 
 A gate on the fastest model alone cannot see a budget problem: decompile-003 passed such a gate on 2026-12-14
 and every other model then ran out of time or context on it.
@@ -135,19 +142,21 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
 In:
 - Qualifying: dart-001, decompile-001, flutter-001, go-001, python-001, sql-001, webdev-001.
 - v2: flutter-002, python-002, sql-002.
-- Extra: rust-001, go-002, go-003, dart-002.
+- Extra: rust-001, go-002, go-003, dart-002, decompile-003.
   go-002, go-003 and dart-002 came back on 2026-12-16 (owner's yes after a before and after preview): they went
   out on 2026-12-14 because most runs ended on the time limit, which counted 0 and made them an unfair
   comparison. With partial credit (section 6) those runs count for the hidden tests they pass, so the runs
   already made are scored as they are, with no new runs. They were made on harness 0.3.1-dev (15 minute limit);
   new models run them on the current harness.
+  decompile-003 came in on 2026-12-16 (owner's yes after a before and after preview): every ranked model has 3
+  counted runs on it (on 0.3.2-dev, or on 0.3.1-dev for the one model not yet re-run), only the top two solve it
+  at all (2 of 3 runs each), and the failed runs land on 3 to 10 of its 12 hidden tests, which is the spread
+  section 1 asks for. It went out on 2026-12-14 for runs that ended on the time limit.
 
 Out, still published, runs kept:
 - webdev-003, webdev-004, webdev-005 (2026-12-15): the one model that ran them (mid-board, 3 seeds each) ended
-  8 of 9 runs on the time limit and handed in no wrong fix, so they fail section 1 and the gate of section 5.
-  webdev-003 is also over the size cap. Not run any more.
-- decompile-003 (out since 2026-12-14): all models are running it on 0.3.2-dev on 2026-12-15; whether it goes
-  back in is the owner's call once all have 3 runs.
+  8 of 9 runs on the time limit and handed in no wrong fix, so they failed section 1 and the gate of section 5
+  as those stood then. webdev-003 is also over the size cap. Not run any more.
 - ruby-001: in the re-run; joins the Score when every ranked model has 3 runs (section 6).
 
 Built, waiting for the pilot gate on 0.3.2-dev: decompile-005, python-006, go-006, dart-006.
