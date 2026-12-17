@@ -36,6 +36,17 @@ func FriendlyError(err error) error {
 //   - Ollama's XML parser (qwen3-coder, qwen3.5, glm-4.6): encoding/xml's message ("XML
 //     syntax error on line 3: element <function> closed by </parameter>", "... unexpected
 //     EOF").
+//   - Ollama's Qwen3-Coder parser (qwen3-coder, nemotron-cascade-2, model/parsers/qwen3coder.go,
+//     parseToolCall): a <tool_call> block that holds no XML element at all, such as a call
+//     written as JSON ({"name": ..., "arguments": ...}) or an empty block. The parser hands the
+//     block to encoding/xml, which finds no element and returns io.EOF, and the engine sends
+//     that error's text as the stream's last line ({"error":"EOF"}, logged as "qwen tool call
+//     parsing failed" error=EOF). The client turns that line into a new error with the bare
+//     text "EOF". A dropped connection never has that text: net/http wraps a failure before
+//     the reply ("Post \"http://...\": EOF"), a stream cut mid-body is "unexpected EOF" or a
+//     net error, and bufio.Scanner never returns io.EOF itself. So it counts only exactly, only
+//     as a stream's last line (an error status "EOF" before any reply can be the engine
+//     failing to read its own files), and never as io.EOF itself.
 //   - Ollama's Ministral parser ([TOOL_CALLS]name[ARGS]{...}): a call to a tool the request
 //     does not have ("tool 'create_directory' not found"), or arguments that are not JSON,
 //     sent as encoding/json's bare message ("invalid character 'o' looking for beginning of
@@ -74,7 +85,7 @@ func ToolCallParseError(err error) bool {
 	}
 	return strings.Contains(msg, "XML syntax error") || unknownToolMessage.MatchString(msg) || streamed && strings.HasPrefix(msg, "invalid character '") ||
 		strings.HasPrefix(msg, harmonyCallPrefix) || glmCallMessage.MatchString(msg) || gemma4CallMessage.MatchString(msg) ||
-		llamaServerCallMessage.MatchString(msg)
+		llamaServerCallMessage.MatchString(msg) || streamed && msg == "EOF" && !errors.Is(err, io.EOF)
 }
 
 // llamaServerCallMessage is the llama-server runner's message for a call whose arguments are

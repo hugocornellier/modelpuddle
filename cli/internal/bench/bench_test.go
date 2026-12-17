@@ -32,8 +32,10 @@ const (
 
 // fakeOllama answers chat request i (from 1) with reply(i); a reply of "" blocks until the
 // request is cancelled, "slow" streams a text chunk every 10 ms until the request is cancelled,
-// and one starting "raw:" is sent as the stream itself. It records
-// each chat request's options and user messages.
+// one starting "raw:" is sent as the stream itself, and one starting "cut:" is sent the same
+// way (a chunked 200) before the connection is closed mid-stream, as an engine killed while
+// it replies ("cut:" alone closes it before any reply). It records each chat request's
+// options and user messages.
 type fakeOllama struct {
 	*httptest.Server
 	mu       sync.Mutex
@@ -109,6 +111,19 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			}
 			if raw, ok := strings.CutPrefix(msg, "raw:"); ok {
 				fmt.Fprint(w, raw)
+				return
+			}
+			if raw, ok := strings.CutPrefix(msg, "cut:"); ok {
+				if raw != "" {
+					fmt.Fprint(w, raw)
+					w.(http.Flusher).Flush()
+				}
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				conn.Close()
 				return
 			}
 			if text, ok := strings.CutPrefix(msg, "400:"); ok {
@@ -629,8 +644,10 @@ func TestTableMediansAndSolved(t *testing.T) {
 // ministral-3:8b in the Dec 1 sweep, where its Ministral parser could not read the call's
 // arguments or did not know the tool it named, and flint:40b (GLM parser: flutter-002 seed 1,
 // run 20261202T002546) and gpt-oss:20b (harmony parser: go-003 seed 3, run 20261203T075749)
-// in the Dec 2-3 v2 sweep, and qwen3:4b-instruct (the llama-server runner, engine v0.40.21:
-// webdev-001 seed 2, run 20261205T031017) in the Dec 4-5 rerun.
+// in the Dec 2-3 v2 sweep, qwen3:4b-instruct (the llama-server runner, engine v0.40.21:
+// webdev-001 seed 2, run 20261205T031017) in the Dec 4-5 rerun, and nemotron-cascade-2:30b
+// (Qwen3-Coder parser, a <tool_call> block with no XML element in it, engine v0.40.21:
+// flutter-002 seed 2, run 20261217T023559) on Dec 16.
 var parseFailures = []string{
 	"XML syntax error on line 3: element <function> closed by </parameter>",
 	"XML syntax error on line 6: element <function> closed by </parameter>",
@@ -640,6 +657,7 @@ var parseFailures = []string{
 	"mismatched arg_key and arg_value counts: 0 keys, 1 values",
 	"error parsing tool call: raw='{\"path\":\"src/limit/bucket.go\",\"old_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\tb.last = now\\n\",\"new_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\t// Update last only if tokens were earned. This keeps the \\\"last\\\" timestamp\\n\\t// anchored to the most recent moment tokens were actually increased.\\n\\t// When no tokens were earned, keep the original last value so that\\n\\t// subsequent calculations of wait time are based on the true last\\n\\t// refill moment.\\n\\tif earned > 0 {\\n\\t\\tb.last = now\\n\\t}\\n\"}', err=invalid character '\\t' in string literal",
 	`llama-server returned invalid tool call arguments for "edit_file": unexpected end of JSON input`,
+	"EOF",
 }
 
 // malformedStream is how the engine streams such a reply: thinking, any calls it parsed
@@ -945,6 +963,34 @@ func TestOtherStreamErrorsStillEndAsError(t *testing.T) {
 	}
 	if line.Reason != "error" || !strings.Contains(line.Error, "model runner") {
 		t.Fatalf("line: %+v", line)
+	}
+}
+
+// A connection the engine drops, before its reply or in the middle of it (its process killed
+// as it writes the model's tool call), is never the model's bad call: the run ends as error.
+func TestDroppedConnectionStillEndsAsError(t *testing.T) {
+	thinking := `{"message":{"role":"assistant","thinking":"I will read the file."},"done":false}` + "\n"
+	for _, tc := range []struct{ name, reply, want string }{
+		{"before any reply", "cut:", `: EOF`},
+		{"mid-stream", "cut:" + thinking, "unexpected EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeOllama(t, func(int) string { return tc.reply })
+			line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line.Reason != "error" || !strings.HasSuffix(line.Error, tc.want) || line.Error == "EOF" {
+				t.Fatalf("line: %+v", line)
+			}
+			if tc.name == "before any reply" && line.Error != fmt.Sprintf("Post %q: EOF", f.URL+"/api/chat") {
+				t.Fatalf("error: %q", line.Error)
+			}
+			evs := events(t, line.RunDir)
+			if count(evs, "llm.malformed") != 0 || len(f.messages) != 1 {
+				t.Fatalf("a dropped connection was traced as the model's malformed call: %d requests", len(f.messages))
+			}
+		})
 	}
 }
 

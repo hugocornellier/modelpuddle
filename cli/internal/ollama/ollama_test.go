@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ollama/ollama/api"
@@ -436,6 +439,165 @@ func TestToolCallParseErrorThroughTheAPIClient(t *testing.T) {
 			}
 			if got := ToolCallParseError(err); got != tc.want {
 				t.Fatalf("ToolCallParseError(%v) = %v", err, got)
+			}
+		})
+	}
+}
+
+// The Qwen3-Coder parser's message for a <tool_call> block with no XML element in it (engine
+// v0.40.21, nemotron-cascade-2:30b, flutter-002 seed 2, run 20261217T023559): encoding/xml's
+// io.EOF, sent as the stream's last line. It counts only as that line's exact text, never as
+// an error status, Go's own io.EOF, or any text that merely holds EOF.
+func TestToolCallParseErrorTakesQwen3CoderEOFOnlyAsAStreamLine(t *testing.T) {
+	if !ToolCallParseError(errors.New("EOF")) {
+		t.Error("the engine's EOF line not seen as a tool call parse error")
+	}
+	for _, err := range []error{
+		io.EOF,
+		io.ErrUnexpectedEOF,
+		fmt.Errorf("chat: %w", io.EOF),
+		errors.New("unexpected EOF"),
+		errors.New("EOF "),
+		errors.New("eof"),
+		errors.New("error reading llama-server response: EOF"),
+		errors.New("an error was encountered while running the model: unexpected EOF"),
+		&url.Error{Op: "Post", URL: "http://127.0.0.1:11434/api/chat", Err: io.EOF},
+		&url.Error{Op: "Post", URL: "http://127.0.0.1:11434/api/chat", Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}},
+		&net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET},
+		// Before any reply an error status "EOF" can be the engine failing to read the model's
+		// own files (server/images.go, GetModel: json.Decoder's io.EOF on an empty blob).
+		api.StatusError{StatusCode: 500, Status: "500 Internal Server Error", ErrorMessage: "EOF"},
+		api.StatusError{StatusCode: 500, ErrorMessage: "EOF"},
+	} {
+		if ToolCallParseError(err) {
+			t.Errorf("%#v (%v) seen as a tool call parse error", err, err)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"EOF mid-stream", 200, `{"message":{"role":"assistant","content":"Let me read the file."},"done":false}` + "\n" + `{"error":"EOF"}` + "\n", true},
+		{"EOF as the only line of a stream", 200, `{"error":"EOF"}` + "\n", true},
+		{"EOF as first output", 500, `{"error":"EOF"}`, false},
+		{"unexpected EOF mid-stream", 200, `{"message":{"role":"assistant","content":"Let me read the file."},"done":false}` + "\n" + `{"error":"unexpected EOF"}` + "\n", false},
+		{"runner read failure mid-stream", 200, `{"message":{"role":"assistant","content":"Let me read the file."},"done":false}` + "\n" + `{"error":"error reading llama-server response: EOF"}` + "\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			client, err := New(server.URL, "fake:latest", harness.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _, err := client.Request(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, err = client.Chat(context.Background(), req, nil)
+			if err == nil {
+				t.Fatal("chat did not fail")
+			}
+			if got := ToolCallParseError(err); got != tc.want {
+				t.Fatalf("ToolCallParseError(%v) = %v", err, got)
+			}
+		})
+	}
+}
+
+// A connection the engine drops (its process killed, the connection reset) never reads as
+// the model's bad call, through the real api client: before the reply net/http wraps the
+// failure in the request ("Post \"...\": EOF"), mid-stream a cut chunked body is "unexpected
+// EOF" (a line cut in two comes back as its own first half) and a reset is a net error, and
+// a close-delimited body cut clean has no done line.
+func TestDroppedConnectionIsNeverAToolCallParseError(t *testing.T) {
+	reply := `{"message":{"role":"assistant","content":"Let me read the file."},"done":false}` + "\n"
+	for _, tc := range []struct {
+		name string
+		// After the request is read: flushed sends a chunked 200 with reply first, raw is
+		// then written straight to the hijacked connection, and reset closes it with a RST.
+		flushed, reset bool
+		raw            string
+		want           func(t *testing.T, err error, serverURL string)
+	}{
+		{name: "closed before any reply", want: func(t *testing.T, err error, u string) {
+			if err.Error() != fmt.Sprintf("Post %q: EOF", u+"/api/chat") || !errors.Is(err, io.EOF) {
+				t.Fatalf("error: %v", err)
+			}
+		}},
+		{name: "reset before any reply", reset: true, want: func(t *testing.T, err error, u string) {
+			if !errors.Is(err, syscall.ECONNRESET) || !strings.HasPrefix(err.Error(), fmt.Sprintf("Post %q: ", u+"/api/chat")) {
+				t.Fatalf("error: %v", err)
+			}
+		}},
+		{name: "closed mid-stream", flushed: true, want: func(t *testing.T, err error, _ string) {
+			if err.Error() != "unexpected EOF" || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("error: %v", err)
+			}
+		}},
+		// bufio.Scanner hands the cut line to the client as its last token, and the client
+		// returns a line it cannot decode as an error with the line's text: a reply line
+		// always starts with '{', so a cut one is never the bare "EOF".
+		{name: "closed mid-line", flushed: true, raw: "a\r\n{\"mes", want: func(t *testing.T, err error, _ string) {
+			if err.Error() != `{"mes` {
+				t.Fatalf("error: %v", err)
+			}
+		}},
+		{name: "reset mid-stream", flushed: true, reset: true, want: func(t *testing.T, err error, _ string) {
+			if !errors.Is(err, syscall.ECONNRESET) || !strings.HasSuffix(err.Error(), "connection reset by peer") {
+				t.Fatalf("error: %v", err)
+			}
+		}},
+		{name: "close-delimited body cut", raw: "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n" + reply, want: func(t *testing.T, err error, _ string) {
+			if err.Error() != "Ollama stream ended without done" {
+				t.Fatalf("error: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				if tc.flushed {
+					w.Header().Set("Content-Type", "application/x-ndjson")
+					fmt.Fprint(w, reply)
+					w.(http.Flusher).Flush()
+				}
+				conn, buf, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				if tc.raw != "" {
+					buf.WriteString(tc.raw)
+					buf.Flush()
+				}
+				if tc.reset {
+					conn.(*net.TCPConn).SetLinger(0)
+				}
+			}))
+			defer server.Close()
+			client, err := New(server.URL, "fake:latest", harness.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _, err := client.Request(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, err = client.Chat(context.Background(), req, nil)
+			if err == nil {
+				t.Fatal("chat did not fail")
+			}
+			tc.want(t, err, server.URL)
+			if ToolCallParseError(err) {
+				t.Fatalf("ToolCallParseError(%v) = true", err)
 			}
 		})
 	}
