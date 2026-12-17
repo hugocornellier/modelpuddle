@@ -66,6 +66,12 @@ trimmed.
   20 minutes left). Other harnesses use one budget for the whole run. No idle or first-token limit replaces it:
   the engine sends nothing while a model writes a tool call, and a healthy reply was once silent for about 330 s.
   0.3.3-dev changed in place, since no run had used it yet.
+- A tool call the engine cannot read does not end the run: the model is told its call was malformed and goes on.
+  From 2026-12-16 (owner's yes) this also covers the form Ollama's Qwen3-Coder parser reports as a bare "EOF" (a
+  tool call block with no XML element in it, for example a call written as JSON), which until then ended the run
+  as an error that was not counted: 8 of nemotron-cascade-2:30b's 120 runs, always the same three or four cells,
+  so it could not be ranked. A dropped connection still ends the run as an error. Changed in place on 0.3.3-dev,
+  since no run had used it yet.
 - Context window: 65,536 tokens.
 - Reply cap: 32,768 tokens (it was 8,192, which cut long thinkers off in the middle of a reply).
 - Compaction: when the conversation reaches 90% of the window, its older part is replaced by the model's own
