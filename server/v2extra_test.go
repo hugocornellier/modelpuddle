@@ -70,6 +70,20 @@ func TestV2ExtraChallengesCountOnceRun(t *testing.T) {
 	if p := env.get("/model/alpha"); !strings.Contains(p, `<dt>Solved</dt><dd class="big">9/12</dd></div>`) || strings.Contains(p, "<dd>Score includes 1 new challenge</dd>") {
 		t.Fatal("alpha's profile must show the counted extra in its Solved card, with no line under it")
 	}
+	// The profile's table lists the extra challenge the Solved card counts, in id order (after
+	// q-002), and for beta says that its two runs are not in the Score yet.
+	for model, want := range map[string]string{
+		"alpha": `<a class="mono cid" href="/c/x-001">x-001</a><small>Fix x-001</small></td><td><span class="token-value mono">0/3</span></td>`,
+		"beta":  `<a class="mono cid" href="/c/x-001">x-001</a><small>Fix x-001</small></td><td><span class="token-value mono">1/2</span><small class="muted">not in the Score until 3 runs</small></td>`,
+	} {
+		p := env.get("/model/" + model)
+		if strings.Count(p, `href="/c/x-001">x-001</a><small>`) != 1 || strings.Index(p, `href="/c/x-001">x-001</a><small>`) < strings.Index(p, `href="/c/q-002">q-002</a><small>`) {
+			t.Fatalf("%s's profile must list x-001 once, after q-002", model)
+		}
+		if !strings.Contains(p, want) {
+			t.Fatalf("%s's profile row for x-001: want %s in %s", model, want, p[strings.Index(p, `href="/c/x-001">x-001</a><small>`):][:400])
+		}
+	}
 	if c := env.get("/c/x-001"); !strings.Contains(c, "v2") {
 		t.Fatal("the extra challenge's page must mark it a v2 challenge")
 	}
