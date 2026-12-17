@@ -60,15 +60,20 @@ trimmed.
 
 ## 3. Run limits: bench harness 0.3.2-dev (2026-12-14) and 0.3.3-dev (2026-12-16)
 
-- Run: 1,200 s (20 minutes; the owner's minimum). One request: 800 s. Repair round: 600 s.
+- Run: 1,200 s (20 minutes; the owner's minimum). Repair round: 600 s. One request: no limit of its own from
+  0.3.3-dev (owner, 2026-12-16); only the run limit and the repair round's end a run. 0.3.2-dev had 800 s a
+  request, which cut a model that was still writing its reply (on 2026-12-15 it cut one with about 370 s of its
+  20 minutes left). Other harnesses use one budget for the whole run. No idle or first-token limit replaces it:
+  the engine sends nothing while a model writes a tool call, and a healthy reply was once silent for about 330 s.
+  0.3.3-dev changed in place, since no run had used it yet.
 - Context window: 65,536 tokens.
 - Reply cap: 32,768 tokens (it was 8,192, which cut long thinkers off in the middle of a reply).
 - Compaction: when the conversation reaches 90% of the window, its older part is replaced by the model's own
   summary, down to about 50%, at most 4 times per run. A run no longer just ends when the window fills.
 - Sampler: the model's own defaults; seed = the seed number.
 - Engine: Ollama only, the pinned version, one bench at a time on the machine. 0.3.2-dev runs on v0.40.21;
-  0.3.3-dev is 0.3.2-dev's settings unchanged on v0.40.22 (owner, 2026-12-16). The server refuses a run whose
-  engine is not its harness's.
+  0.3.3-dev is 0.3.2-dev's settings on v0.40.22, but with no request limit (owner, 2026-12-16). The server
+  refuses a run whose engine is not its harness's.
 - Quiet gate: each run waits up to 10 minutes for other programs to use under 2.0 cores; a wait that runs out
   flags the run as busy.
 
