@@ -151,7 +151,7 @@
   "nudge_thinking_call": "Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking.",
   "max_nudges": 3,
   "run_timeout_seconds": 1200,
-  "request_timeout_seconds": 800,
+  "request_timeout_seconds": 0,
   "sampler_source": "model-defaults",
   "token_count": "new",
   "reply_cut_thinking_chars": 4000,

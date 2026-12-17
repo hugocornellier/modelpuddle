@@ -31,7 +31,8 @@ const (
 )
 
 // fakeOllama answers chat request i (from 1) with reply(i); a reply of "" blocks until the
-// request is cancelled, and one starting "raw:" is sent as the stream itself. It records
+// request is cancelled, "slow" streams a text chunk every 10 ms until the request is cancelled,
+// and one starting "raw:" is sent as the stream itself. It records
 // each chat request's options and user messages.
 type fakeOllama struct {
 	*httptest.Server
@@ -92,6 +93,19 @@ func newFakeOllama(t *testing.T, reply func(i int) string) *fakeOllama {
 			if msg == "" {
 				<-r.Context().Done()
 				return
+			}
+			if msg == "slow" {
+				tick := time.NewTicker(10 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					fmt.Fprint(w, `{"message":{"role":"assistant","content":"still writing "},"done":false}`+"\n")
+					w.(http.Flusher).Flush()
+					select {
+					case <-r.Context().Done():
+						return
+					case <-tick.C:
+					}
+				}
 			}
 			if raw, ok := strings.CutPrefix(msg, "raw:"); ok {
 				fmt.Fprint(w, raw)
@@ -212,7 +226,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 	}
 	assertBenchOrder(t, evs)
 	rules := start["bench_rules"].(map[string]any)
-	if rules["max_nudges"] != float64(3) || rules["run_timeout_seconds"] != float64(1200) || rules["request_timeout_seconds"] != float64(800) {
+	if rules["max_nudges"] != float64(3) || rules["run_timeout_seconds"] != float64(1200) || rules["request_timeout_seconds"] != float64(0) {
 		t.Fatalf("bench_rules: %v", rules)
 	}
 	totals := end["totals"].(map[string]any)
@@ -328,6 +342,21 @@ func benchAgent(t *testing.T, url string) (*agent.Agent, harness.BenchRules) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return benchAgentWith(t, url, cfg)
+}
+
+// benchAgentOn is benchAgent on an older bench harness version.
+func benchAgentOn(t *testing.T, url, version string) (*agent.Agent, harness.BenchRules) {
+	t.Helper()
+	cfg, err := harness.ForChallenge(version, harness.Overrides{})
+	if err != nil || cfg.Bench == nil {
+		t.Fatalf("harness %s: %v", version, err)
+	}
+	return benchAgentWith(t, url, cfg)
+}
+
+func benchAgentWith(t *testing.T, url string, cfg harness.Config) (*agent.Agent, harness.BenchRules) {
+	t.Helper()
 	client, err := ollama.New(url, "fake:latest", cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -392,6 +421,8 @@ func TestNudgeStopsOnceTestsPass(t *testing.T) {
 	}
 }
 
+// The request limit exists up to bench harness 0.3.2-dev (800 s there, cut to 100 ms here);
+// the run limit ends a run on every harness, the bench harness's included.
 func TestTimeoutsEndAsTimeout(t *testing.T) {
 	for _, limit := range []string{"request", "run"} {
 		t.Run(limit, func(t *testing.T) {
@@ -401,11 +432,17 @@ func TestTimeoutsEndAsTimeout(t *testing.T) {
 				}
 				return ""
 			})
-			a, rules := benchAgent(t, f.URL)
 			ctx := context.Background()
+			var a *agent.Agent
+			var rules harness.BenchRules
 			if limit == "request" {
+				a, rules = benchAgentOn(t, f.URL, "0.3.2-dev")
+				if a.RequestTimeout != 800*time.Second {
+					t.Fatalf("0.3.2-dev request limit %v, want 800s", a.RequestTimeout)
+				}
 				a.RequestTimeout = 100 * time.Millisecond
 			} else {
+				a, rules = benchAgent(t, f.URL)
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
 				defer cancel()
@@ -435,6 +472,52 @@ func TestTimeoutsEndAsTimeout(t *testing.T) {
 				t.Fatalf("timed-out bench run must stay submittable: %v", err)
 			}
 		})
+	}
+}
+
+// From bench harness 0.3.3-dev a model request has no time limit of its own: a reply that is
+// still streaming when the run limit passes is cut by the run limit, as timed_out "run".
+func TestBench033SlowReplyEndsOnlyOnRunLimit(t *testing.T) {
+	f := newFakeOllama(t, func(i int) string {
+		if i == 1 {
+			return readCall
+		}
+		return "slow"
+	})
+	a, rules := benchAgent(t, f.URL)
+	if a.RequestTimeout != 0 || rules.RequestTimeoutSeconds != 0 || rules.RunTimeoutSeconds != 1200 {
+		t.Fatalf("bench harness request limit %v (%d s), run %d s; want no request limit and 1200 s", a.RequestTimeout, rules.RequestTimeoutSeconds, rules.RunTimeoutSeconds)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := Converse(ctx, a, minimal(t), rules)
+	reason, extra := EndReason(context.Background(), err)
+	if reason != "timeout" || extra["timeout"] != "run" {
+		t.Fatalf("reason %s %v (err %v)", reason, extra, err)
+	}
+	if _, err := a.EndWith(reason, extra); err != nil {
+		t.Fatal(err)
+	}
+	evs := events(t, a.RunDir)
+	if r := evs[1]["bench_rules"].(map[string]any); evs[1]["harness_version"] != "0.3.3-dev" || r["request_timeout_seconds"] != float64(0) || r["run_timeout_seconds"] != float64(1200) {
+		t.Fatalf("run.start: %v", evs[1])
+	}
+	end := evs[len(evs)-1]
+	if end["event"] != "run.end" || end["reason"] != "timeout" || end["timeout"] != "run" {
+		t.Fatalf("run.end: %v", end)
+	}
+	assertBenchOrder(t, evs)
+	cut := evs[len(evs)-2]
+	if cut["event"] != "llm.response" || cut["cancelled"] != true || cut["timed_out"] != "run" || cut["streamed_chunks"].(float64) < 1 || !strings.HasPrefix(fmt.Sprint(cut["text"]), "still writing ") {
+		t.Fatalf("cut reply: %v", cut)
+	}
+	for _, e := range evs {
+		if e["timed_out"] == "request" {
+			t.Fatalf("a 0.3.3-dev run has no request limit: %v", e)
+		}
+	}
+	if err := trace.CheckBenchSubmission(a.RunDir); err != nil {
+		t.Fatalf("timed-out bench run must stay submittable: %v", err)
 	}
 }
 

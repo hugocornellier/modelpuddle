@@ -296,7 +296,9 @@ func ForBench(o Overrides) (Config, error) {
 	if e != nil {
 		return Config{}, e
 	}
-	if c.Bench == nil || c.Bench.Nudge == "" || c.Bench.MaxNudges < 0 || c.Bench.RunTimeoutSeconds <= 0 || c.Bench.RequestTimeoutSeconds <= 0 {
+	// A request limit of 0 (bench harness 0.3.3-dev on) means none: only the run limit, and
+	// the repair round's, ends a run.
+	if c.Bench == nil || c.Bench.Nudge == "" || c.Bench.MaxNudges < 0 || c.Bench.RunTimeoutSeconds <= 0 || c.Bench.RequestTimeoutSeconds < 0 {
 		return Config{}, fmt.Errorf("harness %s has no complete bench rules", c.Version)
 	}
 	if (c.Bench.TokenCount != "" && c.Bench.TokenCount != TokenCountNew) || c.Bench.ReplyCutThinkingChars < 0 {

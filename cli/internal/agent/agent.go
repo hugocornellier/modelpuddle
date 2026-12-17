@@ -103,8 +103,9 @@ type Bench struct {
 	EngineManaged bool
 }
 
-// TimeoutError ends a run that ran past a time limit: "request" (one model request) or
-// "run" (the run's wall clock).
+// TimeoutError ends a run that ran past a time limit: "request" (one model request, only on
+// a harness with a request limit: bench harness 0.3.2-dev and older) or "run" (the run's wall
+// clock).
 type TimeoutError struct{ Limit string }
 
 func (e *TimeoutError) Error() string { return e.Limit + " timeout reached" }
