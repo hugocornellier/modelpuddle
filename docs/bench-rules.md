@@ -135,10 +135,14 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
 In:
 - Qualifying: dart-001, decompile-001, flutter-001, go-001, python-001, sql-001, webdev-001.
 - v2: flutter-002, python-002, sql-002.
-- Extra: rust-001.
+- Extra: rust-001, go-002, go-003, dart-002.
+  go-002, go-003 and dart-002 came back on 2026-12-16 (owner's yes after a before and after preview): they went
+  out on 2026-12-14 because most runs ended on the time limit, which counted 0 and made them an unfair
+  comparison. With partial credit (section 6) those runs count for the hidden tests they pass, so the runs
+  already made are scored as they are, with no new runs. They were made on harness 0.3.1-dev (15 minute limit);
+  new models run them on the current harness.
 
 Out, still published, runs kept:
-- go-003, go-002, dart-002 (2026-12-14): too slow to be a fair comparison. Not run any more.
 - webdev-003, webdev-004, webdev-005 (2026-12-15): the one model that ran them (mid-board, 3 seeds each) ended
   8 of 9 runs on the time limit and handed in no wrong fix, so they fail section 1 and the gate of section 5.
   webdev-003 is also over the size cap. Not run any more.
