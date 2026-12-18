@@ -102,6 +102,8 @@ A change to any of these is a new harness version and means re-running the board
   rerun pass has given every model quiet times for seeds 1 to 3 on one harness (the owner decides then).
 - Pilots: 5 runs per model.
 - Every model gets a compute value (TFLOP): add the official parameter count before benching it.
+- Every model also gets its official release date with its source (the maker's announcement or its Hugging Face
+  card or repo) before it is benched (owner, 2026-12-18).
 
 ## 5. Pilot gate: before a challenge may join the Score (2026-12-13, three models since 2026-12-14, changed 2026-12-16)
 
