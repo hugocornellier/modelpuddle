@@ -110,7 +110,7 @@ func (env *roundsEnv) get(path string) string {
 type boardLine string
 
 var (
-	boardPlaceRe = regexp.MustCompile(`^<td>(?:<span class="place(?: tie-place)?" title="[^"]*">(=?\d+)</span>|<span class="muted" title="provisional[^"]*">(prov\.)</span>|<span class="muted" title="not placed on the v2 board[^"]*" aria-label="not placed on the v2 board">(-)</span>)</td>`)
+	boardPlaceRe = regexp.MustCompile(`^<td>(?:<span class="place(?: tie-place)?" title="[^"]*">(=?\d+)</span>|<span class="muted" title="provisional[^"]*">(prov\.)</span>|<span class="muted" title="not placed on the v2 board[^"]*" aria-label="not placed on the v2 board">(-)</span>|<span class="muted" title="Still running[^"]*">(live)</span>)</td>`)
 	boardNameRe  = regexp.MustCompile(`<a class="model-link" href="[^"]+"><span>([^<]+)</span></a>`)
 	boardStageRe = regexp.MustCompile(`<small class="stage"><span class="wide-text">([^<]+)</span><span class="narrow-text">([^<]+)</span></small>`)
 	boardNoteRe  = regexp.MustCompile(`<p class="board-note">(.*?)</p>`)
@@ -137,7 +137,7 @@ func boardLines(t *testing.T, page string) []string {
 		if p == nil || n == nil {
 			t.Fatalf("unreadable board row: %s", row)
 		}
-		line := p[1] + p[2] + p[3] + " " + n[1]
+		line := p[1] + p[2] + p[3] + p[4] + " " + n[1]
 		if s := boardStageRe.FindStringSubmatch(row); s != nil {
 			line += " [" + s[1] + "]"
 		}

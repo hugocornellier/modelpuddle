@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -30,6 +31,11 @@ var v2Config struct {
 	// PUDDLE_V2_EXTRA to PUDDLE_V2_CHALLENGES.
 	Extra []string
 	Cut   int
+	// Running (PUDDLE_V2_RUNNING) is models whose v2 runs are still coming in, by exact name.
+	// While one lacks complete v2 results but has a counted graded run on v2, the v2 boards
+	// show it at the place its running Score gives it among the placed rows, with no place of
+	// its own ("live", runningRow). With complete results it is placed as any other model.
+	Running []string
 }
 
 const defaultV2Cut = 20
@@ -91,6 +97,17 @@ func setV2Extra(extra string) error {
 	}
 	v2Config.Extra = x
 	return nil
+}
+
+// setV2Running sets PUDDLE_V2_RUNNING (v2Config.Running): model names, comma separated. A name
+// with no runs is not an error: the model may not have started yet.
+func setV2Running(names string) {
+	v2Config.Running = nil
+	for _, f := range strings.Split(names, ",") {
+		if name := strings.TrimSpace(f); name != "" && !slices.Contains(v2Config.Running, name) {
+			v2Config.Running = append(v2Config.Running, name)
+		}
+	}
 }
 
 // challengeList reads a comma list of challenge ids, sorted as the boards list challenges.
@@ -168,6 +185,9 @@ type rounds struct {
 	qualBy, v2By   map[string]int
 	Complete       int  // models with complete v2 results
 	Live           bool // a model has complete v2 results: home and /leaderboard rank v2
+	// runRows is each PUDDLE_V2_RUNNING model still running v2, by name: its live row
+	// (runningRow). Empty with the setting unset.
+	runRows map[string]overallRow
 }
 
 // v2Challenges is the v2 round's challenges: PUDDLE_V2_CHALLENGES, or every challenge.
@@ -205,6 +225,10 @@ func (a *app) loadRounds() (*rounds, error) {
 	if r.v2In, e = a.loadOverallSet(a.boardRunsIn("r", boardV2), nil, append(slices.Clone(ids), v2Config.Extra...)); e != nil {
 		return nil, e
 	}
+	var runIn map[string]overallInput
+	if len(v2Config.Running) > 0 {
+		runIn = r.v2In.runningInputs(v2Config.Running, v2Config.Extra) // before splitExtra drops the extras' figures
+	}
 	r.v2In.splitExtra(v2Config.Extra)
 	r.Qualifying, r.V2 = r.qualIn.Challenges, r.v2In.Challenges
 	if len(v2Config.Extra) > 0 {
@@ -241,7 +265,89 @@ func (a *app) loadRounds() (*rounds, error) {
 		}
 	}
 	r.Live = r.Complete > 0
+	r.runRows = map[string]overallRow{}
+	for model, in := range runIn {
+		if x, ok := r.runningRow(model, in); ok {
+			r.runRows[model] = x
+		}
+	}
 	return r, nil
+}
+
+// runningInputs is, for each named model with counted runs, an input of that model alone
+// for its running Score: the v2 challenges, and as extras every PUDDLE_V2_EXTRA challenge it
+// has at least one graded run on (not overallMinRuns, as splitExtra asks of a placed model),
+// with their time, compute and hidden-test figures.
+func (in overallInput) runningInputs(names, extra []string) map[string]overallInput {
+	out := map[string]overallInput{}
+	core := slices.DeleteFunc(slices.Clone(in.Challenges), func(id string) bool { return slices.Contains(extra, id) })
+	for _, model := range names {
+		counts, ok := in.Counts[model]
+		if !ok {
+			continue
+		}
+		var x []string
+		for _, id := range in.Challenges {
+			if slices.Contains(extra, id) && counts[id].Graded > 0 {
+				x = append(x, id)
+			}
+		}
+		one := overallInput{Challenges: core, Counts: map[string]map[string]overallCount{model: counts}, Boards: in.Boards, Thinking: in.Thinking, HasParams: in.HasParams,
+			SolvedCompute: map[string]map[string][]int64{model: maps.Clone(in.SolvedCompute[model])}, QuietMS: map[string]map[string][]int64{model: maps.Clone(in.QuietMS[model])},
+			Hidden: map[string]map[string]float64{model: maps.Clone(in.Hidden[model])}, Peaks: in.Peaks, Extra: map[string][]string{model: x}}
+		if in.Partials != nil {
+			one.Partials = map[string]map[string][]float64{model: in.Partials[model]}
+		}
+		out[model] = one
+	}
+	return out
+}
+
+// runningRow is a PUDDLE_V2_RUNNING model's live row while it lacks complete v2 results: its
+// Score by overallScores over the challenges it has graded runs on (in, runningInputs), no
+// place, and "in progress: N of M runs" under its name. ok is false once the model is
+// complete, or with no counted graded run on the v2 or extra challenges.
+func (r *rounds) runningRow(model string, in overallInput) (overallRow, bool) {
+	if r.complete(model) {
+		return overallRow{}, false
+	}
+	n := 0
+	for _, id := range slices.Concat(r.V2, r.Extra) {
+		n += r.v2In.Counts[model][id].Graded
+	}
+	rows := overallScores(in)
+	if n == 0 || len(rows) != 1 {
+		return overallRow{}, false
+	}
+	x := rows[0]
+	x.Rank, x.Tied, x.Provisional, x.ProvisionalDetail, x.FirstProvisional, x.Divider = 0, false, "", "", false, ""
+	x.RankLow, x.RankHigh, x.RankRangeText = 0, 0, ""
+	if i, ok := r.v2By[model]; ok {
+		x.Effort = r.v2[i].Effort
+	}
+	x.Running, x.RunningRuns, x.RunningOf = true, n, overallMinRuns*(len(r.V2)+len(r.Extra))
+	x.Stage = fmt.Sprintf("in progress: %d of %d runs", x.RunningRuns, x.RunningOf)
+	x.StageShort = x.Stage
+	x.ExtraNote = extraNote(len(in.Extra[model]), overallCount{}, 0)
+	return x, true
+}
+
+// withRunning puts the live rows among the placed ones (in v2 order) where their running
+// Score sorts them, as if each were placed; the placed rows keep their places.
+func (r *rounds) withRunning(placed []overallRow) []overallRow {
+	names := slices.Sorted(maps.Keys(r.runRows))
+	for _, model := range names {
+		x := r.runRows[model]
+		i := 0
+		for i < len(placed) {
+			if before, _ := boardBefore(x.key(true), placed[i].key(true)); before {
+				break
+			}
+			i++
+		}
+		placed = slices.Insert(placed, i, x)
+	}
+	return placed
 }
 
 // withExtra adds the model's runs on the extra challenges its Score does not count yet to a
@@ -348,7 +454,9 @@ func (r *rounds) qualifyingBoard() []overallRow {
 // v2Board is the v2 round's board: the models with complete v2 results in v2 places, then
 // the qualifying round's top PUDDLE_V2_CUT still running v2, then the models below the cut,
 // then the provisional ones, each group in qualifying order with its qualifying results.
-func (r *rounds) v2Board() []overallRow {
+// With live, each PUDDLE_V2_RUNNING model still running v2 shows once, among the placed rows
+// (withRunning), and in no later group.
+func (r *rounds) v2Board(live bool) []overallRow {
 	var placed, running, out, provisional []overallRow
 	for _, x := range r.v2 {
 		if r.complete(x.Model) {
@@ -356,8 +464,15 @@ func (r *rounds) v2Board() []overallRow {
 			placed = append(placed, x)
 		}
 	}
+	shown := func(model string) bool {
+		_, ok := r.runRows[model]
+		return r.complete(model) || (live && ok)
+	}
+	if live {
+		placed = r.withRunning(placed)
+	}
 	for _, x := range r.qual {
-		if r.complete(x.Model) {
+		if shown(x.Model) {
 			continue
 		}
 		x.Divider, x.FirstProvisional, x.Qualifying, x.QualPlace = "", false, true, x.Rank
@@ -374,7 +489,7 @@ func (r *rounds) v2Board() []overallRow {
 	}
 	// A model that has v2 runs but none counted on the qualifying round.
 	for _, x := range r.v2 {
-		if _, ok := r.qualBy[x.Model]; !ok && !r.complete(x.Model) {
+		if _, ok := r.qualBy[x.Model]; !ok && !shown(x.Model) {
 			x.Divider, x.FirstProvisional, x.Rank = "", false, 0
 			provisional = append(provisional, x)
 		}
@@ -398,8 +513,9 @@ const (
 	boardV2         = "v2"
 )
 
-// roundBoard is the overall board's rows, input and notes for one of the boards above.
-func (a *app) roundBoard(which string) ([]overallRow, overallInput, map[string]any, error) {
+// roundBoard is the overall board's rows, input and notes for one of the boards above; live
+// shows the PUDDLE_V2_RUNNING models' live rows on a v2 board (v2Board).
+func (a *app) roundBoard(which string, live bool) ([]overallRow, overallInput, map[string]any, error) {
 	if !v2On() {
 		in, e := a.loadOverall()
 		board := overallScores(in)
@@ -414,7 +530,7 @@ func (a *app) roundBoard(which string) ([]overallRow, overallInput, map[string]a
 	}
 	notes := r.notes(which)
 	if notes["Round"] == boardV2 {
-		return r.v2Board(), r.v2In, notes, nil
+		return r.v2Board(live), r.v2In, notes, nil
 	}
 	return r.qualifyingBoard(), r.qualIn, notes, nil
 }
@@ -431,7 +547,7 @@ func (a *app) homeBoard() (map[string]any, overallInput, []overallRow, error) {
 	}
 	var placed []overallRow
 	for _, x := range board {
-		if x.Rank > 0 && !x.Qualifying {
+		if (x.Rank > 0 && !x.Qualifying) || x.Running {
 			placed = append(placed, x)
 		}
 	}
@@ -516,6 +632,12 @@ type roundsModel struct {
 	ExtraDone   int `json:"v2_extra_done,omitempty"`
 	ExtraSolved int `json:"v2_extra_solved,omitempty"`
 	ExtraGraded int `json:"v2_extra_graded,omitempty"`
+	// A PUDDLE_V2_RUNNING model still running v2 (runningRow): its running Score, rounded as
+	// V2Score, and its counted graded runs out of all it will have. Left out for every other model.
+	V2Running      bool     `json:"v2_running,omitempty"`
+	V2RunningScore *float64 `json:"v2_running_score,omitempty"`
+	V2RunningRuns  int      `json:"v2_running_runs,omitempty"`
+	V2RunningOf    int      `json:"v2_running_of,omitempty"`
 }
 
 // setEffort sets the levels from the picks.
@@ -558,6 +680,10 @@ func (r *rounds) model(name string) (roundsModel, bool) {
 	if vok && m.V2Complete {
 		score := float64(r.v2[vi].Shown) / 100
 		m.V2Score, m.V2Place = &score, r.v2[vi].Rank
+	}
+	if x, ok := r.runRows[name]; ok {
+		score := float64(x.Shown) / 100
+		m.V2Running, m.V2RunningScore, m.V2RunningRuns, m.V2RunningOf = true, &score, x.RunningRuns, x.RunningOf
 	}
 	return m, true
 }

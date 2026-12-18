@@ -61,6 +61,7 @@ func main() {
 	if err = setV2Rounds(os.Getenv("PUDDLE_V2_QUALIFYING"), os.Getenv("PUDDLE_V2_CHALLENGES"), os.Getenv("PUDDLE_V2_CUT")); err == nil {
 		err = setV2Extra(os.Getenv("PUDDLE_V2_EXTRA"))
 	}
+	setV2Running(os.Getenv("PUDDLE_V2_RUNNING"))
 	if err != nil {
 		log.Fatal(err)
 	}

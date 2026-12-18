@@ -226,6 +226,13 @@ type overallRow struct {
 	HiddenShare             float64    // hidden tests passed, averaged per challenge (hiddenShare): orders equal scores
 	SpeedShown              int        // the speed rating rounded as SpeedText, 0 to 100, a tie-break in boardBefore; -1: no speed value
 	TimeShown               int64      // the typical time as shown (shownTime), in ms; -1: no time
+	Running                 bool       // a PUDDLE_V2_RUNNING model's live row on a v2 board (runningRow): no place
+	RunningRuns, RunningOf  int        // with Running, its counted graded runs on v2 and the extras, and all it will have
+}
+
+// LiveTitle is a live row's place cell tooltip.
+func (x overallRow) LiveTitle() string {
+	return fmt.Sprintf("Still running: %d of %d runs in. Not placed until all of them are.", x.RunningRuns, x.RunningOf)
 }
 
 // key is the row as boardBefore orders it.
@@ -873,7 +880,7 @@ func (a *app) overallBoard(current string) (map[string]any, overallInput, []over
 
 // overallBoardOf is one of roundBoard's boards, its template data with the round's notes.
 func (a *app) overallBoardOf(which, current string) (map[string]any, overallInput, []overallRow, error) {
-	board, in, notes, e := a.roundBoard(which)
+	board, in, notes, e := a.roundBoard(which, current == "") // a profile (current) keeps the board without live rows
 	if e != nil {
 		return nil, in, nil, e
 	}
@@ -899,7 +906,7 @@ func overallView(rows []overallRow, challenges int) map[string]any {
 	provisional, sizeUnknown, peakUnknown, efforts := 0, false, false, false
 	for _, row := range rows {
 		efforts = efforts || row.Effort != ""
-		if row.Rank == 0 {
+		if row.Rank == 0 && !row.Running {
 			provisional++
 		}
 		sizeUnknown = sizeUnknown || (row.Solved > 0 && !row.HasCompute)
