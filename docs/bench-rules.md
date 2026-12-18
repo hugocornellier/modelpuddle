@@ -4,7 +4,7 @@ The standing rules for challenges, runs and the Score. Every one of them is a de
 of the decision is given with each. When a rule changes, change this file in the same commit or the same day.
 The running log with the evidence behind each decision is `bench-v2/PLAN.md` in the owner's local notes.
 
-Last updated: 2026-12-16.
+Last updated: 2026-12-18.
 
 ## 1. What "hard" means (2026-12-13, changed 2026-12-16)
 
@@ -147,6 +147,13 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
   deserves more than one that gets nowhere; the run is still a failure. Server setting
   `PUDDLE_BENCH_PARTIAL_CREDIT=1`, off by default. Live from 2026-12-16 (owner's yes after a before and after
   preview: no place changed, two ranked Scores rose by 3 to 4 points).
+- Live rows (owner, 2026-12-18): a model named in the server setting `PUDDLE_V2_RUNNING` whose benchmark is
+  still running shows on the home page, `/leaderboard` and `/leaderboard/v2` while its runs come in, marked
+  "live" instead of a place, with "in progress: N of M runs" under its name. Its Score is the usual Score over
+  every v2 and extra challenge it has at least one counted run on (not 3), so it moves as runs arrive, and its
+  row sits where that Score would put it. It takes no place: every placed model keeps its place and Score. Once
+  all its runs are in it is placed as any other model. Why: the owner wants to watch a new model's Score during
+  its three hour run, not only after the last upload.
 
 ## 7. What is in and out of the Score (2026-12-15)
 
