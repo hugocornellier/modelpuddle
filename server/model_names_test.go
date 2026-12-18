@@ -2,10 +2,12 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 const katTag = "hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M"
@@ -110,6 +112,37 @@ func TestFlint11KnownParams(t *testing.T) {
 	page := env.get("/model/flint-1.1:40b-a2b")
 	if strings.Contains(page, "n/a, size unknown</span>") || !strings.Contains(page, "5.0 TFLOP") {
 		t.Error("flint-1.1's profile must show its compute")
+	}
+}
+
+// releaseDateExceptions lists the model_params.json entries that have no official datable
+// source at all, each with why. It is empty: every entry has its date.
+var releaseDateExceptions = map[string]string{}
+
+// Every model has its official release date (Hugo, 2026-12-18): each entry of model_params.json
+// carries a "released" date, YYYY-MM-DD, from 2020-01-01 up to the day the test runs, and a
+// "released_source" URL. An entry in releaseDateExceptions must have no date, so the list
+// cannot go stale.
+func TestEveryKnownModelHasReleaseDate(t *testing.T) {
+	var models []knownModel
+	if e := json.Unmarshal(modelParamsJSON, &models); e != nil {
+		t.Fatal(e)
+	}
+	today := time.Now().Format(time.DateOnly)
+	for _, m := range models {
+		if why, ok := releaseDateExceptions[m.Name]; ok {
+			if m.Released != "" || m.ReleasedSource != "" {
+				t.Errorf("%s has a release date now (%q): take it off the exception list (%s)", m.Name, m.Released, why)
+			}
+			continue
+		}
+		d, e := time.Parse(time.DateOnly, m.Released)
+		if e != nil || m.Released < "2020-01-01" || m.Released > today || d.Format(time.DateOnly) != m.Released {
+			t.Errorf("%s: release date %q is not a YYYY-MM-DD date from 2020-01-01 to today: add the official release date before the model is benched", m.Name, m.Released)
+		}
+		if !strings.HasPrefix(m.ReleasedSource, "https://") {
+			t.Errorf("%s: release source %q is not an https:// URL: add the official release date before the model is benched", m.Name, m.ReleasedSource)
+		}
 	}
 }
 

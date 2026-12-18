@@ -6,7 +6,9 @@
   "name": "bonsai-2:27b",
   "quantization_level": "",
   "total_params": 26895998464,
-  "source": "dense (Qwen3.8-27B, architecture unchanged); card: 27.36B total, 24.35B language backbone + 2.54B embedding/LM head + 0.46B vision tower (vision not counted) https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf (count: the GGUF repo's parameter count, equal to the tensors of Ollama bonsai-2:27b f3c4f4208659)"
+  "source": "dense (Qwen3.8-27B, architecture unchanged); card: 27.36B total, 24.35B language backbone + 2.54B embedding/LM head + 0.46B vision tower (vision not counted) https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf (count: the GGUF repo's parameter count, equal to the tensors of Ollama bonsai-2:27b f3c4f4208659)",
+  "released": "2026-09-17",
+  "released_source": "https://prismml.com/news/bonsai-2-27b (Introducing Bonsai 2 27B, September 17, 2026: Today, we're releasing)"
  },
  {
   "active_params": 8950000000,
@@ -15,7 +17,9 @@
   "name": "bonsai-2:latest",
   "quantization_level": "",
   "total_params": 8950000000,
-  "source": "dense; card: ~8.95B language model + ~0.46B vision tower (vision not counted) https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf; Ollama bonsai-2:latest is the 9b tag"
+  "source": "dense; card: ~8.95B language model + ~0.46B vision tower (vision not counted) https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf; Ollama bonsai-2:latest is the 9b tag",
+  "released": "2026-10-15",
+  "released_source": "https://prismml.com/news/bonsai-2-family (Introducing Ternary Bonsai 2 2B, 4B, and 9B, October 15, 2026)"
  },
  {
   "active_params": 23572403200,
@@ -23,7 +27,9 @@
   "size_bytes": 15177374099,
   "name": "devstral-small-2:24b",
   "quantization_level": "Q4_K_M",
-  "total_params": 24011361280
+  "total_params": 24011361280,
+  "released": "2025-12-09",
+  "released_source": "https://mistral.ai/news/devstral-2-vibe-cli (December 9, 2025: Today, we're releasing Devstral 2 (123B) and Devstral Small 2 (24B))"
  },
  {
   "active_params": 23572403200,
@@ -31,7 +37,9 @@
   "size_bytes": 14333928046,
   "name": "devstral:24b",
   "quantization_level": "Q4_K_M",
-  "total_params": 23572403200
+  "total_params": 23572403200,
+  "released": "2025-05-21",
+  "released_source": "https://mistral.ai/news/devstral (Devstral, May 21, 2025: Today we introduce Devstral)"
  },
  {
   "active_params": 2500000000,
@@ -61,7 +69,9 @@
   "size_bytes": 7714091504,
   "name": "gemma4:12b",
   "quantization_level": "nvfp4",
-  "total_params": 11907350576
+  "total_params": 11907350576,
+  "released": "2026-06-03",
+  "released_source": "https://ai.google.dev/gemma/docs/releases (June 3, 2026: Release of Gemma 4 12B Unified)"
  },
  {
   "active_params": 3800000000,
@@ -70,7 +80,9 @@
   "name": "gemma4:26b",
   "quantization_level": "",
   "total_params": 25200000000,
-  "source": "MoE; card: 25.2B total, 3.8B active https://huggingface.co/google/gemma-4-26B-A4B-it"
+  "source": "MoE; card: 25.2B total, 3.8B active https://huggingface.co/google/gemma-4-26B-A4B-it",
+  "released": "2026-03-31",
+  "released_source": "https://ai.google.dev/gemma/docs/releases (March 31, 2026: Release of Gemma 4 in E2B, E4B, 31B and 26B A4B sizes)"
  },
  {
   "active_params": 30700000000,
@@ -79,7 +91,9 @@
   "name": "gemma4:31b",
   "quantization_level": "",
   "total_params": 30700000000,
-  "source": "dense; card: 30.7B https://huggingface.co/google/gemma-4-31B-it"
+  "source": "dense; card: 30.7B https://huggingface.co/google/gemma-4-31B-it",
+  "released": "2026-03-31",
+  "released_source": "https://ai.google.dev/gemma/docs/releases (March 31, 2026: Release of Gemma 4 in E2B, E4B, 31B and 26B A4B sizes)"
  },
  {
   "active_params": 2298639907,
@@ -87,7 +101,9 @@
   "size_bytes": 7476595162,
   "name": "gemma4:e2b",
   "quantization_level": "nvfp4",
-  "total_params": 4647450147
+  "total_params": 4647450147,
+  "released": "2026-03-31",
+  "released_source": "https://ai.google.dev/gemma/docs/releases (March 31, 2026: Release of Gemma 4 in E2B, E4B, 31B and 26B A4B sizes)"
  },
  {
   "active_params": 4500000000,
@@ -107,7 +123,9 @@
   "name": "glm-4.7-flash",
   "quantization_level": "Q4_K_M",
   "total_params": 31221488576,
-  "source": "MoE; card: a 30B-A3B MoE model https://huggingface.co/zai-org/GLM-4.7-Flash (total: the repo's safetensors count)"
+  "source": "MoE; card: a 30B-A3B MoE model https://huggingface.co/zai-org/GLM-4.7-Flash (total: the repo's safetensors count)",
+  "released": "2026-01-19",
+  "released_source": "https://huggingface.co/zai-org/GLM-4.7-Flash (Hugging Face repo created Jan 19, 2026; zai-org/GLM-4.5 GitHub README updated with GLM-4.7-Flash the same day)"
  },
  {
   "active_params": 4187440704,
@@ -126,7 +144,9 @@
   "name": "granite4.1:30b",
   "quantization_level": "",
   "total_params": 28865728512,
-  "source": "dense; card: 30B dense https://huggingface.co/ibm-granite/granite-4.1-30b (count: the repo's safetensors count)"
+  "source": "dense; card: 30B dense https://huggingface.co/ibm-granite/granite-4.1-30b (count: the repo's safetensors count)",
+  "released": "2026-04-29",
+  "released_source": "https://huggingface.co/ibm-granite/granite-4.1-30b (card: Release Date: April 29th, 2026)"
  },
  {
   "active_params": 3402836480,
@@ -135,7 +155,9 @@
   "name": "granite4.1:3b",
   "quantization_level": "",
   "total_params": 3402836480,
-  "source": "dense; card: 3B dense https://huggingface.co/ibm-granite/granite-4.1-3b (count: the repo's safetensors count)"
+  "source": "dense; card: 3B dense https://huggingface.co/ibm-granite/granite-4.1-3b (count: the repo's safetensors count)",
+  "released": "2026-04-29",
+  "released_source": "https://huggingface.co/ibm-granite/granite-4.1-3b (card: Release Date: April 29th, 2026)"
  },
  {
   "active_params": 8791592960,
@@ -144,7 +166,9 @@
   "name": "granite4.1:8b",
   "quantization_level": "",
   "total_params": 8791592960,
-  "source": "dense; card: 8B dense https://huggingface.co/ibm-granite/granite-4.1-8b (count: the repo's safetensors count)"
+  "source": "dense; card: 8B dense https://huggingface.co/ibm-granite/granite-4.1-8b (count: the repo's safetensors count)",
+  "released": "2026-04-29",
+  "released_source": "https://huggingface.co/ibm-granite/granite-4.1-8b (card: Release Date: April 29th, 2026)"
  },
  {
   "active_params": 3000000000,
@@ -210,7 +234,9 @@
   "name": "lfm2.5:24b",
   "quantization_level": "",
   "total_params": 23971585280,
-  "source": "MoE; card: 24.0B total, 2.45B active https://huggingface.co/LiquidAI/LFM2.5-24B-A2B"
+  "source": "MoE; card: 24.0B total, 2.45B active https://huggingface.co/LiquidAI/LFM2.5-24B-A2B",
+  "released": "2026-10-13",
+  "released_source": "https://www.liquid.ai/blog/lfm2-5-24b-a2b (Liquid AI blog post on LFM2.5-24B-A2B, published 2026-10-13)"
  },
  {
   "active_params": 1500000000,
@@ -219,7 +245,9 @@
   "name": "lfm2.5:8b",
   "quantization_level": "",
   "total_params": 8467856832,
-  "source": "MoE; card: 8.3B total, 1.5B active https://huggingface.co/LiquidAI/LFM2.5-8B-A1B (total: the repo's safetensors count)"
+  "source": "MoE; card: 8.3B total, 1.5B active https://huggingface.co/LiquidAI/LFM2.5-8B-A1B (total: the repo's safetensors count)",
+  "released": "2026-05-28",
+  "released_source": "https://www.liquid.ai/blog/lfm2-5-8b-a1b (Liquid AI blog post on LFM2.5-8B-A1B, published 2026-05-28)"
  },
  {
   "active_params": 1728801536,
@@ -228,7 +256,9 @@
   "name": "lfm3:latest",
   "quantization_level": "",
   "total_params": 1728801536,
-  "source": "dense (gated short convolutions and attention, no experts); card: Parameters 1.73B, 24 layers: 13 gated short convolutions, 5 sliding-window attention, 6 global attention https://huggingface.co/LiquidAI/LFM3-1.7B, Ollama: Parameters 1.73B https://ollama.com/library/lfm3 (count: the repo's safetensors count); Ollama lfm3:latest is the 1.7b tag"
+  "source": "dense (gated short convolutions and attention, no experts); card: Parameters 1.73B, 24 layers: 13 gated short convolutions, 5 sliding-window attention, 6 global attention https://huggingface.co/LiquidAI/LFM3-1.7B, Ollama: Parameters 1.73B https://ollama.com/library/lfm3 (count: the repo's safetensors count); Ollama lfm3:latest is the 1.7b tag",
+  "released": "2026-10-27",
+  "released_source": "https://www.liquid.ai/blog/lfm3 (Liquid AI blog post introducing LFM3, published 2026-10-27)"
  },
  {
   "active_params": 3212749888,
@@ -236,7 +266,9 @@
   "size_bytes": 2019393189,
   "name": "llama3.2:3b",
   "quantization_level": "Q4_K_M",
-  "total_params": 3212749888
+  "total_params": 3212749888,
+  "released": "2024-09-25",
+  "released_source": "https://ai.meta.com/blog/llama-3-2-connect-2024-vision-edge-mobile-devices/ (September 25, 2024: Today, we're releasing Llama 3.2, including lightweight, text-only models (1B and 3B))"
  },
  {
   "active_params": 9409468800,
@@ -245,7 +277,9 @@
   "name": "mimo-v2.6:9b",
   "quantization_level": "nvfp4",
   "total_params": 9409468800,
-  "source": "dense; card: 9B, fine-tuned from Qwen3.5-9B https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B; count: puddle models params on this digest, which matches the card"
+  "source": "dense; card: 9B, fine-tuned from Qwen3.5-9B https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B; count: puddle models params on this digest, which matches the card",
+  "released": "2026-09-21",
+  "released_source": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B (Hugging Face repo created and public Sep 21, 2026)"
  },
  {
   "active_params": 13500000000,
@@ -254,7 +288,9 @@
   "name": "ministral-3:14b",
   "quantization_level": "",
   "total_params": 13500000000,
-  "source": "dense; card: 13.5B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512"
+  "source": "dense; card: 13.5B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512",
+  "released": "2025-12-02",
+  "released_source": "https://mistral.ai/news/mistral-3 (Introducing Mistral 3, December 2, 2025: we release the Ministral 3 series, in 3B, 8B, and 14B)"
  },
  {
   "active_params": 3400000000,
@@ -263,7 +299,9 @@
   "name": "ministral-3:3b",
   "quantization_level": "",
   "total_params": 3400000000,
-  "source": "dense; card: 3.4B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512"
+  "source": "dense; card: 3.4B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512",
+  "released": "2025-12-02",
+  "released_source": "https://mistral.ai/news/mistral-3 (Introducing Mistral 3, December 2, 2025: we release the Ministral 3 series, in 3B, 8B, and 14B)"
  },
  {
   "active_params": 8400000000,
@@ -272,7 +310,9 @@
   "name": "ministral-3:8b",
   "quantization_level": "",
   "total_params": 8400000000,
-  "source": "dense; card: 8.4B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512"
+  "source": "dense; card: 8.4B language model + 0.4B vision encoder (vision not counted) https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512",
+  "released": "2025-12-02",
+  "released_source": "https://mistral.ai/news/mistral-3 (Introducing Mistral 3, December 2, 2025: we release the Ministral 3 series, in 3B, 8B, and 14B)"
  },
  {
   "active_params": 23572403200,
@@ -281,7 +321,9 @@
   "name": "mistral-small3.2:24b",
   "quantization_level": "",
   "total_params": 24011361280,
-  "source": "dense (no expert tensors); card: Mistral-Small-3.2-24B-Instruct-2506, a minor update of Mistral-Small-3.1-24B https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506 (counts: the repo's safetensors count; active leaves out the 0.44B vision encoder, as for devstral-small-2:24b)"
+  "source": "dense (no expert tensors); card: Mistral-Small-3.2-24B-Instruct-2506, a minor update of Mistral-Small-3.1-24B https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506 (counts: the repo's safetensors count; active leaves out the 0.44B vision encoder, as for devstral-small-2:24b)",
+  "released": "2025-06-20",
+  "released_source": "https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506 (Hugging Face repo published Jun 20, 2025: weights commit and first community discussion that day)"
  },
  {
   "active_params": 27854794240,
@@ -289,7 +331,9 @@
   "size_bytes": 18157010252,
   "name": "muse-glimmer:30b",
   "quantization_level": "Q4_K_M",
-  "total_params": 27854794240
+  "total_params": 27854794240,
+  "released": "2026-08-10",
+  "released_source": "https://huggingface.co/meta-models/Muse-Glimmer-30B (card: Model Release Date: August 2026; Hugging Face repo public Aug 10, 2026, first community discussions that day)"
  },
  {
   "active_params": 3500000000,
@@ -298,7 +342,9 @@
   "name": "nemotron-3-nano:30b",
   "quantization_level": "",
   "total_params": 31577937344,
-  "source": "MoE; card: 3.5B active parameters and 30B parameters in total https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16 (total: the repo's safetensors count)"
+  "source": "MoE; card: 3.5B active parameters and 30B parameters in total https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16 (total: the repo's safetensors count)",
+  "released": "2025-12-15",
+  "released_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16 (card: Release Date December 15, 2025 via Hugging Face)"
  },
  {
   "active_params": 3973556832,
@@ -306,7 +352,9 @@
   "size_bytes": 2949073080,
   "name": "nemotron-3-nano:4b",
   "quantization_level": "nvfp4",
-  "total_params": 3973556832
+  "total_params": 3973556832,
+  "released": "2026-03-16",
+  "released_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 (card: Release Date: 3/16/2026)"
  },
  {
   "active_params": 9000000000,
@@ -315,7 +363,9 @@
   "name": "nemotron-3.5-bolt:74b-a9b",
   "quantization_level": "",
   "total_params": 74042720768,
-  "source": "MoE (Mamba2-Transformer hybrid, top-9 of 240 to 496 routed experts per layer); card: 74B Total / 9B Active https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16 (total: the repo's safetensors count less the 0.84B vision encoder)"
+  "source": "MoE (Mamba2-Transformer hybrid, top-9 of 240 to 496 routed experts per layer); card: 74B Total / 9B Active https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16 (total: the repo's safetensors count less the 0.84B vision encoder)",
+  "released": "2026-10-15",
+  "released_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16 (card: Release Date, Hugging Face 10/15/2026)"
  },
  {
   "active_params": 4500000000,
@@ -324,7 +374,9 @@
   "name": "nemotron-3.5-bolt:e4b",
   "quantization_level": "nvfp4",
   "total_params": 8000000000,
-  "source": "per-layer embeddings; card: 8B (4B effective), post-trained from Gemma 4 E4B https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16; the Gemma 4 card gives E4B 4.5B effective https://huggingface.co/google/gemma-4-E4B-it"
+  "source": "per-layer embeddings; card: 8B (4B effective), post-trained from Gemma 4 E4B https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16; the Gemma 4 card gives E4B 4.5B effective https://huggingface.co/google/gemma-4-E4B-it",
+  "released": "2026-10-23",
+  "released_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16 (card: Release Date, Hugging Face 10/23/2026)"
  },
  {
   "active_params": 3698103872,
@@ -332,7 +384,9 @@
   "size_bytes": 25430749387,
   "name": "nemotron-3.5-lightning:30b",
   "quantization_level": "Q4_K_M",
-  "total_params": 32913266240
+  "total_params": 32913266240,
+  "released": "2026-08-11",
+  "released_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (card: Release Date August 11, 2026)"
  },
  {
   "active_params": 3000000000,
@@ -351,7 +405,9 @@
   "size_bytes": 18593967008,
   "name": "north-mini-code-1.0:latest",
   "quantization_level": "Q4_K_M",
-  "total_params": 30484303872
+  "total_params": 30484303872,
+  "released": "2026-06-09",
+  "released_source": "https://docs.cohere.com/changelog/north-mini-code-1-0 (Release Notes, June 9, 2026: Announcing Cohere's North Mini Code)"
  },
  {
   "active_params": 3454988928,
@@ -360,7 +416,9 @@
   "name": "ornith-1.5:35b",
   "quantization_level": "",
   "total_params": 34660610688,
-  "source": "MoE (qwen3_5_moe, 8 of 256 experts); card: ~35B mixture-of-experts model with ~3B activated parameters per token https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B (counts: the repo's tensor shapes without the vision tower and MTP layer, experts scaled 8/256, the same as ornith:35b)"
+  "source": "MoE (qwen3_5_moe, 8 of 256 experts); card: ~35B mixture-of-experts model with ~3B activated parameters per token https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B (counts: the repo's tensor shapes without the vision tower and MTP layer, experts scaled 8/256, the same as ornith:35b)",
+  "released": "2026-08-19",
+  "released_source": "https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B (Hugging Face repo public Aug 19, 2026: uploads finished and first community discussions that day; maker blog https://ornith.ai/ornith_1_5.html: Aug. 2026)"
  },
  {
   "active_params": 8953803264,
@@ -369,7 +427,9 @@
   "name": "ornith-1.5:9b",
   "quantization_level": "",
   "total_params": 8953803264,
-  "source": "dense; card: a 9B dense model https://huggingface.co/ornith-ai/Ornith-1.5-9B (count: the repo's tensor shapes without the 0.46B vision tower and the MTP layer, equal to the tensors of Ollama ornith-1.5:9b e5df7dcdd8a2)"
+  "source": "dense; card: a 9B dense model https://huggingface.co/ornith-ai/Ornith-1.5-9B (count: the repo's tensor shapes without the 0.46B vision tower and the MTP layer, equal to the tensors of Ollama ornith-1.5:9b e5df7dcdd8a2)",
+  "released": "2026-08-19",
+  "released_source": "https://huggingface.co/ornith-ai/Ornith-1.5-9B (Hugging Face repo public Aug 19, 2026: uploads finished and first community discussions that day; maker blog https://ornith.ai/ornith_1_5.html: Aug. 2026)"
  },
  {
   "active_params": 3454988928,
@@ -378,7 +438,9 @@
   "name": "ornith:35b",
   "quantization_level": "Q4_K_M",
   "total_params": 34660610688,
-  "source": "MoE; card: 35B-MoE post-trained on Qwen 3.5 (config qwen3_5_moe) https://huggingface.co/ornith-ai/Ornith-1.0-35B, whose base card gives 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.5-35B-A3B; counts: puddle models params on this digest, which match"
+  "source": "MoE; card: 35B-MoE post-trained on Qwen 3.5 (config qwen3_5_moe) https://huggingface.co/ornith-ai/Ornith-1.0-35B, whose base card gives 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.5-35B-A3B; counts: puddle models params on this digest, which match",
+  "released": "2026-06-25",
+  "released_source": "https://huggingface.co/ornith-ai/Ornith-1.0-35B (Hugging Face repo public by Jun 25, 2026, first community discussion that day; maker blog https://ornith.ai/ornith_1_0.html: Jun. 2026)"
  },
  {
   "active_params": 8953803264,
@@ -386,7 +448,9 @@
   "size_bytes": 5629110568,
   "name": "ornith:9b",
   "quantization_level": "Q4_K_M",
-  "total_params": 8953803264
+  "total_params": 8953803264,
+  "released": "2026-06-25",
+  "released_source": "https://huggingface.co/ornith-ai/Ornith-1.0-9B (Hugging Face repo public by Jun 25, 2026, first community discussion that day; maker blog https://ornith.ai/ornith_1_0.html: Jun. 2026)"
  },
  {
   "active_params": 3836021760,
@@ -395,7 +459,9 @@
   "name": "phi4-mini",
   "quantization_level": "",
   "total_params": 3836021760,
-  "source": "dense; card: 3.8B parameters, a dense decoder-only Transformer https://huggingface.co/microsoft/Phi-4-mini-instruct (count: the repo's safetensors count)"
+  "source": "dense; card: 3.8B parameters, a dense decoder-only Transformer https://huggingface.co/microsoft/Phi-4-mini-instruct (count: the repo's safetensors count)",
+  "released": "2025-02-26",
+  "released_source": "https://azure.microsoft.com/en-us/blog/empowering-innovation-the-next-generation-of-the-phi-family/ (February 26, 2025: introducing Phi-4-multimodal and Phi-4-mini)"
  },
  {
   "active_params": 14659507200,
@@ -404,7 +470,9 @@
   "name": "phi4-reasoning:14b",
   "quantization_level": "",
   "total_params": 14659507200,
-  "source": "dense; card: Base model same as previously released Phi-4, 14B parameters, dense decoder-only Transformer model https://huggingface.co/microsoft/Phi-4-reasoning (count: the repo's safetensors count)"
+  "source": "dense; card: Base model same as previously released Phi-4, 14B parameters, dense decoder-only Transformer model https://huggingface.co/microsoft/Phi-4-reasoning (count: the repo's safetensors count)",
+  "released": "2025-04-30",
+  "released_source": "https://huggingface.co/microsoft/Phi-4-reasoning (card: Release date April 30, 2025)"
  },
  {
   "active_params": 14659507200,
@@ -413,7 +481,9 @@
   "name": "phi4:latest",
   "quantization_level": "",
   "total_params": 14659507200,
-  "source": "dense; card: 14B parameters, dense decoder-only Transformer model https://huggingface.co/microsoft/phi-4 (count: the repo's safetensors count); Ollama phi4:latest is the 14b tag"
+  "source": "dense; card: 14B parameters, dense decoder-only Transformer model https://huggingface.co/microsoft/phi-4 (count: the repo's safetensors count); Ollama phi4:latest is the 14b tag",
+  "released": "2024-12-12",
+  "released_source": "https://huggingface.co/microsoft/phi-4 (card: Release date December 12, 2024)"
  },
  {
   "active_params": 3353032704,
@@ -421,7 +491,9 @@
   "size_bytes": 18556700761,
   "name": "qwen3-coder:30b",
   "quantization_level": "Q4_K_M",
-  "total_params": 30532122624
+  "total_params": 30532122624,
+  "released": "2025-07-31",
+  "released_source": "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct (Hugging Face repo created and public Jul 31, 2025)"
  },
  {
   "active_params": 27000000000,
@@ -441,7 +513,9 @@
   "name": "qwen3.5:35b",
   "quantization_level": "",
   "total_params": 35000000000,
-  "source": "MoE; card: 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.5-35B-A3B"
+  "source": "MoE; card: 35B in total and 3B activated https://huggingface.co/Qwen/Qwen3.5-35B-A3B",
+  "released": "2026-02-24",
+  "released_source": "https://github.com/QwenLM/Qwen3.8 (News, 2026-02-24: Qwen3.5-122B-A10B, Qwen3.5-35B-A3B, and Qwen3.5-27B are released)"
  },
  {
   "active_params": 4205751296,
@@ -449,7 +523,9 @@
   "size_bytes": 3973305013,
   "name": "qwen3.5:4b",
   "quantization_level": "nvfp4",
-  "total_params": 4205751296
+  "total_params": 4205751296,
+  "released": "2026-03-02",
+  "released_source": "https://github.com/QwenLM/Qwen3.8 (News, 2026-03-02: Qwen3.5-9B, Qwen3.5-4B, Qwen3.5-2B, and Qwen3.5-0.8B are now available)"
  },
  {
   "active_params": 8953803264,
@@ -457,7 +533,9 @@
   "size_bytes": 7639229431,
   "name": "qwen3.5:9b",
   "quantization_level": "nvfp4",
-  "total_params": 8953803264
+  "total_params": 8953803264,
+  "released": "2026-03-02",
+  "released_source": "https://github.com/QwenLM/Qwen3.8 (News, 2026-03-02: Qwen3.5-9B, Qwen3.5-4B, Qwen3.5-2B, and Qwen3.5-0.8B are now available)"
  },
  {
   "active_params": 27320697856,
@@ -465,7 +543,9 @@
   "size_bytes": 17769076933,
   "name": "qwen3.6:27b",
   "quantization_level": "Q4_K_M",
-  "total_params": 27320697856
+  "total_params": 27320697856,
+  "released": "2026-04-22",
+  "released_source": "https://github.com/QwenLM/Qwen3.8 (News, 2026-04-22: Qwen3.6-27B is now available on Hugging Face Hub)"
  },
  {
   "active_params": 3519489152,
@@ -473,7 +553,9 @@
   "size_bytes": 22621314381,
   "name": "qwen3.6:35b",
   "quantization_level": "Q4_K_M",
-  "total_params": 35505251456
+  "total_params": 35505251456,
+  "released": "2026-04-16",
+  "released_source": "https://github.com/QwenLM/Qwen3.8 (News, 2026-04-16: Qwen3.6-35B-A3B is now available)"
  },
  {
   "active_params": 27320697856,
@@ -481,7 +563,9 @@
   "size_bytes": 17741872154,
   "name": "qwen3.8:27b",
   "quantization_level": "Q4_K_M",
-  "total_params": 27320697856
+  "total_params": 27320697856,
+  "released": "2026-08-14",
+  "released_source": "https://github.com/QwenLM/Qwen3.8 (News, 2026-08-14: Qwen3.8-27B is now available on Hugging Face Hub)"
  },
  {
   "active_params": 14768307200,
@@ -489,7 +573,9 @@
   "size_bytes": 9276198565,
   "name": "qwen3:14b",
   "quantization_level": "Q4_K_M",
-  "total_params": 14768307200
+  "total_params": 14768307200,
+  "released": "2025-04-29",
+  "released_source": "https://github.com/QwenLM/Qwen3 (News, 2025.04.29: We released the Qwen3 series)"
  },
  {
   "active_params": 32762123264,
@@ -498,7 +584,9 @@
   "name": "qwen3:32b",
   "quantization_level": "",
   "total_params": 32762123264,
-  "source": "dense; card: Number of Parameters: 32.8B https://huggingface.co/Qwen/Qwen3-32B (count: the repo's safetensors count)"
+  "source": "dense; card: Number of Parameters: 32.8B https://huggingface.co/Qwen/Qwen3-32B (count: the repo's safetensors count)",
+  "released": "2025-04-29",
+  "released_source": "https://github.com/QwenLM/Qwen3 (News, 2025.04.29: We released the Qwen3 series)"
  },
  {
   "active_params": 4022468096,
@@ -549,6 +637,8 @@
   "name": "ripple-preview:65b-q4_K_M",
   "quantization_level": "",
   "total_params": 64782689360,
-  "source": "dense; card: a 65B parameter dense Transformer model (Active params 65B) https://huggingface.co/ricursiveAI/Ripple-65B-Preview (count: the repo's safetensors count)"
+  "source": "dense; card: a 65B parameter dense Transformer model (Active params 65B) https://huggingface.co/ricursiveAI/Ripple-65B-Preview (count: the repo's safetensors count)",
+  "released": "2026-11-04",
+  "released_source": "https://huggingface.co/ricursiveAI/Ripple-65B-Preview (Hugging Face repo created Nov 4, 2026)"
  }
 ]

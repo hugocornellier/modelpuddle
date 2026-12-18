@@ -37,13 +37,15 @@ type knownModel struct {
 	DisplayName  string `json:"display_name"` // the name pages show for the tag, "" for the tag itself (model_names.go)
 	// Released is the model's official public release date, YYYY-MM-DD, from the maker's
 	// announcement, its Hugging Face card or repo, or its Ollama library page, which
-	// ReleasedSource names. "" when no date is verified: the profile then shows none.
+	// ReleasedSource names. Every entry needs one before the model is benched
+	// (TestEveryKnownModelHasReleaseDate enforces it); only a tag that is not in the file has
+	// none, and its profile then shows no Released tile.
 	Released       string `json:"released,omitempty"`
 	ReleasedSource string `json:"released_source,omitempty"`
 }
 
-// releasedText is the profile's Released tile, "Dec 3, 2026", or "" for a model with no
-// verified release date in model_params.json.
+// releasedText is the profile's Released tile, "Dec 3, 2026", or "" for a tag that is not in
+// model_params.json.
 func releasedText(tag string) string {
 	m, ok := knownByTag(tag)
 	if !ok || m.Released == "" {

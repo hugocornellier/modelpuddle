@@ -217,10 +217,10 @@ func TestModelProfilePage(t *testing.T) {
 		}
 	}
 	// The overview is six label and value tiles at most (Hugo, Dec 13), with no line under any
-	// value. qwen3.5:9b has no verified release date, so it has no Released tile.
+	// value. qwen3.5:9b's Released tile comes last.
 	overview := page[strings.Index(page, `<dl class="summary-grid overview-grid">`):]
 	overview = overview[:strings.Index(overview, "</dl>")]
-	for _, gone := range []string{"Peak memory", "Engine", "Thinking", "First try", "Nudges", "v2 place", "Overall place", " of 2", "score-summary", "<small", "Released", "<dd>"} {
+	for _, gone := range []string{"Peak memory", "Engine", "Thinking", "First try", "Nudges", "v2 place", "Overall place", " of 2", "score-summary", "<small", "<dd>"} {
 		if strings.Contains(overview, gone) {
 			t.Errorf("the overview still shows %q", gone)
 		}
@@ -229,7 +229,7 @@ func TestModelProfilePage(t *testing.T) {
 	for _, part := range strings.Split(overview, "<dt>")[1:] {
 		labels = append(labels, part[:strings.Index(part, "</dt>")])
 	}
-	if got := strings.Join(labels, ","); got != "Leaderboard rank,Solved,Parameters,Size on disk,Context window" {
+	if got := strings.Join(labels, ","); got != "Leaderboard rank,Solved,Parameters,Size on disk,Context window,Released" {
 		t.Errorf("overview tiles: %s", got)
 	}
 	// Run history groups by challenge, newest first within one.
@@ -345,7 +345,7 @@ func TestProfileReleasedTile(t *testing.T) {
 	if page := env.get("/model/qwen3:8b"); !strings.Contains(page, `<div><dt>Released</dt><dd class="big">Apr 29, 2025</dd></div></dl>`) {
 		t.Error("qwen3:8b's profile lacks its Released tile")
 	}
-	for tag, want := range map[string]string{"qwen4:35b-a3b": "Dec 4, 2026", "inkling-2-mini": "Nov 20, 2026", "inkling-2-mini:latest": "Nov 20, 2026", "qwen3.5:9b": "", "nope:1b": ""} {
+	for tag, want := range map[string]string{"qwen4:35b-a3b": "Dec 4, 2026", "inkling-2-mini": "Nov 20, 2026", "inkling-2-mini:latest": "Nov 20, 2026", "qwen3.5:9b": "Mar 2, 2026", "nope:1b": ""} {
 		if got := releasedText(tag); got != want {
 			t.Errorf("releasedText(%q) = %q, want %q", tag, got, want)
 		}
@@ -361,5 +361,45 @@ func TestProfileReleasedTile(t *testing.T) {
 		if _, e := time.Parse(time.DateOnly, m.Released); e != nil || !strings.HasPrefix(m.ReleasedSource, "https://") {
 			t.Errorf("%s: release date %q needs a YYYY-MM-DD date and a source URL, has %q", m.Name, m.Released, m.ReleasedSource)
 		}
+	}
+}
+
+// Every model page has its Released tile (Hugo, 2026-12-18): releasedText gives a date for each
+// name in model_params.json (minus releaseDateExceptions), and a tag not in the file gives none.
+func TestEveryProfileHasReleasedTile(t *testing.T) {
+	env := newBenchEnv(t)
+	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "gemma4:31b", patch: []byte(fixPatch)})
+	if page := env.get("/model/gemma4:31b"); !strings.Contains(page, `<div><dt>Released</dt><dd class="big">Mar 31, 2026</dd></div></dl>`) {
+		t.Error("gemma4:31b's profile lacks its Released tile")
+	}
+	var models []knownModel
+	if e := json.Unmarshal(modelParamsJSON, &models); e != nil {
+		t.Fatal(e)
+	}
+	seen := map[string]bool{}
+	for _, m := range models {
+		if seen[m.Name] {
+			continue
+		}
+		seen[m.Name] = true
+		if _, ok := releaseDateExceptions[m.Name]; ok {
+			continue
+		}
+		if releasedText(m.Name) == "" {
+			t.Errorf("%s has no Released tile: add the official release date before the model is benched", m.Name)
+		}
+	}
+	if len(seen) < 50 {
+		t.Errorf("only %d distinct models read from model_params.json", len(seen))
+	}
+	for _, tag := range []string{"nope:1b", "hf.co/nobody/none-GGUF:Q4_K_M", "gemma4:999b"} {
+		if got := releasedText(tag); got != "" {
+			t.Errorf("releasedText(%q) = %q for a tag not in the file, want none", tag, got)
+		}
+	}
+	// A model with runs but no entry in the file gets a page with no Released tile.
+	env.bench(env.alice, benchOpts{challenge: "abc-001", model: "nope:1b", patch: []byte(fixPatch)})
+	if page := env.get("/model/nope:1b"); !strings.Contains(page, "<dt>Context window</dt>") || strings.Contains(page, "<dt>Released</dt>") {
+		t.Error("nope:1b's profile must render with no Released tile")
 	}
 }
