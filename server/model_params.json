@@ -159,6 +159,18 @@
   "released_source": "https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev (Hugging Face repo created and public Jul 23, 2026)"
  },
  {
+  "active_params": 33118977024,
+  "digest": "",
+  "size_bytes": 20788825216,
+  "name": "hf.co/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF:Q4_K_M",
+  "quantization_level": "Q4_K_M",
+  "total_params": 33118977024,
+  "display_name": "Nanbeige4.3-33B",
+  "source": "dense; card: flagship teacher model for the Nanbeige4.3 series, ~30B parameter class https://huggingface.co/Nanbeige/Nanbeige4.3-33B (count: the repo's safetensors count)",
+  "released": "2026-10-24",
+  "released_source": "https://huggingface.co/Nanbeige/Nanbeige4.3-33B (Hugging Face repo created Oct 24, 2026)"
+ },
+ {
   "active_params": 5400000000,
   "digest": "4645c417ab0fc438c3fe68628bc9130a4f5e8c51ea615964c112d8e29356af64",
   "size_bytes": 20188097680,
