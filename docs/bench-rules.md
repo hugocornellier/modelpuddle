@@ -153,7 +153,7 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
 In:
 - Qualifying: dart-001, decompile-001, flutter-001, go-001, python-001, sql-001, webdev-001.
 - v2: flutter-002, python-002, sql-002.
-- Extra: rust-001, go-002, go-003, dart-002, decompile-003.
+- Extra: rust-001, go-002, go-003, dart-002, decompile-003, ruby-001.
   go-002, go-003 and dart-002 came back on 2026-12-16 (owner's yes after a before and after preview): they went
   out on 2026-12-14 because most runs ended on the time limit, which counted 0 and made them an unfair
   comparison. With partial credit (section 6) those runs count for the hidden tests they pass, so the runs
@@ -163,12 +163,16 @@ In:
   counted runs on it (on 0.3.2-dev, or on 0.3.1-dev for the one model not yet re-run), only the top two solve it
   at all (2 of 3 runs each), and the failed runs land on 3 to 10 of its 12 hidden tests, which is the spread
   section 1 asks for. It went out on 2026-12-14 for runs that ended on the time limit.
+  ruby-001 came in on 2026-12-18 (owner's yes after a before and after preview): eleven of the twelve ranked
+  models have 3 counted runs on it. Three solve it on every run, five on 2 of 3, one on 1 of 3 and three on
+  none, and most failed runs are wrong fixes, not time endings. The twelfth model's runs on it were made at
+  another reasoning effort level than the one its row is scored at, so it does not count for that model until
+  its 3 runs at that level are in (queued the same day).
 
 Out, still published, runs kept:
 - webdev-003, webdev-004, webdev-005 (2026-12-15): the one model that ran them (mid-board, 3 seeds each) ended
   8 of 9 runs on the time limit and handed in no wrong fix, so they failed section 1 and the gate of section 5
   as those stood then. webdev-003 is also over the size cap. Not run any more.
-- ruby-001: in the re-run; joins the Score when every ranked model has 3 runs (section 6).
 
 Built, waiting for the pilot gate on 0.3.2-dev: decompile-005, python-006, go-006, dart-006.
 
