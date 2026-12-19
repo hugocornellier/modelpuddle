@@ -1,0 +1,8 @@
+; ==== tag_word @ 0x10000000 size 28
+0x10000000: lbz      r5, 0x18(r3)
+0x10000004: lbz      r6, 0x19(r3)
+0x10000008: clrlwi   r3, r4, 0x18
+0x1000000c: extsb    r5, r5
+0x10000010: rlwimi   r3, r5, 8, 0xe, 0x17
+0x10000014: rlwimi   r3, r6, 0x18, 0, 7
+0x10000018: blr

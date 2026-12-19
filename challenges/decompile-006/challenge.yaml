@@ -1,0 +1,12 @@
+id: decompile-006
+kind: decompile
+status: draft
+title: Port seven PowerPC battery monitor helpers
+difficulty: very hard
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60

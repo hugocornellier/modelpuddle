@@ -1,0 +1,21 @@
+; ==== fault_pack @ 0x100001b8 size 80
+0x100001b8: mr       r6, r3
+0x100001bc: lwz      r8, 0x10(r3)
+0x100001c0: rotlw    r3, r4, r5
+0x100001c4: lbz      r5, 0x1b(r6)
+0x100001c8: neg      r9, r3
+0x100001cc: and      r9, r3, r9
+0x100001d0: rlwimi   r8, r3, 4, 0x1c, 3
+0x100001d4: cmplw    r3, r8
+0x100001d8: cntlzw   r3, r9
+0x100001dc: rlwinm   r5, r5, 0, 0x18, 0x1d
+0x100001e0: cntlzw   r4, r4
+0x100001e4: li       r7, 1
+0x100001e8: subfic   r3, r3, 0x1f
+0x100001ec: rlwimi   r5, r4, 0x1b, 0x1f, 0x1f
+0x100001f0: stw      r8, 0x10(r6)
+0x100001f4: blt      0x100001fc
+0x100001f8: li       r7, 0
+0x100001fc: rlwimi   r5, r7, 1, 0x1e, 0x1e
+0x10000200: stb      r5, 0x1b(r6)
+0x10000204: blr
