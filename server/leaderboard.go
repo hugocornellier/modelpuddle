@@ -502,11 +502,10 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 }
 
 // contextWindowLabel is the challenge page's "Context window" fact, in the K = 1024 tokens
-// the CLI shows: 65536 is "64K tokens"; 0 means the harness default.
+// the CLI shows: 65536 is "64K tokens"; 0 means the newest bench harness's base window
+// (challengeWindow).
 func contextWindowLabel(n int) string {
-	if n <= 0 {
-		n = defaultContextWindow
-	}
+	n = challengeWindow(n)
 	if n%1024 == 0 {
 		return fmt.Sprintf("%dK tokens", n/1024)
 	}

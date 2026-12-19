@@ -217,7 +217,9 @@ func TestKindCatalogJSONCompatibility(t *testing.T) {
 	}
 	a := &app{db: db}
 	// The tags array (P4-02) is the only addition; released 0.3.6 CLIs ignore unknown keys.
-	webdev := `{"tags":[],"id":"webdev-001","title":"Example","difficulty":"easy","node_version":"22.20.0","bundle":"/download/challenges/webdev-001-aaaaaaaaaaaaaaaa.tar.gz","sha256":"` + strings.Repeat("a", 64) + `","size":10,"context_window":16384,"kind":"webdev"}`
+	// webdev-001 sets no context_window, so it lists the newest bench harness's base window
+	// (65,536 from bench harness 0.3.5-dev; the CLI takes the window from challenge.yaml).
+	webdev := `{"tags":[],"id":"webdev-001","title":"Example","difficulty":"easy","node_version":"22.20.0","bundle":"/download/challenges/webdev-001-aaaaaaaaaaaaaaaa.tar.gz","sha256":"` + strings.Repeat("a", 64) + `","size":10,"context_window":65536,"kind":"webdev"}`
 	decompile := `{"tags":[],"id":"decompile-001","title":"Example","difficulty":"easy","node_version":"","bundle":"/download/challenges/decompile-001-aaaaaaaaaaaaaaaa.tar.gz","sha256":"` + strings.Repeat("a", 64) + `","size":10,"context_window":65536,"kind":"decompile"}`
 	for _, tc := range []struct{ query, entries string }{
 		{"", webdev}, {"?kinds=webdev,decompile", decompile + "," + webdev},

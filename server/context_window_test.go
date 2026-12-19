@@ -52,6 +52,10 @@ func TestChallengeContextWindowShown(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at,node_version,bundle_sha256,bundle_size,context_window) VALUES('ppc-001','Wide','easy','Desc','hash2','image','','0.1.2-dev',2,'22.20.0',?,10,65536)", strings.Repeat("a", 64)); err != nil {
 		t.Fatal(err)
 	}
+	// ppc-002 sets the old base window itself, so it keeps 16K on a 64K harness.
+	if _, err := db.Exec("INSERT INTO challenges(id,title,difficulty,description,content_hash,image,featured_model,harness_version,created_at,node_version,bundle_sha256,bundle_size,context_window) VALUES('ppc-002','Narrow','easy','Desc','hash3','image','','0.1.2-dev',3,'22.20.0',?,10,16384)", strings.Repeat("c", 64)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec("UPDATE challenges SET node_version='22.20.0',bundle_sha256=?,bundle_size=10 WHERE id='abc-001'", strings.Repeat("b", 64)); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +75,12 @@ func TestChallengeContextWindowShown(t *testing.T) {
 		}
 		return string(body)
 	}
-	for id, want := range map[string]string{"ppc-001": "64K tokens", "abc-001": "16K tokens"} {
+	// abc-001 sets no context_window: it runs with the newest bench harness's base window
+	// (65,536 tokens from 0.3.5-dev), not the 16,384 of the harnesses before it.
+	if harnessBases[newestBenchHarness()].NumCtx != 65536 {
+		t.Fatalf("newest bench harness %q, base window %d", newestBenchHarness(), harnessBases[newestBenchHarness()].NumCtx)
+	}
+	for id, want := range map[string]string{"ppc-001": "64K tokens", "ppc-002": "16K tokens", "abc-001": "64K tokens"} {
 		if page := get("/c/" + id); !strings.Contains(page, "<dt>Context window</dt><dd>"+want+"</dd>") {
 			t.Fatalf("%s: context window fact %q missing", id, want)
 		}
@@ -86,7 +95,7 @@ func TestChallengeContextWindowShown(t *testing.T) {
 	for _, ch := range listing.Challenges {
 		got[ch.ID] = ch.ContextWindow
 	}
-	if got["ppc-001"] != 65536 || got["abc-001"] != 16384 {
+	if got["ppc-001"] != 65536 || got["ppc-002"] != 16384 || got["abc-001"] != 65536 {
 		t.Fatalf("listing context windows: %v", got)
 	}
 }

@@ -75,9 +75,7 @@ func (a *app) listChallenges(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		v.NodeVersion, v.SHA256, v.Size = version.String, digest.String, size.Int64
-		if v.ContextWindow <= 0 {
-			v.ContextWindow = defaultContextWindow
-		}
+		v.ContextWindow = challengeWindow(v.ContextWindow)
 		v.Bundle = "/download/challenges/" + v.ID + "-" + v.SHA256[:16] + ".tar.gz"
 		v.Tags = challengeTagIDs(tags[v.ID])
 		list = append(list, v)

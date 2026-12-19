@@ -31,9 +31,22 @@ type challengeMeta struct {
 // maxContextWindow matches the CLI's bound on challenge.yaml context_window.
 const maxContextWindow = 1 << 20
 
-// defaultContextWindow is num_ctx in every harness config so far (0.1.0-dev to 0.1.2-dev);
-// a challenge without context_window runs with it.
+// defaultContextWindow is num_ctx in every harness config from 0.1.0-dev to 0.3.4-dev; a
+// run of a challenge without context_window on one of them ran with it.
 const defaultContextWindow = 16384
+
+// challengeWindow is the window a challenge runs with now: its own context_window, else the
+// base window of the newest bench harness (harnessBases; 65,536 tokens from 0.3.5-dev).
+// A run's window is its own harness's (harnessWindowCase), not this.
+func challengeWindow(contextWindow int) int {
+	if contextWindow > 0 {
+		return contextWindow
+	}
+	if b, ok := harnessBases[newestBenchHarness()]; ok && b.NumCtx > 0 {
+		return int(b.NumCtx)
+	}
+	return defaultContextWindow
+}
 
 var safeID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 var nodePin = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
