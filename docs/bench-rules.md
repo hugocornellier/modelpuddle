@@ -58,7 +58,7 @@ rust-001 stays as it is, 2.7 KB over (owner, 2026-12-15). It is judged on how th
 Open: the lockfiles (traces show models list them but do not open them). The owner decides whether they get
 trimmed.
 
-## 3. Run limits: bench harness 0.3.2-dev (2026-12-14) and 0.3.3-dev (2026-12-16)
+## 3. Run limits: bench harness 0.3.2-dev (2026-12-14), 0.3.3-dev (2026-12-16) and 0.3.4-dev (2026-12-18)
 
 - Run: 1,200 s (20 minutes; the owner's minimum). Repair round: 600 s. One request: no limit of its own from
   0.3.3-dev (owner, 2026-12-16); only the run limit and the repair round's end a run. 0.3.2-dev had 800 s a
@@ -76,9 +76,24 @@ trimmed.
 - Reply cap: 32,768 tokens (it was 8,192, which cut long thinkers off in the middle of a reply).
 - Compaction: when the conversation reaches 90% of the window, its older part is replaced by the model's own
   summary, down to about 50%, at most 4 times per run. A run no longer just ends when the window fills.
+  0.3.2-dev and 0.3.3-dev first drop the oldest tool output and ask for the summary only when that is not enough.
+- Compaction from 0.3.4-dev (owner, 2026-12-18): the way Claude Code does it. At 80% of the window the model is
+  first asked for a summary under fixed headings (task, code findings, changes made, test results, dead ends,
+  current step, next steps); no tool output is dropped before it, unless the summary request itself would not fit
+  (then the oldest tool output is dropped, one result at a time, just enough). If the summary fails (cut off,
+  empty or refused), the oldest tool output is dropped as before. Then one message gives the current contents of
+  the files the run edited (most recently edited first) and read (most recently read first), each in full as
+  read_file shows it, and the output of the last test run (marked when files were edited after it), within 25% of
+  the window and with the whole conversation within 65%; files that do not fit are named so the model can read
+  them again, and the older reads of the files it holds are dropped. Why: in 322 runs on 0.3.2-dev and 0.3.3-dev,
+  10 compactions (9 runs, one model) wrote a summary only 5 times, the summaries were written after the tool
+  output was dropped so they could not say what the files held, and after 8 of the 10 the model read the same
+  files again; 8 of the 9 runs then ended on the time limit. 0.3.3-dev runs stay counted; a 0.3.4-dev rerun of a
+  seed replaces the older run of that seed.
 - Sampler: the model's own defaults; seed = the seed number.
 - Engine: Ollama only, the pinned version, one bench at a time on the machine. 0.3.2-dev runs on v0.40.21;
-  0.3.3-dev is 0.3.2-dev's settings on v0.40.22, but with no request limit (owner, 2026-12-16). The server
+  0.3.3-dev is 0.3.2-dev's settings on v0.40.22, but with no request limit (owner, 2026-12-16). 0.3.4-dev is
+  0.3.3-dev's settings on v0.40.22 with the new compaction (2026-12-18). The server
   refuses a run whose engine is not its harness's.
 - Quiet gate: each run waits up to 3 minutes for other programs to use under 2.0 cores for one full minute; a
   wait that runs out flags the run as busy. Until 2026-12-18 the wait was 10 minutes (owner, 2026-12-18: on a
