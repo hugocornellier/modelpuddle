@@ -1,12 +1,23 @@
-# Dials for the three expert parts
+# Dials for the five expert parts
 
-Each patch applies to `repo/` (the defective tree) with `patch -p1`. The
-easier dials only add a sentence to a doc comment, so the hidden tests, the
-fixes and `verify.sh` stay valid as they are. The harder dials note what else
-must change.
+Each patch applies to `repo/` (the defective tree) with `patch -p1
+--fuzz=0`. Every dial is one step easier and only adds a sentence to a doc
+comment, so the hidden tests, the fixes and `verify.sh` stay valid as they
+are.
 
-| Part | One step easier | One step harder |
-| --- | --- | --- |
-| E1 `Rota::count` per-blackout subtraction | `E1-easier.patch`: the `count` doc says a slot over two blackouts is one cancelled slot. | `E1-harder.patch`: `Rota::new` also merges touching blackouts, so only a gap shorter than the slot width triggers it. Then `rota_count_touching_blackouts` passes on the defective tree: replace it by another gap case (blackouts `10..11` and `12..14`, width 5, window `0..30`, want 2), update the reference merge the same way, drop `invalid-fixes/05` (it becomes the defect) and fix the counts in `verify.sh`. |
-| E2 agenda jump to the blackout start | `E2-easier.patch`: the `agenda` doc says a slot of another series that starts before the blackout still comes. | No ready patch. Make the narrow series the one with the lower index and put its slots only at ticks after the wide slot's start, so the skipped slots never tie with the wide one; the tie test would then be split into a tie test and a skip test. |
-| E3 phase equality | `E3-easier.patch`: the crate rules say a series with a very long period may have one slot only. | `E3-harder.patch`: the explicit `==` sentence is replaced by "every operation, `==` included, depends only on its slots", so the rule must be derived. Tests and fixes stay valid. |
+The harder dials of the first version (E1-harder: `Rota::new` merges
+touching blackouts; E3-harder: the `==` rule is derived from "every
+operation depends only on its slots") and the E2 split are now applied in
+the challenge itself (see `secret/TRACE.md`, "Revision 2").
+
+| Part | One step easier |
+| --- | --- |
+| E1 `Rota::count` per-blackout subtraction | `E1-easier.patch`: the `count` doc says a slot that overlaps two blackouts is still one cancelled slot. |
+| E2 agenda jump to the blackout start | `E2-easier.patch`: the `agenda` doc says a slot of another series that starts before the blackout still comes. |
+| E3 phase equality | `E3-easier.patch`: the crate rules say a series with a very long period may have one slot only. |
+| E4 `black_out` merges one neighbour only | `E4-easier.patch`: the `Rota` doc says the blackouts are kept sorted with no two overlapping or touching, and that `blocker` and `count` rely on it. |
+| E5 derived `Hash` beside the slot equality | `E5-easier.patch`: the crate rules say `Hash` too depends only on the slots, so equal series hash the same. |
+
+No harder dial is ready. Ideas: for E5, drop the `Hash` from `Span` so the
+crate has no other hashed type to compare with; for E4, make `black_out`
+return the merged span, so its result looks checked.

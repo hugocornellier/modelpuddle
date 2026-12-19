@@ -123,6 +123,10 @@ fn duration_sign_inside() {
 fn rota_count_one_tick_gap() {
     let r = Rota::new(vec![series(0, 10, 5)], vec![span(10, 11), span(12, 14)]);
     assert_eq!(r.count(span(0, 30)), 2);
+    let r = Rota::new(vec![series(0, 10, 5)], vec![span(5, 10), span(40, 41), span(60, 61)]);
+    assert_eq!(r.count(span(0, 12)), 2);
+    let r = Rota::new(vec![series(0, 10, 5)], vec![span(0, 1)]);
+    assert_eq!(r.count(span(20, 32)), 2);
 }
 
 #[test]
@@ -134,12 +138,15 @@ fn rota_count_two_blackouts_in_one_slot() {
     assert_eq!((one(vec![], span(5, 10)), one(vec![span(12, 13)], span(0, 30))), (0, 2));
 }
 
-// E2: slots of another series that start before the blackout still come.
+// E2: slots of another series that start before the blackout still come, in order.
 #[test]
 fn agenda_narrow_slots_before_blackout() {
     let r = Rota::new(vec![series(1, 2, 1), series(0, 10, 6)], vec![span(5, 7)]);
     let got: Vec<(usize, i64)> = r.agenda(0).take(6).map(|(i, s)| (i, s.start)).collect();
     assert_eq!(got, [(0, 1), (0, 3), (0, 7), (0, 9), (1, 10), (0, 11)]);
+    let r = Rota::new(vec![series(0, 4, 1), series(0, 2, 1)], vec![]);
+    let got: Vec<(usize, i64)> = r.agenda(0).take(5).map(|(i, s)| (i, s.start)).collect();
+    assert_eq!(got, [(0, 0), (1, 0), (1, 2), (0, 4), (1, 4)]);
 }
 
 // E3: equal when the slots are equal.
@@ -159,10 +166,14 @@ fn equal_series_with_huge_periods() {
 // E4: a blackout added later that covers two others.
 #[test]
 fn black_out_across_two_blackouts() {
-    let mut r = Rota::new(vec![series(0, 3, 1)], vec![span(10, 12), span(14, 16)]);
+    let mut r = Rota::new(vec![series(0, 3, 1)], vec![span(10, 12), span(14, 16), span(21, 24)]);
     r.black_out(span(9, 20));
     assert!(r.cancelled(&span(9, 10)) && r.cancelled(&span(17, 18)));
     assert!(!r.cancelled(&span(8, 9)) && !r.cancelled(&span(20, 21)));
+    r.black_out(span(19, 22));
+    r.black_out(span(30, 31));
+    assert!(r.cancelled(&span(9, 10)) && r.cancelled(&span(23, 24)) && r.cancelled(&span(30, 31)));
+    assert!(!r.cancelled(&span(24, 25)) && !r.cancelled(&span(29, 30)));
 }
 
 #[test]
