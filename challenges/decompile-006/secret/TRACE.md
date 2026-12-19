@@ -37,7 +37,7 @@ secret/tests/grade/grade_bmu.py. The seven public-named grade tests replay every
 | 4 | bal_mask | medium | 22 | n == 0 returns 0 before the loop; lhzu from v - 2 reads v[0] first; element 0 ends the loop with the mask so far (beqlr); cmplw of the zero-extended element against the sign-extended lim, bit set when greater (ble skips) |
 | 5 | e_step | expert | 29 | the product (int16)ma * dt * mv in 64 bits (lha, mulhwu plus the srawi-31 * dt fix-up, then times mv); the divide by 4096 rounds toward zero (bias 0xFFF from srawi 31 / srwi 20, added with addc/adde, so the bias carries into the high word), the 64-bit arithmetic shift by 12 (rotlwi + rlwimi + srawi); the 64-bit add onto E; SIGN = bit 31 of old_hi ^ new_hi (rlwimi 5, MASK(27,27)) |
 | 6 | soc_scale | expert | 16 | y = x + 18 for x >= 0, x - 18 for x < 0 (srwi 31 / srawi 31 / xori / add), 32-bit wrapping; mulhw 0x38E38E39 then srawi 3 is floor(y * 0x38E38E39 / 2^35), which is floor(y / 36) except y = -36k gives -k - 1 (36 * 0x38E38E39 = 2^35 + 4); clamps q <= -200 to -200 and q >= 1000 to 1000 |
-| 7 | fault_pack | expert | 20 | rotlw by k & 31 (k = 0 and k >= 32 included); idx = 31 - cntlzw(r & -r) (-1 for r = 0); fault = (fault & 0x0FFFFFF0) | (rotl(r, 4) & 0xF000000F) (rlwimi 4, MASK(28,3) wraps); ZERO = cntlzw(w) >> 5 (w == 0); LOW = r < the NEW fault word, unsigned (the cmplw comes after the rlwimi) |
+| 7 | fault_pack | expert | 24 | rotlw by k & 31 (k = 0 and k >= 32 included); idx = 31 - cntlzw(r & -r) (-1 for r = 0); fault = (fault & 0x0FFFFFF0) | (rotl(r, 4) & 0xF000000F) (rlwimi 4, MASK(28,3) wraps); ZERO = bit 5 of ((k & 0x20) | cntlzw(w << (k & 31))) (rlwinm + cntlzw + or + rlwimi 27,31,31: set when k & 32 or when w shifted left by k & 31 is 0); LOW = r < the NEW fault word, unsigned (the cmplw comes after the rlwimi) |
 
 ## Public inputs (tests/public/test_bmu.py), typical data only
 
@@ -77,7 +77,7 @@ secret/tests/grade/grade_bmu.py. The seven public-named grade tests replay every
 | soc_scale_range | x beyond both clamps and at the 32-bit ends | clamps, y wraps at INT_MAX / INT_MIN | D3, N2 |
 | fault_pack_rotate | w with the top bit set, k 1 to 31, 32 and up, 0xFFFFFFFF | rotlw, k & 31 | D3, N2 |
 | fault_pack_wrap | k = 0, w whose bits 31 and 27 agree, any fault | the wrapped mask: both nibbles of rotl(r, 4) | D3, N2 |
-| fault_pack_zero | w = 0, any k | idx -1, ZERO from cntlzw >> 5 | D3, N2 |
+| fault_pack_zero | w = 0 with k 0, 1, 31, 32; k with bit 5 set and w nonzero; w whose set bits all shift out (0x80000000 by 1, 0xFFFF0000 by 16, 0x100 by 24, 0xF0000000 by 0xFFFFFFC4); random: w = 0, k with bit 5, top-s-bits w | idx -1, ZERO from the 6-bit k and the plain shift | D3, N2 |
 | fault_pack_compare | k = 0, w and fault on both sides, top bits set | LOW: unsigned r < the new fault | D3, N2 |
 
 Hidden-only traps (each passes all of run_tests when got wrong): every targeted test above.
@@ -112,18 +112,20 @@ checks every one. All but 01- pass public 7/7.
 | step-32bit-product | the product kept in 32 bits | e_step_signed_current, e_step_round, e_step_long_dt, e_step_sign_flag |
 | step-flag-new-sign | SIGN from the new high word only | e_step_sign_flag |
 | step-flag-shift | SIGN as (old ^ new) << 5 masked (wrong source bit) | e_step_sign_flag |
-| soc-trunc-div | y / 36 (round toward zero) | soc_scale_negative, soc_scale_half |
+| soc-trunc-div | y / 36 (round toward zero) | soc_scale_negative, soc_scale_half, soc_scale_range |
 | soc-floor-div | exact floor(y / 36) | soc_scale_half, soc_scale_range |
 | soc-bias-always-plus | +18 for every x | soc_scale_negative, soc_scale_half, soc_scale_range |
 | soc-no-wrap | y computed in 64 bits | soc_scale_range |
-| fault-shift-not-rotate | w << k | fault_pack_rotate |
-| fault-wrap-as-shift | (r << 4) & 0xF000000F: the bottom nibble lost | fault_pack_rotate, fault_pack_wrap, fault_pack_compare |
+| fault-shift-not-rotate | w << k | fault_pack_rotate, fault_pack_zero |
+| fault-wrap-as-shift | (r << 4) & 0xF000000F: the bottom nibble lost | fault_pack_rotate, fault_pack_wrap, fault_pack_zero, fault_pack_compare |
 | fault-index-zero | idx 0 for r = 0 | fault_pack_zero |
 | fault-zero-flag-never | ZERO never set | fault_pack_zero |
-| fault-compare-old | LOW against the old fault word | fault_pack_rotate, fault_pack_wrap, fault_pack_compare |
-| fault-signed-compare | LOW compared signed | fault_pack_rotate, fault_pack_compare |
+| fault-zero-unshifted | ZERO = (w == 0), the cntlzw read as an is-zero of the argument | fault_pack_zero |
+| fault-zero-count-5bit | ZERO = (w << (k & 31)) == 0, the k & 0x20 term dropped | fault_pack_zero |
+| fault-compare-old | LOW against the old fault word | fault_pack_rotate, fault_pack_wrap, fault_pack_zero, fault_pack_compare |
+| fault-signed-compare | LOW compared signed | fault_pack_rotate, fault_pack_zero, fault_pack_compare |
 
-Expert functions have 6 (e_step), 4 (soc_scale) and 6 (fault_pack) public-passing invalid
+Expert functions have 6 (e_step), 4 (soc_scale) and 8 (fault_pack) public-passing invalid
 fixes, each for a different misreading; easy and medium functions have 2 to 5 each.
 
 ## Broken fixes (secret/broken-fixes)
@@ -140,7 +142,7 @@ within SET_BUDGET; the hang's grade set takes about 23 s.
   32768 * 65535 * 0xFFFFFFFF < 2^63, the E add is unsigned. soc_scale: the bias add is
   unsigned and converted back (wraps by design), the magic product is int64; x >> 31 on a
   negative int32 is arithmetic on every compiler we use (and in the listing). fault_pack:
-  both shift amounts are masked to 0..31, __builtin_clz is never called with 0. bal_mask: n
+  every shift amount is masked to 0..31 (k & 32 is tested separately), __builtin_clz is never called with 0. bal_mask: n
   is at most 32 (H1) and every buffer holds max(n, 1) elements. mv_mean: the int sum cannot
   overflow.
 - The solution (secret/full/solution.cpp) is UB-free the same way (its soc_scale bias add is
@@ -156,8 +158,54 @@ within SET_BUDGET; the hang's grade set takes about 23 s.
 
 ## Mutation gate
 
-MUTATION-RESULTS
+258 mutants of secret/full/solution.cpp (scratch tool: every integer type swapped signed for
+unsigned, every operator and compound assignment swapped, every constant moved by one and set
+to 0, every statement deleted, every ternary forced; all seven functions). Each mutant was run
+against the grade set. Lines of tag_word to soc_scale were run on the final source of those
+lines; the soc_scale clamp mutants (lines 48 to 53) and every fault_pack mutant (lines 57 on)
+were rerun after the soc edges and the fault_pack harden.
+
+| Function | Killed | No build | Survived (all proven equivalent) |
+|---|---|---|---|
+| tag_word | 19 | 1 | 4 |
+| mv_mean | 22 | 1 | 0 |
+| e_add | 24 | 2 | 8 |
+| bal_mask | 12 | 1 | 6 |
+| e_step | 30 | 4 | 9 |
+| soc_scale | 27 | 2 | 9 |
+| fault_pack | 64 | 5 | 8 |
+| total | 198 | 16 | 44 |
+
+Every one of the 44 survivors was compared with the solution by brute force (scratch
+driver: soc_scale on all 2^32 inputs, every other function on 4,000,000 random-and-edge
+states with 0, 1, INT_MIN, INT_MAX, 0x80000000, 0xFFFFFFFF, 0xFFF, 0x1000, 31, 32, 33, k from
+0 to 63, zeros inside buffers; e_add on inputs that cannot overflow int64, as the grade does):
+0 differences for each of the 44, so they are equivalent on every input the tests can reach.
+They are: 32 signedness swaps on values that never cross the sign bit or are cast back, 3
+uint8 to int8 swaps on a value stored back to a byte, 3 |= to ^= on a bit already cleared, the
+magic 0x38E38E39 + 1 (160, same quotient for every 32-bit y), four clamp edits that give the
+same result at the boundary (165 x <= 200 to x < 200, 167, 173, 175), and 196, the deleted
+k &= 31 in fault_pack: equal only because the host's (arm64) shift instructions mask the count the same way
+(the unmasked shift is UB in C, so this is not a missed reading, and no test can tell). One soc mutant (168, clamp 199) survived the first run and was killed by
+the added soc_scale_range edges.
 
 ## Cold read
 
-COLD-READ-RESULTS
+Fresh Agent (model opus, foreground) given only description.md and repo/ (NOTES.md, header,
+stub, listings, functions.tsv), told to read only, run nothing and write e_step, soc_scale and
+fault_pack in about 20 minutes. Its three functions were dropped into the solution's other
+four and graded in scratch.
+
+- Round 1 (fault_pack ZERO was cntlzw(w) >> 5): about 2 minutes, 15 of 15 expert grade tests
+  (grade 30/30). So the expert functions were too easy for it, and fault_pack was hardened:
+  ZERO now comes from bit 5 of (k & 0x20) | cntlzw(w << (k & 31)) (a 6-bit shift count seen
+  through rlwinm, cntlzw, or and rlwimi), two more invalid fixes for its two natural
+  misreadings, and a fault_pack_zero test rebuilt on the inputs where they differ. soc_scale
+  got edges where truncation and the magic part at the clamp (35946, 35981, -7145, -7146).
+- Round 2 (hardened): about 2 minutes, again 15 of 15 (grade 30/30). It read ZERO exactly,
+  and named soc_scale (floor from mulhw without the sign fix-up) as its least sure reading.
+
+Harden-and-repeat was used once, as the brief allows. Result: an Opus-class reader solves
+all three expert functions from the listing and crib in one careful pass. The difficulty for
+the board rests on the weaker models' reading of mulhw/srawi, addc/adde and the rlwimi
+masks, not on anything an Opus reader misses. See secret/dials/ for harder settings.
