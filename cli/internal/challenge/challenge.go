@@ -36,11 +36,14 @@ type Meta struct {
 	MaxRequestsPerTurn int `yaml:"max_requests_per_turn"`
 	// MaxReplyTokens caps one model reply (num_predict); 0 keeps the harness cap.
 	MaxReplyTokens int `yaml:"max_reply_tokens"`
+	// RunTimeoutSeconds is a bench run's limit in seconds for this challenge: 1200, 1800 or
+	// 2400; 0 keeps the harness's. Bench harness 0.3.5-dev on; older ones ignore it.
+	RunTimeoutSeconds int `yaml:"run_timeout_seconds"`
 }
 
 // HarnessOverrides are the harness settings this challenge pins in its challenge.yaml.
 func (m Meta) HarnessOverrides() harness.Overrides {
-	return harness.Overrides{ContextWindow: m.ContextWindow, MaxRequestsPerTurn: m.MaxRequestsPerTurn, MaxReplyTokens: m.MaxReplyTokens}
+	return harness.Overrides{ContextWindow: m.ContextWindow, MaxRequestsPerTurn: m.MaxRequestsPerTurn, MaxReplyTokens: m.MaxReplyTokens, ID: m.ID, RunTimeoutSeconds: m.RunTimeoutSeconds}
 }
 
 // MaxContextWindow bounds context_window: far beyond any local model, small enough that
@@ -88,6 +91,9 @@ func Load(dir string) (Challenge, error) {
 	}
 	if m.MaxReplyTokens < 0 || m.MaxReplyTokens > MaxContextWindow {
 		return Challenge{}, fmt.Errorf("max_reply_tokens must be between 0 and %d tokens", MaxContextWindow)
+	}
+	if s := m.RunTimeoutSeconds; s != 0 && s != 1200 && s != 1800 && s != 2400 {
+		return Challenge{}, fmt.Errorf("run_timeout_seconds must be 1200, 1800 or 2400")
 	}
 	if info, err := os.Lstat(filepath.Join(abs, "description.md")); err != nil {
 		return Challenge{}, err

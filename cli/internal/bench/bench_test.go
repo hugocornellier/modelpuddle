@@ -150,6 +150,15 @@ func loadABC(t *testing.T) challenge.Challenge {
 	return c
 }
 
+// loadABC16K is abc-001 with context_window 16384, the window the fake's full replies fill
+// (the bench harness opens with 65,536 tokens from 0.3.5-dev).
+func loadABC16K(t *testing.T) challenge.Challenge {
+	t.Helper()
+	c := loadABC(t)
+	c.Meta.ContextWindow = 16384
+	return c
+}
+
 func minimal(t *testing.T) harness.Preset {
 	t.Helper()
 	cfg, err := harness.ForBench(harness.Overrides{})
@@ -216,7 +225,7 @@ func TestBenchRunPassingTestsEndsWithoutNudgeAndUsesModelSampler(t *testing.T) {
 				t.Fatalf("option %s = %v, want %v (all: %v)", k, opts[k], v, opts)
 			}
 		}
-		if _, ok := opts["stop"]; ok || opts["num_ctx"] != float64(16384) || opts["num_predict"] != float64(2048) {
+		if _, ok := opts["stop"]; ok || opts["num_ctx"] != float64(65536) || opts["num_predict"] != float64(2048) {
 			t.Fatalf("options: %v", opts)
 		}
 	}
@@ -490,7 +499,7 @@ func TestTimeoutsEndAsTimeout(t *testing.T) {
 	}
 }
 
-// From bench harness 0.3.3-dev (and 0.3.4-dev) a model request has no time limit of its own: a reply that is
+// From bench harness 0.3.3-dev (and 0.3.4-dev and 0.3.5-dev) a model request has no time limit of its own: a reply that is
 // still streaming when the run limit passes is cut by the run limit, as timed_out "run".
 func TestBench033SlowReplyEndsOnlyOnRunLimit(t *testing.T) {
 	f := newFakeOllama(t, func(i int) string {
@@ -786,7 +795,7 @@ func TestFullContextWindowCompactsAndTheRunGoesOn(t *testing.T) {
 	f := newFakeOllama(t, func(i int) string {
 		return []string{readCall, fullReply, fixCall, testCall, stopReply}[min(i, 5)-1]
 	})
-	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC16K(t), Seed: 1}, minimal(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -842,7 +851,7 @@ func TestFullContextWindowEndsTheRunOnACap(t *testing.T) {
 		}
 		return readCall
 	})
-	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC16K(t), Seed: 1}, minimal(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

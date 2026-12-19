@@ -115,7 +115,7 @@ func TestReleaseArtifactsAreCompleteAndReproducible(t *testing.T) {
 		}
 		cmd := exec.Command(binary, "--version")
 		versionOut, err := cmd.CombinedOutput()
-		if err != nil || string(versionOut) != "puddle 1.2.3 (harness 0.1.2-dev, bench harness 0.3.4-dev)\n" {
+		if err != nil || string(versionOut) != "puddle 1.2.3 (harness 0.1.2-dev, bench harness 0.3.5-dev)\n" {
 			t.Fatalf("release version: %q %v", versionOut, err)
 		}
 	}

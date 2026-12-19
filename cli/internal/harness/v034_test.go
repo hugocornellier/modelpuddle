@@ -59,7 +59,7 @@ func TestBench034ChangesOnlyCompaction(t *testing.T) {
 			t.Errorf("compaction %s changed: %v to %v", k, oldC[k], newC[k])
 		}
 	}
-	c, err := ForBench(Overrides{})
+	c, err := ForBenchVersion("0.3.4-dev", Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}

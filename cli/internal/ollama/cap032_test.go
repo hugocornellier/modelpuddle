@@ -8,14 +8,14 @@ import (
 	"modelpuddle.com/puddle/internal/harness"
 )
 
-// Bench harness 0.3.2-dev (and 0.3.3-dev and 0.3.4-dev, its settings on engine v0.40.22) raises a thinking
+// Bench harness 0.3.2-dev (and 0.3.3-dev, 0.3.4-dev and 0.3.5-dev, its settings on engine v0.40.22) raises a thinking
 // run's reply cap to 32,768; 0.3.1-dev and every harness without think_reply_cap keep 8,192,
 // and a run that does not think keeps num_predict.
 func TestThinkReplyCapPerHarness(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		want    int
-	}{{"0.3.1-dev", 8192}, {"0.3.2-dev", 32768}, {"0.3.3-dev", 32768}, {"0.3.4-dev", 32768}, {"0.1.2-dev", 8192}} {
+	}{{"0.3.1-dev", 8192}, {"0.3.2-dev", 32768}, {"0.3.3-dev", 32768}, {"0.3.4-dev", 32768}, {"0.3.5-dev", 32768}, {"0.1.2-dev", 8192}} {
 		cfg, err := harness.ForChallenge(tc.version, harness.Overrides{})
 		if err != nil {
 			t.Fatal(err)

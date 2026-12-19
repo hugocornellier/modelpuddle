@@ -95,6 +95,11 @@ type BenchRules struct {
 	// nearly full instead of ending the run: old tool output is dropped first, then the older
 	// conversation is summarized. Nil on older harnesses, whose runs end at a full window.
 	Compaction *CompactionRules `json:"compaction,omitempty"`
+	// RunTimeoutOverrides (bench harness 0.3.5-dev on) gives some challenges, by id, a run
+	// limit of their own in place of RunTimeoutSeconds; a challenge's run_timeout_seconds in
+	// challenge.yaml comes before it (RunLimit). ForBench sets RunTimeoutSeconds to the
+	// limit that applies. Nil on older harnesses, which ignore both.
+	RunTimeoutOverrides map[string]int `json:"run_timeout_overrides,omitempty"`
 }
 
 // CompactionRules are the frozen settings of context compaction. The server holds the same
@@ -323,7 +328,11 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // 0.3.4-dev compacts at 80% instead of 90%, asks for the summary first (SummaryFirst) under
 // a fixed outline, drops tool output only when the summary fails, and then sends the
 // current contents of the files the run read or edited, on the same engine.
-const BenchVersion = "0.3.4-dev"
+// 0.3.5-dev opens with a 65,536-token window (num_ctx, and max_total_tokens scaled with it,
+// so a challenge without context_window gets what one with 65,536 got on 0.3.4-dev) and
+// gives some challenges a run limit of their own (RunTimeoutOverrides, and a challenge's
+// run_timeout_seconds), on the same engine.
+const BenchVersion = "0.3.5-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {
@@ -364,7 +373,32 @@ func ForBenchVersion(version string, o Overrides) (Config, error) {
 	if !validAlias(c.WorkspaceAlias) {
 		return Config{}, fmt.Errorf("harness %s has an invalid workspace_alias %q", c.Version, c.WorkspaceAlias)
 	}
+	if c.Bench.RunTimeoutOverrides != nil {
+		for id, s := range c.Bench.RunTimeoutOverrides {
+			if s <= 0 {
+				return Config{}, fmt.Errorf("harness %s has an invalid run_timeout_overrides entry for %s", c.Version, id)
+			}
+		}
+		c.Bench.RunTimeoutSeconds = c.Bench.RunLimit(o.ID, o.RunTimeoutSeconds)
+	}
 	return c, nil
+}
+
+// RunLimit is the run limit, in seconds, of a run of challenge id whose challenge.yaml sets
+// run_timeout_seconds to own (0 when it does not): own, else the harness's entry for id,
+// else RunTimeoutSeconds. A harness without RunTimeoutOverrides (before 0.3.5-dev) always
+// has RunTimeoutSeconds.
+func (r BenchRules) RunLimit(id string, own int) int {
+	if r.RunTimeoutOverrides == nil {
+		return r.RunTimeoutSeconds
+	}
+	if own > 0 {
+		return own
+	}
+	if s, ok := r.RunTimeoutOverrides[id]; ok {
+		return s
+	}
+	return r.RunTimeoutSeconds
 }
 
 // validRepeat: no rules, or a count of at least 2 and both notices, the missing-argument one
@@ -425,6 +459,10 @@ type Overrides struct {
 	ContextWindow      int // num_ctx, in tokens
 	MaxRequestsPerTurn int // caps.max_model_requests_per_turn
 	MaxReplyTokens     int // num_predict, in tokens
+	// ID and RunTimeoutSeconds (challenge.yaml run_timeout_seconds) pick a bench run's limit
+	// on a harness with run_timeout_overrides (BenchRules.RunLimit); older harnesses ignore them.
+	ID                string
+	RunTimeoutSeconds int
 }
 
 // ForChallenge loads the harness config a challenge pins ("TBD" means the current

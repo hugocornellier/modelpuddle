@@ -29,13 +29,13 @@ func toolResults(evs []map[string]any) []map[string]any {
 	return out
 }
 
-// A 0.3.1-dev run (and a 0.3.2-dev, 0.3.3-dev or 0.3.4-dev one, which keep these rules): the third identical failure
+// A 0.3.1-dev run (and a 0.3.2-dev, 0.3.3-dev, 0.3.4-dev or 0.3.5-dev one, which keep these rules): the third identical failure
 // in a row gets the notice naming the missing argument (once), every failed result records its
 // error_kind, /workspace paths reach the workspace, run.start records runner and
 // engine_managed, run.end engine_memory keeps the runner, and the trace passes the bench
 // submission checks.
 func TestBench031RepeatNoticeAliasAndRecords(t *testing.T) {
-	if harness.BenchVersion != "0.3.1-dev" && harness.BenchVersion != "0.3.2-dev" && harness.BenchVersion != "0.3.3-dev" && harness.BenchVersion != "0.3.4-dev" {
+	if harness.BenchVersion != "0.3.1-dev" && harness.BenchVersion != "0.3.2-dev" && harness.BenchVersion != "0.3.3-dev" && harness.BenchVersion != "0.3.4-dev" && harness.BenchVersion != "0.3.5-dev" {
 		t.Fatalf("bench version %s", harness.BenchVersion)
 	}
 	replies := []string{noNewText, noNewText, noNewText, noNewText, aliasRead, aliasFix, testCall, stopReply}
