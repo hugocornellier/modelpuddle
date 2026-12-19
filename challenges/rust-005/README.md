@@ -100,7 +100,7 @@ on the first invalid fix.
 - b. Independence: the tables above.
 - c. Mutation: 47 mutants on every changed function and the code
   the fixes rely on; 4 shown equivalent, 43 of 43 others killed (details in `secret/mutation/RESULTS.txt`).
-- d. verify.sh VERIFY_LOOP in a row on the final form.
+- d. verify.sh 10 of 10 in a row on the final form (109 to 156 s each).
 - e. The hidden suite: 0.00 s of test time, 1.49 s for a warm
   `run-tests.sh grade` call (build included).
 - f. Sizes above.
