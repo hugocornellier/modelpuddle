@@ -5,7 +5,7 @@ const MAX: i128 = i64::MAX as i128;
 
 /// Recurring slots with an anchor, a period and a width (see the crate
 /// rules).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Hash)]
 pub struct Series {
     anchor: i64,
     period: i64,

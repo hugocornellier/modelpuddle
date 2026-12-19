@@ -1,6 +1,6 @@
 use rota::{Rota, Series, Span};
 
-// E2: a long blackout after a wide slot that starts before it.
+// E2: a long blackout after a wide slot that starts before it, with a tie.
 #[test]
 fn agenda_long_blackout() {
     let far = 1 << 55;

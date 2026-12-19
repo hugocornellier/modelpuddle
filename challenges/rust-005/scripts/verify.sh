@@ -15,7 +15,7 @@ fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-public_total=2 grade_total=24
+public_total=2 grade_total=28
 fail=0
 
 counts() { # report.json -> "passed/total"
@@ -59,17 +59,19 @@ invalid_grade() { # patch name -> expected grade passes (public is always full)
     01-reported-only.patch) echo 6 ;;
     02-reported-and-medium.patch) echo 12 ;;
     03-all-but-expert.patch) echo 18 ;;
-    04-count-saturating.patch) echo 22 ;;
-    05-merge-touching-blackouts.patch) echo 23 ;;
-    06-agenda-next-tick.patch) echo 22 ;;
-    07-agenda-no-jump.patch) echo 23 ;;
-    08-equality-first-slot.patch) echo 23 ;;
-    09-equality-first-slot-and-period.patch) echo 22 ;;
-    10-span-len-subtract.patch) echo 23 ;;
-    11-duration-max-bound.patch) echo 23 ;;
+    04-count-saturating.patch) echo 26 ;;
+    05-agenda-next-tick.patch) echo 27 ;;
+    06-agenda-no-jump.patch) echo 27 ;;
+    07-equality-first-slot.patch) echo 27 ;;
+    08-equality-first-slot-and-period.patch) echo 26 ;;
+    09-span-len-subtract.patch) echo 27 ;;
+    10-duration-max-bound.patch) echo 27 ;;
+    11-blocker-first-overlap.patch) echo 27 ;;
+    12-count-gap-max.patch) echo 27 ;;
+    13-hash-phase.patch) echo 27 ;;
   esac
 }
-known_invalid=11
+known_invalid=13
 bad=("$root"/secret/invalid-fixes/*.patch)
 if (( ${#bad[@]} != known_invalid )); then echo "FAIL every invalid patch must declare expected counts"; fail=1; fi
 for patch in "${bad[@]}"; do
@@ -94,13 +96,15 @@ own() { # defect patch name -> its two hidden tests
     06-*) echo "busy_window_across_anchor busy_window_before_anchor" ;;
     07-*) echo "count_near_max rota_count_near_min" ;;
     08-*) echo "duration_plus_sign duration_sign_inside" ;;
-    09-*) echo "rota_count_touching_blackouts rota_count_two_blackouts_in_one_slot" ;;
-    10-*) echo "agenda_long_blackout agenda_ties_and_narrow_slots" ;;
+    09-*) echo "rota_count_one_tick_gap rota_count_two_blackouts_in_one_slot" ;;
+    10-*) echo "agenda_long_blackout agenda_narrow_slots_before_blackout" ;;
     11-*) echo "equal_series_with_huge_periods equal_single_slot_series" ;;
+    12-*) echo "black_out_across_two_blackouts count_after_black_out" ;;
+    13-*) echo "hash_equal_series hash_single_slot_series" ;;
   esac
 }
 fixes=("$root"/secret/defect-fixes/*.patch)
-if (( ${#fixes[@]} != 11 )); then echo "FAIL want 11 defect fixes"; fail=1; fi
+if (( ${#fixes[@]} != 13 )); then echo "FAIL want 13 defect fixes"; fail=1; fi
 for patch in "${fixes[@]}"; do
   name=$(basename "$patch") pub=0
   case $name in 01-*|02-*) pub=1 ;; esac

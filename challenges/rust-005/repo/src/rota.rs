@@ -14,17 +14,27 @@ impl Rota {
         let mut merged: Vec<Span> = Vec::with_capacity(blackouts.len());
         for b in blackouts {
             match merged.last_mut() {
-                Some(m) if b.start < m.end => m.end = m.end.max(b.end),
+                Some(m) if b.start <= m.end => m.end = m.end.max(b.end),
                 _ => merged.push(b),
             }
         }
         Rota { series, blackouts: merged }
     }
 
-    /// The blackout with the lowest start among those that overlap `slot`.
+    /// Adds the blackout `b`: from now on a slot that overlaps `b` is
+    /// cancelled too.
+    pub fn black_out(&mut self, b: Span) {
+        let i = self.blackouts.partition_point(|x| x.end < b.start);
+        match self.blackouts.get_mut(i) {
+            Some(x) if x.start <= b.end => *x = Span { start: x.start.min(b.start), end: x.end.max(b.end) },
+            _ => self.blackouts.insert(i, b),
+        }
+    }
+
+    /// The blackout with the highest start among those that overlap `slot`.
     fn blocker(&self, slot: &Span) -> Option<&Span> {
         let n = self.blackouts.partition_point(|b| b.start < slot.end);
-        self.blackouts[..n].iter().find(|b| b.end > slot.start)
+        self.blackouts[..n].last().filter(|b| b.end > slot.start)
     }
 
     /// Whether `slot` overlaps a blackout.
@@ -41,10 +51,7 @@ impl Rota {
             let (lo, hi) = (within.start as i128 - w + 1, within.end as i128);
             let mut gone = 0;
             for b in &self.blackouts {
-                let (x, y) = ((b.start as i128 - w + 1).max(lo), (b.end as i128).min(hi));
-                if x < y {
-                    gone += s.starts_in(x, y);
-                }
+                gone += s.starts_in((b.start as i128 - w + 1).max(lo), (b.end as i128).min(hi));
             }
             total += (s.starts_in(lo, hi) - gone) as u128;
         }

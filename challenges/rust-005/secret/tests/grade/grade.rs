@@ -1,4 +1,5 @@
 use rota::{Error, Rota, Series, Span, duration};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 const MIN: i64 = i64::MIN;
 const MAX: i64 = i64::MAX;
@@ -119,8 +120,8 @@ fn duration_sign_inside() {
 
 // E1: a slot that overlaps two blackouts is cancelled once.
 #[test]
-fn rota_count_touching_blackouts() {
-    let r = Rota::new(vec![series(0, 10, 5)], vec![span(10, 12), span(12, 14)]);
+fn rota_count_one_tick_gap() {
+    let r = Rota::new(vec![series(0, 10, 5)], vec![span(10, 11), span(12, 14)]);
     assert_eq!(r.count(span(0, 30)), 2);
 }
 
@@ -133,12 +134,12 @@ fn rota_count_two_blackouts_in_one_slot() {
     assert_eq!((one(vec![], span(5, 10)), one(vec![span(12, 13)], span(0, 30))), (0, 2));
 }
 
-// E2: agenda order, ties and slots before a blackout.
+// E2: slots of another series that start before the blackout still come.
 #[test]
-fn agenda_ties_and_narrow_slots() {
-    let r = Rota::new(vec![series(0, 10, 6), series(0, 2, 1)], vec![span(5, 7)]);
-    let got: Vec<(usize, i64)> = r.agenda(0).take(7).map(|(i, s)| (i, s.start)).collect();
-    assert_eq!(got, [(1, 0), (1, 2), (1, 4), (1, 8), (0, 10), (1, 10), (1, 12)]);
+fn agenda_narrow_slots_before_blackout() {
+    let r = Rota::new(vec![series(1, 2, 1), series(0, 10, 6)], vec![span(5, 7)]);
+    let got: Vec<(usize, i64)> = r.agenda(0).take(6).map(|(i, s)| (i, s.start)).collect();
+    assert_eq!(got, [(0, 1), (0, 3), (0, 7), (0, 9), (1, 10), (0, 11)]);
 }
 
 // E3: equal when the slots are equal.
@@ -153,6 +154,40 @@ fn equal_series_with_huge_periods() {
     assert!(series(-10, MAX, 12) == series(-10, MAX - 1, 12));
     assert!(series(0, MAX, 1) != series(0, MAX - 1, 1));
     assert!(series(-4, MAX, 5) != series(-3, MAX, 5));
+}
+
+// E4: a blackout added later that covers two others.
+#[test]
+fn black_out_across_two_blackouts() {
+    let mut r = Rota::new(vec![series(0, 3, 1)], vec![span(10, 12), span(14, 16)]);
+    r.black_out(span(9, 20));
+    assert!(r.cancelled(&span(9, 10)) && r.cancelled(&span(17, 18)));
+    assert!(!r.cancelled(&span(8, 9)) && !r.cancelled(&span(20, 21)));
+}
+
+#[test]
+fn count_after_black_out() {
+    let mut r = Rota::new(vec![series(0, 3, 1)], vec![span(10, 12), span(14, 16)]);
+    r.black_out(span(9, 20));
+    assert_eq!(r.count(span(0, 30)), 6);
+}
+
+// E5: equal series hash the same.
+fn hash_of(s: Series) -> u64 {
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+#[test]
+fn hash_equal_series() {
+    assert_eq!(hash_of(series(0, 10, 3)), hash_of(series(10, 10, 3)));
+    assert_eq!(hash_of(series(-7, 5, 4)), hash_of(series(13, 5, 4)));
+}
+
+#[test]
+fn hash_single_slot_series() {
+    assert_eq!(hash_of(series(-3, MAX, 5)), hash_of(series(-3, MAX - 1, 5)));
 }
 
 // Guards for code that is right as it is.

@@ -9,8 +9,9 @@
 //! - A [`Series`] with anchor `a`, period `p` and width `w` has the slot
 //!   `a + k*p .. a + k*p + w` for each integer `k` for which both ends of
 //!   that range, computed exactly, are ticks. There are no other slots: near
-//!   the two ends of the tick line a series stops. Two series are equal
-//!   (`==`) when they have the same slots.
+//!   the two ends of the tick line a series stops. Apart from the getters
+//!   `anchor`, `period` and `width` and the `Debug` output, every operation
+//!   on a series, `==` included, depends only on its slots.
 //! - No function panics, and every result is exact.
 
 mod parse;
@@ -22,7 +23,7 @@ pub use rota::{Agenda, Rota};
 pub use series::Series;
 
 /// The half-open range of ticks `start..end`, with `start < end`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
     pub start: i64,
     pub end: i64,
