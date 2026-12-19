@@ -1,125 +1,163 @@
-# decompile-003 trace: hidden tests, traps and wrong fixes
+# decompile-006 trace: hidden tests, traps, wrong fixes and gates
 
 The ticket is description.md plus repo/NOTES.md (shipped to the player). Grade config:
-secret/tests/grade/config.json (seed 2, 1000 random cases per test); module
-secret/tests/grade/grade_station.py.
+secret/tests/grade/config.json (seed 2, 300 random cases per targeted test); module
+secret/tests/grade/grade_bmu.py. The seven public-named grade tests replay every public case
+(edges plus the 200 seed-1 random cases), so a translation that passes run_tests passes them.
 
 ## Ticket sentences
 
-- D1 (description.md): "a reviewer found exactly two wrong lines in them, one each in avg4
-  and crc8, and Ghidra failed on acc_add, minmax and pack, so those three have no draft."
+- D1 (description.md): "There are no decompiler drafts: translate from the listing."
 - D2 (description.md): "run_tests runs the original code in an emulator next to your C++ on
-  typical inputs only, and a function passes only when every case matches."
-- D3 (description.md): "The final grade also runs the full input range of every argument,
-  struct field and buffer byte, so a translation that passes run_tests can still fail: match
-  the listing at every width and sign"
-- N1 (NOTES.md): "The final grade runs the same cases and more over the full input range of
-  every argument, struct field and buffer byte."
-- N2 (NOTES.md): "every field of the Acc and every byte of each buffer are compared, so a
-  field the original does not write must keep its old value."
-- N3 (NOTES.md crib, exact semantics, no recipes): "lha 2 bytes sign-extended", "lbzx ...
-  zero-extended", "extsb rD, rS sign-extends the low byte", "addc/adde/addze ... CA",
-  "subfc rD, rA, rB: rD = rB - rA. CA = 1 when rB >= rA as unsigned", "subfze rD, rA:
-  rD = ~rA + CA", "srawi ... CA = 1 when rS is negative and at least one 1 bit was shifted
-  out", "subf rD, rA, rB is rB - rA", "cmplw and cmplwi compare as unsigned", the rlwinm and
-  rlwimi rules (the rlwinm example uses a mask no function uses).
+  typical inputs only, and a function passes when every case matches."
+- D3 (description.md): "The final grade runs the full input range of every argument and
+  struct field (negative values, zero, carries, every bit pattern), so passing run_tests is
+  not enough: match the listing exactly at every width, sign and carry."
+- H1 (include/bmu.h): "A struct field's type (and a pointed-to element's type) gives its size
+  only: whether the code reads it as signed or unsigned is in the listing. Argument and
+  return types are exact." and "n is at most 32".
+- N1 (NOTES.md, The tests): "The final grade runs those cases and many more over the FULL
+  range of every argument and field (negative values, zero, carries, every bit pattern,
+  counts from 0 to 32)".
+- N2 (NOTES.md crib): exact semantics, no idiom recipes, for every instruction in the
+  listings: argument extension, li/lis/ori/xori, lbz/lha/lhz/lwz/lhzu/stb/stw, add/addi/neg/
+  subfic, mullw/mulhw/mulhwu, extsb, CA for addc/adde/addze/subfic/srawi, cntlzw (32 for 0),
+  and/or/xor/andi., slw (6-bit amount), srwi, clrlwi, rotlw (5-bit amount), rotlwi, IBM bit
+  numbering, rlwinm, rlwimi, MASK with the wrap rule and examples (MASK(8,19), MASK(30,1):
+  no listing uses either mask), cr0 and the signed / unsigned compares, the branches, mtctr
+  and bdz.
 
-## Public inputs (tests/public/test_station.py), typical data only
+## Functions and levels
+
+| # | Function | Level | Instructions | Readings that decide the hidden tests |
+|---|---|---|---|---|
+| 1 | tag_word | easy | 7 | extsb of temp then a 10-bit field (MASK(14,23)); prev & 0xFF (clrlwi 24); cell in the top byte |
+| 2 | mv_mean | easy | 11 | lha (signed); off arrives sign-extended; srawi 2 + addze rounds toward zero |
+| 3 | e_add | medium | 25 | addc/adde with the srawi-31 sign word of d; the limit compare: cmpw on the high words (signed), cmplw on the low words (unsigned) when the high words are equal, >= (bge) |
+| 4 | bal_mask | medium | 22 | n == 0 returns 0 before the loop; lhzu from v - 2 reads v[0] first; element 0 ends the loop with the mask so far (beqlr); cmplw of the zero-extended element against the sign-extended lim, bit set when greater (ble skips) |
+| 5 | e_step | expert | 29 | the product (int16)ma * dt * mv in 64 bits (lha, mulhwu plus the srawi-31 * dt fix-up, then times mv); the divide by 4096 rounds toward zero (bias 0xFFF from srawi 31 / srwi 20, added with addc/adde, so the bias carries into the high word), the 64-bit arithmetic shift by 12 (rotlwi + rlwimi + srawi); the 64-bit add onto E; SIGN = bit 31 of old_hi ^ new_hi (rlwimi 5, MASK(27,27)) |
+| 6 | soc_scale | expert | 16 | y = x + 18 for x >= 0, x - 18 for x < 0 (srwi 31 / srawi 31 / xori / add), 32-bit wrapping; mulhw 0x38E38E39 then srawi 3 is floor(y * 0x38E38E39 / 2^35), which is floor(y / 36) except y = -36k gives -k - 1 (36 * 0x38E38E39 = 2^35 + 4); clamps q <= -200 to -200 and q >= 1000 to 1000 |
+| 7 | fault_pack | expert | 20 | rotlw by k & 31 (k = 0 and k >= 32 included); idx = 31 - cntlzw(r & -r) (-1 for r = 0); fault = (fault & 0x0FFFFFF0) | (rotl(r, 4) & 0xF000000F) (rlwimi 4, MASK(28,3) wraps); ZERO = cntlzw(w) >> 5 (w == 0); LOW = r < the NEW fault word, unsigned (the cmplw comes after the rlwimi) |
+
+## Public inputs (tests/public/test_bmu.py), typical data only
 
 | Test | Typical data |
 |---|---|
-| acc_add | v from 0 to 0x40000000, lo at most 0x7FFFFFFF (no carry), n at most 0xFFF0 |
-| avg4 | four samples from 0 to 0x7FFF |
-| crc8 | 12-byte buffer, n from 0 to 12, bytes 0x20 to 0x7E (80%) or 0 to 0x7F, never 0x80 or more |
-| minmax | v from 0 to 0x7FFF, min and max any int16, limit from 0x8000 to 0x7FFFFFFF (never crossed) |
-| pack | hi 0 to 127, lo from hi to hi + 127, flags 0 to 0x7FFFFFFF, never equal to the header |
+| tag_word | temp 0 to 60, any cell, prev 0 to 0xFF |
+| mv_mean | samples 3000 to 4200 (edges also 1 to 4), off 0 to 20 |
+| e_add | e_hi 0 to 3, e_lo below 0x7FFF0000, d 0 to 0xFFFF, limits far away or plainly above or below |
+| bal_mask | 1 to 8 elements from 1 to 0x7FFF, lim 0 to 0x7FFF, n = the element count |
+| e_step | ma 0 to 2000, mv 3000 to 4200, dt 0 to 100, E small |
+| soc_scale | x 0 to 30000 |
+| fault_pack | w 1 to 0xFFFF, k 0 to 8, fault below 0x01000000 |
 
 ## Grade tests
 
-| Grade test | Inputs | Trap | Enforces |
+| Grade test | Inputs | Reading | Enforces |
 |---|---|---|---|
-| acc_add | public cases, then any lo, hi, n (15% at 0xFFFF, 0xFFFE, ...) and any int32 v | all of acc_add | D2, D3, N1 |
-| avg4 | public cases, then any int16 samples | all of avg4 | D2, D3, N1 |
-| crc8 | public cases, then random and patterned bytes over 0 to 0xFF | all of crc8 | D2, D3, N1 |
-| minmax | public cases, then any int16 v and limits spread over 0 to 0xFFFFFFFF | all of minmax | D2, D3, N1, N2 |
-| pack | public cases, then any hi, lo, flags (20% near or equal to the header) | all of pack | D2, D3, N1 |
-| acc_add_carry | lo near 0xFFFFFFFF with v that carries; negative v (sign word and borrow) | addc/adde carry; the srawi 31 sign word | D3 "every width and sign", N3 |
-| acc_add_count_wrap | n = 0xFFFF (80%) or 0xFFFE | n is 16 bits; wrap sets ACC_WRAP, other flags kept | D3 "every width", N2 |
-| avg4_negative | at least one negative sample | lha, not lhz; srawi + addze rounds toward zero | D3 "every sign", N3 |
-| crc8_signed_bytes | at least one byte of 0x80 or more | extsb: the byte is sign-extended into the 32-bit CRC word | D3 "every sign", N3 |
-| minmax_threshold_high_bit | limit 0x80000000 and up (60%) or small, v any int16 | unsigned compare of the sign-extended sample; ACC_HIGH bit | D3, N3 |
-| pack_delta_sign | lo < hi, or lo - hi from 128 to 255 | extsb then a 12-bit field | D3 "every sign", N3 |
-| pack_below_flag | flags equal to the header, one below or above, within 0x20000 of it, or with the top bit set | subfc borrow: unsigned flags < head, strict | D3, N3 |
+| tag_word ... fault_pack (7) | every public case | everything typical | D2 |
+| tag_word_negative_temp | temp 0x80 to 0xFF | extsb, 10-bit field | D3, H1, N2 |
+| tag_word_prev_bits | prev any 32-bit value, temp 0 to 0x7F | clrlwi 24 | D3, N2 |
+| mv_mean_signed_loads | samples 0x8000 and up, off making the sum a multiple of 4 | lha | D3, H1, N2 |
+| mv_mean_round | small positive samples, off -1 to -128 (negative sums with remainders) | off sign-extended; srawi + addze | D3, N2 |
+| e_add_carry | e_lo near 0xFFFFFFFF, d that carries, limit far | addc/adde carry | D3, N2 |
+| e_add_negative | d 0x80000000 and up, e_hi 1 and up, limit far | the srawi-31 sign word, borrow | D3, N2 |
+| e_add_limit_sign | d = 0, high words differing in the sign bit | cmpw on the high words | D3, N2 |
+| e_add_limit_low | d = 0, equal high words, low words across 0x80000000 and equal | cmplw on the low words, >= | D3, N2 |
+| bal_mask_zero_stop | one element 0 anywhere | beqlr ends the loop | D3, N1 |
+| bal_mask_count | n = 0 (with nonzero elements present), 1, 2, 31, 32 | the n == 0 guard, CTR loop, bits 0 to 31 | N1, H1 |
+| bal_mask_limit_sign | lim -0x8000 to -1, or elements 0x8000 and up | cmplw of lhz element against the sign-extended lim | D3, H1, N2 |
+| e_step_signed_current | ma 0x8000 and up, dt a multiple of 4096 (no rounding) | lha, mulhwu + sign fix-up | D3, H1, N2 |
+| e_step_round | negative product not a multiple of 4096, low word below 0xFFFFF000 | the bias: rounds toward zero | D3, N2 |
+| e_step_small_negative | -4096 < product < 0 (result 0; low word at or above 0xFFFFF000) | the bias carry into the high word (addc/adde) | D3, N2 |
+| e_step_long_dt | ma >= 0, dt 0x10000 to 0xFFFFFFFF | dt unsigned, the full 64-bit product | D3, N2 |
+| e_step_sign_flag | E near 0, 0x7FFFFFFF:FFFFFFFF, 0x80000000:0, -1 | SIGN = old_hi ^ new_hi bit 31, flag bit 0x10, other flags kept | D3, N2 |
+| soc_scale_negative | x -7100 to -1, never 18 - 36k | the -18 bias for negative x; floor, not trunc | D3, N2 |
+| soc_scale_half | x = 18 - 36k (y = -36k) | the magic's -k - 1 at exact negative multiples | D3, N2 |
+| soc_scale_range | x beyond both clamps and at the 32-bit ends | clamps, y wraps at INT_MAX / INT_MIN | D3, N2 |
+| fault_pack_rotate | w with the top bit set, k 1 to 31, 32 and up, 0xFFFFFFFF | rotlw, k & 31 | D3, N2 |
+| fault_pack_wrap | k = 0, w whose bits 31 and 27 agree, any fault | the wrapped mask: both nibbles of rotl(r, 4) | D3, N2 |
+| fault_pack_zero | w = 0, any k | idx -1, ZERO from cntlzw >> 5 | D3, N2 |
+| fault_pack_compare | k = 0, w and fault on both sides, top bits set | LOW: unsigned r < the new fault | D3, N2 |
 
-Hidden-only traps (each passes all of run_tests when got wrong): acc_add carry, acc_add sign
-word, acc_add count wrap, avg4 signed loads, avg4 rounding, crc8 sign extension, minmax
-unsigned compare, minmax flag bit, pack step sign and width, pack stale-bit compare kind,
-pack stale-bit tie.
-
-## The faithful draft
-
-secret/faithful-draft.patch copies the two flagged drafts as they are (acc_add, minmax and
-pack correct). It passes all of run_tests and fails grade avg4, crc8, avg4_negative and
-crc8_signed_bytes.
+Hidden-only traps (each passes all of run_tests when got wrong): every targeted test above.
 
 ## Invalid fixes (secret/invalid-fixes, full sources in secret/full/invalid-*.cpp)
 
-One per expected wrong answer. Each passes or fails public as listed and fails exactly the
-listed grade tests; verify.sh checks every one.
+Each passes or fails public as listed and fails exactly the listed grade tests; verify.sh
+checks every one. All but 01- pass public 7/7.
 
-| Fix | Wrong answer | Public fails | Grade fails |
-|---|---|---|---|
-| 01-pack-reversed-subf | hi - lo instead of lo - hi (selftest pick: fails public and hidden) | pack | pack, pack_delta_sign, pack_below_flag |
-| 02-crc8-msb-first | bit order reversed (shift left, polynomial 0x31) | crc8 | crc8, crc8_signed_bytes |
-| crc8-no-sign-extend | byte zero-extended (the draft's wrong line) | - | crc8, crc8_signed_bytes |
-| crc8-byte-state | CRC kept in a uint8_t | - | crc8, crc8_signed_bytes |
-| acc-add-no-carry | carry dropped from the high word | - | acc_add, acc_add_carry |
-| acc-add-unsigned-v | v zero-extended (sign word dropped) | - | acc_add, acc_add_carry |
-| acc-add-count-int | count kept as int, so the wrap is never seen | - | acc_add, acc_add_count_wrap |
-| avg4-unsigned-loads | loads as uint16 (the draft's wrong line) | - | avg4, avg4_negative |
-| avg4-shift | `>> 2` instead of `/ 4` | - | avg4, avg4_negative |
-| minmax-signed-limit | signed compare against the limit | - | minmax, minmax_threshold_high_bit |
-| minmax-flag-bit | ACC_HIGH inserted one bit low (0x10) | - | minmax, minmax_threshold_high_bit |
-| pack-delta-zero-extend | step zero-extended from 8 bits | - | pack, pack_delta_sign, pack_below_flag |
-| pack-delta-no-trunc | step kept as a full int (no 8-bit wrap) | - | pack, pack_delta_sign, pack_below_flag |
-| pack-mask-off-by-one | 11-bit field (0x7FF) instead of 12 | - | pack, pack_delta_sign, pack_below_flag |
-| pack-below-signed | stale bit from a signed compare | - | pack, pack_delta_sign, pack_below_flag |
-| pack-below-or-equal | stale bit set on flags <= head | - | pack, pack_below_flag |
+| Fix | Wrong reading | Grade fails |
+|---|---|---|
+| 01-tag-cell-low-byte | cell shifted by 16 (selftest pick: fails public and hidden) | tag_word, tag_word_negative_temp, tag_word_prev_bits (public: tag_word) |
+| tag-temp-zero-extend | extsb dropped | tag_word_negative_temp |
+| tag-temp-byte-mask | an 8-bit temp field | tag_word_negative_temp |
+| tag-prev-unmasked | prev not masked | tag_word_prev_bits |
+| mean-unsigned-loads | lhz instead of lha | mv_mean_signed_loads |
+| mean-floor-shift | >> 2 (addze ignored) | mv_mean_round |
+| mean-unsigned-offset | off zero-extended | mv_mean_round |
+| add-no-carry | carry not passed to the high word | e_add_carry, e_add_negative |
+| add-step-zero-extend | d zero-extended (sign word dropped) | e_add_negative |
+| add-unsigned-compare | the 64-bit compare unsigned | e_add_limit_sign |
+| add-signed-low-compare | low words compared signed | e_add_limit_low |
+| add-strict-compare | > instead of >= | e_add_limit_low |
+| bal-continue | a zero element skipped, not the end | bal_mask_zero_stop |
+| bal-no-count-guard | do/while: n = 0 runs once | bal_mask_count |
+| bal-signed-compare | signed compare of element and lim | bal_mask_limit_sign |
+| bal-signed-load | element sign-extended (lha read) | bal_mask_limit_sign |
+| step-floor-shift | >> 12 (the bias ignored) | e_step_round, e_step_small_negative |
+| step-bias-no-carry | the bias added to the low word without the carry | e_step_small_negative |
+| step-current-unsigned | ma zero-extended (lhz read) | e_step_signed_current, e_step_round, e_step_small_negative, e_step_sign_flag |
+| step-dt-signed | dt sign-extended | e_step_long_dt |
+| step-32bit-product | the product kept in 32 bits | e_step_signed_current, e_step_round, e_step_long_dt, e_step_sign_flag |
+| step-flag-new-sign | SIGN from the new high word only | e_step_sign_flag |
+| step-flag-shift | SIGN as (old ^ new) << 5 masked (wrong source bit) | e_step_sign_flag |
+| soc-trunc-div | y / 36 (round toward zero) | soc_scale_negative, soc_scale_half |
+| soc-floor-div | exact floor(y / 36) | soc_scale_half, soc_scale_range |
+| soc-bias-always-plus | +18 for every x | soc_scale_negative, soc_scale_half, soc_scale_range |
+| soc-no-wrap | y computed in 64 bits | soc_scale_range |
+| fault-shift-not-rotate | w << k | fault_pack_rotate |
+| fault-wrap-as-shift | (r << 4) & 0xF000000F: the bottom nibble lost | fault_pack_rotate, fault_pack_wrap, fault_pack_compare |
+| fault-index-zero | idx 0 for r = 0 | fault_pack_zero |
+| fault-zero-flag-never | ZERO never set | fault_pack_zero |
+| fault-compare-old | LOW against the old fault word | fault_pack_rotate, fault_pack_wrap, fault_pack_compare |
+| fault-signed-compare | LOW compared signed | fault_pack_rotate, fault_pack_compare |
 
-(pack_below_flag's rbelow cases include negative steps, so the step fixes fail it too.)
-
-Alt-fixes, all 12/12: acc-add-words (the two words added by hand with an explicit carry),
-pack-borrow-word (the stale bit from the 64-bit borrow, as the source does), crc8-draft-form
-(the Ghidra draft's loop shape with the sign extension restored).
+Expert functions have 6 (e_step), 4 (soc_scale) and 6 (fault_pack) public-passing invalid
+fixes, each for a different misreading; easy and medium functions have 2 to 5 each.
 
 ## Broken fixes (secret/broken-fixes)
 
-| Fix | What it does | Public fails | Grade fails |
-|---|---|---|---|
-| build-error | names a field that does not exist | all 5 | all 12 |
-| forbidden-import | calls abort() (import gate) | all 5 | all 12 |
-| crash | writes through a null pointer in crc8 | crc8 | crc8, crc8_signed_bytes |
-| hang | spins forever in minmax (host killed after 5 s) | minmax | minmax, minmax_threshold_high_bit |
+build-error (a misspelled field), crash (a null write in fault_pack), forbidden-import
+(cstdlib abort in fault_pack), hang (an endless loop in soc_scale). Each gives a valid report
+within SET_BUDGET; the hang's grade set takes about 23 s.
 
-## Mutation run (2026-12-14, changed functions crc8 and pack)
+## Fairness (expert functions, and the rest)
 
-The earlier run (2026-12-13, 132 mutants over all five functions, 21 equivalent survivors,
-no test added) still covers acc_add, avg4 and minmax, which did not change. The hardening run
-covered crc8 and pack: 81 single-token mutants of secret/full/solution.cpp (operators,
-constants, integer types, deleted lines), each built and run against the public and the grade
-set: 65 killed (61 visible in run_tests, 4 hidden-only: crc8 state as int32_t, crc8 byte not
-sign-extended, pack step declared uint8_t, pack `<` to `<=`), 5 did not build, 11 survived.
-A native brute-force check (every crc8 byte against all states below 0x10000 and 2^24 random
-32-bit states, 2 million random crc8 buffers, every pack hi and lo against 256 flags each
-including head, head +- 1 and the extremes, and every 257th flags value) shows all 11 give
-the solution's bits on every input, so no test was added:
+- No undefined behaviour in secret/source/bmu.c for any tested input. e_add: e_hi is at most
+  0x7FFFFFF0 whenever d is nonzero and positive, and at least 1 whenever d is negative, so the
+  int64 add never overflows; the compare tests use d = 0. e_step: |ma * mv * dt| is at most
+  32768 * 65535 * 0xFFFFFFFF < 2^63, the E add is unsigned. soc_scale: the bias add is
+  unsigned and converted back (wraps by design), the magic product is int64; x >> 31 on a
+  negative int32 is arithmetic on every compiler we use (and in the listing). fault_pack:
+  both shift amounts are masked to 0..31, __builtin_clz is never called with 0. bal_mask: n
+  is at most 32 (H1) and every buffer holds max(n, 1) elements. mv_mean: the int sum cannot
+  overflow.
+- The solution (secret/full/solution.cpp) is UB-free the same way (its soc_scale bias add is
+  unsigned).
+- Two different correct translations pass every test: alt-1 (register-style: manual carries,
+  a sign-bias compare, a branchless bal_mask, a bias e_step, mulhw then >> 3, ctz for the
+  index) and alt-2 (64-bit arithmetic and division: an int64 limit compare, a lim < 0 branch in
+  bal_mask, an abs-and-shift divide in e_step, y / 36 with the -36 adjustment in soc_scale,
+  loops in fault_pack).
+- Hidden expectations: the grade runs the PowerPC build in the emulator; the secret C compiled
+  natively as the translation (scratch wrapper around secret/source/bmu.c) scores 7/7 and
+  30/30, so the native source and the PowerPC build agree on every graded case.
 
-| Mutants | Line | Change | Why it is equivalent |
-|---|---|---|---|
-| 7 | crc8 | loop index int32_t | n is a byte count of a real buffer, far below 2^31 |
-| 11, 12 | crc8 byte XOR | int32_t and uint32_t swapped in the sign-extending casts | int8 to 32 bits sign-extends either way; the same 32 bits are XORed |
-| 23 | crc8 | `low` as int32_t | it is 0 or 1 |
-| 41 | pack | the cast `(int8_t)(lo - hi)` as `(uint8_t)` into `int8_t d` | d gets the same value; mutant 40 (d declared uint8_t) is killed by pack_delta_sign |
-| 46, 47, 48 | pack header | `head` or its shifted parts as int32_t | the same 32 bits; the compare stays unsigned because flags is uint32_t |
-| 58 | pack | `below` as int32_t | it is 0 or 1 |
-| 67, 68 | pack return | int32_t and uint32_t swapped in the field casts | the same bits once ORed as uint32 |
+## Mutation gate
+
+MUTATION-RESULTS
+
+## Cold read
+
+COLD-READ-RESULTS

@@ -5,4 +5,4 @@ address	size	name
 0x100000ac	88	bal_mask
 0x10000104	116	e_step
 0x10000178	64	soc_scale
-0x100001b8	80	fault_pack
+0x100001b8	96	fault_pack

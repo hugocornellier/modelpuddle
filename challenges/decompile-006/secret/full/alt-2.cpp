@@ -81,7 +81,7 @@ int32_t fault_pack(Bmu* b, uint32_t w, uint32_t k) {
     uint32_t bottom = (r >> 28) & 0x0Fu;
     b->fault = (b->fault & 0x0FFFFFF0u) | top | bottom;
     uint8_t fl = (uint8_t)(b->flags & ~(BMU_ZERO | BMU_LOW));
-    if (!w) {
+    if ((k & 63u) >= 32u || (w << (k & 31u)) == 0) {
         fl |= BMU_ZERO;
     }
     if (r < b->fault) {

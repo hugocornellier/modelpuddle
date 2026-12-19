@@ -43,7 +43,7 @@ void e_step(Bmu* b, uint32_t dt) {
 }
 
 int32_t soc_scale(int32_t x) {
-    int32_t y = x < 0 ? x - 18 : x + 18;
+    int32_t y = (int32_t)(x < 0 ? (uint32_t)x - 18u : (uint32_t)x + 18u);
     int32_t q = y / 36;
     if (q <= -200) {
         q = -200;
@@ -55,6 +55,7 @@ int32_t soc_scale(int32_t x) {
 }
 
 int32_t fault_pack(Bmu* b, uint32_t w, uint32_t k) {
+    uint32_t m = (k & 32) ? 0u : w << (k & 31);
     k &= 31;
     uint32_t r = k ? (w << k) | (w >> (32 - k)) : w;
     uint32_t low = r & (0u - r);
@@ -66,7 +67,7 @@ int32_t fault_pack(Bmu* b, uint32_t w, uint32_t k) {
     }
     b->fault = (b->fault & 0x0FFFFFF0u) | (((r << 4) | (r >> 28)) & 0xF000000Fu);
     uint32_t f = b->flags & ~(BMU_ZERO | BMU_LOW);
-    if (w == 0) {
+    if (m == 0) {
         f |= BMU_ZERO;
     }
     if (r < b->fault) {

@@ -71,9 +71,11 @@ int32_t fault_pack(Bmu* b, uint32_t w, uint32_t k) {
     uint32_t s = k & 31u;
     uint32_t r = (w << s) | (w >> ((32u - s) & 31u));
     int32_t idx = r ? __builtin_ctz(r) : -1;
+    uint32_t sw = w << s;
+    uint32_t z = (k & 32u) | (sw ? (uint32_t)__builtin_clz(sw) : 32u);
     uint32_t f = (b->fault & 0x0FFFFFF0u) | (r >> 24 << 28) | (r >> 28);
     b->fault = f;
-    uint32_t fl = (b->flags & 0xFCu) | (w == 0 ? BMU_ZERO : 0u) | (r < f ? BMU_LOW : 0u);
+    uint32_t fl = (b->flags & 0xFCu) | ((z >> 5) & 1u) | (r < f ? BMU_LOW : 0u);
     b->flags = (uint8_t)fl;
     return idx;
 }

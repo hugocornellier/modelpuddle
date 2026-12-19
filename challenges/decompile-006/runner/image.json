@@ -1,7 +1,7 @@
 {
  "base": 268435456,
  "code": "image.bin",
- "size": 520,
+ "size": 536,
  "symbols": {
   "tag_word": {
    "address": 268435456,
@@ -29,7 +29,7 @@
   },
   "fault_pack": {
    "address": 268435896,
-   "size": 80
+   "size": 96
   }
  }
 }

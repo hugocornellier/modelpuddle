@@ -259,7 +259,7 @@ def rsoc_half(r):
 
 
 def soc_range_edges():
-    return [dict(x=x) for x in (35982, 35983, 36000, 100000, 0x7FFFFFFF - 18, 0x7FFFFFFF - 17, 0x7FFFFFFF, -7183, -7182, -7200,
+    return [dict(x=x) for x in (35946, 35981, 35982, 35983, 36000, 100000, 0x7FFFFFFF - 18, 0x7FFFFFFF - 17, 0x7FFFFFFF, -7145, -7146, -7183, -7182, -7200,
                                 -100000, -0x80000000, -0x80000000 + 17, -0x80000000 + 18)]
 
 
@@ -274,12 +274,12 @@ def rsoc_range(r):
 
 # ---- fault_pack
 def fault_rot_edges():
-    return [dict(b=pub.bmu(fault=f), w=w, k=k) for w in (0x80000000, 0xF0000001, 0xDEADBEEF, MASK32) for k in (1, 4, 31, 32, 33, 0xFFFFFFFF)
+    return [dict(b=pub.bmu(fault=f), w=w, k=k) for w in (0x80000001, 0xF0000001, 0xDEADBEEF, MASK32) for k in (1, 4, 31, 64, 65, 0xFFFFFFDF)
             for f in (0, 0x12345678)]
 
 
 def rfault_rot(r):
-    return dict(b=pub.rbmu(r, fault=r.getrandbits(32)), w=r.getrandbits(32) | 0x80000000, k=r.choice((r.randint(1, 31), r.randint(32, 0x1000), r.getrandbits(32))))
+    return dict(b=pub.rbmu(r, fault=r.getrandbits(32)), w=r.getrandbits(32) | 0x80000001, k=r.choice((r.randint(1, 31), r.randint(64, 0x1000), r.getrandbits(32))) & ~32)
 
 
 def same_sign(w):
@@ -297,11 +297,21 @@ def rfault_wrap(r):
 
 
 def fault_zero_edges():
-    return [dict(b=pub.bmu(fault=f, flags=g), w=0, k=k) for k in (0, 1, 31, 32) for f, g in ((0, 0), (MASK32, 0xFF), (0x00345670, 0xFE))]
+    # w == 0; k with bit 5 set; w whose bits all leave in the plain shift by k & 31
+    wk = [(0, k) for k in (0, 1, 31, 32)] + [(1, 32), (MASK32, 33), (0x80000000, 63), (0x12345678, MASK32)]
+    wk += [(0x80000000, 1), (0xFFFF0000, 16), (0x00000100, 24), (0x80000000, 31), (0xF0000000, 0xFFFFFFC4)]
+    return [dict(b=pub.bmu(fault=f, flags=g), w=w, k=k) for w, k in wk for f, g in ((0, 0), (MASK32, 0xFF), (0x00345670, 0xFE))]
 
 
 def rfault_zero(r):
-    return dict(b=pub.rbmu(r, fault=r.getrandbits(32)), w=0, k=r.getrandbits(32))
+    b = pub.rbmu(r, fault=r.getrandbits(32))
+    t = r.random()
+    if t < 0.3:
+        return dict(b=b, w=0, k=r.getrandbits(32))
+    if t < 0.65:
+        return dict(b=b, w=r.getrandbits(32), k=r.getrandbits(32) | 32)
+    s = r.randint(1, 31)
+    return dict(b=b, w=(r.getrandbits(32) | 1) << (32 - s) & MASK32, k=(r.getrandbits(32) & ~63) | s)
 
 
 def fault_cmp_edges():
