@@ -337,8 +337,8 @@
  },
  {
   "active_params": 27854794240,
-  "digest": "54f893a1da4ba12cf696ff51a7713349b412a093e942d0cd2827844932aaa37e",
-  "size_bytes": 15686273652,
+  "digest": "9e6ed08d8fe987e89cd392215917ad47d96792d6945d7c16eac893550a3edece",
+  "size_bytes": 15686277990,
   "name": "muse-glimmer-1.5:30b",
   "quantization_level": "Q4_K_S",
   "total_params": 27854794240,
