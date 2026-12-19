@@ -81,17 +81,17 @@ func TestBench033OrdersAfter032(t *testing.T) {
 	if benchEngines["0.3.3-dev"] != "0.40.22" || benchEngines["0.3.2-dev"] != "0.40.21" {
 		t.Fatalf("engines: 0.3.2-dev %q, 0.3.3-dev %q", benchEngines["0.3.2-dev"], benchEngines["0.3.3-dev"])
 	}
-	if !versionLess("0.3.2-dev", "0.3.3-dev") || versionLess("0.3.3-dev", "0.3.2-dev") || newestBenchHarness() != "0.3.3-dev" {
+	if !versionLess("0.3.2-dev", "0.3.3-dev") || versionLess("0.3.3-dev", "0.3.2-dev") || newestBenchHarness() != "0.3.4-dev" {
 		t.Fatalf("order: newest %q", newestBenchHarness())
 	}
-	if rank := harnessRank("h"); !strings.Contains(rank, " WHEN '0.3.2-dev' THEN 9 WHEN '0.3.3-dev' THEN 10 ELSE 0 END)") {
+	if rank := harnessRank("h"); !strings.Contains(rank, " WHEN '0.3.2-dev' THEN 9 WHEN '0.3.3-dev' THEN 10 WHEN '0.3.4-dev' THEN 11 ELSE 0 END)") {
 		t.Fatalf("rank: %s", rank)
 	}
 	t.Cleanup(func() { benchFloor, benchFloorMode = "", "" })
-	if e := setBenchFloor("0.3.2-dev", "strict"); e != nil || floorHarnesses() != "('0.3.2-dev','0.3.3-dev')" {
+	if e := setBenchFloor("0.3.2-dev", "strict"); e != nil || floorHarnesses() != "('0.3.2-dev','0.3.3-dev','0.3.4-dev')" {
 		t.Fatalf("0.3.2-dev floor: %v %s", e, floorHarnesses())
 	}
-	if e := setBenchFloor("0.3.3-dev", "strict"); e != nil || floorHarnesses() != "('0.3.3-dev')" {
+	if e := setBenchFloor("0.3.3-dev", "strict"); e != nil || floorHarnesses() != "('0.3.3-dev','0.3.4-dev')" {
 		t.Fatalf("0.3.3-dev floor: %v %s", e, floorHarnesses())
 	}
 	b, err := os.ReadFile(filepath.Join("..", "cli", "internal", "harness", "configs", "0.3.3-dev.json"))

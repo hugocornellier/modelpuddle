@@ -16,6 +16,12 @@ import (
 // an llm.response with summary: true right before it. A reply that fills the window is dropped
 // (its tool calls are not run) and followed by a compaction with trigger "context_full".
 // checkCompaction holds a trace to those rules; older harnesses may not compact at all.
+//
+// From 0.3.4-dev (summary_first) a compaction asks for the summary first, before it stubs
+// anything (prestubbed counts the oldest results stubbed only to make room for the summary
+// request), falls back to stubbing (elide, then elide_all) when the summary fails, and then
+// sends the current contents of the files the run read or edited in one message (the
+// refresh_* fields).
 
 // compactionRules mirror the CLI config's bench.compaction block (harness.CompactionRules).
 type compactionRules struct {
@@ -29,7 +35,23 @@ type compactionRules struct {
 	SummaryKeepReplies int64  `json:"summary_keep_replies"`
 	SummaryIntro       string `json:"summary_intro"`
 	Notice             string `json:"notice"`
+	// From 0.3.4-dev: the summary first, then the refresh (harness.CompactionRules).
+	SummaryFirst          bool   `json:"summary_first,omitempty"`
+	RefreshPercent        int64  `json:"refresh_percent,omitempty"`
+	RefreshCeilingPercent int64  `json:"refresh_ceiling_percent,omitempty"`
+	RefreshIntro          string `json:"refresh_intro,omitempty"`
+	RefreshOmitted        string `json:"refresh_omitted,omitempty"`
+	RefreshTests          string `json:"refresh_tests,omitempty"`
+	RefreshTestsStale     string `json:"refresh_tests_stale,omitempty"`
 }
+
+// summaryFirstFields are the context.compact fields of a summary-first compaction (0.3.4-dev
+// on), which older harnesses never write.
+var summaryFirstFields = []string{"prestubbed", "refresh_files", "refresh_omitted", "refresh_bytes", "refresh_tests"}
+
+// summaryFailures are the context.compact summary_failed reasons: why a compaction has no
+// summary to use.
+var summaryFailures = map[string]bool{"nothing to summarize": true, "no room": true, "cut": true, "empty": true}
 
 // noticeText is the notice after a dropped full reply, its {{window}} the window as the CLI's
 // harness.Tokens writes it ("64K").
@@ -72,6 +94,10 @@ type compactEvent struct {
 	Trigger, Step, Notice                            string
 	HasNotice, HasSummaryBytes                       bool
 	Valid                                            bool // its number fields are integers
+	// SummaryFailed is its summary_failed ("" when absent), and SummaryFirst the fields of
+	// summaryFirstFields it has.
+	SummaryFailed string
+	SummaryFirst  map[string]json.RawMessage
 }
 
 // summaryReply is one llm.response with summary: true; Counted when it has both counts.
@@ -115,6 +141,15 @@ func (c *compactionTrace) note(event string, v map[string]json.RawMessage, line 
 		e := compactEvent{Line: line, Trigger: field(v, "trigger"), Step: field(v, "step"), Notice: field(v, "notice")}
 		_, e.HasNotice = v["notice"]
 		_, e.HasSummaryBytes = v["summary_bytes"]
+		e.SummaryFailed = field(v, "summary_failed")
+		for _, k := range summaryFirstFields {
+			if raw, ok := v[k]; ok {
+				if e.SummaryFirst == nil {
+					e.SummaryFirst = map[string]json.RawMessage{}
+				}
+				e.SummaryFirst[k] = raw
+			}
+		}
 		var err error
 		e.Number, err = count(v, "compaction")
 		e.Valid = err == nil
@@ -180,7 +215,10 @@ func count(raw map[string]json.RawMessage, key string) (int64, error) {
 //     follows a counted summary and its summary_bytes are the summary intro plus its text;
 //   - a reply's prompt_eval_count is never below the previous reply's unless a compaction or
 //     a message the harness added came between (templates may drop older thinking at a new
-//     message).
+//     message);
+//   - with summary_first (0.3.4-dev on), every compaction has the summary-first fields, well
+//     formed (checkRefresh), and a step elide or elide_all says why the summary failed
+//     (summary_failed), so it may follow a summary reply; without it, no compaction has them.
 func checkCompaction(s score, rules benchRules, numCtx int64) error {
 	c := s.Compaction
 	var reported struct {
@@ -225,6 +263,9 @@ func checkCompaction(s score, rules benchRules, numCtx int64) error {
 		}
 		if e.Step != "elide" && e.Step != "summarize" && e.Step != "elide_all" {
 			return fmt.Errorf("bench run: context.compact %d step %q is not elide, summarize or elide_all", e.Number, e.Step)
+		}
+		if err := checkRefresh(e, r); err != nil {
+			return err
 		}
 		switch e.Trigger {
 		case "threshold":
@@ -276,7 +317,7 @@ func checkCompaction(s score, rules benchRules, numCtx int64) error {
 			if e.Step == "summarize" && (!summarized || !summaries[prev.Line].Counted) {
 				return fmt.Errorf("bench run: context.compact %d step summarize has no summary reply", e.Number)
 			}
-			if e.Step == "elide" && summarized {
+			if e.Step == "elide" && summarized && !r.SummaryFirst {
 				return fmt.Errorf("bench run: context.compact %d step elide follows a summary", e.Number)
 			}
 			if e.Step == "summarize" {
@@ -305,6 +346,71 @@ func checkCompaction(s score, rules benchRules, numCtx int64) error {
 		last = m
 	}
 	return checkPromptDrops(s)
+}
+
+// checkRefresh checks a compaction's summary-first fields: on a harness without summary_first
+// it may have none; on one with it, it has them all, with prestubbed a whole number,
+// refresh_files {path, bytes} items, refresh_omitted paths (no path twice over the two),
+// refresh_bytes a whole number that is 0 exactly when there are no files and no tests part
+// and otherwise holds the files, and refresh_tests true or false; and summary_failed is one of
+// the CLI's reasons exactly when the step is not summarize.
+func checkRefresh(e compactEvent, r *compactionRules) error {
+	if !r.SummaryFirst {
+		if len(e.SummaryFirst) != 0 {
+			return fmt.Errorf("bench run: context.compact %d has summary-first fields, which this harness does not write", e.Number)
+		}
+		return nil
+	}
+	bad := func(what string) error {
+		return fmt.Errorf("bench run: context.compact %d %s", e.Number, what)
+	}
+	if len(e.SummaryFirst) != len(summaryFirstFields) {
+		return bad("lacks a summary-first field (" + strings.Join(summaryFirstFields, ", ") + ")")
+	}
+	if n, err := count(e.SummaryFirst, "prestubbed"); err != nil || n < 0 {
+		return bad("prestubbed is not a whole number")
+	}
+	var files []struct {
+		Path  *string          `json:"path"`
+		Bytes *json.RawMessage `json:"bytes"`
+	}
+	var omitted []string
+	var tests bool
+	if json.Unmarshal(e.SummaryFirst["refresh_files"], &files) != nil || files == nil ||
+		json.Unmarshal(e.SummaryFirst["refresh_omitted"], &omitted) != nil || omitted == nil ||
+		json.Unmarshal(e.SummaryFirst["refresh_tests"], &tests) != nil {
+		return bad("refresh_files, refresh_omitted or refresh_tests is malformed")
+	}
+	total, err := count(e.SummaryFirst, "refresh_bytes")
+	if err != nil || total < 0 {
+		return bad("refresh_bytes is not a whole number")
+	}
+	seen := map[string]bool{}
+	sum := int64(0)
+	for _, f := range files {
+		if f.Path == nil || f.Bytes == nil {
+			return bad("refresh_files has an item without path or bytes")
+		}
+		n, err := count(map[string]json.RawMessage{"bytes": *f.Bytes}, "bytes")
+		if *f.Path == "" || seen[*f.Path] || err != nil || n < 0 {
+			return bad("refresh_files has an empty or repeated path or bytes that are not a whole number")
+		}
+		seen[*f.Path] = true
+		sum += n
+	}
+	for _, p := range omitted {
+		if p == "" || seen[p] {
+			return bad("refresh_omitted has an empty or repeated path")
+		}
+		seen[p] = true
+	}
+	if (total == 0) != (len(files) == 0 && !tests) || total < sum {
+		return bad("refresh_bytes does not match its files and tests part")
+	}
+	if failed := e.SummaryFailed != ""; failed != (e.Step != "summarize") || failed && !summaryFailures[e.SummaryFailed] {
+		return bad(fmt.Sprintf("step %s with summary_failed %q", e.Step, e.SummaryFailed))
+	}
+	return nil
 }
 
 // fullReplyCounted is whether the reply at line has both counts (a reply the engine sent),

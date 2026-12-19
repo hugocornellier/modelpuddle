@@ -63,6 +63,7 @@ var harnessBases = map[string]harnessBase{
 	"0.3.1-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.2-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.3-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.3.4-dev": {16384, 2048, 30, 25, 400000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -300,6 +301,30 @@ var benchRules033 = func() benchRules {
 	return r
 }()
 
+// benchRules034 are the rules of 0.3.4-dev: 0.3.3-dev's with compaction the way Claude Code
+// does it (owner, 2026-12-18): at 80% of the window instead of 90%, the summary first (the
+// oldest tool results are stubbed only when the summary request would not fit), stubbing only
+// when the summary fails, and then the current contents of the files the run read or edited
+// in one message, within 25% of the window and with the conversation after it within 65%.
+// The summary prompt and the notice say so.
+var benchRules034 = func() benchRules {
+	r := benchRules033
+	c := *benchRules033.Compaction
+	c.ThresholdPercent = 80
+	c.SummaryPrompt = "The conversation is close to filling the context window, so its older part will be replaced by your summary, and you will go on from that summary. Do not call any tools now. Write the summary under these seven headings, with exact names and values:\n1. Task: what the ticket asks for, with every rule and example it gives.\n2. Code findings: each file and function that matters, what it does, and the root cause of each defect with the exact expression or line that is wrong.\n3. Changes made: every edit so far (file, function, what it was, what it is now). Write \"none\" if you have not edited anything.\n4. Test results: the last run_tests result, with the name and message of each test that still fails. Write \"not run\" if you have not run the tests.\n5. Dead ends: what you tried that did not work, so that you do not repeat it.\n6. Current step: what you were doing when this message arrived.\n7. Next steps: what is left to do, in order.\nAfter your summary you will be given the current contents of the files you read or edited, so do not copy whole files into it."
+	c.SummaryIntro = "The older part of this conversation was replaced by the summary you wrote of it:\n\n"
+	c.Notice = "Your last reply was cut off because the conversation filled the {{window}} context window, so it was dropped and its tool calls were not run. Room was made by shortening the older part of the conversation. Go on from where you were and keep your replies short."
+	c.SummaryFirst = true
+	c.RefreshPercent = 25
+	c.RefreshCeilingPercent = 65
+	c.RefreshIntro = "Current contents of the files you read or edited, read from the workspace just now (your edits are in them), so you do not need to read them again:"
+	c.RefreshOmitted = "Not included, to save context (read them again if you need them): {{paths}}"
+	c.RefreshTests = "Output of your last run_tests call:"
+	c.RefreshTestsStale = "Output of your last run_tests call (you edited files after it):"
+	r.Compaction = &c
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
@@ -311,6 +336,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.3.1-dev": benchRules031,
 	"0.3.2-dev": benchRules032,
 	"0.3.3-dev": benchRules033,
+	"0.3.4-dev": benchRules034,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -327,6 +353,7 @@ var benchEngines = map[string]string{
 	"0.3.1-dev": "0.40.21",
 	"0.3.2-dev": "0.40.21",
 	"0.3.3-dev": "0.40.22",
+	"0.3.4-dev": "0.40.22",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
