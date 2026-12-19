@@ -80,8 +80,10 @@ trimmed.
 - Engine: Ollama only, the pinned version, one bench at a time on the machine. 0.3.2-dev runs on v0.40.21;
   0.3.3-dev is 0.3.2-dev's settings on v0.40.22, but with no request limit (owner, 2026-12-16). The server
   refuses a run whose engine is not its harness's.
-- Quiet gate: each run waits up to 10 minutes for other programs to use under 2.0 cores; a wait that runs out
-  flags the run as busy.
+- Quiet gate: each run waits up to 3 minutes for other programs to use under 2.0 cores for one full minute; a
+  wait that runs out flags the run as busy. Until 2026-12-18 the wait was 10 minutes (owner, 2026-12-18: on a
+  machine that stays busy the long wait cost ten minutes a run and the run was flagged anyway; gemma4:26b's
+  last 20 runs that evening waited 1 minute at most).
 
 A change to any of these is a new harness version and means re-running the board on it.
 
