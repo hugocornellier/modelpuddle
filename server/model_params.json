@@ -336,6 +336,17 @@
   "released_source": "https://huggingface.co/meta-models/Muse-Glimmer-30B (card: Model Release Date: August 2026; Hugging Face repo public Aug 10, 2026, first community discussions that day)"
  },
  {
+  "active_params": 27854794240,
+  "digest": "54f893a1da4ba12cf696ff51a7713349b412a093e942d0cd2827844932aaa37e",
+  "size_bytes": 15686273652,
+  "name": "muse-glimmer-1.5:30b",
+  "quantization_level": "Q4_K_S",
+  "total_params": 27854794240,
+  "source": "dense; Meta's own GGUF, hf.co/meta-models/Muse-Glimmer-1.5-30B-GGUF (Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf), text part only (count: the GGUF's parameter count, as for muse-glimmer:30b)",
+  "released": "2026-12-18",
+  "released_source": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B (card: Model Release Date: December 2026; Hugging Face release commit Dec 18, 2026)"
+ },
+ {
   "active_params": 3500000000,
   "digest": "",
   "size_bytes": 0,
