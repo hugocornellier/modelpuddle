@@ -98,6 +98,11 @@ func readChallenge(dir string) (challengeMeta, error) {
 				return m, fmt.Errorf("invalid context_window: %q", value)
 			}
 			m.ContextWindow = n
+		case "run_timeout_seconds":
+			// The CLI's own bound (challenge.Load); loadBenchPins reads the value for each run.
+			if value != "0" && value != "1200" && value != "1800" && value != "2400" {
+				return m, fmt.Errorf("invalid run_timeout_seconds: %q (must be 1200, 1800 or 2400)", value)
+			}
 		case "grade_tests":
 			if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
 				for _, p := range strings.Split(strings.Trim(value, "[]"), ",") {

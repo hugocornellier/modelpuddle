@@ -102,14 +102,14 @@ func TestBench034OrdersAfter033(t *testing.T) {
 	if !c.SummaryFirst || c.ThresholdPercent != 80 || c.RefreshPercent != 25 || c.RefreshCeilingPercent != 65 || benchRules033.Compaction.SummaryFirst || benchRules033.Compaction.ThresholdPercent != 90 {
 		t.Fatalf("0.3.4-dev compaction %+v", c)
 	}
-	if !versionLess("0.3.3-dev", "0.3.4-dev") || newestBenchHarness() != "0.3.4-dev" {
+	if !versionLess("0.3.3-dev", "0.3.4-dev") || newestBenchHarness() != "0.3.5-dev" {
 		t.Fatalf("order: newest %q", newestBenchHarness())
 	}
-	if rank := harnessRank("h"); !strings.Contains(rank, " WHEN '0.3.3-dev' THEN 10 WHEN '0.3.4-dev' THEN 11 ELSE 0 END)") {
+	if rank := harnessRank("h"); !strings.Contains(rank, " WHEN '0.3.3-dev' THEN 10 WHEN '0.3.4-dev' THEN 11 WHEN '0.3.5-dev' THEN 12 ELSE 0 END)") {
 		t.Fatalf("rank: %s", rank)
 	}
 	t.Cleanup(func() { benchFloor, benchFloorMode = "", "" })
-	if e := setBenchFloor("0.3.3-dev", "strict"); e != nil || floorHarnesses() != "('0.3.3-dev','0.3.4-dev')" {
+	if e := setBenchFloor("0.3.3-dev", "strict"); e != nil || floorHarnesses() != "('0.3.3-dev','0.3.4-dev','0.3.5-dev')" {
 		t.Fatalf("0.3.3-dev floor: %v %s", e, floorHarnesses())
 	}
 	b, err := os.ReadFile(filepath.Join("..", "cli", "internal", "harness", "configs", "0.3.4-dev.json"))

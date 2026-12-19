@@ -64,6 +64,7 @@ var harnessBases = map[string]harnessBase{
 	"0.3.2-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.3-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.4-dev": {16384, 2048, 30, 25, 400000, 120},
+	"0.3.5-dev": {65536, 2048, 30, 25, 1600000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -120,6 +121,27 @@ type benchRules struct {
 	// state the harness's repair wall_seconds (submitRepair). Older harnesses' CLIs wrote it
 	// too, but the server never checked it, so their uploads are taken as before.
 	RepairStartWall bool
+	// RunTimeoutOverrides, from harness 0.3.5-dev, gives some challenges, by id, a run limit
+	// of their own in place of RunTimeoutSeconds; a challenge's run_timeout_seconds in its
+	// published challenge.yaml comes before it (runLimit). Nil on older harnesses.
+	RunTimeoutOverrides map[string]int64
+}
+
+// runLimit is the run limit, in seconds, of a run of challenge id whose challenge.yaml sets
+// run_timeout_seconds to own (0 when it does not), computed like the CLI's
+// BenchRules.RunLimit: own, else the harness's entry for id, else RunTimeoutSeconds. A
+// harness without RunTimeoutOverrides (before 0.3.5-dev) always has RunTimeoutSeconds.
+func (r benchRules) runLimit(id string, own int64) int64 {
+	if r.RunTimeoutOverrides == nil {
+		return r.RunTimeoutSeconds
+	}
+	if own > 0 {
+		return own
+	}
+	if n, ok := r.RunTimeoutOverrides[id]; ok {
+		return n
+	}
+	return r.RunTimeoutSeconds
 }
 
 // thinkCap is the harness's reply cap with thinking on.
@@ -325,6 +347,17 @@ var benchRules034 = func() benchRules {
 	return r
 }()
 
+// benchRules035 are the rules of 0.3.5-dev: 0.3.4-dev's with a run limit of 40 minutes for
+// the four challenges that need longer (owner, 2026-12-19), and a challenge's own
+// run_timeout_seconds before that; every other run keeps 20 minutes. The harness also opens
+// with a 65,536-token window (harnessBases), so a challenge without context_window gets what
+// one with 65,536 got on 0.3.4-dev.
+var benchRules035 = func() benchRules {
+	r := benchRules034
+	r.RunTimeoutOverrides = map[string]int64{"dart-002": 2400, "decompile-003": 2400, "go-002": 2400, "go-003": 2400}
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
@@ -337,6 +370,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.3.2-dev": benchRules032,
 	"0.3.3-dev": benchRules033,
 	"0.3.4-dev": benchRules034,
+	"0.3.5-dev": benchRules035,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -354,6 +388,7 @@ var benchEngines = map[string]string{
 	"0.3.2-dev": "0.40.21",
 	"0.3.3-dev": "0.40.22",
 	"0.3.4-dev": "0.40.22",
+	"0.3.5-dev": "0.40.22",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as
@@ -364,6 +399,10 @@ type benchPins struct {
 	NumCtx           int64
 	NumPredict       int64
 	Caps             harnessBase
+	// ChallengeID and RunTimeoutSeconds (the published challenge.yaml's, 0 when absent) give
+	// the run limit on a harness with RunTimeoutOverrides (benchRules.runLimit).
+	ChallengeID       string
+	RunTimeoutSeconds int64
 }
 
 func loadBenchPins(c config, db *sql.DB, id, benchHarness string) (benchPins, error) {
@@ -376,27 +415,30 @@ func loadBenchPins(c config, db *sql.DB, id, benchHarness string) (benchPins, er
 	if e != nil {
 		return benchPins{}, fmt.Errorf("read published challenge.yaml: %w", e)
 	}
-	var maxRequests, maxReply int64
+	var maxRequests, maxReply, runTimeout int64
 	for _, line := range strings.Split(string(b), "\n") {
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
 		}
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if key != "max_requests_per_turn" && key != "max_reply_tokens" {
+		if key != "max_requests_per_turn" && key != "max_reply_tokens" && key != "run_timeout_seconds" {
 			continue
 		}
 		n, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || n < 0 {
 			return benchPins{}, fmt.Errorf("invalid %s in published challenge.yaml", key)
 		}
-		if key == "max_requests_per_turn" {
+		switch key {
+		case "max_requests_per_turn":
 			maxRequests = n
-		} else {
+		case "max_reply_tokens":
 			maxReply = n
+		default:
+			runTimeout = n
 		}
 	}
-	pins := benchPins{ChallengeHarness: harness}
+	pins := benchPins{ChallengeHarness: harness, ChallengeID: id, RunTimeoutSeconds: runTimeout}
 	base, ok := harnessBases[benchHarness]
 	if !ok {
 		return pins, nil
@@ -514,8 +556,11 @@ func validateBench(s score, pins benchPins) error {
 		TokenCount            string  `json:"token_count"`
 		ReplyCutThinkingChars int64   `json:"reply_cut_thinking_chars"`
 	}
-	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.NudgeThinkingCall != rules.NudgeThinkingCall || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || *reported.RunTimeoutSeconds != rules.RunTimeoutSeconds || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
+	if raw, ok := s.Start["bench_rules"]; !ok || json.Unmarshal(raw, &reported) != nil || reported.Nudge == nil || *reported.Nudge != rules.Nudge || reported.NudgeUntested != rules.NudgeUntested || reported.NudgeEdited != rules.NudgeEdited || reported.NudgeThinkingCall != rules.NudgeThinkingCall || reported.MaxNudges == nil || *reported.MaxNudges != rules.MaxNudges || reported.RunTimeoutSeconds == nil || reported.RequestTimeoutSeconds == nil || *reported.RequestTimeoutSeconds != rules.RequestTimeoutSeconds {
 		return fmt.Errorf("bench run: bench_rules do not match harness %s", s.Harness)
+	}
+	if want := rules.runLimit(pins.ChallengeID, pins.RunTimeoutSeconds); *reported.RunTimeoutSeconds != want {
+		return fmt.Errorf("bench run: bench_rules do not match harness %s: run_timeout_seconds %d, but %d for this challenge", s.Harness, *reported.RunTimeoutSeconds, want)
 	}
 	if reported.TokenCount != rules.TokenCount || reported.ReplyCutThinkingChars != rules.ReplyCutThinkingChars {
 		return fmt.Errorf("bench run: bench_rules token_count or reply_cut_thinking_chars do not match harness %s", s.Harness)
