@@ -24,8 +24,11 @@ type boardPager struct {
 	Sizes                           []boardPageSize
 }
 
-func boardPageURL(path string, page, per int) string {
+func boardPageURL(path string, page, per int, size int64) string {
 	q := url.Values{}
+	if size != 0 {
+		q.Set("size", strconv.FormatInt(size, 10))
+	}
 	if per != boardPageMin {
 		if per == 0 {
 			q.Set("per", "all")
@@ -63,6 +66,7 @@ func paginateBoard(rows []overallRow, path string, q url.Values) ([]overallRow, 
 			}
 		}
 	}
+	limit := modelSizeClass(q.Get("size")) // a size view's pages keep its size
 	size := per
 	if size == 0 {
 		size = total
@@ -82,17 +86,17 @@ func paginateBoard(rows []overallRow, path string, q url.Values) ([]overallRow, 
 	}
 	pg := &boardPager{Page: page, Pages: pages, Total: total, First: start + 1, Last: end}
 	if page > 1 {
-		pg.Prev = boardPageURL(path, page-1, per)
+		pg.Prev = boardPageURL(path, page-1, per, limit)
 	}
 	if page < pages {
-		pg.Next = boardPageURL(path, page+1, per)
+		pg.Next = boardPageURL(path, page+1, per, limit)
 	}
 	for _, s := range boardPageSizes {
 		label := strconv.Itoa(s)
 		if s == 0 {
 			label = "All"
 		}
-		pg.Sizes = append(pg.Sizes, boardPageSize{Label: label, URL: boardPageURL(path, 1, s), Current: s == per})
+		pg.Sizes = append(pg.Sizes, boardPageSize{Label: label, URL: boardPageURL(path, 1, s, limit), Current: s == per})
 	}
 	return out, pg
 }

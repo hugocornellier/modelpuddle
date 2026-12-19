@@ -271,6 +271,14 @@ func (a *app) fullBoard(w http.ResponseWriter, r *http.Request, which, title str
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
+	size := modelSizeClass(r.URL.Query().Get("size"))
+	if size != 0 {
+		if overall, unranked, e = a.sizeBoard(overall, unranked, size); e != nil {
+			fail(w, 500, "leaderboard unavailable")
+			return
+		}
+	}
+	overall["SizeTabs"], overall["SizeExplanation"] = boardSizeTabs(r.URL.Path, r.URL.Query(), size), sizeExplanation(size)
 	last := true
 	if rows, ok := overall["Rows"].([]overallRow); ok {
 		var pg *boardPager
