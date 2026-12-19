@@ -4,6 +4,7 @@ import (
 	"html"
 	"html/template"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +14,7 @@ var (
 	mdHeading  = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
 	mdCode     = regexp.MustCompile("`([^`]+)`")
 	mdBold     = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	mdStart    = regexp.MustCompile(`^\s*(\d+)[.)]\s`)
 )
 
 // modelMarkdown renders a model's message as a small, safe subset of Markdown: paragraphs,
@@ -74,6 +76,89 @@ func modelMarkdown(text string) template.HTML {
 		}
 	}
 	flush()
+	closeList()
+	return template.HTML(b.String())
+}
+
+// ticketMarkdown renders a challenge's ticket (its description.md) with the same safe subset
+// as modelMarkdown: everything is escaped first, and the only tags are the ones written here
+// (no raw HTML, no links). Tickets are written hard-wrapped, so the lines of a paragraph or of
+// a list item join with a space as Markdown joins them, a line right under a list item goes on
+// with that item, and a blank line between items keeps the list (and its numbering) going.
+func ticketMarkdown(text string) template.HTML {
+	var b strings.Builder
+	var para, item []string
+	list, gap := "", false
+	flushPara := func() {
+		if len(para) > 0 {
+			b.WriteString("<p>" + mdInline(strings.Join(para, " ")) + "</p>")
+			para = nil
+		}
+	}
+	flushItem := func() {
+		if item != nil {
+			b.WriteString("<li>" + mdInline(strings.Join(item, " ")) + "</li>")
+			item = nil
+		}
+	}
+	closeList := func() {
+		flushItem()
+		if list != "" {
+			b.WriteString("</" + list + ">")
+			list = ""
+		}
+	}
+	startItem := func(tag, line, body string) {
+		flushPara()
+		flushItem()
+		if list != tag {
+			closeList()
+			b.WriteString("<" + tag)
+			if m := mdStart.FindStringSubmatch(line); tag == "ol" && m != nil {
+				if n, e := strconv.Atoi(m[1]); e == nil && n != 1 {
+					b.WriteString(` start="` + strconv.Itoa(n) + `"`)
+				}
+			}
+			b.WriteString(">")
+			list = tag
+		}
+		item = []string{strings.TrimSpace(body)}
+	}
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "```"):
+			flushPara()
+			closeList()
+			var code []string
+			for i++; i < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[i]), "```"); i++ {
+				code = append(code, lines[i])
+			}
+			b.WriteString("<pre><code>" + html.EscapeString(strings.Join(code, "\n")) + "</code></pre>")
+		case trimmed == "":
+			flushPara()
+			flushItem()
+			gap = list != ""
+			continue
+		case mdBullet.MatchString(line):
+			startItem("ul", line, mdBullet.FindStringSubmatch(line)[1])
+		case mdNumbered.MatchString(line):
+			startItem("ol", line, mdNumbered.FindStringSubmatch(line)[1])
+		case mdHeading.MatchString(trimmed):
+			flushPara()
+			closeList()
+			b.WriteString("<h4>" + mdInline(mdHeading.FindStringSubmatch(trimmed)[1]) + "</h4>")
+		case item != nil && !gap:
+			item = append(item, trimmed)
+		default:
+			closeList()
+			para = append(para, trimmed)
+		}
+		gap = false
+	}
+	flushPara()
 	closeList()
 	return template.HTML(b.String())
 }

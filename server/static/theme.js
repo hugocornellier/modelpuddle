@@ -247,6 +247,7 @@
     syncLeaderboard();
     markScrollers();
     watchRuns();
+    initCodeDialog();
   }
 
   document.addEventListener("click", function (event) {
@@ -405,6 +406,79 @@
   // Never keep an open dialog in Turbo's page snapshot: back would show it inline.
   document.addEventListener("turbo:before-cache", function () {
     document.querySelectorAll("dialog.info-dialog[open]").forEach(function (dialog) { dialog.close(); });
+  });
+
+  // Codebase and details dialog (challenge_code.go): the button opens it as a modal, the tabs
+  // switch in place, and the address follows with replaceState (?view=details, ?view=code&file=)
+  // so it can be shared; closing puts the plain address back. Without JS all of them are links.
+  function codeDialogAddress(view, file) {
+    var url = new URL(location.href);
+    url.searchParams.delete("view");
+    url.searchParams.delete("file");
+    if (view) url.searchParams.set("view", view);
+    if (view === "code" && file) url.searchParams.set("file", file);
+    if (url.href !== location.href) history.replaceState(history.state, "", url.href);
+  }
+  function showCodeTab(dialog, view) {
+    dialog.querySelectorAll("[data-code-tab]").forEach(function (tab) {
+      if (tab.getAttribute("data-code-tab") === view) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    });
+    dialog.querySelectorAll("[data-code-panel]").forEach(function (panel) {
+      panel.classList.toggle("off", panel.getAttribute("data-code-panel") !== view);
+    });
+    var shown = dialog.querySelector("[data-code-file]");
+    if (location.pathname === dialog.getAttribute("data-path")) codeDialogAddress(view, shown && shown.getAttribute("data-code-file"));
+  }
+  function openCodeDialog(dialog, view) {
+    if (typeof dialog.showModal !== "function") return;
+    if (dialog.open && !dialog.matches(":modal")) dialog.close(); // rendered open by the server
+    if (!dialog.open) dialog.showModal();
+    showCodeTab(dialog, view);
+  }
+  function initCodeDialog() {
+    var dialog = document.getElementById("code-dialog");
+    var view = new URL(location.href).searchParams.get("view");
+    if (dialog && (view === "details" || view === "code")) openCodeDialog(dialog, view);
+  }
+  document.addEventListener("click", function (event) {
+    if (!event.target.closest) return;
+    var link = event.target.closest("a[data-code-open], a[data-code-tab], a[data-code-close], [data-code-files]");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    var dialog = document.getElementById("code-dialog");
+    if (!dialog || typeof dialog.showModal !== "function") return;
+    event.preventDefault();
+    if (link.hasAttribute("data-code-open")) openCodeDialog(dialog, "details");
+    else if (link.hasAttribute("data-code-tab")) showCodeTab(dialog, link.getAttribute("data-code-tab"));
+    else if (link.hasAttribute("data-code-close")) dialog.close();
+    else link.setAttribute("aria-expanded", link.parentNode.classList.toggle("open") ? "true" : "false");
+  });
+  document.addEventListener("close", function (event) {
+    var dialog = event.target;
+    if (dialog.id !== "code-dialog" || dialog.open) return;
+    if (location.pathname === dialog.getAttribute("data-path")) codeDialogAddress("", "");
+    var button = document.querySelector("a[data-code-open]");
+    if (button) button.focus();
+  }, true);
+  // A file chosen in the tree loads into the frame; the tree itself stays (data-turbo-permanent),
+  // so move its mark here, and on a phone fold it away to show the file.
+  document.addEventListener("turbo:frame-load", function (event) {
+    if (event.target.id !== "challenge-code") return;
+    var dialog = event.target.closest("dialog");
+    var shown = event.target.querySelector("[data-code-file]");
+    if (!dialog || !shown) return;
+    var file = shown.getAttribute("data-code-file");
+    event.target.querySelectorAll(".code-tree a[data-file]").forEach(function (link) {
+      if (link.getAttribute("data-file") === file) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    var side = event.target.querySelector(".code-side.open");
+    if (side) {
+      side.classList.remove("open");
+      side.querySelector("[data-code-files]").setAttribute("aria-expanded", "false");
+    }
+    var tab = dialog.querySelector('[data-code-tab="code"][aria-current]');
+    if (dialog.open && tab && location.pathname === dialog.getAttribute("data-path")) codeDialogAddress("code", file);
   });
 
   document.addEventListener("turbo:before-visit", closeSearch);

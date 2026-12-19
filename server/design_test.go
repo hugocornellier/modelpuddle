@@ -283,11 +283,18 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 	if intro < 0 || details < intro || board < details ||
 		!strings.Contains(page[intro:details], `<h1>Title</h1>`) ||
 		!strings.Contains(page[intro:details], `It should request it once per user.`) ||
-		!strings.Contains(page[details:board], `Challenge facts`) ||
-		!strings.Contains(page[details:board], `Play it`) ||
-		!strings.Contains(page[details:board], `This challenge never changes.`) ||
+		!strings.Contains(page[details:board], `>View Codebase and Details</a>`) ||
 		!strings.Contains(page[board:], `aria-label="Ranking"`) {
 		t.Fatal("challenge intro, board or details markup missing")
+	}
+	// The facts, the commands and the note now live in the "View Codebase and Details" dialog.
+	dialog := strings.Index(page, `<dialog class="info-dialog code-dialog"`)
+	dialogEnd := strings.Index(page, `</dialog>`)
+	if dialog < details || dialogEnd < dialog || board < dialogEnd ||
+		!strings.Contains(page[dialog:dialogEnd], `Challenge facts`) ||
+		!strings.Contains(page[dialog:dialogEnd], `Play it`) ||
+		!strings.Contains(page[dialog:dialogEnd], `This challenge never changes.`) {
+		t.Fatal("challenge facts, commands or note not in the dialog")
 	}
 	css, err := assets.ReadFile("static/style.css")
 	if err != nil {

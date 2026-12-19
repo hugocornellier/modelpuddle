@@ -305,6 +305,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "challenge unavailable")
 		return
 	}
+	ticket := description
 	description = normalizeDescription(description)
 	tags, e := loadChallengeTags(r.Context(), a.db, id)
 	if e != nil {
@@ -328,7 +329,23 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "FailSplit": split.String(), "Round": roundOf(id), "Cut": v2Config.Cut}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "FailSplit": split.String(), "Round": roundOf(id), "Cut": v2Config.Cut, "Ticket": ticket}
+	// The "View Codebase and Details" dialog (challenge_code.go); the board's own frame
+	// requests do not need it.
+	if r.Header.Get("Turbo-Frame") != "leaderboard" {
+		found, e := a.codeDialogState(r, id, data)
+		if e != nil {
+			fail(w, 500, "challenge unavailable")
+			return
+		}
+		if !found {
+			a.notFound(w, r)
+			return
+		}
+		if data["View"] == "code" {
+			w.Header().Set("X-Robots-Tag", "noindex")
+		}
+	}
 	// ?preset= or ?prompt= (the links from /bench and from a run's prompt) opens the challenge's
 	// Benchmark board for that preset and prompt version.
 	if r.URL.Query().Has("preset") || r.URL.Query().Has("prompt") {
