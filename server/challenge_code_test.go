@@ -69,6 +69,8 @@ func codeGet(t *testing.T, a *app, target, frame string) *httptest.ResponseRecor
 	return w
 }
 
+var codeSpan = regexp.MustCompile(`<span class="tk-[cskn]">|</span>`)
+
 var codeTreeFile = regexp.MustCompile(`data-file="([^"]*)"`)
 
 // The files of the fixture's workspace, in tree order: at each level folders first, then
@@ -123,7 +125,7 @@ func TestChallengeCodeRoute(t *testing.T) {
 	shown := body[strings.Index(body, `<pre class="code-text"><code>`)+len(`<pre class="code-text"><code>`) : strings.Index(body, `</code></pre>`)]
 	if w.Code != 200 || !strings.Contains(body, `<p class="code-note">This file is 312.5 KB. Only the first 256 KB are shown.</p>`) ||
 		!strings.Contains(body, `<small>32768 lines · 312.5 KB</small>`) ||
-		strings.Count(shown, "\n") != 32768 || len(strings.ReplaceAll(shown, "&#34;", `"`)) != codeViewLimit {
+		strings.Count(shown, "\n") != 32768 || len(html.UnescapeString(codeSpan.ReplaceAllString(shown, ""))) != codeViewLimit {
 		t.Fatalf("cut file: %d %d", strings.Count(shown, "\n"), len(shown))
 	}
 
