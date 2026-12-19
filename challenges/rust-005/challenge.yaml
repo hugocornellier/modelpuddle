@@ -1,0 +1,12 @@
+id: rust-005
+kind: rust
+status: draft
+title: Watering rota counts and durations are wrong
+difficulty: hard
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60
