@@ -38,6 +38,9 @@ import (
 // never less, than it needs; savings from dropped thinking are not counted at all. The
 // estimate, the stubbing and the rebuild around a summary are shared with work mode
 // (internal/compaction).
+//
+// From bench harness 0.3.4-dev (SummaryFirst) the summary comes first and the files the run
+// read or edited are sent again after it: see refresh.go.
 
 // compaction is the run's compaction rules, or nil when it has none: interactive runs and
 // bench harnesses before 0.3.2-dev, or a harness that does not enforce the window.
@@ -113,6 +116,9 @@ func (a *Agent) compact(ctx context.Context, trigger string, before, base int, f
 	for k, v := range fields {
 		event[k] = v
 	}
+	if r.SummaryFirst {
+		return a.compactSummaryFirst(ctx, r, base, target, rate, event, start)
+	}
 	est := base
 	step := "elide"
 	stubbed, thinking := a.elide(r, r.KeepToolResults, target, rate, &est)
@@ -171,12 +177,19 @@ func (a *Agent) summarize(ctx context.Context, r *harness.CompactionRules, targe
 		return false, event, nil
 	}
 	prompt := api.Message{Role: "user", Content: r.SummaryPrompt}
-	msgs := append(append([]api.Message{}, a.Messages[:tail]...), prompt)
 	sendEst := *est - compaction.TokensFor(compaction.NonThinkingBytes(a.Messages[tail:]), rate) + compaction.TokensFor(compaction.MessageBytes(prompt), rate)
+	if r.SummaryFirst {
+		// Summary first (refresh.go): only when the request has no room for its reply are the
+		// oldest tool results it sends stubbed, one at a time, until it has.
+		was := sendEst
+		event["prestubbed"] = compaction.StubOldest(a.Messages[task+1:tail], r, a.Config.NumCtx-r.SummaryReplyCap, rate, &sendEst)
+		*est -= was - sendEst
+	}
 	if sendEst+r.SummaryReplyCap > a.Config.NumCtx {
 		event["summary_failed"] = "no room"
 		return false, event, nil
 	}
+	msgs := append(append([]api.Message{}, a.Messages[:tail]...), prompt)
 	req, serialized, e := a.Client.SummaryRequest(msgs, r.SummaryReplyCap)
 	if e != nil {
 		return false, event, e

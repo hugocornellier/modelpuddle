@@ -108,6 +108,22 @@ func (r Runner) resolve(path string, allowEmpty bool) (string, error) {
 	}
 	return full, nil
 }
+
+// WorkspacePath is a file path as read_file and edit_file resolve it, made relative to the
+// workspace with slashes ("/workspace/src/./a.ts" is "src/a.ts"), or an error when they would
+// refuse it.
+func (r Runner) WorkspacePath(path string) (string, error) {
+	full, e := r.resolve(path, false)
+	if e != nil {
+		return "", e
+	}
+	rel, e := filepath.Rel(r.Workspace, full)
+	if e != nil {
+		return "", e
+	}
+	return filepath.ToSlash(rel), nil
+}
+
 func (r Runner) cap(name, s string) Result {
 	max := r.Config.ToolOutputByteCaps[name]
 	if max < 1 {

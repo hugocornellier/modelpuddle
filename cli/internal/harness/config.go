@@ -125,13 +125,37 @@ type CompactionRules struct {
 	// Notice is sent after a reply that filled the window was dropped to compact; {{window}}
 	// is the window ("64K").
 	Notice string `json:"notice"`
+	// SummaryFirst (bench harness 0.3.4-dev on) asks for the summary before any tool output
+	// is dropped, falls back to dropping tool output only when the summary fails, and then
+	// sends the current contents of the files the run read or edited (the refresh). Off, the
+	// fields below are absent.
+	SummaryFirst bool `json:"summary_first,omitempty"`
+	// RefreshPercent caps the refresh message, in tokens, at this percent of num_ctx.
+	RefreshPercent int `json:"refresh_percent,omitempty"`
+	// RefreshCeilingPercent caps the estimate after the refresh at this percent of num_ctx.
+	RefreshCeilingPercent int `json:"refresh_ceiling_percent,omitempty"`
+	// RefreshIntro opens the refresh message.
+	RefreshIntro string `json:"refresh_intro,omitempty"`
+	// RefreshOmitted names the files that did not fit; {{paths}} is their list.
+	RefreshOmitted string `json:"refresh_omitted,omitempty"`
+	// RefreshTests and RefreshTestsStale head the last run_tests output in the refresh, the
+	// stale one when a file was edited after that run.
+	RefreshTests      string `json:"refresh_tests,omitempty"`
+	RefreshTestsStale string `json:"refresh_tests_stale,omitempty"`
 }
 
-// CompactionBytes and CompactionWindow are the placeholders of CompactionRules' texts.
+// CompactionBytes, CompactionWindow and CompactionPaths are the placeholders of
+// CompactionRules' texts.
 const (
 	CompactionBytes  = "{{bytes}}"
 	CompactionWindow = "{{window}}"
+	CompactionPaths  = "{{paths}}"
 )
+
+// OmittedText is the refresh line that names the files left out of it.
+func (r CompactionRules) OmittedText(paths []string) string {
+	return strings.ReplaceAll(r.RefreshOmitted, CompactionPaths, strings.Join(paths, ", "))
+}
 
 // StubText is the stub for a dropped tool result of n bytes.
 func (r CompactionRules) StubText(n int) string {
@@ -159,11 +183,26 @@ func (r CompactionRules) NoticeText(numCtx int) string {
 }
 
 // validCompaction: no rules, or a threshold above the target, at least one kept result and
-// one compaction, a stub with its placeholder, a summary prompt, cap and intro, and a notice.
+// one compaction, a stub with its placeholder, a summary prompt, cap and intro, and a notice;
+// and valid refresh settings with summary_first, none without it.
 func validCompaction(r *CompactionRules) bool {
 	return r == nil || r.TargetPercent > 0 && r.ThresholdPercent > r.TargetPercent && r.ThresholdPercent < 100 &&
 		r.KeepToolResults >= 1 && r.MaxCompactions >= 1 && strings.Contains(r.Stub, CompactionBytes) &&
-		r.SummaryPrompt != "" && r.SummaryReplyCap > 0 && r.SummaryKeepReplies >= 1 && r.SummaryIntro != "" && r.Notice != ""
+		r.SummaryPrompt != "" && r.SummaryReplyCap > 0 && r.SummaryKeepReplies >= 1 && r.SummaryIntro != "" && r.Notice != "" &&
+		validRefresh(r)
+}
+
+// validRefresh: with summary_first, a refresh of 1 to 50 percent of the window, a ceiling
+// above the target and below the threshold and above the refresh itself, every text, and the
+// omitted line with its placeholder. Without it, no refresh setting at all.
+func validRefresh(r *CompactionRules) bool {
+	if !r.SummaryFirst {
+		return r.RefreshPercent == 0 && r.RefreshCeilingPercent == 0 && r.RefreshIntro == "" && r.RefreshOmitted == "" &&
+			r.RefreshTests == "" && r.RefreshTestsStale == ""
+	}
+	return r.RefreshPercent >= 1 && r.RefreshPercent <= 50 && r.RefreshCeilingPercent > r.TargetPercent &&
+		r.RefreshCeilingPercent < r.ThresholdPercent && r.RefreshCeilingPercent > r.RefreshPercent &&
+		r.RefreshIntro != "" && strings.Contains(r.RefreshOmitted, CompactionPaths) && r.RefreshTests != "" && r.RefreshTestsStale != ""
 }
 
 // RepeatFailureRules are the frozen texts of the repeated-failure notice. The server holds the
@@ -281,7 +320,10 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // (Compaction) instead of ending the run there.
 // 0.3.3-dev has 0.3.2-dev's settings unchanged; it marks the runs made on the managed engine
 // Ollama v0.40.22 (0.2.5-dev to 0.3.2-dev ran on v0.40.21), so a board can tell them apart.
-const BenchVersion = "0.3.3-dev"
+// 0.3.4-dev compacts at 80% instead of 90%, asks for the summary first (SummaryFirst) under
+// a fixed outline, drops tool output only when the summary fails, and then sends the
+// current contents of the files the run read or edited, on the same engine.
+const BenchVersion = "0.3.4-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {
@@ -292,7 +334,13 @@ type Preset struct {
 
 // ForBench loads the benchmark harness with a challenge's own overrides applied.
 func ForBench(o Overrides) (Config, error) {
-	c, e := ForChallenge(BenchVersion, o)
+	return ForBenchVersion(BenchVersion, o)
+}
+
+// ForBenchVersion is ForBench for an earlier bench harness, such as 0.3.3-dev, with the same
+// checks: tests use it to keep an older harness's behaviour pinned.
+func ForBenchVersion(version string, o Overrides) (Config, error) {
+	c, e := ForChallenge(version, o)
 	if e != nil {
 		return Config{}, e
 	}

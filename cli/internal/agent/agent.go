@@ -91,6 +91,9 @@ type Agent struct {
 	// reply was dropped), ctxBytes the bytes its request was built from, replyAt where the
 	// messages added after it start, and sentBytes the bytes of the request in flight.
 	ctxPrompt, ctxEval, ctxBytes, replyAt, sentBytes int
+	// refreshLog is what the file refresh after a summary-first compaction (harness 0.3.4-dev
+	// on, refresh.go) draws from.
+	refreshLog refreshLog
 }
 
 // Bench describes an autonomous benchmark run: the harness sends every message, so every
@@ -612,6 +615,7 @@ func (a *Agent) work(ctx context.Context) error {
 				a.Trace.Event("test.run", map[string]any{"summary": result.Test.String(), "passed": result.Test.Passed, "failed": result.Test.Failed, "total": result.Test.Total})
 			}
 			a.Messages = append(a.Messages, api.Message{Role: "tool", ToolName: call.Function.Name, ToolCallID: call.ID, Content: result.Output})
+			a.noteTool(call.Function.Name, call.ID, args, result, result.Output, e)
 			if a.OnTool != nil {
 				path, _ := args["path"].(string)
 				a.OnTool(call.Function.Name, path, result.Summary)

@@ -171,3 +171,38 @@ func SummaryTail(ms []api.Message, head, keepReplies int) int {
 func Rebuild(ms []api.Message, head, tail int, carrier api.Message) []api.Message {
 	return append(append(append([]api.Message{}, ms[:head+1]...), carrier), ms[tail:]...)
 }
+
+// StubOldest stubs tool results in ms, oldest first and one at a time, while est is over
+// limit, and lowers est by each stub's saving. Unlike Elide it drops no thinking and keeps no
+// recent results: it is how bench harness 0.3.4-dev makes room for a summary request before
+// anything else is dropped. It changes ms in place and reports how many results it stubbed.
+func StubOldest(ms []api.Message, r *harness.CompactionRules, limit int, rate float64, est *int) int {
+	stubbed := 0
+	for i := range ms {
+		if *est <= limit {
+			break
+		}
+		m := &ms[i]
+		if m.Role != "tool" || r.IsStub(m.Content) {
+			continue
+		}
+		stub := r.StubText(len(m.Content))
+		if len(stub) >= len(m.Content) {
+			continue
+		}
+		*est -= TokensFor(len(m.Content)-len(stub), rate)
+		m.Content = stub
+		stubbed++
+	}
+	return stubbed
+}
+
+// StubSaving is what stubbing a tool result of content saves at rate, in tokens: 0 when it
+// is already a stub or its stub would not be shorter.
+func StubSaving(r *harness.CompactionRules, content string, rate float64) int {
+	stub := r.StubText(len(content))
+	if r.IsStub(content) || len(stub) >= len(content) {
+		return 0
+	}
+	return TokensFor(len(content)-len(stub), rate)
+}

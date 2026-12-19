@@ -10,9 +10,6 @@ import (
 // version and that limit differ, so every other 0.3.2-dev rule (thinking cap, compaction, run
 // limit, repair round, prompts, presets) holds for it, and 0.3.2-dev itself is unchanged.
 func TestBench033KeepsBench032Settings(t *testing.T) {
-	if BenchVersion != "0.3.3-dev" {
-		t.Fatalf("bench version %s", BenchVersion)
-	}
 	was, err := Load("0.3.2-dev")
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +32,7 @@ func TestBench033KeepsBench032Settings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bench, err := ForBench(Overrides{})
+	bench, err := ForBenchVersion("0.3.3-dev", Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}

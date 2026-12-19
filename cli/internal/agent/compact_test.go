@@ -106,15 +106,21 @@ const readCall = `[{"function":{"name":"read_file","arguments":{"path":"src/api.
 // against a fake engine, with numCtx as the window the harness enforces.
 func benchAgent(t *testing.T, f *fakeEngine, numCtx int) *Agent {
 	t.Helper()
+	return benchAgentAt(t, f, numCtx, "0.3.3-dev")
+}
+
+// benchAgentAt is benchAgent on bench harness version.
+func benchAgentAt(t *testing.T, f *fakeEngine, numCtx int, version string) *Agent {
+	t.Helper()
 	c, err := challenge.Load("../../../challenges/abc-001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := harness.ForBench(c.Meta.HarnessOverrides())
+	cfg, err := harness.ForBenchVersion(version, c.Meta.HarnessOverrides())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Version != "0.3.3-dev" || cfg.Bench.Compaction == nil {
+	if cfg.Version != version || cfg.Bench.Compaction == nil {
 		t.Fatalf("bench harness %s has no compaction rules", cfg.Version)
 	}
 	f.t = t
@@ -275,7 +281,13 @@ func TestPromptTooLongCompactsOnce(t *testing.T) {
 // one token a byte and the conversation stands at before tokens. engine may be nil when no request is expected.
 func manualAgent(t *testing.T, n, size, numCtx, before int, f *fakeEngine) *Agent {
 	t.Helper()
-	cfg, err := harness.ForBench(harness.Overrides{})
+	return manualAgentAt(t, n, size, numCtx, before, f, "0.3.3-dev")
+}
+
+// manualAgentAt is manualAgent on bench harness version.
+func manualAgentAt(t *testing.T, n, size, numCtx, before int, f *fakeEngine, version string) *Agent {
+	t.Helper()
+	cfg, err := harness.ForBenchVersion(version, harness.Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
