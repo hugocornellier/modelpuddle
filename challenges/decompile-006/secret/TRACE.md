@@ -209,3 +209,13 @@ Harden-and-repeat was used once, as the brief allows. Result: an Opus-class read
 all three expert functions from the listing and crib in one careful pass. The difficulty for
 the board rests on the weaker models' reading of mulhw/srawi, addc/adde and the rlwimi
 masks, not on anything an Opus reader misses. See secret/dials/ for harder settings.
+
+## Gates (final form, 2026-12-18)
+
+- verify.sh 10 of 10 in a row on commit 428ae94's challenge files (run times 243, 210, 197,
+  200, 249, 227, 227, 205, 247, 308 s under shared machine load); every run "all checks passed".
+- Grade set for the solution: about 4 s (limit 10 s).
+- Size: readable 12,535 bytes (limit 15,000), largest file NOTES.md 4,857 (limit 6,000);
+  scripts/size-check.sh and bench-v2/tools/size-check.sh both pass.
+- challenge.yaml: status draft, difficulty very hard, harness_version 0.1.3-dev, context_window
+  65536, max_requests_per_turn 60.
