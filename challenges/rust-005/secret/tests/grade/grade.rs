@@ -19,6 +19,8 @@ fn parts(s: Result<Series, Error>) -> Result<(i64, i64, i64), Error> {
 #[test]
 fn count_slot_started_before_window() {
     assert_eq!(series(100, 50, 40).count(span(120, 121)), 1);
+    assert_eq!(series(0, 10, 4).count(span(3, 4)), 1);
+    assert_eq!(series(0, 10, 4).count(span(4, 10)), 0);
 }
 
 #[test]
@@ -41,6 +43,7 @@ fn duration_negative_without_unit() {
 #[test]
 fn series_width_equal_to_period() {
     assert!(Series::new(5, 10, 10).is_ok());
+    assert!(Series::new(5, 10, 0).is_err() && Series::new(5, 10, 11).is_err());
 }
 
 #[test]
@@ -64,6 +67,9 @@ fn duration_repeated_later_unit() {
 fn cancelled_with_unsorted_blackouts() {
     let r = Rota::new(vec![], vec![span(60, 65), span(40, 45), span(20, 25)]);
     assert!(r.cancelled(&span(21, 22)));
+    assert!(!r.cancelled(&span(15, 20)) && !r.cancelled(&span(25, 40)));
+    let n = Rota::new(vec![], vec![span(10, 20), span(0, 100)]);
+    assert!(n.cancelled(&span(5, 6)) && n.cancelled(&span(50, 51)));
 }
 
 #[test]
@@ -94,17 +100,21 @@ fn count_near_max() {
 fn rota_count_near_min() {
     let r = Rota::new(vec![series(MIN + 5, 10, 8)], vec![]);
     assert_eq!(r.count(span(MIN, MIN + 20)), 2);
+    let r = Rota::new(vec![series(MAX - 19, 10, 9)], vec![]);
+    assert_eq!(r.count(span(MAX - 1, MAX)), 1);
 }
 
 // H3: a part is digits only.
 #[test]
 fn duration_plus_sign() {
     assert_eq!(duration("+30m"), Err(Error::Invalid));
+    assert_eq!(duration("1hm"), Err(Error::Invalid));
 }
 
 #[test]
 fn duration_sign_inside() {
     assert_eq!(duration("1h-30m"), Err(Error::Invalid));
+    assert_eq!(duration("\u{663}s"), Err(Error::Invalid));
 }
 
 // E1: a slot that overlaps two blackouts is cancelled once.
@@ -118,6 +128,9 @@ fn rota_count_touching_blackouts() {
 fn rota_count_two_blackouts_in_one_slot() {
     let r = Rota::new(vec![series(0, 10, 5)], vec![span(11, 12), span(13, 14)]);
     assert_eq!(r.count(span(0, 30)), 2);
+    let one = |b: Vec<Span>, w: Span| Rota::new(vec![series(0, 10, 5)], b).count(w);
+    assert_eq!((one(vec![span(25, 40)], span(0, 30)), one(vec![span(5, 10)], span(0, 10))), (3, 1));
+    assert_eq!((one(vec![], span(5, 10)), one(vec![span(12, 13)], span(0, 30))), (0, 2));
 }
 
 // E2: agenda order, ties and slots before a blackout.
@@ -139,6 +152,7 @@ fn equal_single_slot_series() {
 fn equal_series_with_huge_periods() {
     assert!(series(-10, MAX, 12) == series(-10, MAX - 1, 12));
     assert!(series(0, MAX, 1) != series(0, MAX - 1, 1));
+    assert!(series(-4, MAX, 5) != series(-3, MAX, 5));
 }
 
 // Guards for code that is right as it is.
