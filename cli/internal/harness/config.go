@@ -332,7 +332,10 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // so a challenge without context_window gets what one with 65,536 got on 0.3.4-dev) and
 // gives some challenges a run limit of their own (RunTimeoutOverrides, and a challenge's
 // run_timeout_seconds), on the same engine.
-const BenchVersion = "0.3.5-dev"
+// 0.3.6-dev has 0.3.5-dev's settings unchanged but one more run limit table entry: ruby-001,
+// the medium challenge, gets 1800 s (the 20/30/40 minute rule: 20 for very easy and easy,
+// 30 for medium, 40 for hard and very hard), on the same engine.
+const BenchVersion = "0.3.6-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

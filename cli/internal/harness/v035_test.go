@@ -20,14 +20,14 @@ func TestBench034ConfigIsFrozen(t *testing.T) {
 	}
 }
 
-// 0.3.5-dev is the bench harness; its config file is 0.3.4-dev's with only the version, the
-// window (num_ctx and max_total_tokens, scaled together) and the run limit table changed.
+// 0.3.5-dev's config file is 0.3.4-dev's with only the version, the window (num_ctx and
+// max_total_tokens, scaled together) and the run limit table changed.
 func TestBench035ChangesOnlyWindowAndRunLimits(t *testing.T) {
-	c, err := ForBench(Overrides{})
+	c, err := ForBenchVersion("0.3.5-dev", Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if BenchVersion != "0.3.5-dev" || c.Version != "0.3.5-dev" || c.NumCtx != 65536 || c.Caps.MaxTotalTokens != 1600000 || c.Bench.RunTimeoutSeconds != 1200 {
+	if c.Version != "0.3.5-dev" || c.NumCtx != 65536 || c.Caps.MaxTotalTokens != 1600000 || c.Bench.RunTimeoutSeconds != 1200 {
 		t.Fatalf("bench harness %s: num_ctx %d, max_total_tokens %d, run limit %d", c.Version, c.NumCtx, c.Caps.MaxTotalTokens, c.Bench.RunTimeoutSeconds)
 	}
 	raw := func(v string) map[string]any {
@@ -82,7 +82,7 @@ func TestBench035At64KEqualsBench034At64K(t *testing.T) {
 	}
 	want := fields(old)
 	for name, o := range map[string]Overrides{"context_window 65536": {ContextWindow: 65536, ID: "webdev-001"}, "no context_window": {ID: "webdev-001"}} {
-		c, err := ForBench(o)
+		c, err := ForBenchVersion("0.3.5-dev", o)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,8 +108,9 @@ func TestBench035At64KEqualsBench034At64K(t *testing.T) {
 }
 
 // The run limit of a 0.3.5-dev run: the challenge's own run_timeout_seconds, else the
-// harness table's entry for its id (2400 for the four long challenges), else 1200. A
-// 0.3.4-dev run keeps 1200 whatever the challenge says.
+// harness table's entry for its id (2400 for the four long challenges), else 1200, so
+// ruby-001 has 1200 (its 1800 comes with 0.3.6-dev). A 0.3.4-dev run keeps 1200 whatever
+// the challenge says.
 func TestBench035RunLimitPerChallenge(t *testing.T) {
 	for _, tc := range []struct {
 		version string
@@ -123,6 +124,7 @@ func TestBench035RunLimitPerChallenge(t *testing.T) {
 		{"0.3.5-dev", "go-002", 0, 2400},
 		{"0.3.5-dev", "go-001", 0, 1200},
 		{"0.3.5-dev", "webdev-001", 0, 1200},
+		{"0.3.5-dev", "ruby-001", 0, 1200},
 		{"0.3.5-dev", "", 0, 1200},
 		{"0.3.5-dev", "go-001", 1800, 1800},
 		{"0.3.5-dev", "go-001", 2400, 2400},
