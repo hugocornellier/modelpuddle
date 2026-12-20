@@ -411,6 +411,17 @@
   "released_source": "https://huggingface.co/nvidia/Nemotron-Cascade-2-30B-A3B (card: Release Date Mar 19, 2026)"
  },
  {
+  "active_params": 3000000000,
+  "digest": "",
+  "size_bytes": 0,
+  "name": "nemotron-cascade-3:30b",
+  "quantization_level": "Q4_K_M",
+  "total_params": 31577937344,
+  "source": "MoE; card: an open 30B Mixture-of-Experts (MoE) model with 3B activated parameters https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B (total: the card's 31,577,937,344, the repo's safetensors count); GGUF hf.co/mradermacher/Nemotron-Labs-Cascade-3-30B-A3B-GGUF (Q4_K_M)",
+  "released": "2026-12-18",
+  "released_source": "https://research.nvidia.com/labs/nemotron/nemotron-cascade-3/ (NVIDIA blog: Published: December 18, 2026; Hugging Face repo nvidia/Nemotron-Labs-Cascade-3-30B-A3B created Dec 18, 2026)"
+ },
+ {
   "active_params": 3305213952,
   "digest": "d8b269ad5c7c7144ce104b83ce93bc3efb85e0f74e01be6be5f5d6f7ca90b60f",
   "size_bytes": 18593967008,
