@@ -65,6 +65,7 @@ var harnessBases = map[string]harnessBase{
 	"0.3.3-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.4-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.5-dev": {65536, 2048, 30, 25, 1600000, 120},
+	"0.3.6-dev": {65536, 2048, 30, 25, 1600000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -358,6 +359,16 @@ var benchRules035 = func() benchRules {
 	return r
 }()
 
+// benchRules036 are the rules of 0.3.6-dev: 0.3.5-dev's with 30 minutes for ruby-001, the
+// medium challenge, under the 20/30/40 minute rule (owner, 2026-12-20): very easy and easy
+// challenges 20 minutes, medium 30, hard and very hard 40. Which challenge gets what is fixed
+// in this table when the harness lands; a 0.3.5-dev run of ruby-001 keeps 20 minutes.
+var benchRules036 = func() benchRules {
+	r := benchRules035
+	r.RunTimeoutOverrides = map[string]int64{"dart-002": 2400, "decompile-003": 2400, "go-002": 2400, "go-003": 2400, "ruby-001": 1800}
+	return r
+}()
+
 var benchHarnesses = map[string]benchRules{
 	"0.2.0-dev": benchRules020,
 	"0.2.1-dev": benchRules020,
@@ -371,6 +382,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.3.3-dev": benchRules033,
 	"0.3.4-dev": benchRules034,
 	"0.3.5-dev": benchRules035,
+	"0.3.6-dev": benchRules036,
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -389,6 +401,7 @@ var benchEngines = map[string]string{
 	"0.3.3-dev": "0.40.22",
 	"0.3.4-dev": "0.40.22",
 	"0.3.5-dev": "0.40.22",
+	"0.3.6-dev": "0.40.22",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as

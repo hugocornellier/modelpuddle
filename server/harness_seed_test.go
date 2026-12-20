@@ -294,7 +294,7 @@ func TestV2FloorSettingIsChecked(t *testing.T) {
 	if e := setV2Floor("0.2.4-dev"); e != nil || v2Floor != "0.2.4-dev" {
 		t.Fatalf("0.2.4-dev: %v %q", e, v2Floor)
 	}
-	if got := harnessCounted("r"); got != " AND (r.challenge_id IN ('q-001') OR r.harness_version IN ('0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev','0.3.3-dev','0.3.4-dev','0.3.5-dev'))" {
+	if got := harnessCounted("r"); got != " AND (r.challenge_id IN ('q-001') OR r.harness_version IN ('0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev','0.3.3-dev','0.3.4-dev','0.3.5-dev','0.3.6-dev'))" {
 		t.Fatalf("condition: %s", got)
 	}
 }

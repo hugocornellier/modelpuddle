@@ -75,14 +75,14 @@ func TestBench035IsBench034WithWindowAndRunLimits(t *testing.T) {
 	if err := json.Unmarshal(b, &cfg); err != nil || cfg.Bench.RunTimeoutSeconds != 1200 || !reflect.DeepEqual(cfg.Bench.RunTimeoutOverrides, benchRules035.RunTimeoutOverrides) {
 		t.Fatalf("CLI 0.3.5-dev run limits %+v (%v), want the server's %v", cfg.Bench, err, benchRules035.RunTimeoutOverrides)
 	}
-	if newestBenchHarness() != "0.3.5-dev" {
-		t.Fatalf("newest %q", newestBenchHarness())
+	if !versionLess("0.3.4-dev", "0.3.5-dev") || !versionLess("0.3.5-dev", newestBenchHarness()) {
+		t.Fatalf("order: newest %q", newestBenchHarness())
 	}
 	for _, tc := range []struct {
 		id   string
 		own  int64
 		want int64
-	}{{"decompile-003", 0, 2400}, {"go-003", 0, 2400}, {"dart-002", 0, 2400}, {"go-002", 0, 2400}, {"go-001", 0, 1200}, {"decompile-003", 1800, 1800}, {"go-001", 1800, 1800}} {
+	}{{"decompile-003", 0, 2400}, {"go-003", 0, 2400}, {"dart-002", 0, 2400}, {"go-002", 0, 2400}, {"go-001", 0, 1200}, {"ruby-001", 0, 1200}, {"decompile-003", 1800, 1800}, {"go-001", 1800, 1800}} {
 		if got := benchRules035.runLimit(tc.id, tc.own); got != tc.want {
 			t.Errorf("0.3.5-dev %s own %d: %d, want %d", tc.id, tc.own, got, tc.want)
 		}
@@ -100,8 +100,10 @@ func TestBench035RunLimitAndWindowAreChecked(t *testing.T) {
 	publishPlain(t, env, "go-001", "")
 	publishPlain(t, env, "go-003", "run_timeout_seconds: 1800\n")
 	publishPlain(t, env, "webdev-001", "")
+	publishPlain(t, env, "ruby-001", "")
 	patch := []byte(fixPatch)
 	env.bench(env.alice, on035(benchOpts{challenge: "decompile-003"}, 2400))
+	env.bench(env.alice, on035(benchOpts{challenge: "ruby-001"}, 1200))
 	env.bench(env.alice, on035(benchOpts{challenge: "go-001"}, 1200))
 	env.bench(env.alice, on035(benchOpts{challenge: "go-003"}, 1800))
 	env.bench(env.alice, on035(benchOpts{challenge: "webdev-001"}, 1200))
@@ -122,6 +124,7 @@ func TestBench035RunLimitAndWindowAreChecked(t *testing.T) {
 		{"0.3.5-dev decompile-003 at 1200", on035(benchOpts{challenge: "decompile-003"}, 1200), "run_timeout_seconds 1200, but 2400 for this challenge"},
 		{"0.3.5-dev go-001 at 2400", on035(benchOpts{challenge: "go-001"}, 2400), "run_timeout_seconds 2400, but 1200 for this challenge"},
 		{"0.3.5-dev go-003 (own 1800) at 2400", on035(benchOpts{challenge: "go-003"}, 2400), "run_timeout_seconds 2400, but 1800 for this challenge"},
+		{"0.3.5-dev ruby-001 at 1800", on035(benchOpts{challenge: "ruby-001"}, 1800), "run_timeout_seconds 1800, but 1200 for this challenge"},
 		{"0.3.5-dev webdev-001 at 16384", on035(benchOpts{challenge: "webdev-001", start: old16K}, 1200), "num_ctx 16384"},
 		{"0.3.4-dev decompile-003 at 2400", on034(benchOpts{challenge: "decompile-003", start: with34(2400)}), "run_timeout_seconds 2400, but 1200 for this challenge"},
 		{"0.3.4-dev go-003 (own 1800) at 1800", on034(benchOpts{challenge: "go-003", start: with34(1800)}), "run_timeout_seconds 1800, but 1200 for this challenge"},
