@@ -4,7 +4,7 @@ The standing rules for challenges, runs and the Score. Every one of them is a de
 of the decision is given with each. When a rule changes, change this file in the same commit or the same day.
 The running log with the evidence behind each decision is `bench-v2/PLAN.md` in the owner's local notes.
 
-Last updated: 2026-12-19.
+Last updated: 2026-12-20.
 
 ## 1. What "hard" means (2026-12-13, changed 2026-12-16)
 
@@ -58,10 +58,16 @@ rust-001 stays as it is, 2.7 KB over (owner, 2026-12-15). It is judged on how th
 Open: the lockfiles (traces show models list them but do not open them). The owner decides whether they get
 trimmed.
 
-## 3. Run limits: bench harness 0.3.2-dev (2026-12-14), 0.3.3-dev (2026-12-16), 0.3.4-dev (2026-12-18) and 0.3.5-dev (2026-12-19)
+## 3. Run limits: bench harness 0.3.2-dev (2026-12-14), 0.3.3-dev (2026-12-16), 0.3.4-dev (2026-12-18), 0.3.5-dev (2026-12-19) and 0.3.6-dev (2026-12-20)
 
-- Run: 1,200 s (20 minutes; the owner's minimum), and from 0.3.5-dev 2,400 s (40 minutes) for decompile-003,
-  go-003, dart-002 and go-002. Repair round: 600 s. One request: no limit of its own from
+- Run: by difficulty, the 20/30/40 minute rule (owner's yes, 2026-12-20): very easy and easy challenges 1,200 s
+  (20 minutes, strict; the owner's minimum), medium 1,800 s (30 minutes), hard and very hard 2,400 s (40
+  minutes). Which challenge gets which limit is fixed in the harness's table (`run_timeout_overrides`) when that
+  harness version lands: 0.3.6-dev gives ruby-001 (medium) 1,800 s and decompile-003, go-003, dart-002 and go-002
+  (hard) 2,400 s, and every other challenge 1,200 s; 0.3.5-dev had only the four at 2,400 s. Difficulty labels can
+  shift later with results, but the table changes only with a new harness version and the owner's yes. A new
+  medium challenge sets `run_timeout_seconds: 1800` in its challenge.yaml, and a new hard or very hard one
+  `run_timeout_seconds: 2400`, so it needs no table entry. Repair round: 600 s. One request: no limit of its own from
   0.3.3-dev (owner, 2026-12-16); only the run limit and the repair round's end a run. 0.3.2-dev had 800 s a
   request, which cut a model that was still writing its reply (on 2026-12-15 it cut one with about 370 s of its
   20 minutes left). Other harnesses use one budget for the whole run. No idle or first-token limit replaces it:
@@ -83,6 +89,11 @@ trimmed.
   which webdev-001 ran at, since it sets no `context_window`), with the token cap scaled to match
   (1,600,000), so a challenge with no `context_window` runs exactly as one with 65,536 did on 0.3.4-dev. Earlier
   runs keep the window they ran with, and the model page shows each run's.
+- 0.3.6-dev (2026-12-20, owner's yes to the 20/30/40 minute rule): 0.3.5-dev's settings on v0.40.22 with one
+  more entry in the run limit table, ruby-001 at 1,800 s (30 minutes), the one medium challenge on the board.
+  Everything else (the 64K window, the token cap, the 2,400 s of the four hard challenges, the 1,200 s of the
+  rest, the repair round's 600 s) is 0.3.5-dev's. A 0.3.5-dev run of ruby-001 keeps its 1,200 s, and the server
+  checks each run against its own harness's table.
 - Reply cap: 32,768 tokens (it was 8,192, which cut long thinkers off in the middle of a reply).
 - Compaction: when the conversation reaches 90% of the window, its older part is replaced by the model's own
   summary, down to about 50%, at most 4 times per run. A run no longer just ends when the window fills.
@@ -104,7 +115,8 @@ trimmed.
 - Engine: Ollama only, the pinned version, one bench at a time on the machine. 0.3.2-dev runs on v0.40.21;
   0.3.3-dev is 0.3.2-dev's settings on v0.40.22, but with no request limit (owner, 2026-12-16). 0.3.4-dev is
   0.3.3-dev's settings on v0.40.22 with the new compaction (2026-12-18), and 0.3.5-dev is 0.3.4-dev's on v0.40.22
-  with the run limits and window above (2026-12-19). The server
+  with the run limits and window above (2026-12-19), and 0.3.6-dev is 0.3.5-dev's on v0.40.22 with ruby-001 at
+  1,800 s (2026-12-20). The server
   refuses a run whose engine is not its harness's.
 - Quiet gate: each run waits up to 3 minutes for other programs to use under 2.0 cores for one full minute; a
   wait that runs out flags the run as busy. Until 2026-12-18 the wait was 10 minutes (owner, 2026-12-18: on a
