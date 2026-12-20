@@ -412,8 +412,8 @@
  },
  {
   "active_params": 3000000000,
-  "digest": "",
-  "size_bytes": 0,
+  "digest": "a7baacb7e04f0be9e708de38d10e817621ec8bb4367e30b52d4c88ef080ef4ff",
+  "size_bytes": 24515138859,
   "name": "nemotron-cascade-3:30b",
   "quantization_level": "Q4_K_M",
   "total_params": 31577937344,
