@@ -329,7 +329,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "FailSplit": split.String(), "Round": roundOf(id), "Cut": v2Config.Cut, "Ticket": ticket}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "DescriptionHTML": descriptionHTML(ticket), "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "FailSplit": split.String(), "Round": roundOf(id), "Cut": v2Config.Cut, "Ticket": ticket}
 	// The "View Codebase and Details" dialog (challenge_code.go); the board's own frame
 	// requests do not need it.
 	if r.Header.Get("Turbo-Frame") != "leaderboard" {

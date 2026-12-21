@@ -154,8 +154,9 @@ func TestDescriptionCodeSpans(t *testing.T) {
 			t.Errorf("codeSpans(%q) = %q, want %q", in, got, want)
 		}
 	}
-	// Every published description: only dart-002 has code spans, and the rest show the same
-	// text as before.
+	// Every published description that the page shows as plain text (descriptionHTML; the ones
+	// with headings, lists or bold go through ticketMarkdown instead): only dart-002 has code
+	// spans, and the rest show the same text as before.
 	paths, e := filepath.Glob("../challenges/*/description.md")
 	if e != nil || len(paths) < 15 {
 		t.Fatalf("descriptions: %v %d", e, len(paths))
@@ -165,6 +166,9 @@ func TestDescriptionCodeSpans(t *testing.T) {
 		b, e := os.ReadFile(p)
 		if e != nil {
 			t.Fatal(e)
+		}
+		if hasTicketMarks(string(b)) {
+			continue
 		}
 		d := normalizeDescription(string(b))
 		got := string(codeSpans(d))
