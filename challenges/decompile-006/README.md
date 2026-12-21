@@ -2,8 +2,9 @@
 
 "Battery monitor": seven small, independent helpers from a battery monitor's firmware, over one
 28-byte state struct and a 16-bit sample buffer (536-byte image, 134 instructions, largest
-function 29). Difficulty very hard: two easy functions (decompile-003 level), two medium
-(decompile-004's hardest) and three expert functions in which two or three idioms interact.
+function 29). Difficulty hard (built as very hard, labeled hard from the 40 minute pilot): two
+easy functions (decompile-003 level), two medium (decompile-004's hardest) and three expert
+functions in which two or three idioms interact.
 Listing only: there are no decompiler drafts. Built on 2026-12-18 from a copy of
 decompile-003 (runner and tools unchanged). Source: secret/source/bmu.c (MIT, ours, written
 for this challenge).
@@ -70,7 +71,10 @@ Ghidra step: the challenge ships no draft C.
   scripts/run-tests.sh and scripts/grade-run.sh are byte-identical copies.
 - The admin selftest picks the first sorted invalid fix, 01-tag-cell-low-byte, which fails both
   public and hidden (checkInvalidTranslation requires that).
-- difficulty is very hard (the server's label "very-hard"); confirm it from pilot data.
+- difficulty is hard (the server's label "hard"), from the 40 minute pilot of 2026-12-21 (3 seeds
+  each at a 2,400 s limit: muse-glimmer-1.5:30b 3/3, all after the repair round; qwen4:35b-a3b
+  2/3; gemma4:31b 0/3 at 18, 21 and 23 of 30). run_timeout_seconds: 2400 (40 minutes, the
+  20/30/40 minute rule for hard challenges).
 
 ## Originality
 

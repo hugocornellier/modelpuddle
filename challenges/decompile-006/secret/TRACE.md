@@ -218,4 +218,5 @@ masks, not on anything an Opus reader misses. See secret/dials/ for harder setti
 - Size: readable 12,535 bytes (limit 15,000), largest file NOTES.md 4,857 (limit 6,000);
   scripts/size-check.sh and bench-v2/tools/size-check.sh both pass.
 - challenge.yaml: status draft, difficulty very hard, harness_version 0.1.3-dev, context_window
-  65536, max_requests_per_turn 60.
+  65536, max_requests_per_turn 60. Changed 2026-12-21 for the board: difficulty hard (from the
+  40 minute pilot) and run_timeout_seconds 2400; nothing a model sees changed.

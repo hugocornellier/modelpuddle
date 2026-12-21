@@ -4,7 +4,7 @@ The standing rules for challenges, runs and the Score. Every one of them is a de
 of the decision is given with each. When a rule changes, change this file in the same commit or the same day.
 The running log with the evidence behind each decision is `bench-v2/PLAN.md` in the owner's local notes.
 
-Last updated: 2026-12-20.
+Last updated: 2026-12-21.
 
 ## 1. What "hard" means (2026-12-13, changed 2026-12-16)
 
@@ -50,6 +50,7 @@ Measured 2026-12-15 (bytes, lockfiles left out, with the lockfile in brackets wh
 | rust-001 | 56,716 | no, 2,716 bytes over; kept, see below |
 | webdev-003 | 75,473 (+ 76,646 package-lock.json) | no |
 | decompile-003 | about 10,000 | yes |
+| decompile-006 | 11,580 | yes |
 
 rust-001 stays as it is, 2.7 KB over (owner, 2026-12-15). It is judged on how the other models do on it in the
 0.3.2-dev re-run: if they mostly end on time rather than on wrong fixes, it goes the way of the webdev three
@@ -67,7 +68,7 @@ trimmed.
   (hard) 2,400 s, and every other challenge 1,200 s; 0.3.5-dev had only the four at 2,400 s. Difficulty labels can
   shift later with results, but the table changes only with a new harness version and the owner's yes. A new
   medium challenge sets `run_timeout_seconds: 1800` in its challenge.yaml, and a new hard or very hard one
-  `run_timeout_seconds: 2400`, so it needs no table entry. Repair round: 600 s. One request: no limit of its own from
+  `run_timeout_seconds: 2400`, so it needs no table entry (decompile-006, hard, from 2026-12-21). Repair round: 600 s. One request: no limit of its own from
   0.3.3-dev (owner, 2026-12-16); only the run limit and the repair round's end a run. 0.3.2-dev had 800 s a
   request, which cut a model that was still writing its reply (on 2026-12-15 it cut one with about 370 s of its
   20 minutes left). Other harnesses use one budget for the whole run. No idle or first-token limit replaces it:
@@ -222,6 +223,11 @@ Out, still published, runs kept:
 - webdev-003, webdev-004, webdev-005 (2026-12-15): the one model that ran them (mid-board, 3 seeds each) ended
   8 of 9 runs on the time limit and handed in no wrong fix, so they failed section 1 and the gate of section 5
   as those stood then. webdev-003 is also over the size cap. Not run any more.
+
+Built for the board, not in the Score (2026-12-21): decompile-006 (hard, 40 minute limit). Its 40 minute pilot:
+muse-glimmer-1.5:30b 3 of 3 (all after the repair round), qwen4:35b-a3b 2 of 3, gemma4:31b 0 of 3 (18, 21 and 23
+of its 30 hidden tests, all at the limit), so not all three solve it 3 of 3 as they do decompile-003. It joins
+the Extra list on the owner's yes (section 6).
 
 Built, waiting for the pilot gate on 0.3.2-dev: decompile-005, python-006, go-006, dart-006.
 
