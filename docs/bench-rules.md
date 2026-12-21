@@ -51,6 +51,7 @@ Measured 2026-12-15 (bytes, lockfiles left out, with the lockfile in brackets wh
 | webdev-003 | 75,473 (+ 76,646 package-lock.json) | no |
 | decompile-003 | about 10,000 | yes |
 | decompile-006 | 11,580 | yes |
+| rust-005 | 10,908 (+ 148 Cargo.lock) | yes |
 
 rust-001 stays as it is, 2.7 KB over (owner, 2026-12-15). It is judged on how the other models do on it in the
 0.3.2-dev re-run: if they mostly end on time rather than on wrong fixes, it goes the way of the webdev three
@@ -68,7 +69,7 @@ trimmed.
   (hard) 2,400 s, and every other challenge 1,200 s; 0.3.5-dev had only the four at 2,400 s. Difficulty labels can
   shift later with results, but the table changes only with a new harness version and the owner's yes. A new
   medium challenge sets `run_timeout_seconds: 1800` in its challenge.yaml, and a new hard or very hard one
-  `run_timeout_seconds: 2400`, so it needs no table entry (decompile-006, hard, from 2026-12-21). Repair round: 600 s. One request: no limit of its own from
+  `run_timeout_seconds: 2400`, so it needs no table entry (decompile-006 and rust-005, both hard, from 2026-12-21). Repair round: 600 s. One request: no limit of its own from
   0.3.3-dev (owner, 2026-12-16); only the run limit and the repair round's end a run. 0.3.2-dev had 800 s a
   request, which cut a model that was still writing its reply (on 2026-12-15 it cut one with about 370 s of its
   20 minutes left). Other harnesses use one budget for the whole run. No idle or first-token limit replaces it:
@@ -228,6 +229,13 @@ Built for the board, not in the Score (2026-12-21): decompile-006 (hard, 40 minu
 muse-glimmer-1.5:30b 3 of 3 (all after the repair round), qwen4:35b-a3b 2 of 3, gemma4:31b 0 of 3 (18, 21 and 23
 of its 30 hidden tests, all at the limit), so not all three solve it 3 of 3 as they do decompile-003. It joins
 the Extra list on the owner's yes (section 6).
+
+Built for the board, not in the Score (2026-12-21): rust-005 (hard, 40 minute limit). Built as very hard; its 40
+minute pilot (2026-12-20 to 21, three seeds each): muse-glimmer-1.5:30b solved 2 of 2 graded runs on the first try
+(33 and 40 minutes; its third run ended on an engine error and was not graded), qwen4:35b-a3b 1 of 3 (after the
+repair round; the others 5 and 19 of its 28 hidden tests), gemma4:31b 0 of 3 (20, 17 and 13 of 28). One model
+solves it, so the pilot did not confirm very hard, and the owner put it on the site as hard on 2026-12-21. It
+joins the Extra list once every ranked model has its 3 runs (section 6).
 
 Built, waiting for the pilot gate on 0.3.2-dev: decompile-005, python-006, go-006, dart-006.
 

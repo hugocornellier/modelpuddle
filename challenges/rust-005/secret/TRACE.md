@@ -291,3 +291,11 @@ function in isolation does not produce; the Opus readers of the first
 version reasoned about rule pairs, so they may still find it. Not yet
 measured: the lead runs the cold read and the full-tools check on this
 revision.
+
+## Pilot and board label (2026-12-21)
+
+40 minute pilot, 2026-12-20 to 21, three seeds each: muse-glimmer-1.5:30b solved 2 of 2
+graded runs on the first try (33 and 40 minutes; the third ended on an engine error and was
+not graded), qwen4:35b-a3b 1 of 3 (after the repair round; the others 5 and 19 of 28 hidden),
+gemma4:31b 0 of 3 (20, 17 and 13 of 28). challenge.yaml changed for the board: difficulty stays
+hard, run_timeout_seconds 2400 added; nothing a model sees changed.

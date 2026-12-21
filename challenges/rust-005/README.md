@@ -1,7 +1,9 @@
 # Maintainer notes
 
 Graded challenge of the `rust` kind, built as "very hard" (the server and tools
-accept only easy, medium and hard, so `challenge.yaml` says `hard`). Only
+accepted only easy, medium and hard then, so `challenge.yaml` says `hard`).
+Labeled hard for the board on 2026-12-21 from the 40 minute pilot (see
+"Board label" below). Only
 `repo/src/` is editable. The crate `rota` is edition 2024, std only, with no
 dependencies, no build script and a minimal `Cargo.lock`. `Cargo.toml` turns on
 overflow checks in both profiles, so debug and release behave the same. The
@@ -116,3 +118,15 @@ on the first invalid fix.
   defect, and a Haiku worker with the full tools scored 22/24 in five
   minutes (missed only E3). Revision 2 is not yet cold-read (see
   `secret/TRACE.md`).
+
+## Board label
+
+- difficulty is hard (the server's label "hard"), from the 40 minute pilot of
+  2026-12-20 to 21 (3 seeds each at a 2,400 s limit): muse-glimmer-1.5:30b
+  solved 2 of 2 graded runs on the first try (33 and 40 minutes; its third run
+  ended on an engine error and was not graded), qwen4:35b-a3b 1 of 3 (after the
+  repair round; the others 5 and 19 of 28 hidden), gemma4:31b 0 of 3 (20, 17
+  and 13 of 28). Built as very hard; one model solves it, so the owner put it
+  on the site as hard on 2026-12-21.
+- run_timeout_seconds: 2400 (40 minutes, the 20/30/40 minute rule for hard
+  challenges). Nothing a model sees changed.
