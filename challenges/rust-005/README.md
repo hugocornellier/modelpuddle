@@ -116,8 +116,9 @@ on the first invalid fix.
   checks the counts; names in `secret/TRACE.md`).
 - h. Cold read: on the first version, two fresh Opus reads found every
   defect, and a Haiku worker with the full tools scored 22/24 in five
-  minutes (missed only E3). Revision 2 is not yet cold-read (see
-  `secret/TRACE.md`).
+  minutes (missed only E3). On revision 2 (2026-12-18) a fresh Opus read,
+  reading only, scored 28/28 and a Haiku worker with the full tools 25/28
+  (see `secret/TRACE.md`).
 
 ## Board label
 

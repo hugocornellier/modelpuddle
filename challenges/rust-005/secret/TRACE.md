@@ -59,8 +59,8 @@ Hidden test names are in `tests/grade/grade.rs` unless marked `wide.rs`.
 - Fix size: E1 is 7 changed lines, E2 is 2, E3 is 9, E4 is 9, E5 is 10.
   The brief asks 8 to 25 per expert fix; E1 and E2 are under it.
 - Criterion e (not spotted cold): failed in the first version, see the cold
-  reads and the full-tools run; revision 2 not yet cold-read (the lead runs
-  it).
+  reads and the full-tools run; revision 2 measured on 2026-12-18 (see the
+  end of the revision 2 notes): Opus reading only 28/28, Haiku 25/28.
 
 ## Cold reads (gate h)
 
@@ -288,9 +288,12 @@ E1 and E2 were found by a Haiku reader in the first version and are only a
 little harder now. E3 and the single-slot E5 test are the strongest. E4
 needs a sequence (a constructed list, then a call), which reading each
 function in isolation does not produce; the Opus readers of the first
-version reasoned about rule pairs, so they may still find it. Not yet
-measured: the lead runs the cold read and the full-tools check on this
-revision.
+version reasoned about rule pairs, so they may still find it.
+Measured by the lead on 2026-12-18: a fresh Opus read (reading only, no
+build, about 3 minutes) scored 28/28, so the task is fair from the text
+alone; a Haiku worker with the full tools and one public test run scored
+25/28 (missed equal_series_with_huge_periods, equal_single_slot_series
+and hash_single_slot_series).
 
 ## Pilot and board label (2026-12-21)
 
