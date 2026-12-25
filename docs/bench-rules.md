@@ -4,7 +4,7 @@ The standing rules for challenges, runs and the Score. Every one of them is a de
 of the decision is given with each. When a rule changes, change this file in the same commit or the same day.
 The running log with the evidence behind each decision is `bench-v2/PLAN.md` in the owner's local notes.
 
-Last updated: 2026-12-21.
+Last updated: 2026-12-25.
 
 ## 1. What "hard" means (2026-12-13, changed 2026-12-16)
 
@@ -173,12 +173,15 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
   Until then its runs upload and show on the challenge page but stay out of the Score. Why: on 2026-12-15 one
   model was the only one with counted runs on three extra challenges and fell from 4th to 9th for about 12
   minutes.
+  Exception (owner, 2026-12-25): decompile-006 and rust-005 joined while three ranked models still had to run them;
+  those three keep their Score over the other challenges until their 3 runs are in.
 - Within the counted challenges, scores update as runs arrive; there is no hold (2026-12-15). When a model has
   run the same seed of the same challenge on a newer harness, the newer run replaces the older one, seed by
   seed. Models not yet re-run keep their older scores.
 - Settings on the server (2026-12-15): `PUDDLE_BENCH_MIN_HARNESS=0.3.1-dev` (strict),
   `PUDDLE_V2_MIN_HARNESS=0.3.1-dev`, no `PUDDLE_BENCH_MAX_HARNESS`, `PUDDLE_V2_EXTRA=rust-001`; from 2026-12-16 also
-  `PUDDLE_BENCH_MAX_SEED=3` and `PUDDLE_BENCH_TIME_ALL_SEEDS=1`.
+  `PUDDLE_BENCH_MAX_SEED=3` and `PUDDLE_BENCH_TIME_ALL_SEEDS=1`; from 2026-12-25
+  `PUDDLE_V2_EXTRA=rust-001,go-002,go-003,dart-002,decompile-003,ruby-001,decompile-006,rust-005`.
 - Partial credit for failed runs (owner, 2026-12-16): a solved run counts 1, or 0.75 when solved after the repair
   round, as before. A graded run that did not solve its task counts 0.5 x (h - b) / (t - b), and never below 0:
   h is the hidden tests its final patch passes, t the hidden total, and b the hidden tests the challenge's
@@ -204,7 +207,7 @@ Passing the gate makes a challenge a candidate only. The owner picks what goes o
 In:
 - Qualifying: dart-001, decompile-001, flutter-001, go-001, python-001, sql-001, webdev-001.
 - v2: flutter-002, python-002, sql-002.
-- Extra: rust-001, go-002, go-003, dart-002, decompile-003, ruby-001.
+- Extra: rust-001, go-002, go-003, dart-002, decompile-003, ruby-001, decompile-006, rust-005.
   go-002, go-003 and dart-002 came back on 2026-12-16 (owner's yes after a before and after preview): they went
   out on 2026-12-14 because most runs ended on the time limit, which counted 0 and made them an unfair
   comparison. With partial credit (section 6) those runs count for the hidden tests they pass, so the runs
@@ -219,23 +222,25 @@ In:
   none, and most failed runs are wrong fixes, not time endings. The twelfth model's runs on it were made at
   another reasoning effort level than the one its row is scored at, so it does not count for that model until
   its 3 runs at that level are in (queued the same day).
+  decompile-006 and rust-005 came in on 2026-12-25 (owner's decision, the exception in section 6), which took a
+  full set of counted runs from 48 to 54 per model (18 challenges, 3 seeds each). Their pilots are below.
 
 Out, still published, runs kept:
 - webdev-003, webdev-004, webdev-005 (2026-12-15): the one model that ran them (mid-board, 3 seeds each) ended
   8 of 9 runs on the time limit and handed in no wrong fix, so they failed section 1 and the gate of section 5
   as those stood then. webdev-003 is also over the size cap. Not run any more.
 
-Built for the board, not in the Score (2026-12-21): decompile-006 (hard, 40 minute limit). Its 40 minute pilot:
+Built for the board (2026-12-21), in the Score since 2026-12-25: decompile-006 (hard, 40 minute limit). Its 40 minute pilot:
 muse-glimmer-1.5:30b 3 of 3 (all after the repair round), qwen4:35b-a3b 2 of 3, gemma4:31b 0 of 3 (18, 21 and 23
-of its 30 hidden tests, all at the limit), so not all three solve it 3 of 3 as they do decompile-003. It joins
-the Extra list on the owner's yes (section 6).
+of its 30 hidden tests, all at the limit), so not all three solve it 3 of 3 as they do decompile-003. It
+joined the Extra list on 2026-12-25 (section 6).
 
-Built for the board, not in the Score (2026-12-21): rust-005 (hard, 40 minute limit). Built as very hard; its 40
+Built for the board (2026-12-21), in the Score since 2026-12-25: rust-005 (hard, 40 minute limit). Built as very hard; its 40
 minute pilot (2026-12-20 to 21, three seeds each): muse-glimmer-1.5:30b solved 2 of 2 graded runs on the first try
 (33 and 40 minutes; its third run ended on an engine error and was not graded), qwen4:35b-a3b 1 of 3 (after the
 repair round; the others 5 and 19 of its 28 hidden tests), gemma4:31b 0 of 3 (20, 17 and 13 of 28). One model
 solves it, so the pilot did not confirm very hard, and the owner put it on the site as hard on 2026-12-21. It
-joins the Extra list once every ranked model has its 3 runs (section 6).
+joined the Extra list on 2026-12-25 (section 6).
 
 Built, waiting for the pilot gate on 0.3.2-dev: decompile-005, python-006, go-006, dart-006.
 
