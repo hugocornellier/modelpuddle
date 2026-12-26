@@ -568,7 +568,13 @@ func (r *rounds) notes(asked string) map[string]any {
 			which = boardV2
 		}
 	}
-	return map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "Complete": r.Complete, "Live": r.Live, "New": r.New, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2)}
+	// The extra challenges count in the Score too, so they are v2 challenges and new ones here;
+	// a model's Score counts each only from overallMinRuns runs, which the note says.
+	extra := 0
+	if r.New > 0 {
+		extra = len(r.Extra)
+	}
+	return map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "Complete": r.Complete, "Live": r.Live, "New": r.New + extra, "Extra": extra, "MinRuns": overallMinRuns, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2) + extra}
 }
 
 // roundOf is the round a challenge belongs to, as the challenge lists mark it: boardQualifying,

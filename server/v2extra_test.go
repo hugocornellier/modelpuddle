@@ -118,3 +118,62 @@ func TestV2ExtraChallengesCountOnceRun(t *testing.T) {
 		}
 	}
 }
+
+// The texts count the published extra challenges: they are v2 challenges the Score counts. A
+// configured extra that is not published (x-003) is in no count, and before v2 has started none
+// is. beta has not run them and is still ranked, so no text may say every ranked model ran
+// every challenge.
+func TestV2TextsCountExtraChallenges(t *testing.T) {
+	env := newRoundsEnv(t, "q-001", "q-002", "x-001", "x-002")
+	v2Rounds(t, "q-001,q-002", "q-001,q-002,n-001", "7")
+	if e := setV2Extra("x-001,x-002,x-003"); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { setV2Extra(""); setV2Running("") })
+	env.each("alpha", 3, 3, "q-001", "q-002", "x-001", "x-002")
+	env.each("beta", 3, 3, "q-001", "q-002")
+	if note := boardNote(env.get("/leaderboard/qualifying")); note != "Ranked on the qualifying round: 2 challenges. The top 7 go on to v2. Main leaderboard · v2 board" {
+		t.Fatalf("qualifying note before n-001 is published: %q", note)
+	}
+
+	env.publish("n-001")
+	env.each("alpha", 3, 3, "n-001")
+	env.each("beta", 2, 3, "n-001")
+	page := env.get("/leaderboard/v2")
+	sameLines(t, "/leaderboard/v2", boardLines(t, page), "1 alpha", "2 beta")
+	if note := boardNote(page); note != "Ranked on v2: 5 challenges, the 2 qualifying ones and 3 new. Only the top 7 of the qualifying round run the new ones. A challenge added later counts in a model's Score once it has 3 graded runs on it." {
+		t.Fatalf("v2 note: %q", note)
+	}
+	if note := boardNote(env.get("/leaderboard/qualifying")); !strings.Contains(note, "The top 7 go on to v2, which adds 3 new challenges.") {
+		t.Fatalf("qualifying note: %q", note)
+	}
+
+	about := env.get("/about")
+	for _, want := range []string{
+		"without 3 graded runs on every v2 challenge yet, not counting the ones added later, is marked",
+		"lists only the models with complete v2 results. Until then it ranks the qualifying round. Complete v2 results do not need the challenges added later, so a ranked model may not have finished all of those yet: it is ranked on the ones it has finished.",
+		`at least 3 graded runs on every v2 challenge, not counting the ones <a href="#rounds">added later</a>, so the model is placed`,
+	} {
+		if !strings.Contains(about, want) {
+			t.Errorf("/about lacks %q", want)
+		}
+	}
+	if strings.Contains(about, "every model on it ran every challenge") {
+		t.Error("/about still says every ranked model ran every challenge")
+	}
+	setV2Running("gamma")
+	if !strings.Contains(env.get("/about"), `lists only the models with complete v2 results, plus any model still being benchmarked, marked <a href="#live">live</a>. Until then`) {
+		t.Error("/about must name the live rows when the setting is on")
+	}
+
+	// /bench counts the extras a model's Score counts: alpha's two setups cover 4 and 1 of its 5.
+	if _, e := env.db.Exec("UPDATE runs SET inference_ms=60000,inference_source='measured',machine_quiet=1,active_params=1000000000,model_digest=CASE challenge_id WHEN 'q-001' THEN 'other' ELSE model_digest END WHERE model_name='alpha'"); e != nil {
+		t.Fatal(e)
+	}
+	bench := env.get("/bench")
+	for _, want := range []string{"this setup ran 4 of 5 challenges", "this setup ran 1 of 5 challenges", "median quiet solved run, over 4 of 5 challenges", "median solved run, over 4 of 5 challenges"} {
+		if !strings.Contains(bench, want) {
+			t.Errorf("/bench lacks %q", want)
+		}
+	}
+}

@@ -1444,7 +1444,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 		x.ScoreText, x.Provisional, x.ranked = score.ScoreText, score.Provisional, score.Provisional == ""
 		x.ProvisionalDetail = score.ProvisionalDetail
 		if x.Challenges < score.Covered { // another row of the model covers the rest
-			x.RowCoverage = fmt.Sprintf("this setup ran %d of %d challenges", x.Challenges, len(in.Challenges))
+			x.RowCoverage = fmt.Sprintf("this setup ran %d of %d challenges", x.Challenges, score.Total)
 		}
 		x.shown, x.order, x.hidden, x.speed, x.time = score.Shown, score.order, score.HiddenShare, score.SpeedShown, score.TimeShown
 		x.SpeedText, x.ComputeText = score.SpeedText, score.ComputeText
@@ -1456,7 +1456,7 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 			x.typicalCompute, x.ComputeChallenges = flops, n
 			x.TypicalCompute = formatComputeShort(flops)
 		}
-		x.BoardChallenges = len(in.Challenges)
+		x.BoardChallenges = score.Total // with the extra challenges its Score counts
 		if ms, n := typicalTime(g.ms); n > 0 {
 			x.TypicalTime, x.TimeChallenges = formatTypical(ms), n
 		}
