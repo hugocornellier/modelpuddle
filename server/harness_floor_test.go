@@ -36,10 +36,10 @@ func TestHarnessFloorSettingIsChecked(t *testing.T) {
 	if e := setBenchFloor("0.2.2-dev", ""); e != nil || benchFloorMode != "strict" {
 		t.Fatalf("default mode: %v %q", e, benchFloorMode)
 	}
-	if got := floorHarnesses(); got != "('0.2.2-dev','0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev','0.3.3-dev','0.3.4-dev','0.3.5-dev','0.3.6-dev')" {
+	if got := floorHarnesses(); got != "('0.2.2-dev','0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev','0.3.3-dev','0.3.4-dev','0.3.5-dev','0.3.6-dev','0.3.7-dev')" {
 		t.Fatalf("harnesses at the floor: %s", got)
 	}
-	if e := setBenchFloor("0.2.3-dev", "switch"); e != nil || floorHarnesses() != "('0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev','0.3.3-dev','0.3.4-dev','0.3.5-dev','0.3.6-dev')" {
+	if e := setBenchFloor("0.2.3-dev", "switch"); e != nil || floorHarnesses() != "('0.2.3-dev','0.2.4-dev','0.2.5-dev','0.3.0-dev','0.3.1-dev','0.3.2-dev','0.3.3-dev','0.3.4-dev','0.3.5-dev','0.3.6-dev','0.3.7-dev')" {
 		t.Fatalf("0.2.3-dev floor: %v %s", e, floorHarnesses())
 	}
 	if e := setBenchFloor("", ""); e != nil || harnessCounted("r") != "" {

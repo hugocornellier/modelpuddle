@@ -335,7 +335,9 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // 0.3.6-dev has 0.3.5-dev's settings unchanged but one more run limit table entry: ruby-001,
 // the medium challenge, gets 1800 s (the 20/30/40 minute rule: 20 for very easy and easy,
 // 30 for medium, 40 for hard and very hard), on the same engine.
-const BenchVersion = "0.3.6-dev"
+// 0.3.7-dev has 0.3.6-dev's settings unchanged and marks the fixed test time limit: run_tests
+// ends at command_timeout_seconds even when a process the tests started keeps running.
+const BenchVersion = "0.3.7-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

@@ -610,6 +610,19 @@ func Normalize(b []byte) (TestSummary, error) {
 	sort.Slice(s.Failures, func(i, j int) bool { return s.Failures[i].Title < s.Failures[j].Title })
 	return s, nil
 }
+
+// testPipeGrace is how long RunTests waits for the test output to close once the time limit
+// has passed or the script has ended.
+const testPipeGrace = 2 * time.Second
+
+func killTestGroup(cmd *exec.Cmd) error {
+	err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
+}
+
 func (r Runner) RunTests(ctx context.Context) (TestSummary, error) {
 	loader, e := loaderFS.ReadFile("vitest-loader.mjs")
 	if e != nil {
@@ -638,11 +651,20 @@ func (r Runner) RunTests(ctx context.Context) (TestSummary, error) {
 	outCap := r.Config.ToolOutputByteCaps["run_tests"]
 	stdout, stderr := &cappedBuffer{max: outCap}, &cappedBuffer{max: outCap}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	// The time limit kills the whole process group, not only the script: a process the tests
+	// started keeps the output pipes open, and Run waits for those. testPipeGrace bounds that
+	// wait for a process that left the group, or that outlives a script that ended by itself.
+	// Whatever is left of the group is killed either way.
+	cmd.Cancel = func() error { return killTestGroup(cmd) }
+	cmd.WaitDelay = testPipeGrace
 	e = cmd.Run()
+	if cmd.Process != nil {
+		_ = killTestGroup(cmd)
+	}
+	if errors.Is(e, exec.ErrWaitDelay) {
+		e = nil // the script itself ended with status 0
+	}
 	if runCtx.Err() != nil {
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
 		return TestSummary{}, Kinded(KindTimeout, fmt.Errorf("test runner timeout: %w", runCtx.Err()))
 	}
 	if e != nil {
