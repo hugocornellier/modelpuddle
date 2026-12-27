@@ -1,0 +1,16 @@
+[package]
+name = "tavern-conf"
+version = "0.4.2"
+edition = "2024"
+publish = false
+description = "Config loader for the Tavern dedicated game server host"
+
+[lib]
+name = "tavern_conf"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tavern-check"
+path = "src/main.rs"
+
+[dependencies]
