@@ -16,7 +16,7 @@
 | 7 | [muse-glimmer:30b](https://modelpuddle.com/model/muse-glimmer:30b) | 77.97 | 43/54 | 5 m 42 s | 643 TFLOP | 16.6 GB |
 | 8 | [gemma4:26b](https://modelpuddle.com/model/gemma4:26b) | 75.72 | 41/54 | 2 m 16 s | 111 TFLOP | 29.9 GB |
 | 9 | [flint:40b](https://modelpuddle.com/model/flint:40b) | 73.97 | 40/54 | 2 m 24 s | 113 TFLOP | 31.9 GB |
-| 10 | [KAT-Coder-V2.5-Dev](https://modelpuddle.com/model/hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M) | 70.24 | 36/52 | 52.7 s | 58 TFLOP | 22.8 GB |
+| 10 | [qwen3.6:27b](https://modelpuddle.com/model/qwen3.6:27b) | 69.10 | 40/54 | 1 m 45 s | 465 TFLOP | 34.9 GB |
 
 Top 10, copied from the site automatically. [Full leaderboard](https://modelpuddle.com/leaderboard)
 <!-- leaderboard:end -->
