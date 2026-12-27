@@ -1,5 +1,3 @@
-<p align="center"><img src="server/static/logo.svg" alt="" width="72"></p>
-
 # ModelPuddle
 
 **A benchmark for coding models that run on your own computer.** Each model gets a small repo with a real bug and has to fix it alone. Hidden tests decide whether it did. Live results: **[modelpuddle.com](https://modelpuddle.com)**
