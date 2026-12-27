@@ -1,0 +1,22 @@
+#!/bin/bash
+# Review-only fake `docker` for a LOCAL dev grader (never production). `build`, `info` and `rm`
+# succeed; `run` executes the grader's own script directly on the Mac against the published copy
+# in $PUDDLE_DATA_DIR/challenges/<id>/repo, with node_modules linked from the repo checkout.
+# Put this directory first on the dev GRADER's PATH only (the website never gets docker).
+# It swaps the script's `rm -rf tests` for an equivalent `mv` (owner rule: no rm -rf).
+set -u
+: "${PUDDLE_DATA_DIR:?PUDDLE_DATA_DIR must be set (the dev grader passes its own)}"
+case "$1" in build|info|rm) exit 0 ;; run) ;; *) echo "fake docker: unsupported $1" >&2; exit 1 ;; esac
+args=("$@"); src=""; script=""; image=""
+for ((i=0; i<${#args[@]}; i++)); do
+  if [ "${args[$i]}" = "--mount" ]; then src=$(printf '%s' "${args[$((i+1))]}" | sed -n 's/.*src=\([^,]*\),dst=.*/\1/p'); fi
+  if [ "${args[$i]}" = "sh" ] && [ "${args[$((i+1))]}" = "-c" ]; then image=${args[$((i-1))]}; script=${args[$((i+2))]}; break; fi
+done
+id=${image#modelpuddle-challenge-}; id=${id%%:*}
+[ -n "$src" ] && [ -n "$script" ] && [ -n "$id" ] || { echo "fake docker: could not parse run args" >&2; exit 1; }
+W=$(mktemp -d "${TMPDIR:-/tmp}/fakedocker.XXXXXX")
+mkdir "$W/repo"
+cp -R "$PUDDLE_DATA_DIR/challenges/$id/repo/." "$W/repo/"
+ln -s "$HOME/modelpuddle/challenges/$id/repo/node_modules" "$W/repo/node_modules"
+script=$(printf '%s' "$script" | sed 's/^    rm -rf tests$/    if [ -e tests ]; then mv tests "tests.old.$set_name"; fi/')
+cd "$W/repo" && exec sh -c "$script" grader "$src"

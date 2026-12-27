@@ -1,0 +1,16 @@
+id: abc-002
+status: draft
+title: Keep book search results current
+difficulty: easy
+description: description.md
+node_version: 22.20.0
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.1-dev
+featured_model: qwen3:4b-instruct
+caps:
+  max_turns: TBD
+  max_tokens: TBD
+  wall_clock_seconds: TBD
+  command_timeout_seconds: TBD

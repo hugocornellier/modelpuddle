@@ -1,0 +1,17 @@
+; ==== soc_scale @ 0x10000178 size 64
+0x10000178: srwi     r5, r3, 0x1f
+0x1000017c: add      r5, r5, r3
+0x10000180: srawi    r3, r3, 0x1f
+0x10000184: lis      r4, 0x38e3
+0x10000188: xori     r3, r3, 0x12
+0x1000018c: add      r3, r5, r3
+0x10000190: ori      r4, r4, 0x8e39
+0x10000194: mulhw    r3, r3, r4
+0x10000198: srawi    r3, r3, 3
+0x1000019c: cmpwi    r3, -0xc8
+0x100001a0: bgt      0x100001a8
+0x100001a4: li       r3, -0xc8
+0x100001a8: cmpwi    r3, 0x3e8
+0x100001ac: bltlr    
+0x100001b0: li       r3, 0x3e8
+0x100001b4: blr

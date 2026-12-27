@@ -1,0 +1,13 @@
+{
+  "numPassedTests": 0,
+  "numFailedTests": 0,
+  "numTotalTests": 0,
+  "numFailedTestSuites": 1,
+  "testResults": [
+    {
+      "name": "/unpredictable/temp/tests/one-request.test.tsx",
+      "message": "Transform failed with 2 errors:\n at /unpredictable/temp/src/useProfile.ts:6:9",
+      "assertionResults": []
+    }
+  ]
+}

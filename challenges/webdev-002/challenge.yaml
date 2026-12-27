@@ -1,0 +1,13 @@
+id: webdev-002
+kind: webdev
+status: draft
+title: Formulas show wrong results after edits
+difficulty: medium
+description: description.md
+node_version: 22.20.0
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60

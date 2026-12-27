@@ -1,0 +1,7 @@
+name: daybook
+publish_to: none
+environment:
+  sdk: '>=3.13.7 <3.14.0'
+dependencies:
+  flutter_test:
+    sdk: flutter

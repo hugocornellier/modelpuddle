@@ -1,0 +1,12 @@
+id: go-001
+kind: go
+status: draft
+title: Page 2 repeats the last item
+difficulty: very easy
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60

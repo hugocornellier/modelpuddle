@@ -1,0 +1,6 @@
+address	size	name
+0x10000000	20	meter_reset
+0x10000014	52	meter_add
+0x10000048	24	meter_remaining
+0x10000060	12	meter_is_full
+0x1000006c	44	meter_level

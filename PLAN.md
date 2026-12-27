@@ -91,7 +91,7 @@ Same code everywhere; only configuration differs.
 |---|---|---|
 | Server | Go with hot reload (`air` + `templ generate --watch`) | Built Go binary under systemd, Caddy in front |
 | Database | Its own SQLite file, deletable any time | Its own SQLite file, backed up nightly |
-| Accounts | Seeded fakes (alice, bob, carol) with fixed dev tokens | Real accounts only, created by an admin command |
+| Accounts | Seeded fakes (alice, bob, carol) plus a dev-only login shortcut | Real accounts only, via Sign in with Google |
 | Challenges | Drafts, overwritable | Publishing **is** the release: immutable, hash-checked |
 | Grader | Runs tests directly (only you submit) | Docker, then gVisor |
 
@@ -123,8 +123,8 @@ Rules:
 
 1. **The challenge.** An immutable package: repo snapshot (single commit, no git history),
    problem description, public tests (visible, run by the agent), grade tests (server only),
-   reference fix (private), pinned harness config, pinned Node version and lockfile, and a
-   featured model.
+   reference fix (private), pinned harness config, pinned Node version and lockfile.
+   Challenges are model-agnostic (no featured model since 2026-09-23; see section 15).
 2. **The CLI (`puddle`).** The chat loop: you type, the model responds and calls tools, the
    CLI executes them, repeat.
 3. **The model.** Any OpenAI-compatible local runtime. Ollama is supported first.
@@ -133,7 +133,8 @@ Rules:
 5. **The server.** Receives the trace and final patch, grades the patch in a sandbox, stores
    the result.
 6. **The leaderboard.** One per challenge, split by model.
-7. **Accounts.** Hand-issued tokens in M0.
+7. **Accounts.** Sign in with Google on the website; the CLI connects to your account with
+   `puddle login` (browser flow, like Claude Code or GitHub's `gh`).
 
 ```
 you type -> model responds -> tools run -> public tests -> repeat
@@ -207,9 +208,10 @@ the trace records them.**
 ## 7. Leaderboard
 
 - One board per challenge, **filtered by model** (different models count tokens differently).
-- **Featured model:** each challenge names one model and quant as its headline board. Other
-  models sit under tabs. This keeps the main board full instead of splitting into many
-  near-empty tables.
+- **No featured model** (owner's call, 2026-09-23): challenges are model-agnostic and nothing
+  suggests a preferred model. The board defaults to **All models** (each player's best run
+  across models, with the model on each row) and can be filtered to one model. The
+  `featured_model` key stays in the frozen challenge format but is ignored.
 - **One row per player:** their best run. All their other runs stay viewable on their profile.
 - Sort: tokens used, then human turns, then submission time.
 - Each row: player, model + quant + digest (self-reported), tokens (with breakdown), turns,
@@ -307,6 +309,8 @@ impossible. (Measuring an actual solve rate honestly takes ~100 runs; not needed
 - [ ] Create the private remote once the `modelpuddle` GitHub name is claimed
 - [ ] Check existing employment and contract terms for IP-assignment or outside-activity
       clauses
+- [x] Google Cloud: OAuth client for Sign in with Google (2026-09-22; secret on the server,
+      see `ops/SERVER.md` Secrets)
 - [x] Ollama's model folder moved to a large drive (2026-09-22: `~/.ollama/models` symlinks
       to `/Volumes/8TB/ollama/models`). Models not pulled yet; only needed for P1's final
       difficulty check
@@ -346,8 +350,12 @@ freezes `harness@1.0.0`. So nothing in P1 is a one-way door.
       accounting
 - [ ] Line-oriented REPL: streaming output, interrupt, status line, commands
 - [ ] Trace writer (schema v1). Failed and abandoned runs upload too
-- [ ] `puddle login --token`, stored in the OS keychain (macOS Keychain, Windows Credential
-      Manager, Linux Secret Service) **per server**, never a plaintext file
+- [ ] `puddle login`: opens the browser to modelpuddle.com, the signed-in user approves
+      "Connect this CLI", and the code comes back to the CLI via a short-lived local listener
+      (loopback redirect). Fallback for machines without a browser: a device code typed on the
+      website. The CLI receives a long-lived, revocable ModelPuddle token (never a Google token)
+      and stores it in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret
+      Service) **per server**, never a plaintext file
 - [ ] `--server` / `PUDDLE_SERVER` (default `https://modelpuddle.com`), with a visible banner
       when not on production
 
@@ -360,9 +368,15 @@ freezes `harness@1.0.0`. So nothing in P1 is a one-way door.
 - [ ] Run permalink with the full replay as plain HTML. **Escape everything and strip ANSI
       codes**: model output is untrusted
 - [ ] SQLite schema as versioned migrations: users, challenges, runs
-- [ ] Admin commands: create a user (prints a token once, stores it hashed), publish a
-      challenge (hash-checked, refuses changed content under an existing ID)
-- [ ] Dev seed script: fake accounts with fixed dev tokens, draft challenges
+- [ ] Sign in with Google (OpenID Connect, scopes `openid email profile`, state + PKCE),
+      session cookie, account created on first sign-in
+- [ ] CLI authorization page ("Connect this CLI to your account?"), token issuance, a page
+      listing connected CLIs with revoke; tokens stored hashed
+- [ ] Privacy policy page (Google requires one for its sign-in consent screen)
+- [ ] Admin command: publish a challenge (hash-checked, refuses changed content under an
+      existing ID)
+- [ ] Dev seed script: fake accounts, draft challenges, and a dev-only login shortcut that is
+      compiled out of / refused by production
 - [ ] Local dev loop: `air` + `templ generate --watch`, dev grader running tests directly
 - [ ] Deploy: cross-compile `linux/amd64`, copy to the droplet, restart the systemd service;
       Caddy for HTTPS; firewall open on 22/80/443 only; SSH keys only
@@ -383,7 +397,7 @@ freezes `harness@1.0.0`. So nothing in P1 is a one-way door.
 
 ## 11. Out of scope for M0
 
-GitHub OAuth, Postgres, hosted inference and hosted workspaces, the Bubble Tea TUI, brew,
+GitHub sign-in (Google comes first), Postgres, hosted inference and hosted workspaces, the Bubble Tea TUI, brew,
 full profile pages, Mode 2, the system-prompt track, comments and votes, `/compact`, weekly
 contests. The gVisor sandbox is also deferred, but see §12.
 
@@ -402,7 +416,8 @@ contests. The gVisor sandbox is also deferred, but see §12.
 - **Terms:** a licence to publish players' prompts and traces, and licences for challenge
   repos and dependencies.
 - **Site safety:** escaping, Content Security Policy, a way to report abusive content.
-- **Identity:** GitHub OAuth, so accounts aren't free to mass-create.
+- **Identity:** Sign in with Google is built in M0. GitHub as a second provider is a small
+  addition, and developers will want it.
 - **Local safety for copied prompts, on every supported OS:** tests run model-written code
   on the player's own machine. A malicious "record" whose prompt makes the model write code
   that, say, uploads `~/.ssh` during the test run would hit everyone who copies it. The
@@ -493,6 +508,115 @@ references. See §3.
 droplet at `modelpuddle.com`. Two environments (local dev and production) share one codebase,
 with separate databases and accounts. Production is disposable until the first outside player,
 then wiped once; staging is added after that. See §3 "Environments".
+
+**2026-09-22: Determinism is real on this Mac, if the cache is reset per run.** Measured with
+`qwen3:4b` (temperature 0, top_k 1, seed 42, 400-token replies): cold vs cold identical, warm vs
+warm identical, cold vs warm diverge (same byte both times). So greedy decoding is deterministic,
+and only prompt-cache state changes the output. Rule: the harness unloads the model at the start
+of every run, so identical runs replay identically and the copies-tie rule holds. Ollama's
+`prompt_eval_count` does NOT shrink with cache reuse (8,014 both times), so prompt counts are
+stable.
+
+**2026-09-22: Featured-model candidate is `qwen3:4b-instruct`, not `qwen3:4b`.** Plain
+`qwen3:4b` is the thinking-only 2507 model: its template always opens `<think>`, `think:false`
+has no effect, and it spends thousands of tokens reasoning in the reply (6,149 in one reply;
+wrong diagnosis). `qwen3:4b-instruct` answered the same question directly in 263 tokens with
+the right fix. `qwen3:8b` is the older hybrid model and honours `think:false`. Both share the
+Qwen3 tokenizer.
+
+**2026-09-22: Real sign-in from M0, not hand-issued tokens.** Owner's call. The website offers
+Sign in with Google; the CLI connects with `puddle login` (browser loopback flow, device-code
+fallback) and receives a revocable ModelPuddle token stored in the keychain. Google never talks
+to the CLI. Costs roughly a day more than the token shortcut; in return the owner signs in to
+their own leaderboard the real way from the first day. Owner's part: a Google Cloud OAuth
+client (about 15 minutes) and a privacy policy page.
+
+**2026-09-22: First real solve.** With the harness history bug fixed (in a reviewer's
+throwaway build), `qwen3:4b-instruct` solved abc-001 from a one-line prompt: list_files, search,
+read_file, edit_file, run_tests; 9,636 tokens, 17 s, public 3/3 and hidden 6/6 (it chose the
+ideal `[userId]` dependency). Two runs were identical. Also measured: seeded sampling
+(temperature 0.7, top_p 0.8, top_k 20, seed 42) is just as reproducible as greedy, so the
+sampler can be chosen on solve-rate evidence later without giving up the tie rule.
+
+**2026-09-23: Blind and Informed boards (owner's call).** Using knowledge of the code or of
+past solutions is a different game from solving blind: a prompt that names the exact edit
+scored 1,143 to 1,362 tokens against 6,835 to 9,636 for blind one-liners, and informed play
+turned into chaotic prompt golf (one model swung 1,362 to 88,870 tokens on tiny wording
+changes). So every challenge has two boards: **Blind** (the headline: the player's prompts
+used no knowledge of the code or of other solutions) and **Informed** (copy-and-improve
+allowed, as before). The player declares the mode at every submit; retries are allowed on
+both boards. Honor system, backed by public prompts (anyone can see a "Blind" run that
+names the fix); the admin can relabel a run. Runs submitted before this existed count as
+Informed unless relabelled.
+
+**2026-09-23: boards keep every run (owner's call).** The board still ranks one row per player
+(their best passing run on that board and model), but older runs are no longer hidden: under each
+player's row, a collapsed "N more runs" lists their other runs on the same board and model, newest
+first, so players can compare their own attempts. Failed runs are included, marked failed, and never
+ranked.
+
+**2026-09-23: edit_file forgives the harness's own formatting (owner's call).** Small models copied
+read_file's `N: ` separator space into edit_file's old_text (one extra space on every line), got an
+unexplained 0-match error, and looped until they gave up: the benchmark was measuring a display-format
+trap, not guiding skill. Fix in the harness (harness 0.1.1-dev): exact match first; on 0 matches, retry
+with line-number prefixes or one leading space per line removed, only if that gives exactly one match,
+and say so in the tool result; otherwise an error that explains and shows the closest lines. Not a
+prompt-side workaround, which would reward knowing a harness bug.
+
+**2026-09-23: direction on depth and trust (owner's call; not yet specced).** (1) Expand to
+complicated multi-prompt challenges, so diagnosis and steering over several turns matter, not only
+one-shot prompt tricks. (2) Blind integrity: a Report button on runs, plus local LLMs that review
+runs for rule breaches. Reviewer's notes for the spec: a deterministic first check needs no LLM: a
+Blind prompt that names repo identifiers (files, functions, exact code) before any tool result in
+its own trace revealed them shows outside knowledge; a prompt identical or near-identical to an
+earlier public run's is a copy. The LLM judges the fuzzy cases; both flag for admin review (then
+`set-run-mode` to Informed) rather than removing runs automatically. Ties into the disputes policy
+already required before outside players.
+
+**2026-09-23: demo players to fill the boards for now (owner's call).** Until real players arrive, the admin
+seeds the boards with demo players: synthetic accounts, but real runs (real local models, real traces, graded
+by the real grader). Every demo name carries a visible `demo` tag, and `admin demo-purge --yes` removes them all;
+that purge is on the pre-launch checklist. Also: a second, medium challenge (abc-002) designed to need a few
+prompts back and forth.
+
+**2026-09-23: inference time on every run, plus a Fastest category (owner's call).** Inference time is the sum
+of Ollama's prompt-processing and generation durations over the run's replies: it excludes model load, the
+player's typing and idle time, and tool execution. Recorded from harness 0.1.2-dev; older runs show a `~` wall-clock
+estimate and are not eligible for Fastest. Fastest ranks measured runs within the same board and model and shows
+the player's hardware (chip and RAM), because speed depends on the machine.
+
+**2026-09-23: model-agnostic challenges, one test result, generated usernames, profile pages (owner's calls).**
+No featured or recommended model anywhere ("every challenge needs to be model agnostic"); boards default to All
+models, filterable by model. Players see one test result, never "public" or "hidden": `All tests passed` or
+`N of M tests passed`, counted from the server suite, which by convention contains every public test (challenge
+authors must keep it that way; true for abc-001 and abc-002). Every account gets a generated `VerbNoun123` name
+(e.g. `JuggleOtter512`) at sign-up and may change it; the Google name is never stored or shown. Profile pages at
+`/u/<name>` with a GitHub-style year heatmap of runs. Fastest counts model time only (prompt processing and
+generation); tool runs such as tests do not count (owner: "okay great").
+
+**2026-09-23: leaderboard rows stay minimal (owner's calls).** The board column is `Prompts`, not `Turns` (the
+run page says `Prompts` too). No depth bars; under the token total the board shows `N tokens in · M tokens out`,
+labelled so it is clear what the two numbers are. Boards show exactly one row per player with nothing between
+rows: the `N more runs` history rows are removed, not moved ("it doesnt belong there"). A player's full activity
+belongs on their profile page.
+
+**2026-09-23: blind runs are the point of the site (owner's call).** "i dont want to think about informed runs at all in any way, the main point of the site is the blind runs and the models that can do that are the ones i care about and wanna compare." All experiments, model comparisons, demo runs and reports are blind only. Do not run, submit or report informed runs.
+
+**2026-09-23: header and avatars (owner's calls).** No `/ <section>` breadcrumb in the header (it read "challenge" next to "Challenges"). Signed in, the header shows a round avatar; clicking it opens a dropdown: name, Profile, Settings, Sign out. Connected CLIs moves into Settings. Default avatar: the favicon mark (only the p and ripples) in white on a colour picked at random per account from 12 validated colours, stable across renames. Players may upload a custom picture (PNG or JPEG, re-encoded to 256 px, original never kept). Before outside players: a way to report pictures (admin removal exists from P3-15).
+
+**2026-09-23: install script and self-update (owner's calls).** Players install with `curl -fsSL https://modelpuddle.com/install.sh | sh` (macOS and Linux, arm64 and amd64) into `~/.local/bin` without sudo; the installer adds that directory to the shell profile if it is not on PATH. `puddle update` (also `puddle --update`) fetches the latest release from modelpuddle.com, verifies size and SHA-256, and replaces itself atomically; a notice at most once a day, never auto-install. Releases are published to the data dir separately from site deploys. Challenge facts no longer show Patch scope. Signed releases stay on the before-outside-players list; an update must never change how existing challenges score.
+
+**2026-09-23: players never manage challenge files (owner's call).** The flow is install, `puddle login`, `puddle start` (plain `puddle` is the same), pick a challenge. Challenges, the pinned Node runtime and dependencies are downloaded automatically into `~/.puddle` on first play; players never see or choose a location. `--challenges` is a development override only.
+
+**2026-10-09: context window per challenge, shown to the player (owner's call; not built yet).** Harness 0.1.2-dev pins `num_ctx` 16384 for every challenge, sized for abc-001's small React repo. On the private TPW decompile challenge (tpw-001), qwen3.8:27b reached 5/6 functions and then ran out of window: by its 23rd request the prompt was 15,755 tokens, and Ollama cut its last replies at the window edge (`done_reason: length`). Decision: the context size is part of each challenge's frozen harness config (set by the challenge, never one global default, so abc-001's scores stay comparable), and players see it: on the challenge page facts and in the CLI, with how much of the window the run is using. Memory cost per 64K window, measured from the model metadata: qwen3.8:27b about 4 GB (only every 4th layer keeps a KV cache), devstral-small-2:24b about 10 GB; so 64K fits a 48 GB Mac, and larger windows depend on the model.
+
+**2026-10-09: thinking is the player's choice per run, on every challenge (owner's call).** Not a per-challenge pin and no new challenge ID: the player picks auto (on when the model reports the thinking capability; the default), on, or off (`t` on the challenge screen, `--think`/`--no-think`), the run records it (`run.start.think`), and the board tags runs that used it; the run page shows thinking tokens per reply. With thinking on the reply cap is 8,192 tokens (thinking tokens count toward it); off keeps the harness cap, so existing abc-001 scores stay comparable among non-thinking runs. Evidence: with thinking on, qwen3.8:27b went from 5/6 to 6/6 on the private decompile challenge and solved every private challenge; thinking runs are slower, which the Fastest board will show.
+
+**2026-10-09: challenge IDs are `<type>-<number>` (owner's call).** `webdev-001`, `decompile-001`: lowercase, the type word says what kind of task it is, three digits, a number never reused within a type; the stack or architecture belongs in the title and facts, not the ID. abc-001 is renamed to `webdev-001` in place with its runs (`admin rename-challenge`, old URL redirects).
+
+**2026-10-09: decompile challenges, standalone and our own (owner's call).** A second challenge kind: a small C module we write (MIT), compiled to 32-bit big-endian PowerPC with Homebrew LLVM (tools/ppc), shipped with Ghidra's pseudo-C, a Capstone listing and the machine image, graded by differential tests under Unicorn (the original function and the player's C++ on the same inputs, compared result by result). Nothing from any third-party binary: the TPW experiments that motivated this stay private. The first, `decompile-001` ("Meter": five tiny functions over a 12-byte struct, field reads and writes, flags and comparisons, no loops), is rung 1 of a ladder that gets harder one step at a time: loops and bit tricks next, then the 32-bit sentinel-address idiom, then fixed-point math. A six-function "Ledger" module (ring buffer, counted loops, an FNV-style hash) was built first and dropped as too steep for rung 1 (in git history). Players need python3 and a C++ compiler (puddle sets up the emulator venv itself); the server grades in an image with Python, Unicorn and g++.
+
+**2026-11-27: bench harness 0.2.1-dev enforces the context window the same way for every model (owner's call, Bench v2 Phase 0).** Ollama 0.40.18 did not: MLX models treat `num_ctx` as a soft hint (one MLX run read 23,282 prompt tokens in a 16,384 window and solved), and GGUF models silently dropped old messages or shifted the window mid-reply, because the CLI never sent `truncate` or `shift`. From 0.2.1-dev (the harness flag `enforce_context_window`), every request sends top-level `truncate:false` and `shift:false`, and the window is full when a reply's prompt plus reply tokens reach `num_ctx`, or when the engine refuses the prompt as longer than the context. The run then ends `cap_hit` with cap `"context window full"`: the reply is recorded (marked `context_full`), its tool calls are not run, and the patch is whatever was applied before. The server checks, for 0.2.1-dev and later, that prompt plus reply is at most `num_ctx` on every reply except the last reply of a run that ended that way, with no tool result after it; 0.2.0-dev runs keep the old check (`prompt_eval_count` at most `num_ctx`). Every other 0.2.1-dev setting, the presets and their prompt SHA-256 equal 0.2.0-dev's, so boards are unaffected. No uploaded solve flips. Bench v2 runs on 0.2.1-dev from the start.
 
 ---
 

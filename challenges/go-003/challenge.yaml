@@ -1,0 +1,12 @@
+id: go-003
+kind: go
+status: draft
+title: Clients that retry quickly never get back in
+difficulty: easy
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60

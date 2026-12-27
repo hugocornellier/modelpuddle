@@ -1,0 +1,1 @@
+ALTER TABLE runs ADD COLUMN sampler_sha256 TEXT;

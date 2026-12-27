@@ -1,0 +1,1 @@
+The monthly report says Ana placed 1 order, but she has never ordered. She should show 0 orders and a total of 0. Keep every customer in the report, with the correct number of orders and total spent, ordered by name.

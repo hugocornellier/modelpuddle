@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS unranked_models (model TEXT PRIMARY KEY, quant TEXT NOT NULL, tested TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('final','retrying')), detail TEXT NOT NULL, updated_at INTEGER NOT NULL);

@@ -1,0 +1,2 @@
+ALTER TABLE runs ADD COLUMN claimed_at INTEGER;
+CREATE TABLE wal_probes (nonce TEXT PRIMARY KEY, created_at INTEGER NOT NULL);

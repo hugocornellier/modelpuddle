@@ -5,6 +5,8 @@
 | `modelpuddle-logo.svg` | The logo, tight bounds (2004 x 355), transparent background. Use this one. |
 | `modelpuddle-logo-canvas.svg` | Same artwork on the original 2062 x 1310 white canvas, pixel-aligned with the source screenshot. |
 | `vectorize/` | The scripts that produced both files, plus the source raster (`src.png`). |
+| `modelpuddle-mark.svg` | The favicon mark (2026-09-23, owner's call): the teal `p` and the ripples under it, copied unchanged from the logo, centered in a square viewBox `905.80 501.40 330 330` (mark bounds 918.70..1222.90 x 522.10..810.70, about 4% padding), transparent. Source of `server/static/icon.svg`, `favicon.ico` (16/32/48 PNG frames rendered per size with cairosvg) and `apple-touch-icon.png` (180 px, mark at 140 px on `#12141d`). At 16 px the ripples blur; 32 px and up read clearly. |
+| `server/static/avatar-mark.svg` | The same mark in white for default avatars, padded so it is 60% of a circle's diameter (viewBox `817.30 418.67 507.00 507.00`). Avatar colours (white mark at least 4.3:1 on each, circle at least 3.1:1 on both page backgrounds): `#c93a3a #c2570c #a16207 #5f7d12 #2f8a4c #0f8177 #0e7490 #2f6fd0 #5155d6 #7a4fd6 #9d3fb8 #c0357a`. |
 
 Source raster: `~/Downloads/Screenshot_2026-09-20_at_3.55.03_PM.png` (copied to `vectorize/src.png`).
 Vectorized 2026-09-22.

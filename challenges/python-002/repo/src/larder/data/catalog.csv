@@ -1,0 +1,21 @@
+sku,name,price,weight,tax,size,fragile,stock
+TEA-SEN-250,Sencha green tea 250 g,8.90,300 g,reduced,18x10x6,no,40
+TEA-ASSAM-500,Assam breakfast tea 500 g,11.50,550 g,reduced,20x12x8,no,25
+TEA-ROOIBOS-250,Rooibos 250 g,6.40,280 g,reduced,18x10x6,no,
+COFFEE-BEANS-1000,Espresso beans 1 kg,18.90,1.05 kg,reduced,26x14x9,no,30
+HONEY-ACACIA-500,Acacia honey 500 g jar,7.80,750 g,reduced,10x10x12,yes,18
+HONEY-FOREST-1000,Forest honey 1 kg jar,13.20,1.35 kg,reduced,12x12x15,yes,10
+OIL-OLIVE-750,Olive oil 0.75 l bottle,12.90,1.4 kg,reduced,30x8x8,yes,22
+OIL-OLIVE-5000,Olive oil 5 l tin,54.00,4.9 kg,reduced,32x18x12,no,6
+RICE-ARBORIO-1000,Arborio rice 1 kg,4.20,1 kg,reduced,22x12x6,no,
+RICE-BASMATI-5000,Basmati rice 5 kg sack,19.90,5 kg,reduced,45x30x10,no,12
+FLOUR-T405-1000,Wheat flour type 405 1 kg,1.60,1 kg,reduced,20x12x6,no,
+FLOUR-RYE-2500,Rye flour 2.5 kg,5.40,2.5 kg,reduced,30x18x8,no,
+SALT-FLEUR-125,Fleur de sel 125 g,6.90,180 g,reduced,8x8x9,yes,
+PASTA-SPAG-500,Spaghetti 500 g,2.10,520 g,reduced,30x8x3,no,
+CHOC-DARK-100,Dark chocolate 72% 100 g,3.20,110 g,reduced,16x8x1,no,
+MILL-PEPPER,Pepper mill (beech),24.00,420 g,standard,22x6x6,no,8
+KNIFE-BREAD,Bread knife 22 cm,32.00,250 g,standard,36x5x3,no,5
+BOARD-OAK-XL,Oak chopping board XL,59.00,3.8 kg,standard,105x40x3,no,3
+TIN-STORAGE-SET,Storage tin set of 3,27.50,1.2 kg,standard,24x24x20,no,
+GIFT-HAMPER,Gift hamper (assorted),49.00,6.5 kg,reduced,45x35x25,yes,4

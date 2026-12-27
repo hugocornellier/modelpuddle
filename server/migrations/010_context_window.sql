@@ -1,0 +1,1 @@
+ALTER TABLE challenges ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0;

@@ -1,0 +1,32 @@
+[Unit]
+Description=ModelPuddle grading worker
+After=docker.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=simple
+User=modelpuddle-grader
+Group=modelpuddle-grader
+SupplementaryGroups=docker modelpuddle
+EnvironmentFile=/etc/modelpuddle/env
+ExecStart=/usr/local/bin/modelpuddle-server grader
+WorkingDirectory=/var/lib/modelpuddle
+Restart=on-failure
+RestartSec=3
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ReadWritePaths=/var/lib/modelpuddle /run/docker.sock
+
+[Install]
+WantedBy=multi-user.target

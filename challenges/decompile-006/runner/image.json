@@ -1,0 +1,35 @@
+{
+ "base": 268435456,
+ "code": "image.bin",
+ "size": 536,
+ "symbols": {
+  "tag_word": {
+   "address": 268435456,
+   "size": 28
+  },
+  "mv_mean": {
+   "address": 268435484,
+   "size": 44
+  },
+  "e_add": {
+   "address": 268435528,
+   "size": 100
+  },
+  "bal_mask": {
+   "address": 268435628,
+   "size": 88
+  },
+  "e_step": {
+   "address": 268435716,
+   "size": 116
+  },
+  "soc_scale": {
+   "address": 268435832,
+   "size": 64
+  },
+  "fault_pack": {
+   "address": 268435896,
+   "size": 96
+  }
+ }
+}

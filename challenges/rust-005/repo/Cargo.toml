@@ -1,0 +1,13 @@
+[package]
+name = "rota"
+version = "0.3.0"
+edition = "2024"
+publish = false
+description = "Watering slots for the Lumen irrigation controller"
+
+# Arithmetic overflow panics in every profile.
+[profile.dev]
+overflow-checks = true
+
+[profile.release]
+overflow-checks = true

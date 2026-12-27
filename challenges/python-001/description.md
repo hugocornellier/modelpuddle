@@ -1,0 +1,1 @@
+A request for ../secret.txt downloads a file from outside the shared folder. Requests must stay inside the shared folder. Everything inside it, including files in subfolders, must keep working. Refuse requests that leave the folder with PermissionError.

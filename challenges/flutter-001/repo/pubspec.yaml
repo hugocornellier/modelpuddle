@@ -1,0 +1,9 @@
+name: shopping_list
+publish_to: none
+environment:
+  sdk: '>=3.13.7 <3.14.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter

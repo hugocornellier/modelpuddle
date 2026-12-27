@@ -1,0 +1,30 @@
+ ≋ modelpuddle  /  CHALLENGE                    not signed in · puddle login   ◆ qwen3:4b-instruct 
+                                                                                                   
+  abc-001                                                                                          
+  Stop repeated profile requests  VERY EASY                                                        
+                                                                                                   
+───────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                   
+                                                                                                   
+    The settings page keeps re-requesting the user's profile from the server. It should            
+    request it once per user.                                                                      
+                                                                                                   
+───────────────────────────────────────────────────────────────────────────────────────────────────
+  MODE 1  You see code only when the model shows it.                                               
+                                                                                                   
+  Included tests  3                                                                                
+  Context window  16K tokens                                                                       
+  Thinking        auto (on when the model supports it)                                             
+  Your best       9,636 tokens with qwen3:4b-instruct                                              
+                                                                                                   
+  ↵  Start challenge    m models · t thinking · esc back                                           
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   
+                                                                                                   

@@ -1,0 +1,1 @@
+{"test_module": "test_bmu", "stub_source": "src/bmu.cpp", "public": {"seed": 1, "random_cases": 200}}

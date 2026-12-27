@@ -1,13 +1,14 @@
 id: abc-001
 status: draft
 title: Stop repeated profile requests
+difficulty: very easy
 description: description.md
 node_version: 22.20.0
 allowed_paths: [src/]
 public_tests: tests/public
 grade_tests: secret/tests/grade
 harness_version: TBD
-featured_model: TBD
+featured_model: qwen3:4b-instruct
 caps:
   max_turns: TBD
   max_tokens: TBD
