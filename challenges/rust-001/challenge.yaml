@@ -1,0 +1,12 @@
+id: rust-001
+kind: rust
+status: draft
+title: Dotted keys after a sub-section header are rejected as duplicates
+difficulty: medium
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60

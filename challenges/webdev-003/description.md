@@ -1,0 +1,5 @@
+Some plates with more than one cut-out get a wrong mesh, and so a wrong price. This job is one of them: units mm, material steel-s235, thickness 3, and six of the plate "Corner gusset" with outline polygon 10,0 60,10 90,20 80,60 100,100 40,80 and two cut-outs, cut polygon 30,30 50,60 40,50 and cut polygon 50,10 60,20 50,20.
+
+The quote gives a net area of 6,250 mm², but our CAD says the finished plate is 4,600 mm², so the mass and the price are too high. With "Show mesh" on, the preview has triangles lying over each other and over a cut-out, the quote says the mesh needed repairs, and the STL export will not load as a solid in our slicer. Plates with a single cut-out are fine.
+
+Every plate, whatever its outline and however many cut-outs it has, should get a mesh that covers exactly the plate: no triangle over a cut-out or outside the outline, no triangles overlapping, every edge inside the plate shared by two triangles, and no needless extra triangles. The net area and the price should match the outline minus the cut-outs, and the STL should be a closed solid with walls only along the outline and the cut-outs.

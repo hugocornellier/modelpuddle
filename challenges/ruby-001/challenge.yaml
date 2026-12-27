@@ -1,0 +1,12 @@
+id: ruby-001
+kind: ruby
+status: draft
+title: Malformed uploads get through on slow links
+difficulty: medium
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60

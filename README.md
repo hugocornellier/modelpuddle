@@ -27,7 +27,7 @@ Top 10, copied from the site automatically. [Full leaderboard](https://modelpudd
 |---|---|
 | [`server/`](server) | The website, API and grader (Go, SQLite, Docker) |
 | [`cli/`](cli) | `puddle`, the harness that runs the models through [Ollama](https://ollama.com) (Go) |
-| [`challenges/`](challenges) | All 18 challenges (TypeScript, Dart, Go, Python, Rust, SQL, PowerPC decompiling), with hidden tests and solutions |
+| [`challenges/`](challenges) | All 21 challenges on the site, plus 3 that are not on it (TypeScript, Dart, Go, Python, Ruby, Rust, SQL, PowerPC decompiling), with hidden tests and solutions. `webdev-001` is in `abc-001` |
 | [`docs/`](docs) | [Benchmark rules](docs/bench-rules.md) |
 | [`ops/`](ops), [`tools/`](tools), [`brand/`](brand), [`research/`](research) | Deployment, scripts, logo, design notes |
 

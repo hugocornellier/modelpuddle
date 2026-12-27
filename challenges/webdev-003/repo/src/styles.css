@@ -1,0 +1,171 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+
+body {
+  margin: 0;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100vh;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px;
+  background: #fff;
+  border-bottom: 1px solid #d0d7de;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.job-total {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) 240px minmax(360px, 2fr);
+  gap: 12px;
+  padding: 12px;
+  min-height: 0;
+}
+
+.job-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.job-editor textarea {
+  flex: 1;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  padding: 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  resize: none;
+}
+
+.job-errors {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: #cf222e;
+  font-size: 13px;
+}
+
+.plate-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plate-list button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 6px 8px;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #d0d7de;
+  border-left-width: 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.plate-list button.selected {
+  border-color: #0969da;
+}
+
+.plate-list button[data-status="warning"] {
+  border-left-color: #bf8700;
+}
+
+.plate-list button[data-status="error"] {
+  border-left-color: #cf222e;
+}
+
+.plate-total {
+  grid-column: 1 / -1;
+  color: #57606a;
+  font-size: 13px;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+}
+
+.preview header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.preview-canvas {
+  background: #fff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.preview-canvas svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 50vh;
+}
+
+.export-bar {
+  display: flex;
+  gap: 6px;
+}
+
+.quote dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.quote dt {
+  color: #57606a;
+}
+
+.quote dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote .total {
+  font-weight: 600;
+}
+
+.issues li[data-level="error"] {
+  color: #cf222e;
+}
+
+.issues li[data-level="warning"] {
+  color: #9a6700;
+}
+
+.empty {
+  color: #57606a;
+}

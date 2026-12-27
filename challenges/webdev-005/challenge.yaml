@@ -1,0 +1,13 @@
+id: webdev-005
+kind: webdev
+status: draft
+title: Undo and redo lose my place in the note
+difficulty: medium
+description: description.md
+node_version: 22.20.0
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60
