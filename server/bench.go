@@ -66,6 +66,7 @@ var harnessBases = map[string]harnessBase{
 	"0.3.4-dev": {16384, 2048, 30, 25, 400000, 120},
 	"0.3.5-dev": {65536, 2048, 30, 25, 1600000, 120},
 	"0.3.6-dev": {65536, 2048, 30, 25, 1600000, 120},
+	"0.3.7-dev": {65536, 2048, 30, 25, 1600000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -383,6 +384,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.3.4-dev": benchRules034,
 	"0.3.5-dev": benchRules035,
 	"0.3.6-dev": benchRules036,
+	"0.3.7-dev": benchRules036, // the fixed test time limit is the CLI's; the rules are 0.3.6-dev's
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -402,6 +404,7 @@ var benchEngines = map[string]string{
 	"0.3.4-dev": "0.40.22",
 	"0.3.5-dev": "0.40.22",
 	"0.3.6-dev": "0.40.22",
+	"0.3.7-dev": "0.40.22",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as

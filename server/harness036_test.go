@@ -18,7 +18,7 @@ func on036(o benchOpts, runLimit int) benchOpts {
 }
 
 // Harness 0.3.6-dev is 0.3.5-dev's rules, engine and base settings with ruby-001: 1800 added
-// to the run limit table (the 20/30/40 minute rule), and it is the newest bench harness.
+// to the run limit table (the 20/30/40 minute rule).
 func TestBench036IsBench035WithRuby001At1800(t *testing.T) {
 	r := benchHarnesses["0.3.6-dev"]
 	if want := map[string]int64{"dart-002": 2400, "decompile-003": 2400, "go-002": 2400, "go-003": 2400, "ruby-001": 1800}; !reflect.DeepEqual(r.RunTimeoutOverrides, want) {
@@ -44,7 +44,7 @@ func TestBench036IsBench035WithRuby001At1800(t *testing.T) {
 	if err := json.Unmarshal(b, &cfg); err != nil || cfg.Bench.RunTimeoutSeconds != 1200 || !reflect.DeepEqual(cfg.Bench.RunTimeoutOverrides, benchRules036.RunTimeoutOverrides) {
 		t.Fatalf("CLI 0.3.6-dev run limits %+v (%v), want the server's %v", cfg.Bench, err, benchRules036.RunTimeoutOverrides)
 	}
-	if !versionLess("0.3.5-dev", "0.3.6-dev") || newestBenchHarness() != "0.3.6-dev" || challengeWindow(0) != 65536 {
+	if !versionLess("0.3.5-dev", "0.3.6-dev") || newestBenchHarness() != "0.3.7-dev" || challengeWindow(0) != 65536 {
 		t.Fatalf("order: newest %q, window %d", newestBenchHarness(), challengeWindow(0))
 	}
 	for _, tc := range []struct {

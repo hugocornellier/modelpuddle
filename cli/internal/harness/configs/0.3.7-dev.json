@@ -1,0 +1,202 @@
+{
+ "version": "0.3.7-dev",
+ "system_prompt_template": "You are fixing a coding challenge. Work only through the provided tools. Read code before editing. Run the public tests to verify your fix.\n\nThe test files are not in the workspace. run_tests runs the public tests for you. Hidden tests then check every rule the ticket states, so read all of it.\n\nTicket:\n{{description}}\n\nFiles:\n{{file_tree}}",
+ "sampler": {
+  "temperature": 0,
+  "top_k": 1,
+  "top_p": 1,
+  "seed": 42
+ },
+ "num_ctx": 65536,
+ "num_predict": 2048,
+ "think": false,
+ "caps": {
+  "max_turns": 30,
+  "max_model_requests_per_turn": 25,
+  "max_total_tokens": 1600000,
+  "command_timeout_seconds": 120
+ },
+ "tool_output_byte_caps": {
+  "list_files": 12000,
+  "search": 16000,
+  "read_file": 20000,
+  "edit_file": 2000,
+  "run_tests": 12000,
+  "error": 2000
+ },
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_files",
+    "description": "List sorted workspace files under an optional relative directory.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Directory relative to the workspace root; omit or use \".\" for the root."
+      }
+     },
+     "required": []
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "search",
+    "description": "Find plain text in workspace files, matched exactly (not a regex, no wildcards). Returns matching lines sorted by path and line.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "text": {
+       "type": "string",
+       "description": "Plain text to find, exactly as it appears in the file. Not a regex."
+      },
+      "path": {
+       "type": "string",
+       "description": "Optional file or directory relative to the workspace root; omit for the whole workspace."
+      }
+     },
+     "required": [
+      "text"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "read_file",
+    "description": "Read numbered lines from a workspace file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "File path relative to the workspace root."
+      },
+      "start_line": {
+       "type": "integer",
+       "description": "First line, 1 based."
+      },
+      "end_line": {
+       "type": "integer",
+       "description": "Last line, inclusive."
+      }
+     },
+     "required": [
+      "path"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "edit_file",
+    "description": "Replace text in an existing allowed file when it occurs exactly once.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "File path relative to the workspace root."
+      },
+      "old_text": {
+       "type": "string",
+       "description": "Exact existing text, without the \"N: \" line numbers read_file shows."
+      },
+      "new_text": {
+       "type": "string",
+       "description": "Replacement text."
+      }
+     },
+     "required": [
+      "path",
+      "old_text",
+      "new_text"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "run_tests",
+    "description": "Run the public tests and summarize the results. The test files are not in the workspace, so you cannot read them. Hidden tests also check every rule the ticket states.",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   }
+  }
+ ],
+ "loop_guard": true,
+ "enforce_context_window": true,
+ "reply_cut_notice": true,
+ "workspace_alias": "/workspace",
+ "run_records": true,
+ "think_reply_cap": 32768,
+ "bench": {
+  "presets": {
+   "minimal": "Fix the issue described in the ticket. Run the tests to confirm your fix.",
+   "guided": "Read the ticket, find the relevant code, explain the root cause, apply the smallest fix, run the tests, and keep going until they pass."
+  },
+  "nudge": "The tests are not passing yet. Keep working until they all pass.",
+  "nudge_untested": "The tests have not run yet. Run them and keep working until they all pass.",
+  "nudge_edited": "You edited files after the last test run. Run the tests again and keep working until they all pass.",
+  "nudge_thinking_call": "Your tool call was inside your thinking, so it was not run. Call the tool outside your thinking.",
+  "max_nudges": 3,
+  "run_timeout_seconds": 1200,
+  "run_timeout_overrides": {
+   "dart-002": 2400,
+   "decompile-003": 2400,
+   "go-002": 2400,
+   "go-003": 2400,
+   "ruby-001": 1800
+  },
+  "request_timeout_seconds": 0,
+  "sampler_source": "model-defaults",
+  "token_count": "new",
+  "reply_cut_thinking_chars": 4000,
+  "repeat_failure": {
+   "count": 3,
+   "notice": "This exact call has now failed 3 times in a row with the same error and will fail again, so you must change the call.",
+   "notice_missing_arg": "This exact call has now failed 3 times in a row with the same error and will fail again, so you must change the call and include the {{arg}} argument."
+  },
+  "repair": {
+   "trigger_reasons": [
+    "done"
+   ],
+   "require_public_pass": true,
+   "template": "A reviewer ran more tests on your work. These failed:\n{{failures}}\nFix the code so they pass. You cannot see these tests.",
+   "report_max_bytes": 2048,
+   "wall_seconds": 600,
+   "max_nudges": 3,
+   "token_cap_percent": 50,
+   "grade_wait_seconds": 900
+  },
+  "compaction": {
+   "threshold_percent": 80,
+   "target_percent": 50,
+   "keep_tool_results": 4,
+   "max_compactions": 4,
+   "stub": "[output dropped to save context: {{bytes}} bytes]",
+   "summary_prompt": "The conversation is close to filling the context window, so its older part will be replaced by your summary, and you will go on from that summary. Do not call any tools now. Write the summary under these seven headings, with exact names and values:\n1. Task: what the ticket asks for, with every rule and example it gives.\n2. Code findings: each file and function that matters, what it does, and the root cause of each defect with the exact expression or line that is wrong.\n3. Changes made: every edit so far (file, function, what it was, what it is now). Write \"none\" if you have not edited anything.\n4. Test results: the last run_tests result, with the name and message of each test that still fails. Write \"not run\" if you have not run the tests.\n5. Dead ends: what you tried that did not work, so that you do not repeat it.\n6. Current step: what you were doing when this message arrived.\n7. Next steps: what is left to do, in order.\nAfter your summary you will be given the current contents of the files you read or edited, so do not copy whole files into it.",
+   "summary_reply_cap": 8192,
+   "summary_keep_replies": 2,
+   "summary_intro": "The older part of this conversation was replaced by the summary you wrote of it:\n\n",
+   "notice": "Your last reply was cut off because the conversation filled the {{window}} context window, so it was dropped and its tool calls were not run. Room was made by shortening the older part of the conversation. Go on from where you were and keep your replies short.",
+   "summary_first": true,
+   "refresh_percent": 25,
+   "refresh_ceiling_percent": 65,
+   "refresh_intro": "Current contents of the files you read or edited, read from the workspace just now (your edits are in them), so you do not need to read them again:",
+   "refresh_omitted": "Not included, to save context (read them again if you need them): {{paths}}",
+   "refresh_tests": "Output of your last run_tests call:",
+   "refresh_tests_stale": "Output of your last run_tests call (you edited files after it):"
+  }
+ }
+}

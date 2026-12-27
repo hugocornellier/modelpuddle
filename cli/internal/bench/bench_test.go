@@ -499,7 +499,7 @@ func TestTimeoutsEndAsTimeout(t *testing.T) {
 	}
 }
 
-// From bench harness 0.3.3-dev (and 0.3.4-dev, 0.3.5-dev and 0.3.6-dev) a model request has no time limit of its own: a reply that is
+// From bench harness 0.3.3-dev (and 0.3.4-dev, 0.3.5-dev, 0.3.6-dev and 0.3.7-dev) a model request has no time limit of its own: a reply that is
 // still streaming when the run limit passes is cut by the run limit, as timed_out "run".
 func TestBench033SlowReplyEndsOnlyOnRunLimit(t *testing.T) {
 	f := newFakeOllama(t, func(i int) string {

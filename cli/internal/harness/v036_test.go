@@ -20,14 +20,14 @@ func TestBench035ConfigIsFrozen(t *testing.T) {
 	}
 }
 
-// 0.3.6-dev is the bench harness; its config file is 0.3.5-dev's with only the version
+// 0.3.6-dev's config file is 0.3.5-dev's with only the version
 // changed and ruby-001: 1800 added to the run limit table.
 func TestBench036ChangesOnlyTheRunLimitTable(t *testing.T) {
-	c, err := ForBench(Overrides{})
+	c, err := ForBenchVersion("0.3.6-dev", Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if BenchVersion != "0.3.6-dev" || c.Version != "0.3.6-dev" || c.NumCtx != 65536 || c.Caps.MaxTotalTokens != 1600000 || c.Bench.RunTimeoutSeconds != 1200 {
+	if c.Version != "0.3.6-dev" || c.NumCtx != 65536 || c.Caps.MaxTotalTokens != 1600000 || c.Bench.RunTimeoutSeconds != 1200 {
 		t.Fatalf("bench harness %s: num_ctx %d, max_total_tokens %d, run limit %d", c.Version, c.NumCtx, c.Caps.MaxTotalTokens, c.Bench.RunTimeoutSeconds)
 	}
 	raw := func(v string) map[string]any {
@@ -63,7 +63,7 @@ func TestBench036EqualsBench035ButRuby001(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := ForBench(o)
+		c, err := ForBenchVersion("0.3.6-dev", o)
 		if err != nil {
 			t.Fatal(err)
 		}
