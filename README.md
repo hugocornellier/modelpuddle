@@ -67,4 +67,4 @@ More: [CLI guide](cli/README.md), [server API](server/API.md).
 
 ## License
 
-[MIT](LICENSE). Bundled third-party files (Ollama, Turbo, Source Sans 3) keep their own licenses, found next to them.
+[MIT](LICENSE). Bundled third-party files (Ollama, Turbo, Source Sans 3, the model logos) keep their own terms, noted next to them.
