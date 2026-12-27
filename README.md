@@ -64,3 +64,7 @@ More: [CLI guide](cli/README.md), [server API](server/API.md).
 
 > [!NOTE]
 > `challenges/*/secret/` holds the answers. Keep them away from any model you want to benchmark.
+
+## License
+
+[MIT](LICENSE). Bundled third-party files (Ollama, Turbo, Source Sans 3, the model logos) keep their own terms, noted next to them.
