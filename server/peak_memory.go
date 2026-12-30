@@ -124,13 +124,17 @@ func benchContext(db *sql.DB) (int64, error) {
 
 // peakMemories is every model's shown peak, by peakKey, with the context it is shown at. A
 // run the harness ceiling holds back gives no reading until the boards count its harness.
+// A reading under half the model's own file is not one either: the weights alone are larger.
+// Ollama up to v0.40.26 can send that for a llama.cpp model, since it counts only the last of
+// the weight buffers it loaded (ollama/ollama#20886); ops/peak-memory-from-log.py measures
+// those models. Half, not all: an engine may leave parts of a file, such as vision, unloaded.
 func peakMemories(db *sql.DB) (map[string]peakMemory, int64, error) {
 	numCtx, e := benchContext(db)
 	if e != nil {
 		return nil, 0, e
 	}
 	peaks := map[string]peakMemory{}
-	rows, e := db.Query(`SELECT r.model_name,r.peak_mem_bytes,r.peak_mem_vram_bytes,r.peak_mem_context,COALESCE(r.model_quant,'') FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND r.machine_quiet=1 AND r.peak_mem_bytes IS NOT NULL AND r.peak_mem_num_ctx=? AND r.user_id IN (SELECT user_id FROM peak_memory_uploaders)`+andCond(ceilingCond("r"))+`
+	rows, e := db.Query(`SELECT r.model_name,r.peak_mem_bytes,r.peak_mem_vram_bytes,r.peak_mem_context,COALESCE(r.model_quant,'') FROM runs r WHERE r.track='benchmark' AND r.status IN ('passed','failed') AND r.machine_quiet=1 AND r.peak_mem_bytes IS NOT NULL AND r.peak_mem_num_ctx=? AND r.peak_mem_bytes*2>=COALESCE(r.model_bytes,0) AND r.user_id IN (SELECT user_id FROM peak_memory_uploaders)`+andCond(ceilingCond("r"))+`
 		UNION ALL SELECT model_name,size_bytes,size_vram_bytes,context_length,quant FROM model_peak_memory WHERE num_ctx=?`, numCtx, numCtx)
 	if e != nil {
 		return nil, 0, e

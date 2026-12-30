@@ -132,6 +132,46 @@ func TestEngineMemoryValidation(t *testing.T) {
 // Readings are client-reported and the shown peak only grows, so only listed uploaders' runs
 // count: an unlisted player's larger quiet reading is stored but not shown, until an admin
 // adds that player; removing the player takes it off again. Imported rows always count.
+// A reading under half the model's file is never shown (Ollama's undercount, about 0.5 GB for a
+// 34 GB model), while one a little under the file is, and an imported reading always is.
+func TestPeakMemoryImpossibleReading(t *testing.T) {
+	env := newBenchEnv(t)
+	addPeakUploader(t, env.db, "Alice")
+	patch := []byte(fixPatch)
+	for _, m := range []struct {
+		model      string
+		size, file int64
+	}{{"split:95b", 475392900, 34087000000}, {"under:7b", 4999999999, 10000000000}, {"half:7b", 5000000000, 10000000000}, {"partial:35b", 32900000000, 36700000000}, {"nofile:7b", 475392900, 0}} {
+		id := env.bench(env.alice, benchOpts{model: m.model, patch: patch, endFields: withMemory(true, ornithMemory(m.size, m.size, 65536))})
+		var file any
+		if m.file > 0 {
+			file = m.file
+		}
+		if _, e := env.db.Exec("UPDATE runs SET model_bytes=? WHERE id=?", file, id); e != nil {
+			t.Fatal(e)
+		}
+	}
+	peaks, _, e := peakMemories(env.db)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for model, want := range map[string]int64{"split:95b": 0, "under:7b": 0, "half:7b": 5000000000, "partial:35b": 32900000000, "nofile:7b": 475392900} {
+		if got := peaks[model].Bytes; got != want {
+			t.Errorf("%s: peak %d, want %d", model, got, want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "peak.tsv")
+	if e = os.WriteFile(path, []byte("2026-12-30 14:53:10\tsplit:95b\t33433269018\t33433269018\t65536\tIQ2_S\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = importPeakMemory(env.db, path, true, io.Discard); e != nil {
+		t.Fatal(e)
+	}
+	if peaks, _, e = peakMemories(env.db); e != nil || peaks["split:95b"].Bytes != 33433269018 {
+		t.Fatalf("imported: %+v %v", peaks["split:95b"], e)
+	}
+}
+
 func TestPeakMemoryTrustedUploaders(t *testing.T) {
 	env := newBenchEnv(t)
 	patch := []byte(fixPatch)
