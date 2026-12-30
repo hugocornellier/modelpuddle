@@ -44,7 +44,7 @@ func TestBench036IsBench035WithRuby001At1800(t *testing.T) {
 	if err := json.Unmarshal(b, &cfg); err != nil || cfg.Bench.RunTimeoutSeconds != 1200 || !reflect.DeepEqual(cfg.Bench.RunTimeoutOverrides, benchRules036.RunTimeoutOverrides) {
 		t.Fatalf("CLI 0.3.6-dev run limits %+v (%v), want the server's %v", cfg.Bench, err, benchRules036.RunTimeoutOverrides)
 	}
-	if !versionLess("0.3.5-dev", "0.3.6-dev") || newestBenchHarness() != "0.3.7-dev" || challengeWindow(0) != 65536 {
+	if !versionLess("0.3.5-dev", "0.3.6-dev") || newestBenchHarness() != "0.3.8-dev" || challengeWindow(0) != 65536 {
 		t.Fatalf("order: newest %q, window %d", newestBenchHarness(), challengeWindow(0))
 	}
 	for _, tc := range []struct {

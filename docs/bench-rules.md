@@ -60,7 +60,7 @@ rust-001 stays as it is, 2.7 KB over (owner, 2026-12-15). It is judged on how th
 Open: the lockfiles (traces show models list them but do not open them). The owner decides whether they get
 trimmed.
 
-## 3. Run limits: bench harness 0.3.2-dev (2026-12-14), 0.3.3-dev (2026-12-16), 0.3.4-dev (2026-12-18), 0.3.5-dev (2026-12-19), 0.3.6-dev (2026-12-20) and 0.3.7-dev (2026-12-26)
+## 3. Run limits: bench harness 0.3.2-dev (2026-12-14), 0.3.3-dev (2026-12-16), 0.3.4-dev (2026-12-18), 0.3.5-dev (2026-12-19), 0.3.6-dev (2026-12-20), 0.3.7-dev (2026-12-26) and 0.3.8-dev (2026-12-30)
 
 - Run: by difficulty, the 20/30/40 minute rule (owner's yes, 2026-12-20): very easy and easy challenges 1,200 s
   (20 minutes, strict; the owner's minimum), medium 1,800 s (30 minutes), hard and very hard 2,400 s (40
@@ -101,6 +101,9 @@ trimmed.
   waiting until that process ended, past the 120 s and even past the run limit. Now the whole process group is
   killed at the limit, and a test script that ends by itself has 2 s for its output to close, then anything it left
   running is killed. Every setting, limit and prompt is 0.3.6-dev's.
+- 0.3.8-dev (2026-12-30): 0.3.7-dev's settings on Ollama v0.40.26, for models v0.40.22 cannot load (first
+  NemoChonk-Nano-95B-A7B, Mistral 5 Nano). Every setting, limit and prompt is 0.3.7-dev's. Runs on v0.40.22
+  stay counted, so the board holds rows from both engines; each run page names its engine.
 - Reply cap: 32,768 tokens (it was 8,192, which cut long thinkers off in the middle of a reply).
 - Compaction: when the conversation reaches 90% of the window, its older part is replaced by the model's own
   summary, down to about 50%, at most 4 times per run. A run no longer just ends when the window fills.
@@ -123,7 +126,8 @@ trimmed.
   0.3.3-dev is 0.3.2-dev's settings on v0.40.22, but with no request limit (owner, 2026-12-16). 0.3.4-dev is
   0.3.3-dev's settings on v0.40.22 with the new compaction (2026-12-18), and 0.3.5-dev is 0.3.4-dev's on v0.40.22
   with the run limits and window above (2026-12-19), and 0.3.6-dev is 0.3.5-dev's on v0.40.22 with ruby-001 at
-  1,800 s (2026-12-20), and 0.3.7-dev is 0.3.6-dev's on v0.40.22 with the test time limit fixed (2026-12-26). The server
+  1,800 s (2026-12-20), and 0.3.7-dev is 0.3.6-dev's on v0.40.22 with the test time limit fixed (2026-12-26).
+  0.3.8-dev is 0.3.7-dev's settings on v0.40.26 (2026-12-30). The server
   refuses a run whose engine is not its harness's.
 - Quiet gate: each run waits up to 3 minutes for other programs to use under 2.0 cores for one full minute; a
   wait that runs out flags the run as busy. Until 2026-12-18 the wait was 10 minutes (owner, 2026-12-18: on a
