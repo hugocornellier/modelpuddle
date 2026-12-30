@@ -67,6 +67,7 @@ var harnessBases = map[string]harnessBase{
 	"0.3.5-dev": {65536, 2048, 30, 25, 1600000, 120},
 	"0.3.6-dev": {65536, 2048, 30, 25, 1600000, 120},
 	"0.3.7-dev": {65536, 2048, 30, 25, 1600000, 120},
+	"0.3.8-dev": {65536, 2048, 30, 25, 1600000, 120},
 }
 
 // contextWindowHarness is the first harness that enforces the context window: the CLI sends
@@ -385,6 +386,7 @@ var benchHarnesses = map[string]benchRules{
 	"0.3.5-dev": benchRules035,
 	"0.3.6-dev": benchRules036,
 	"0.3.7-dev": benchRules036, // the fixed test time limit is the CLI's; the rules are 0.3.6-dev's
+	"0.3.8-dev": benchRules036, // 0.3.7-dev on engine v0.40.26
 }
 
 // benchEngines pins the engine a bench harness runs on, for the harnesses that exist to mark
@@ -394,7 +396,7 @@ var benchHarnesses = map[string]benchRules{
 // newer harness's run of a seed instead of an older one's (harness_floor.go), which is only
 // right when the newer harness really is the newer engine. 0.3.3-dev is the same: 0.3.2-dev's
 // rules on Ollama v0.40.22, so a 0.3.2-dev run on v0.40.22 and a 0.3.3-dev run on v0.40.21
-// are both refused.
+// are both refused. 0.3.8-dev is 0.3.7-dev on Ollama v0.40.26 in the same way.
 var benchEngines = map[string]string{
 	"0.2.5-dev": "0.40.21",
 	"0.3.0-dev": "0.40.21",
@@ -405,6 +407,7 @@ var benchEngines = map[string]string{
 	"0.3.5-dev": "0.40.22",
 	"0.3.6-dev": "0.40.22",
 	"0.3.7-dev": "0.40.22",
+	"0.3.8-dev": "0.40.26",
 }
 
 // benchPins is what a bench run must match: the challenge's own harness pin (reported as

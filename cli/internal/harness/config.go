@@ -337,7 +337,10 @@ func NewPromptTokens(first bool, prompt, prevPrompt, prevEval int) int {
 // 30 for medium, 40 for hard and very hard), on the same engine.
 // 0.3.7-dev has 0.3.6-dev's settings unchanged and marks the fixed test time limit: run_tests
 // ends at command_timeout_seconds even when a process the tests started keeps running.
-const BenchVersion = "0.3.7-dev"
+// 0.3.8-dev has 0.3.7-dev's settings unchanged; it marks the runs made on the managed engine
+// Ollama v0.40.26 (0.3.3-dev to 0.3.7-dev ran on v0.40.22), the first pinned one that loads
+// the NemoChonk (Mistral 5 Nano) models.
+const BenchVersion = "0.3.8-dev"
 
 // Preset is the opening message of a benchmark run.
 type Preset struct {

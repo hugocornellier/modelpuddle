@@ -193,7 +193,7 @@ func TestVersionAndUpdateCheckCommands(t *testing.T) {
 	defer server.Close()
 	for _, args := range [][]string{{"version"}, {"--version"}} {
 		out, err := captureStdout(t, func() error { return runWithAccount(context.Background(), args, defaultAccountCalls()) })
-		if err != nil || out != "puddle 1.2.3 (harness 0.1.2-dev, bench harness 0.3.7-dev)\n" {
+		if err != nil || out != "puddle 1.2.3 (harness 0.1.2-dev, bench harness 0.3.8-dev)\n" {
 			t.Fatalf("version %v: %q %v", args, out, err)
 		}
 	}

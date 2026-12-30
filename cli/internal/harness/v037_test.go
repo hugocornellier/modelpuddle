@@ -19,14 +19,14 @@ func TestBench036ConfigIsFrozen(t *testing.T) {
 	}
 }
 
-// 0.3.7-dev is the bench harness; its config file is 0.3.6-dev's with only the version changed
+// 0.3.7-dev's config file is 0.3.6-dev's with only the version changed
 // (the fixed test time limit is in the tools package).
 func TestBench037ChangesOnlyTheVersion(t *testing.T) {
-	c, err := ForBench(Overrides{})
+	c, err := ForBenchVersion("0.3.7-dev", Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if BenchVersion != "0.3.7-dev" || c.Version != "0.3.7-dev" || c.Caps.CommandTimeoutSeconds != 120 {
+	if c.Version != "0.3.7-dev" || c.Caps.CommandTimeoutSeconds != 120 {
 		t.Fatalf("bench harness %s: command timeout %d", c.Version, c.Caps.CommandTimeoutSeconds)
 	}
 	was, err := configs.ReadFile("configs/0.3.6-dev.json")

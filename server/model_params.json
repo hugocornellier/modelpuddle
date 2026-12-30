@@ -183,6 +183,18 @@
   "released_source": "https://huggingface.co/Kwaipilot/KAT-Coder-V2.5-Dev (Hugging Face repo created and public Jul 23, 2026)"
  },
  {
+  "active_params": 6700000000,
+  "digest": "",
+  "size_bytes": 34051706464,
+  "name": "hf.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ2_S",
+  "quantization_level": "IQ2_S",
+  "total_params": 95200000000,
+  "display_name": "NemoChonk-Nano-95B-A7B",
+  "source": "MoE; card: 95.2B total parameters and 6.7B active parameters https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview (2-bit IQ2_S build by ISTA-DASLab)",
+  "released": "2026-12-17",
+  "released_source": "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview (card changelog: December 17, 2026: Initial release of Mistral 5 Nano (Preview))"
+ },
+ {
   "active_params": 33118977024,
   "digest": "",
   "size_bytes": 20788825216,

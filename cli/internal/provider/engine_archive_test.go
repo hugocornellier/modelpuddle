@@ -9,12 +9,12 @@ import (
 	"testing"
 )
 
-// The managed engine is Ollama v0.40.22, and its darwin archive's layout extracts as is: the
+// The managed engine is Ollama v0.40.26, and its darwin archive's layout extracts as is: the
 // binaries at the top, versioned dylibs with relative symlink chains (libggml-base.dylib ->
-// libggml-base.1.dylib -> libggml-base.1.2.0.dylib), the mlx_metal_v3/v4 folders and the
+// libggml-base.1.dylib -> libggml-base.1.3.0.dylib), the mlx_metal_v3/v4 folders and the
 // AppleDouble ._ entries the archive carries there.
-func TestEngineArchiveLayoutV04022(t *testing.T) {
-	if engineVersion != "v0.40.22" {
+func TestEngineArchiveLayoutV04026(t *testing.T) {
+	if engineVersion != "v0.40.26" {
 		t.Fatalf("engine %s", engineVersion)
 	}
 	var data bytes.Buffer
@@ -36,11 +36,11 @@ func TestEngineArchiveLayoutV04022(t *testing.T) {
 	file("ollama", 0755, "engine")
 	file("llama-server", 0755, "runner")
 	file("libggml-cpu-x64.so", 0644, "cpu")
-	file("libggml-base.1.2.0.dylib", 0755, "ggml-base")
-	link("libggml-base.1.dylib", "libggml-base.1.2.0.dylib")
+	file("libggml-base.1.3.0.dylib", 0755, "ggml-base")
+	link("libggml-base.1.dylib", "libggml-base.1.3.0.dylib")
 	link("libggml-base.dylib", "libggml-base.1.dylib")
-	file("libmtmd.1.1.1.dylib", 0755, "mtmd")
-	link("libmtmd.1.dylib", "libmtmd.1.1.1.dylib")
+	file("libmtmd.1.2.0.dylib", 0755, "mtmd")
+	link("libmtmd.1.dylib", "libmtmd.1.2.0.dylib")
 	link("libmtmd.dylib", "libmtmd.1.dylib")
 	file("MLX_LICENSE", 0644, "license")
 	if err := tw.WriteHeader(&tar.Header{Name: "mlx_metal_v4/", Mode: 0755, Typeflag: tar.TypeDir}); err != nil {
