@@ -2,7 +2,7 @@
 """peak-memory-from-log.py: true peak memory of llama.cpp models, from the engine's own log.
 
 usage: python3 ops/peak-memory-from-log.py --summary ~/.puddle/bench/summary.jsonl
-           [--num-ctx 65536] [--projector SHA12=BYTES ...] [--all] ENGINE_LOG... > peak.tsv
+           [--num-ctx 65536] [--context N] [--projector SHA12=BYTES ...] [--all] ENGINE_LOG... > peak.tsv
 
 Ollama up to v0.40.26 reads a loaded model's memory from llama-server's "buffer size" lines and
 keeps only the LAST line of each kind, so GET /api/ps reads too low for a model whose weights or
@@ -11,6 +11,7 @@ follows: weights, KV caches and recurrent state add up, the compute buffer count
 largest). The log says nothing about a model's name. So each load is tied to a model by the wrong
 figure: worked out from the log the old way, to the byte, and looked up among the readings the
 bench runs recorded. A load no run recorded, or that two models share, is reported and left out.
+For a model whose own context is shorter than --num-ctx, --context is the one it was loaded with.
 
 Output is the file `modelpuddle-server admin import-peak-memory` takes, one line per model: its
 largest true reading. Models that /api/ps had right are left out unless --all. A vision projector
@@ -69,10 +70,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--summary", required=True)
     p.add_argument("--num-ctx", type=int, default=65536)
+    p.add_argument("--context", type=int)
     p.add_argument("--projector", action="append", default=[], metavar="SHA12=BYTES")
     p.add_argument("--all", action="store_true")
     p.add_argument("logs", nargs="+")
     a = p.parse_args()
+    context = a.context or a.num_ctx
     projectors = {k: int(v) for k, v in (x.split("=") for x in a.projector)}
 
     recorded = collections.defaultdict(set)
@@ -80,14 +83,14 @@ def main():
         for line in f:
             run = json.loads(line)
             m = run.get("engine_memory")
-            if m and m["context_length"] == a.num_ctx and m.get("runner") != "mlx":
+            if m and m["context_length"] == context and m.get("runner") != "mlx":
                 recorded[m["size_bytes"]].add((run["model"], "" if m.get("quantization_level") == "unknown" else m.get("quantization_level", "")))
 
     best, shown, missing = {}, collections.Counter(), set()
     for path in a.logs:
         with open(path, errors="replace") as f:
             for load in loads(f):
-                if load["ctx"] != a.num_ctx or not load["sum"]:
+                if load["ctx"] != context or not load["sum"]:
                     continue
                 models = recorded.get(load["last"], ())
                 if len(models) != 1:
@@ -107,7 +110,7 @@ def main():
     for (model, quant), (size, at) in sorted(best.items()):
         if a.all or size > shown[model, quant]:
             print(f"# {model}: /api/ps said {shown[model, quant] / 1e9:.1f} GB, true {size / 1e9:.1f} GB")
-            print(at, model, size, size, a.num_ctx, quant, sep="\t")
+            print(at, model, size, size, context, quant, a.num_ctx, sep="\t")
 
 
 if __name__ == "__main__":
