@@ -7,16 +7,16 @@
 <!-- leaderboard:start -->
 | # | Model | Score | Solved | Speed | Compute | Peak memory |
 |--:|---|--:|--:|--:|--:|--:|
-| 1 | [muse-glimmer-1.5:30b](https://modelpuddle.com/model/muse-glimmer-1.5:30b) | 89.15 | 51/54 | 4 m 45 s | 685 TFLOP | 16.8 GB |
-| 2 | [qwen4:35b-a3b](https://modelpuddle.com/model/qwen4:35b-a3b) | 88.31 | 50/54 | 58.3 s | 62 TFLOP | 32.9 GB |
-| 3 | [gemma4:31b](https://modelpuddle.com/model/gemma4:31b) | 84.71 | 49/54 | 3 m 35 s | 662 TFLOP | 39.0 GB |
-| 4 | [qwen3.8:27b](https://modelpuddle.com/model/qwen3.8:27b) | 81.16 | 45/54 | 1 m 48 s | 491 TFLOP | 36.1 GB |
-| 5 | [flint-1.1:40b-a2b](https://modelpuddle.com/model/flint-1.1:40b-a2b) | 80.82 | 45/54 | 3 m 58 s | 121 TFLOP | 33.9 GB |
-| 6 | [inkling-2-mini](https://modelpuddle.com/model/inkling-2-mini) | 80.28 | 45/54 | 2 m 18 s | 195 TFLOP | 38.0 GB |
-| 7 | [muse-glimmer:30b](https://modelpuddle.com/model/muse-glimmer:30b) | 77.90 | 43/54 | 5 m 42 s | 643 TFLOP | 19.1 GB |
-| 8 | [gemma4:26b](https://modelpuddle.com/model/gemma4:26b) | 75.72 | 41/54 | 2 m 16 s | 111 TFLOP | 29.9 GB |
-| 9 | [flint:40b](https://modelpuddle.com/model/flint:40b) | 73.97 | 40/54 | 2 m 24 s | 113 TFLOP | 31.9 GB |
-| 10 | [ornith-1.5:35b](https://modelpuddle.com/model/ornith-1.5:35b) | 71.48 | 39/54 | 3 m 33 s | 171 TFLOP | 23.8 GB |
+| 1 | [NemoChonk-Nano-95B-A7B](https://modelpuddle.com/model/hf.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ2_S) | 92.78 | 53/53 | 1 m 31 s | 132 TFLOP | 33.4 GB |
+| 2 | [muse-glimmer-1.5:30b](https://modelpuddle.com/model/muse-glimmer-1.5:30b) | 89.15 | 51/54 | 4 m 45 s | 685 TFLOP | 16.8 GB |
+| 3 | [qwen4:35b-a3b](https://modelpuddle.com/model/qwen4:35b-a3b) | 88.31 | 50/54 | 58.3 s | 62 TFLOP | 32.9 GB |
+| 4 | [gemma4:31b](https://modelpuddle.com/model/gemma4:31b) | 84.71 | 49/54 | 3 m 35 s | 662 TFLOP | 39.0 GB |
+| 5 | [qwen3.8:27b](https://modelpuddle.com/model/qwen3.8:27b) | 81.16 | 45/54 | 1 m 48 s | 491 TFLOP | 36.1 GB |
+| 6 | [flint-1.1:40b-a2b](https://modelpuddle.com/model/flint-1.1:40b-a2b) | 80.82 | 45/54 | 3 m 58 s | 121 TFLOP | 33.9 GB |
+| 7 | [inkling-2-mini](https://modelpuddle.com/model/inkling-2-mini) | 80.28 | 45/54 | 2 m 18 s | 195 TFLOP | 38.0 GB |
+| 8 | [muse-glimmer:30b](https://modelpuddle.com/model/muse-glimmer:30b) | 77.90 | 43/54 | 5 m 42 s | 643 TFLOP | 19.1 GB |
+| 9 | [gemma4:26b](https://modelpuddle.com/model/gemma4:26b) | 75.72 | 41/54 | 2 m 16 s | 111 TFLOP | 29.9 GB |
+| 10 | [flint:40b](https://modelpuddle.com/model/flint:40b) | 73.97 | 40/54 | 2 m 24 s | 113 TFLOP | 31.9 GB |
 
 Top 10, copied from the site automatically. [Full leaderboard](https://modelpuddle.com/leaderboard)
 <!-- leaderboard:end -->
