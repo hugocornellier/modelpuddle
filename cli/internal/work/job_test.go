@@ -1,0 +1,522 @@
+package work
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ollama/ollama/api"
+	"modelpuddle.com/puddle/internal/testutil"
+)
+
+// step is one scripted reply of the model.
+type step struct {
+	content, thinking string
+	tool              string
+	args              map[string]any
+	done              string        // the done reason, "stop" when empty
+	hang              bool          // never answers
+	do                func()        // runs before the reply
+	fail              string        // answers with this error instead
+	wait              time.Duration // before the reply
+}
+
+// use is a step that calls a tool; pairs are the argument names and values.
+func use(tool string, pairs ...any) step {
+	args := map[string]any{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		args[pairs[i].(string)] = pairs[i+1]
+	}
+	return step{tool: tool, args: args}
+}
+
+func say(text string) step { return step{content: text} }
+
+// scripted is an engine whose model answers with the steps in order, and "Done." after them.
+// Requests without tools get answers from plain.
+type scripted struct {
+	t     *testing.T
+	steps []step
+	plain string
+
+	mu       sync.Mutex
+	n        int
+	requests [][]api.Message // what the model saw, per request with tools
+	tools    []string        // the tool names it was offered
+}
+
+func (e *scripted) start() string {
+	stop := make(chan struct{})
+	reply := func(w http.ResponseWriter, s step) {
+		m := map[string]any{"role": "assistant", "content": s.content}
+		if s.thinking != "" {
+			m["thinking"] = s.thinking
+		}
+		if s.tool != "" {
+			m["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": s.tool, "arguments": s.args}}}
+		}
+		if s.done == "" {
+			s.done = "stop"
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "test:latest", "message": m, "done": true, "done_reason": s.done, "prompt_eval_count": 100, "eval_count": 10})
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"test:latest","model":"test:latest","capabilities":["completion","tools"]}]}`)
+			return
+		case "/api/show":
+			fmt.Fprint(w, `{"capabilities":["completion","tools"],"details":{}}`)
+			return
+		case "/api/chat":
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		req, err := testutil.ValidateChatRequest(bytes.NewReader(body))
+		if err != nil {
+			e.t.Errorf("chat request: %v", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		b, _ := json.Marshal(req)
+		var seen struct {
+			Messages []api.Message
+			Tools    api.Tools
+		}
+		if err := json.Unmarshal(b, &seen); err != nil {
+			e.t.Error(err)
+		}
+		if len(seen.Tools) == 0 {
+			reply(w, say(e.plain))
+			return
+		}
+		e.mu.Lock()
+		s := say("Done.")
+		if e.n < len(e.steps) {
+			s = e.steps[e.n]
+		}
+		e.n++
+		e.requests = append(e.requests, seen.Messages)
+		e.tools = nil
+		for _, tool := range seen.Tools {
+			e.tools = append(e.tools, tool.Function.Name)
+		}
+		e.mu.Unlock()
+		if s.do != nil {
+			s.do()
+		}
+		if s.hang {
+			select {
+			case <-r.Context().Done():
+			case <-stop:
+			}
+			return
+		}
+		if s.fail != "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": s.fail})
+			return
+		}
+		time.Sleep(s.wait)
+		reply(w, s)
+	}))
+	e.t.Cleanup(server.Close)
+	e.t.Cleanup(func() { close(stop) })
+	return server.URL
+}
+
+// last is the newest message the model saw in request n (from 1).
+func (e *scripted) last(n int) string {
+	e.t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if n > len(e.requests) {
+		e.t.Fatalf("the model got %d requests, want at least %d", len(e.requests), n)
+	}
+	return e.requests[n-1][len(e.requests[n-1])-1].Content
+}
+
+// all is everything the model was ever sent, to prove what it did not see.
+func (e *scripted) all() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	b, _ := json.Marshal(e.requests)
+	return string(b)
+}
+
+func (e *scripted) count() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.n
+}
+
+// runSteps does job with a model that answers with steps, and proves that the user's
+// repository is exactly as it was and that no copy is left.
+func runSteps(t *testing.T, job Job, steps ...step) (Result, *scripted) {
+	t.Helper()
+	e := &scripted{t: t, steps: steps, plain: "Nothing."}
+	return runEngine(t, context.Background(), job, e), e
+}
+
+func runEngine(t *testing.T, ctx context.Context, job Job, e *scripted) Result {
+	t.Helper()
+	url := e.start()
+	if job.Home == "" {
+		job.Home = t.TempDir()
+	}
+	if job.Brief == "" {
+		job.Brief = "Make the answer 42."
+	}
+	if job.Connect == nil {
+		job.Connect = func(context.Context) (string, string, error) { return url, "test:latest", nil }
+	}
+	before := treeState(t, job.Repo)
+	res := RunJob(ctx, job)
+	if after := treeState(t, job.Repo); after != before {
+		t.Errorf("the user's repository changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if left, _ := filepath.Glob(filepath.Join(job.Home, "work", "edit", "*", "copy")); len(left) > 0 != job.Keep {
+		t.Errorf("copies left behind: %v", left)
+	}
+	if t.Failed() || testing.Verbose() {
+		t.Logf("result: %s", res.Line())
+		if b, err := os.ReadFile(res.Log); err == nil && t.Failed() {
+			t.Logf("log:\n%s", b)
+		}
+	}
+	return res
+}
+
+// wantStatus fails the test with the whole result when the status is another one.
+func wantStatus(t *testing.T, res Result, status string) {
+	t.Helper()
+	if res.Status != status {
+		b, _ := os.ReadFile(res.Log)
+		t.Fatalf("status %q, want %q: %s\nlog:\n%s", res.Status, status, res.Line(), b)
+	}
+}
+
+func contains(t *testing.T, text string, parts ...string) {
+	t.Helper()
+	for _, part := range parts {
+		if !strings.Contains(text, part) {
+			t.Errorf("%q is missing in:\n%s", part, text)
+		}
+	}
+}
+
+// answerRepo has one file to fix; answerCheck passes when it holds 42.
+func answerRepo(t *testing.T) string {
+	return newRepo(t, map[string]string{"src/answer.txt": "41\n", "readme.txt": "Hello.\n"})
+}
+
+const answerCheck = `echo "answer is $(cat src/answer.txt)"; test "$(cat src/answer.txt)" = 42`
+
+func fix() step {
+	return use("edit_file", "path", "src/answer.txt", "old_text", "41", "new_text", "42")
+}
+
+func TestEditJobEditAndPass(t *testing.T) {
+	t.Parallel()
+	repo := answerRepo(t)
+	// Uncommitted work: a changed file and a new one.
+	put(t, repo, "readme.txt", "Hello, not committed.\n")
+	put(t, repo, "new.txt", "new\n")
+	res, e := runSteps(t, Job{Repo: repo, Check: answerCheck, Files: []string{"src/answer.txt"}},
+		use("read_file", "path", "src/answer.txt"),
+		use("read_file", "path", "readme.txt"),
+		fix(),
+		use("run_tests"),
+		say("The answer is 42 now."))
+	wantStatus(t, res, StatusPass)
+	if res.CheckBefore == nil || *res.CheckBefore != (Check{false, 1}) || res.CheckAfter == nil || *res.CheckAfter != (Check{true, 0}) {
+		t.Errorf("checks: %s", res.Line())
+	}
+	if !slices.Equal(res.Files, []Change{{"src/answer.txt", 1, 1}}) || res.Retried || res.CheckChangedFiles || res.Error != "" {
+		t.Errorf("result: %s", res.Line())
+	}
+	if res.Model != "test:latest" || res.LocalTokens <= 0 {
+		t.Errorf("model or tokens: %s", res.Line())
+	}
+	first := e.requests[0]
+	contains(t, first[0].Content, "Make the answer 42.", answerCheck, "Start with these files:\nsrc/answer.txt\n", "Files in the repository:\nnew.txt\nreadme.txt\nsrc/answer.txt")
+	contains(t, first[1].Content, "The tests failed (exit code 1). Output:\nanswer is 41")
+	contains(t, e.last(3), "Hello, not committed.")
+	contains(t, e.last(5), "The tests passed (exit code 0). Output:\nanswer is 42")
+	if e.count() != 5 {
+		t.Errorf("%d requests, want 5", e.count())
+	}
+	// The patch is outside the repository and applies to it, uncommitted work included.
+	if rel, err := filepath.Rel(repo, res.Patch); err == nil && filepath.IsLocal(rel) {
+		t.Errorf("the patch is in the repository: %s", res.Patch)
+	}
+	gitIn(t, repo, "apply", res.Patch)
+	if got := read(t, repo, "src/answer.txt"); got != "42\n" {
+		t.Errorf("after git apply: %q", got)
+	}
+	if got := read(t, repo, "readme.txt"); got != "Hello, not committed.\n" {
+		t.Errorf("uncommitted work after git apply: %q", got)
+	}
+}
+
+func TestEditJobNudgesThenRetries(t *testing.T) {
+	t.Parallel()
+	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck},
+		say("I think it is fine."), say("Still fine."), say("Really."), say("I give up."),
+		// The retry.
+		fix(), say("Fixed."), use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	if !res.Retried {
+		t.Errorf("not marked as retried: %s", res.Line())
+	}
+	for n := 2; n <= 4; n++ {
+		contains(t, e.last(n), "The tests are not passing yet. Keep working until they all pass.")
+	}
+	contains(t, e.last(5), "You stopped, but the task is not done. The tests failed (exit code 1). Output:\nanswer is 41")
+	contains(t, e.last(7), "You edited files after the last test run.")
+}
+
+func TestEditJobFailsAfterTheRetry(t *testing.T) {
+	t.Parallel()
+	wrong := use("edit_file", "path", "src/answer.txt", "old_text", "41", "new_text", "43")
+	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck}, wrong)
+	wantStatus(t, res, StatusFail)
+	// The model never ran the tests on its edit: puddle did, after the nudges.
+	if !res.Retried || res.CheckAfter == nil || res.CheckAfter.Pass || len(res.Files) != 1 || res.Patch == "" {
+		t.Errorf("result: %s", res.Line())
+	}
+	// One edit, the first answer and three nudges, then the retry with three more.
+	if e.count() != 9 {
+		t.Errorf("%d requests, want 9", e.count())
+	}
+	contains(t, e.last(6), "answer is 43")
+}
+
+func TestEditJobThatChangesNothingFails(t *testing.T) {
+	t.Parallel()
+	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: "true"})
+	wantStatus(t, res, StatusFail)
+	contains(t, e.last(2), "You have not changed any file yet.")
+	if !res.CheckBefore.Pass || len(res.Files) != 0 || res.Patch != "" || res.Error != "the model changed nothing" {
+		t.Errorf("result: %s", res.Line())
+	}
+	// Undoing every edit is no change either.
+	res, _ = runSteps(t, Job{Repo: answerRepo(t), Check: "true"}, fix(), use("run_tests"),
+		use("edit_file", "path", "src/answer.txt", "old_text", "42", "new_text", "41"), use("run_tests"))
+	wantStatus(t, res, StatusFail)
+}
+
+func TestEditJobTimeLimit(t *testing.T) {
+	t.Parallel()
+	res, _ := runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck, Limit: 10 * time.Second},
+		use("edit_file", "path", "src/answer.txt", "old_text", "41", "new_text", "43"), step{hang: true})
+	wantStatus(t, res, StatusLimit)
+	// What there is comes back, and is not claimed to have been checked.
+	if len(res.Files) != 1 || res.Patch == "" || res.CheckAfter != nil || res.Seconds < 9 {
+		t.Errorf("result: %s", res.Line())
+	}
+	// A change that passed before the time was up counts.
+	res, _ = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck, Limit: 10 * time.Second}, fix(), use("run_tests"), step{hang: true})
+	wantStatus(t, res, StatusPass)
+}
+
+func TestEditJobCheckThatHangs(t *testing.T) {
+	t.Parallel()
+	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: `test "$(cat src/answer.txt)" = 42 || sleep 600`, CheckLimit: 2 * time.Second},
+		fix(), use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	if *res.CheckBefore != (Check{false, -1}) {
+		t.Errorf("check before: %s", res.Line())
+	}
+	contains(t, e.last(1), "The tests did not finish within 2s and were stopped.")
+}
+
+func TestEditJobToolMistakes(t *testing.T) {
+	t.Parallel()
+	missing := use("read_file", "path", "no.txt")
+	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck},
+		say(`<tool_call>{"name": "run_tests", "arguments": {}}</tool_call>`), // 1
+		use("read_file"),          // 2
+		missing, missing, missing, // 3 to 5
+		use("read_file", "path", "../outside.txt"),                                           // 6
+		use("edit_file", "path", "/etc/hosts", "old_text", "a", "new_text", "b"),             // 7
+		use("run_command", "command", "ls"),                                                  // 8
+		use("read_file", "path", "readme.txt", "start_line", "one"),                          // 9
+		step{thinking: "hm", done: "length"},                                                 // 10
+		use("edit_file", "path", "src/answer.txt", "old_text", "no such", "new_text", "x"),   // 11
+		step{thinking: `<tool_call>{"name": "run_tests", "arguments": {}}`, content: "Done"}, // 12
+		use("list_files", "path", "src"),                                                     // 13
+		use("search", "text", "41"),                                                          // 14
+		fix(), use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	contains(t, e.last(2), "Malformed tool call. Use the native tool-calling interface.")
+	contains(t, e.last(3), "error: ", "path")
+	contains(t, e.last(4), "file not found")
+	if a, b := e.last(5), e.last(6); a == b || !strings.HasPrefix(b, a) {
+		t.Errorf("the third failure in a row should add a notice: %q then %q", a, b)
+	}
+	for n := 7; n <= 9; n++ {
+		contains(t, e.last(n), "error: ")
+	}
+	contains(t, e.last(9), `unknown tool "run_command"`)
+	contains(t, e.last(10), "start_line must be an integer")
+	if !strings.Contains(e.last(11), "cut") {
+		t.Errorf("no notice about the cut reply: %q", e.last(11))
+	}
+	contains(t, e.last(12), "error: ")
+	contains(t, e.last(13), "Your tool call was inside your thinking, so it was not run.")
+	contains(t, e.last(14), "src/answer.txt")
+	contains(t, e.last(15), "src/answer.txt:1:")
+}
+
+func TestEditJobRefusesARepeatedEdit(t *testing.T) {
+	t.Parallel()
+	add := use("edit_file", "path", "readme.txt", "old_text", "Hello.", "new_text", "Hello. Hello")
+	res, e := runSteps(t, Job{Repo: newRepo(t, map[string]string{"readme.txt": "Hello.\n"}), Check: "grep -q World readme.txt"},
+		add, use("edit_file", "path", "readme.txt", "old_text", " Hello", "new_text", " World"), add, use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	contains(t, e.last(4), "this exact edit was already made earlier in this run")
+}
+
+func TestEditJobCheckThatChangesFiles(t *testing.T) {
+	t.Parallel()
+	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: "echo changed by the check >> readme.txt; " + answerCheck},
+		fix(), use("run_tests"), use("read_file", "path", "readme.txt"))
+	wantStatus(t, res, StatusPass)
+	if !res.CheckChangedFiles || len(res.Files) != 1 {
+		t.Errorf("result: %s", res.Line())
+	}
+	if strings.Contains(e.last(4), "changed by the check") {
+		t.Errorf("the check's change was not put back: %q", e.last(4))
+	}
+}
+
+func TestEditJobKeepsTheCopy(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	res, _ := runSteps(t, Job{Home: home, Repo: answerRepo(t), Check: answerCheck, Keep: true}, fix(), use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	kept, _ := filepath.Glob(filepath.Join(home, "work", "edit", "*", "copy", "*", "src", "answer.txt"))
+	if len(kept) != 1 || read(t, "", kept[0]) != "42\n" {
+		t.Errorf("kept copy: %v", kept)
+	}
+}
+
+func TestEditJobErrors(t *testing.T) {
+	t.Parallel()
+	repo := answerRepo(t)
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		job   Job
+		steps []step
+		want  string
+	}{
+		"no repository": {Job{Repo: outside, Check: "true"}, nil, "the current folder is not a git repository"},
+		"not the top":   {Job{Repo: filepath.Join(repo, "src"), Check: "true"}, nil, "run this in the top folder of the repository"},
+		"empty brief":   {Job{Repo: repo, Check: "true", Brief: " \n"}, nil, "the brief is empty"},
+		"large brief":   {Job{Repo: repo, Check: "true", Brief: strings.Repeat("x", briefBytes+1)}, nil, "the brief is larger than 64 KB"},
+		"files":         {Job{Repo: repo, Check: "true", Files: []string{"no.txt"}}, nil, `--files "no.txt": file not found`},
+		"no engine": {Job{Repo: repo, Check: "true", Connect: func(context.Context) (string, string, error) {
+			return "", "", errors.New("no engine")
+		}}, nil, "no engine"},
+		"engine fails":                     {Job{Repo: repo, Check: "true"}, []step{{fail: "out of memory"}}, "out of memory"},
+		"the repository changes meanwhile": {Job{Repo: answerRepo(t), Check: answerCheck}, nil, "the patch does not apply"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "the repository changes meanwhile" {
+				e := &scripted{t: t, steps: []step{fix(), use("run_tests")}}
+				url := e.start()
+				home := t.TempDir()
+				res := RunJob(context.Background(), Job{Home: home, Repo: c.job.Repo, Brief: "x", Check: answerCheck, Log: &onLine{"run_tests: pass", func() { put(t, c.job.Repo, "src/answer.txt", "7\n") }},
+					Connect: func(context.Context) (string, string, error) { return url, "test:latest", nil }})
+				wantStatus(t, res, StatusError)
+				contains(t, res.Error, c.want)
+				if res.Patch == "" {
+					t.Error("the patch should be kept")
+				}
+				return
+			}
+			res, _ := runSteps(t, c.job, c.steps...)
+			wantStatus(t, res, StatusError)
+			contains(t, res.Error, c.want)
+		})
+	}
+}
+
+// onLine is a log that calls do when a line with text is written.
+type onLine struct {
+	text string
+	do   func()
+}
+
+func (o *onLine) Write(p []byte) (int, error) {
+	if o.do != nil && strings.Contains(string(p), o.text) {
+		o.do()
+		o.do = nil
+	}
+	return len(p), nil
+}
+
+func TestEditJobInterrupted(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e := &scripted{t: t, steps: []step{fix(), {hang: true, do: cancel}}}
+	res := runEngine(t, ctx, Job{Repo: answerRepo(t), Check: answerCheck}, e)
+	wantStatus(t, res, StatusError)
+	if res.Error != "interrupted" || len(res.Files) != 1 {
+		t.Errorf("result: %s", res.Line())
+	}
+}
+
+func TestEditCommand(t *testing.T) {
+	t.Parallel()
+	w := copyOf(t, answerRepo(t), nil, nil)
+	run := func(command string, limit time.Duration) outcome {
+		t.Helper()
+		o, err := w.command(context.Background(), command, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	if o := run("pwd; echo $PWD; echo $PWD/src/answer.txt; exit 3", time.Minute); o.ok || o.code != 3 || o.output != ".\n.\nsrc/answer.txt" {
+		t.Errorf("working folder: %+v", o)
+	}
+	if o := run(`printf '\033[31mred\033[0m'`, time.Minute); !o.ok || o.output != "red" {
+		t.Errorf("colours: %+v", o)
+	}
+	if o := run("no-such-command-anywhere", time.Minute); o.ok || o.code != 127 {
+		t.Errorf("unknown command: %+v", o)
+	}
+	o := run(`echo first; i=0; while [ $i -lt 2000 ]; do echo "line $i of the output"; i=$((i+1)); done; echo last`, time.Minute)
+	if len(o.output) > outputHead+outputTail+100 || !strings.HasPrefix(o.output, "first\nline 0 ") || !strings.HasSuffix(o.output, "\nlast") || !strings.Contains(o.output, "bytes left out") {
+		t.Errorf("long output: %d bytes, %.60q", len(o.output), o.output)
+	}
+	// A child that keeps the output open neither holds the run nor survives it.
+	start := time.Now()
+	if o := run("sleep 600 & echo started", time.Minute); !o.ok || o.output != "started" || time.Since(start) > 30*time.Second {
+		t.Errorf("background child: %+v after %s", o, time.Since(start))
+	}
+	if o := run("sleep 600 & sleep 600", time.Second); o.ok || !o.stopped || o.code != -1 {
+		t.Errorf("time limit: %+v", o)
+	}
+}

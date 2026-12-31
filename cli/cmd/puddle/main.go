@@ -59,6 +59,10 @@ func puddleHome() (string, error) {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var code exitCode
+		if errors.As(err, &code) {
+			os.Exit(int(code))
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -97,6 +101,9 @@ func usage() string {
 		"  puddle setup [--ollama-url <url>]  (choose existing Ollama or Puddle-managed models)\n" +
 		"  puddle setup --search-key  (optional: search with an Ollama API key instead of DuckDuckGo)\n" +
 		"  puddle work  (general local assistant with resumable sessions and web access)\n" +
+		"  puddle work --brief <file or -> --check \"<command>\" [--files <path>] [--model <name>] [--limit <20m>] [--check-limit <5m>]\n" +
+		"               [--keep] [--ollama-url <url>]  (one coding task without a screen: a local model works in a copy of this repository\n" +
+		"               until the check passes; prints one line of JSON with the path of a patch; the repository itself is not changed)\n" +
 		"  puddle models list | pull <name> | params [<name>]  (params: parameter counts as recorded in a run)\n" +
 		"  puddle logout [--server <url>]\n" +
 		"  puddle whoami [--server <url>]\n" +
@@ -133,6 +140,9 @@ func runWithAccount(ctx context.Context, args []string, calls accountCalls) erro
 			return err
 		}
 		return runBench(ctx, args[1:], home, calls)
+	}
+	if isWorkEdit(args) {
+		return runWorkEdit(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	command := ""
 	if len(args) > 0 {

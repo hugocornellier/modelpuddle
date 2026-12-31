@@ -29,6 +29,24 @@ Press `w` on the home screen, or run `puddle work`, to open the same full-screen
 
 Work mode can use the web with any model that supports tools, with no account or setup. `web_search` returns titles, URLs and short snippets. `web_fetch` reads one page and answers a question about it: Puddle downloads the page on your computer (public addresses only, at most 10 MB, cached for 15 minutes), converts it to markdown, and the selected model reads it in a separate request, so only its answer enters the conversation. Redirects to another site are reported back instead of followed. Searches run without asking. Before reading a new site, Puddle shows the full URL and asks: `y` allows it once and `a` always allows that site. Common documentation sites are read without asking. Choices are saved in `PUDDLE_HOME/work/web.json`. Search uses DuckDuckGo, which needs no account. If your own Ollama is signed in to an Ollama account, or you save an Ollama API key with `puddle setup --search-key` (macOS Keychain) or set `OLLAMA_API_KEY`, Puddle uses Ollama's web search instead and falls back to DuckDuckGo if it fails. Search queries go to DuckDuckGo or ollama.com. Challenges never get web access.
 
+### Edit jobs: `puddle work --brief`
+
+`puddle work --brief <file or -> --check "<command>"` gives one coding task to a local model, without a screen. It is meant to be called by a stronger agent or a script: the caller writes the task (the brief) and the tests that say when it is done, and the local model finds the code, changes it and runs those tests until they pass. Run it in the top folder of a git repository.
+
+```
+puddle work --brief task.md --check "go test ./internal/parse"
+```
+
+- **Your files are never changed.** The model works in a copy of the repository under `PUDDLE_HOME/work/edit/<id>/`, with your uncommitted changes, dependencies and build output. The copy is a copy-on-write clone where the disk supports it (APFS on a Mac, Btrfs or XFS on Linux) and a plain copy otherwise. The result is a patch file in that folder, new and deleted files included, for you to read and apply with `git apply <patch>`. The copy is removed afterwards unless you pass `--keep`.
+- **The check** runs with `sh -c` in the copy, once before the model starts and then whenever the model runs the tests. One run may take 5 minutes (`--check-limit`). Tracked files that the check itself changes are put back and are not in the patch.
+- **The time limit** for the whole job is 20 minutes (`--limit`). A model that stops while the check fails is told to go on, as in the benchmark, and gets one more round with the failing output when there is time.
+- `--files <path>` (repeatable) names files for the model to start with. `--model` and `--ollama-url` work as they do for `puddle play`.
+- The model sees the files git would add: not `.git`, git-ignored files or symbolic links. A long list is cut, and the model is told how to see more.
+
+**There is no sandbox.** The check command runs code that the local model edited, as you, on your computer. It starts in the copy, but nothing stops that code from reaching your other files or the network. Use it only where you would run the model's code yourself.
+
+Standard output is exactly one line of JSON; progress goes to standard error and to `log.txt` next to the patch.
+
 --plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --model <name> overrides the saved model. Without a saved model, the TUI picks the first installed model with tool support; script mode asks you to choose one and lists installed models. --ollama-url <url> explicitly selects an Ollama server for that play command. Without it, Puddle uses the saved provider, or `http://127.0.0.1:11434` in noninteractive scripts that have not run setup. By default, puddle lists server challenges and uses ready local copies when offline. `--challenges <dir>` or `PUDDLE_CHALLENGES` instead selects a local development catalog. On first setup, puddle downloads the challenge and its pinned Node runtime under PUDDLE_HOME, then installs dependencies with npm lifecycle scripts disabled. Later starts reuse the ready copy. puddle --help lists commands and flags. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json and the provider in PUDDLE_HOME/provider.json.
 
 Interactive starts check for a newer CLI release at most once per day. The check is silent on errors and does not run in script mode. Set `PUDDLE_SERVER` or use `--server` to point update checks at a development server. Release builders run `scripts/release.sh MAJOR.MINOR.PATCH`; it produces four compressed binaries, a manifest, and installer metadata under the ignored `dist/` directory.

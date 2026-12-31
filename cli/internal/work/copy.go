@@ -431,8 +431,9 @@ func (w *workcopy) missingDirs(name string) []string {
 
 // Change is one file of a patch.
 type Change struct {
-	Path           string
-	Added, Removed int
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
 }
 
 // errProtected is returned by patch when the change touches a protected or hidden file.

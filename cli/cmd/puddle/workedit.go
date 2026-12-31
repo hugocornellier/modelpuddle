@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"modelpuddle.com/puddle/internal/ollama"
+	"modelpuddle.com/puddle/internal/provider"
+	"modelpuddle.com/puddle/internal/tui"
+	"modelpuddle.com/puddle/internal/work"
+)
+
+// exitCode ends the program with that code; what there was to say has been printed.
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
+
+// workEditFlags are the flags that make puddle work an edit job instead of a chat.
+var workEditFlags = []string{"--brief", "--check", "--check-limit", "--files", "--keep", "--limit"}
+
+func isWorkEdit(args []string) bool {
+	return len(args) > 1 && args[0] == "work" && slices.ContainsFunc(args[1:], func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		return slices.Contains(workEditFlags, name)
+	})
+}
+
+// workEditOptions are the command's arguments.
+type workEditOptions struct {
+	job              work.Job
+	brief            string // the file with the brief, or -
+	model, ollamaURL string
+	help             bool
+}
+
+func parseWorkEdit(args []string) (workEditOptions, error) {
+	var o workEditOptions
+	texts := map[string]*string{"--brief": &o.brief, "--check": &o.job.Check, "--model": &o.model, "--ollama-url": &o.ollamaURL}
+	lists := map[string]*[]string{"--files": &o.job.Files}
+	limits := map[string]*time.Duration{"--limit": &o.job.Limit, "--check-limit": &o.job.CheckLimit}
+	switches := map[string]*bool{"--keep": &o.job.Keep, "--help": &o.help, "-h": &o.help}
+	for i := 0; i < len(args); i++ {
+		name, value, inline := strings.Cut(args[i], "=")
+		if on := switches[name]; on != nil && !inline {
+			*on = true
+			continue
+		}
+		text, list, limit := texts[name], lists[name], limits[name]
+		if text == nil && list == nil && limit == nil {
+			return o, fmt.Errorf("unknown argument %q for puddle work --brief", args[i])
+		}
+		if !inline {
+			if i++; i == len(args) {
+				return o, fmt.Errorf("missing value for %s", name)
+			}
+			value = args[i]
+		}
+		if value == "" {
+			return o, fmt.Errorf("missing value for %s", name)
+		}
+		switch {
+		case text != nil:
+			*text = value
+		case list != nil:
+			*list = append(*list, value)
+		default:
+			d, err := time.ParseDuration(value)
+			if err != nil || d <= 0 {
+				return o, fmt.Errorf("%s needs a time such as 90s or 20m", name)
+			}
+			*limit = d
+		}
+	}
+	return o, nil
+}
+
+// runWorkEdit runs puddle work --brief. Standard output gets exactly one line, the result;
+// progress goes to standard error.
+func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	o, err := parseWorkEdit(args)
+	if o.help {
+		fmt.Fprint(stdout, usage())
+		return nil
+	}
+	var res work.Result
+	// The result is printed first: stopping Puddle's own engine can take a while.
+	stop := func() {}
+	defer func() { stop() }()
+	if err == nil {
+		err = o.prepare(stdin)
+	}
+	if err != nil {
+		res = work.Result{Status: work.StatusError, Files: []work.Change{}, Error: err.Error()}
+	} else {
+		o.job.Log = stderr
+		o.job.Connect = func(ctx context.Context) (string, string, error) {
+			session, model, err := connectWork(ctx, o.job.Home, o.ollamaURL, o.model, stderr)
+			if session != nil {
+				stop = session.Stop
+			}
+			if err != nil {
+				return "", "", err
+			}
+			return session.URL, model, nil
+		}
+		res = work.RunJob(ctx, o.job)
+	}
+	fmt.Fprintln(stdout, res.Line())
+	if res.Status != work.StatusPass {
+		return exitCode(1)
+	}
+	return nil
+}
+
+// prepare reads the brief and fills in the folders.
+func (o *workEditOptions) prepare(stdin io.Reader) error {
+	if o.brief == "" || o.job.Check == "" {
+		return errors.New("puddle work needs both --brief and --check")
+	}
+	var b []byte
+	var err error
+	if o.brief == "-" {
+		b, err = io.ReadAll(stdin)
+	} else {
+		b, err = os.ReadFile(o.brief)
+	}
+	if err != nil {
+		return fmt.Errorf("--brief: %w", err)
+	}
+	o.job.Brief = string(b)
+	if o.job.Repo, err = os.Getwd(); err != nil {
+		return err
+	}
+	o.job.Home, err = puddleHome()
+	return err
+}
+
+// connectWork opens the saved engine without asking anything and chooses the model. The
+// session is returned with an error too when it was opened, so that it can be stopped.
+func connectWork(ctx context.Context, home, url, want string, stderr io.Writer) (*provider.Session, string, error) {
+	session, err := provider.Ensure(ctx, home, url, strings.NewReader(""), stderr, false, false)
+	if err != nil {
+		return nil, "", err
+	}
+	models, err := provider.Probe(ctx, session.URL)
+	if err != nil {
+		return session, "", ollama.FriendlyError(err)
+	}
+	model, err := work.ChooseModel(models, want, tui.LastUsedModel(home))
+	return session, model, err
+}
