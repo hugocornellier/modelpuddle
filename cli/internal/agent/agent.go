@@ -646,6 +646,10 @@ func (a *Agent) work(ctx context.Context) error {
 		reply := map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens_est": nullableCount(thinking), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks}
 		if parseErr != nil {
 			reply["tool_call_error"] = parseErr.Error()
+			// The engine measured nothing, but the model did work for this long: the time the
+			// request took counts as inference time, so a run is not faster for it.
+			a.InferenceMS += latency.Milliseconds()
+			reply["inference_wall_ms"] = latency.Milliseconds()
 			if cutNotice != "" {
 				// The engine never sends the text of the call it could not finish, only what came
 				// before it.
