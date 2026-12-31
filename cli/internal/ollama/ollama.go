@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -105,6 +106,59 @@ func ToolCallParseError(err error) bool {
 		llamaServerCallMessage.MatchString(msg) || streamed && msg == "EOF" && !errors.Is(err, io.EOF) ||
 		wrongElementMessage.MatchString(msg) || msg == nemoChonkCutCall || glimmerCallMessage.MatchString(msg) || inkling2CallMessage.MatchString(msg)
 }
+
+// CutCall is what a ToolCallParseError says about whether the reply ended inside the call.
+type CutCall int
+
+const (
+	// CallUnreadable: the message says nothing about the reply's end.
+	CallUnreadable CutCall = iota
+	// CallMaybeCut: a reply that ends inside a call gives this message, but so does a call
+	// the model finished and got wrong.
+	CallMaybeCut
+	// CallCut: only a reply that ends inside a call gives this message.
+	CallCut
+)
+
+// ToolCallCut reports whether a ToolCallParseError is of a call the end of the reply cut
+// off, and the tool that was being called ("" when the message does not name it). No message
+// says why the reply ended (the reply cap, the full window or the model itself).
+//   - NemoChonk's message is given only for that.
+//   - llama-server's arguments that are JSON as far as they go ("unexpected end of JSON
+//     input") are cut; those with an invalid character are not.
+//   - The GLM parser's "incomplete GLM tool call" is also given for a complete call whose tags
+//     do not match (flint:40b sql-002, Dec 9: 11 seconds, far from any limit).
+//   - The Glimmer parser's missing function_calls wrapper can be the opening tag or the
+//     closing one.
+func ToolCallCut(err error) (tool string, cut CutCall) {
+	msg, _, ok := engineMessage(err)
+	if !ok {
+		return "", CallUnreadable
+	}
+	if msg == nemoChonkCutCall {
+		return "", CallCut
+	}
+	if m := llamaServerCutCall.FindStringSubmatch(msg); m != nil {
+		if name, e := strconv.Unquote(m[1]); e == nil {
+			tool = name
+		}
+		return tool, CallCut
+	}
+	if m := glimmerCutCall.FindStringSubmatch(msg); m != nil {
+		return m[1], CallMaybeCut
+	}
+	if strings.HasPrefix(msg, "incomplete GLM tool call: ") {
+		return "", CallMaybeCut
+	}
+	return "", CallUnreadable
+}
+
+// llamaServerCutCall and glimmerCutCall are the messages of llamaServerCallMessage and
+// glimmerCallMessage that a call cut off by the end of the reply gives.
+var (
+	llamaServerCutCall = regexp.MustCompile(`^llama-server returned invalid tool call arguments for ("(?:[^"\\\n]|\\.)*"): unexpected end of JSON input$`)
+	glimmerCutCall     = regexp.MustCompile(`^parse Glimmer call to (\S+): missing ATEM function_calls wrapper$`)
+)
 
 // wrongElementMessage is encoding/xml's message when the Qwen3-Coder parser's block opens with
 // an element other than <function> (model/parsers/qwen3coder.go, parseToolCall).
