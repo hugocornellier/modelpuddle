@@ -306,3 +306,33 @@ func TestEditCopyRefusesBadPlacesAndPatterns(t *testing.T) {
 		t.Error("a stopped copy gave no error")
 	}
 }
+
+// Other programs may work in the repository while it is copied: an editor's temporary file or a
+// lock of git can be gone before its turn comes.
+func TestEditCopyWhileFilesComeAndGo(t *testing.T) {
+	src := newRepo(t, map[string]string{"a.go": "one\n"})
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			dir := filepath.Join(src, fmt.Sprintf("tmp%d", i%5))
+			_ = os.Mkdir(dir, 0755)
+			for _, f := range []string{filepath.Join(dir, "f"), filepath.Join(src, ".git", "x.lock"), filepath.Join(src, ".a.go.swp")} {
+				_ = os.WriteFile(f, []byte("x"), 0644)
+				_ = os.Remove(f)
+			}
+			_ = os.Remove(dir)
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for range 20 {
+		if w := copyOf(t, src, nil, nil); read(t, w.dir, "a.go") != "one\n" {
+			t.Fatal("wrong copy")
+		}
+	}
+}

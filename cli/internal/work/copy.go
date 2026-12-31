@@ -142,7 +142,8 @@ func (c *treeCopy) dir(rel, dst string) error {
 			// A socket, pipe or device: nothing to copy.
 			continue
 		}
-		if err != nil {
+		// Another program, such as an editor or git, may have removed it meanwhile.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -194,6 +195,9 @@ func (c *treeCopy) file(from, to string) error {
 func (c *treeCopy) room() error {
 	var need int64
 	err := filepath.WalkDir(c.w.src, func(_ string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

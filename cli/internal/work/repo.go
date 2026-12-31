@@ -56,9 +56,10 @@ func cleanEnv(extra ...string) []string {
 }
 
 // git runs git in dir with input on standard input and returns its output. Hooks and the file
-// system monitor stay off: they would run programs the repository names.
+// system monitor stay off: they would run programs the repository names. So does automatic
+// maintenance, which goes on in the background after git itself has ended.
 func git(ctx context.Context, dir string, env []string, input io.Reader, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	cmd.Dir, cmd.Env, cmd.Stdin = dir, cleanEnv(append([]string{"LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"}, env...)...), input
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
