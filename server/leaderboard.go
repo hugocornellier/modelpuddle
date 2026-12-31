@@ -282,6 +282,46 @@ func (a *app) recordHistorySized(id, order string, size int64) ([]recordEntry, e
 	return records, rows.Err()
 }
 
+// attemptedRow is a model that has runs on the challenge and solved none of them.
+type attemptedRow struct {
+	Model, RunID string // RunID: its best run
+	Badge        modelBadge
+	Effort       string // as boardRow.Effort
+	Tests        string // the best run's hidden tests, "5 of 6 hidden tests"
+	Attempts     int
+}
+
+// attemptedNotSolved lists the models with graded board runs on the challenge (boardRuns, at the
+// board's size filter) and no solve among them, by the share of hidden tests their best run
+// passed. A run without test counts (its patch did not build, or there was none) comes after any
+// run with them. picks and colors are the board's.
+func (a *app) attemptedNotSolved(id string, size int64, colors modelBadges, picks *effortPicks) ([]attemptedRow, error) {
+	rows, e := a.db.Query(`WITH tried AS (SELECT r.id,r.model_name,r.status,r.submitted_at,r.hidden_passed,r.hidden_total,CASE WHEN r.hidden_total>0 THEN 1.0*r.hidden_passed/r.hidden_total END AS share FROM runs r WHERE r.challenge_id=? AND r.status IN ('passed','failed') AND `+a.boardRuns("r")+modelSizeFilter(size)+`),
+		ranked AS (SELECT *,count(*) OVER (PARTITION BY model_name) AS attempts,sum(status='passed') OVER (PARTITION BY model_name) AS solves,ROW_NUMBER() OVER (PARTITION BY model_name ORDER BY share DESC,submitted_at,id) AS n FROM tried)
+		SELECT id,model_name,hidden_passed,hidden_total,share IS NOT NULL,attempts FROM ranked WHERE n=1 AND solves=0 ORDER BY share DESC,model_name`, id)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var out []attemptedRow
+	for rows.Next() {
+		var x attemptedRow
+		var passed, total sql.NullInt64
+		var counted bool
+		if e = rows.Scan(&x.RunID, &x.Model, &passed, &total, &counted, &x.Attempts); e != nil {
+			return nil, e
+		}
+		x.Tests = "no test result"
+		if counted {
+			x.Tests = fmt.Sprintf("%d of %d hidden tests", passed.Int64, total.Int64)
+		}
+		x.Badge = colors.of(x.Model)
+		x.Effort = picks.pick(effortByChallenge, id, x.Model).Label()
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Turbo-Frame")
 	id := r.PathValue("id")
@@ -491,7 +531,12 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	for key, value := range map[string]any{"SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "FewestTokens": order == "tokens", "Board": board, "Unranked": len(board) - rankedRows, "UnrankedHead": category.UnrankedHead, "UnrankedTitle": category.UnrankedTitle, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
+	attempted, e := a.attemptedNotSolved(id, size, colors, picks)
+	if e != nil {
+		fail(w, 500, "leaderboard unavailable")
+		return
+	}
+	for key, value := range map[string]any{"Attempted": attempted, "SortTabs": sortTabs, "SizeTabs": sizeTabs, "SizeExplanation": sizeExplanation, "Fastest": order == "time", "Compute": order == "compute", "FewestTokens": order == "tokens", "Board": board, "Unranked": len(board) - rankedRows, "UnrankedHead": category.UnrankedHead, "UnrankedTitle": category.UnrankedTitle, "Records": records, "SamePlayer": samePlayer, "SameHardware": sameHardware, "Columns": columns} {
 		data[key] = value
 	}
 	if r.Header.Get("Turbo-Frame") == "leaderboard" {

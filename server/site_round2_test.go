@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -105,4 +106,95 @@ func TestEmptyRecordHistoryIsTrueWithUnrankedPasses(t *testing.T) {
 	want("/c/abc-001?sort=time&size=4", "No passing runs yet.")
 	env.bench(env.alice, benchOpts{model: "no-such-model:1b", patch: []byte(fixPatch), endFields: quietMachine(true)})
 	want("/c/abc-001", "")
+}
+
+// attemptedLines is each row of a challenge page's "Attempted, not solved" section as "model |
+// best run's tests | attempts | run", and nil when the page has no such section.
+func attemptedLines(t *testing.T, page string) []string {
+	t.Helper()
+	_, section, ok := strings.Cut(page, `<section class="attempted">`)
+	if !ok {
+		if strings.Contains(page, "Attempted, not solved") {
+			t.Fatal("the title is there without its section")
+		}
+		return nil
+	}
+	section, _, _ = strings.Cut(section, "</section>")
+	var out []string
+	for _, row := range strings.Split(section, "<li>")[1:] {
+		m := attemptedRe.FindStringSubmatch(row)
+		if m == nil {
+			t.Fatalf("unexpected row: %s", row)
+		}
+		out = append(out, strings.Join(m[1:], " | "))
+	}
+	return out
+}
+
+var attemptedRe = regexp.MustCompile(`<a class="model-link" href="/model/([^"]+)"><span>.*<div class="attempted-tests">best run: ([^<]+)</div><div class="attempted-runs muted">([^<]+)</div><a class="attempted-run" href="/r/([^"]+)">View</a>`)
+
+// A challenge page lists, under its board, each model with runs there and no solve: its best run
+// by hidden tests, how many runs it had, and a link to that run. The section follows the board's
+// scope and size filter, not its ranking, and is left out when it has no rows.
+func TestAttemptedNotSolved(t *testing.T) {
+	env := newBenchEnv(t)
+	fix, almost := []byte(fixPatch), []byte(almostPatch)
+	check := func(path string, want ...string) {
+		t.Helper()
+		if got := attemptedLines(t, env.get(path)); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s:\n%s\nwant:\n%s", path, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	check("/c/abc-001")
+
+	// Solved once, on a quiet machine or a busy one: not in the section, whatever else it did.
+	env.bench(env.alice, benchOpts{model: "solver", patch: almost})
+	env.bench(env.alice, benchOpts{model: "solver", patch: fix, endFields: quietMachine(true)})
+	env.bench(env.alice, benchOpts{model: "busy-solver", patch: almost})
+	env.bench(env.alice, benchOpts{model: "busy-solver", patch: fix, endFields: quietMachine(false)})
+	check("/c/abc-001")
+
+	low := env.bench(env.alice, benchOpts{model: "close", patch: almost})
+	best := env.bench(env.alice, benchOpts{model: "close", patch: almost})
+	none := env.bench(env.alice, benchOpts{model: "close", patch: almost})
+	env.hidden(low, 2, 6)
+	env.hidden(none, nil, nil)
+	far := env.bench(env.alice, benchOpts{model: "far", patch: almost})
+	env.hidden(far, 0, 6)
+	broken := env.bench(env.alice, benchOpts{model: "broken", patch: almost})
+	env.hidden(broken, nil, nil)
+	empty := env.bench(env.alice, benchOpts{model: "empty", patch: almost})
+	env.hidden(empty, 0, 0)
+	// Another challenge's runs do not count here.
+	env.bench(env.alice, benchOpts{challenge: "abc-002", model: "far", patch: almost})
+	other := env.bench(env.alice, benchOpts{challenge: "abc-002", model: "elsewhere", patch: almost})
+
+	rows := []string{
+		"close | 5 of 6 hidden tests | 3 attempts | " + best,
+		"far | 0 of 6 hidden tests | 1 attempt | " + far,
+		"broken | no test result | 1 attempt | " + broken,
+		"empty | no test result | 1 attempt | " + empty,
+	}
+	for _, path := range []string{"/c/abc-001", "/c/abc-001?sort=compute", "/c/abc-001?sort=tokens"} {
+		check(path, rows...)
+	}
+	if got := attemptedLines(t, env.get("/c/abc-002")); len(got) != 2 || !strings.HasSuffix(got[0], " | 1 attempt | "+other) {
+		t.Errorf("/c/abc-002: %v", got)
+	}
+
+	// The size filter keeps runs of models up to the size, as in the board; a model of unknown
+	// size is only under Any size.
+	for model, size := range map[string]int64{"close": 30e9, "far": 3e9} {
+		if _, e := env.db.Exec("UPDATE runs SET model_bytes=? WHERE model_name=?", size, model); e != nil {
+			t.Fatal(e)
+		}
+	}
+	check("/c/abc-001?size=4", rows[1])
+	check("/c/abc-001?size=32", rows[0], rows[1])
+
+	// Runs the board does not count (here: another prompt) are not attempts.
+	if _, e := env.db.Exec("UPDATE runs SET preset_sha256='0' WHERE model_name IN ('close','broken','empty') OR id=?", far); e != nil {
+		t.Fatal(e)
+	}
+	check("/c/abc-001")
 }
