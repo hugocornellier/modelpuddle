@@ -66,3 +66,43 @@ func TestChallengeTitleFitsItsColumn(t *testing.T) {
 		}
 	}
 }
+
+// recordNote is the sentence a challenge page shows in place of an empty record history.
+func recordNote(t *testing.T, page string) string {
+	t.Helper()
+	_, history, ok := strings.Cut(page, `<div class="record-history">`)
+	if !ok {
+		t.Fatal("no record history")
+	}
+	history, _, _ = strings.Cut(history, "</div></section>")
+	note, ok := strings.CutPrefix(history, `<p class="muted">`)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSuffix(note, "</p>")
+}
+
+// An empty record history says why: Fastest keeps records of quiet runs only and Least compute
+// of models with a known active parameter count, so a pass they list as not ranked is no record,
+// but it is a pass.
+func TestEmptyRecordHistoryIsTrueWithUnrankedPasses(t *testing.T) {
+	env := newBenchEnv(t)
+	want := func(path, note string) {
+		t.Helper()
+		if got := recordNote(t, env.get(path)); got != note {
+			t.Errorf("%s: record history says %q, want %q", path, got, note)
+		}
+	}
+	for _, sort := range []string{"time", "compute", "tokens"} {
+		want("/c/abc-001?sort="+sort, "No passing runs yet.")
+	}
+	env.bench(env.alice, benchOpts{model: "no-such-model:1b", patch: []byte(almostPatch), endFields: quietMachine(true)})
+	want("/c/abc-001", "No passing runs yet.")
+	env.bench(env.alice, benchOpts{model: "no-such-model:1b", patch: []byte(fixPatch), endFields: quietMachine(false)})
+	want("/c/abc-001", "No passing run on a quiet machine yet.")
+	want("/c/abc-001?sort=compute", "No passing run with a known active parameter count yet.")
+	want("/c/abc-001?sort=tokens", "")
+	want("/c/abc-001?sort=time&size=4", "No passing runs yet.")
+	env.bench(env.alice, benchOpts{model: "no-such-model:1b", patch: []byte(fixPatch), endFields: quietMachine(true)})
+	want("/c/abc-001", "")
+}
