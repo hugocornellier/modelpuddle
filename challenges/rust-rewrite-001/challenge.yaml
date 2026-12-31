@@ -1,0 +1,12 @@
+id: rust-rewrite-001
+kind: rust
+status: draft
+title: Port the SimulationCraft time type from C++ to Rust
+difficulty: easy
+description: description.md
+allowed_paths: [src/]
+public_tests: tests/public
+grade_tests: secret/tests/grade
+harness_version: 0.1.3-dev
+context_window: 65536
+max_requests_per_turn: 60
