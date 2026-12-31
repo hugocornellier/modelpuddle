@@ -31,6 +31,9 @@ func isWorkEdit(args []string) bool {
 	})
 }
 
+// workLock keeps two edit jobs apart. Tests use their own.
+var workLock = work.LockFile()
+
 // workEditOptions are the command's arguments.
 type workEditOptions struct {
 	job              work.Job
@@ -96,9 +99,9 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		err = o.prepare(stdin)
 	}
 	if err != nil {
-		res = work.Result{Status: work.StatusError, Files: []work.Change{}, Error: err.Error()}
+		res = work.Result{Status: work.StatusError, Error: err.Error()}
 	} else {
-		o.job.Log = stderr
+		o.job.Log, o.job.Lock = stderr, workLock
 		o.job.Connect = func(ctx context.Context) (string, string, error) {
 			session, model, err := connectWork(ctx, o.job.Home, o.ollamaURL, o.model, stderr)
 			if session != nil {
@@ -112,8 +115,8 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		res = work.RunJob(ctx, o.job)
 	}
 	fmt.Fprintln(stdout, res.Line())
-	if res.Status != work.StatusPass {
-		return exitCode(1)
+	if code := work.ExitCode(res.Status); code != 0 {
+		return exitCode(code)
 	}
 	return nil
 }
@@ -146,6 +149,10 @@ func (o *workEditOptions) prepare(stdin io.Reader) error {
 func connectWork(ctx context.Context, home, url, want string, stderr io.Writer) (*provider.Session, string, error) {
 	session, err := provider.Ensure(ctx, home, url, strings.NewReader(""), stderr, false, false)
 	if err != nil {
+		// Puddle's own engine serves one Puddle at a time.
+		if strings.Contains(err.Error(), "already in use by another Puddle window") {
+			err = work.ErrBusy
+		}
 		return nil, "", err
 	}
 	models, err := provider.Probe(ctx, session.URL)

@@ -48,7 +48,29 @@ puddle work --brief task.md --check "go test ./internal/parse" --protect "intern
 
 **There is no sandbox.** The check command runs code that the local model edited, as you, on your computer. It starts in the copy, but nothing stops that code from reaching your other files or the network. Use it only where you would run the model's code yourself.
 
-Standard output is exactly one line of JSON; progress goes to standard error and to `log.txt` next to the patch.
+Standard output is exactly one line of JSON of at most 2,000 bytes; progress goes to standard error and to `log.txt` next to the patch. For example:
+
+```
+{"status":"pass","check_before":{"pass":false,"exit_code":1},"check_after":{"pass":true,"exit_code":0},"verify_after":null,"repaired":false,"retried":false,"files":[{"path":"internal/parse/parse.go","added":6,"removed":2}],"patch":"/home/me/.puddle/work/edit/20270104T101500-1a2b3c4d/change.patch","protected":4,"check_command_changed_files":false,"model":"qwen4:35b-a3b","seconds":214,"local_tokens":48211,"log":"/home/me/.puddle/work/edit/20270104T101500-1a2b3c4d/log.txt"}
+```
+
+| `status` | Exit code | Meaning |
+|---|---|---|
+| `pass` | 0 | The check passes on the change, and so does `--verify` when it is given |
+| `fail` | 1 | The check still fails, or the model changed nothing |
+| `error` | 2 | The job could not run, or its patch is not offered; `error` says why |
+| `limit` | 3 | The time ran out first |
+| `busy` | 4 | Another edit job, or another Puddle, is using the local model. This comes back at once; try again later |
+| `partial` | 5 | The check passes, but `--verify` still fails after the repair round |
+
+- `check_before` is the check before the model started, `check_after` and `verify_after` are the runs on the final change. They are `null` when there was no such run. An `exit_code` of -1 means that the command was stopped at its time limit.
+- `retried` and `repaired` say that the extra round was used, not that it helped.
+- `files` lists the changed files with the lines added and removed, read from the patch. `files_left_out` counts those that did not fit in the line. `patch` is missing when there is no change to offer. With `fail`, `partial` and `limit`, the patch is what the model had: read it as a start, not as a result.
+- `check_command_changed_files` is true when running the check changed tracked files. New files that the check wrote stay in the copy and are not in the patch, so run the check again after you apply it.
+- `claims` is there when the brief has numbered lines (`1.` or `1)`): for each, the model's own words on what it did. **They are claims. Nothing has verified them.**
+- `local_tokens` counts what the local model read and wrote, each prompt token once.
+
+One edit job runs at a time for each user of a computer, because two would share one graphics card. A job that was killed does not block the next one, which also removes the copy it left behind. Edit jobs do not wait for `puddle bench`, `puddle play` or a work chat: do not start one while those run.
 
 --plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --model <name> overrides the saved model. Without a saved model, the TUI picks the first installed model with tool support; script mode asks you to choose one and lists installed models. --ollama-url <url> explicitly selects an Ollama server for that play command. Without it, Puddle uses the saved provider, or `http://127.0.0.1:11434` in noninteractive scripts that have not run setup. By default, puddle lists server challenges and uses ready local copies when offline. `--challenges <dir>` or `PUDDLE_CHALLENGES` instead selects a local development catalog. On first setup, puddle downloads the challenge and its pinned Node runtime under PUDDLE_HOME, then installs dependencies with npm lifecycle scripts disabled. Later starts reuse the ready copy. puddle --help lists commands and flags. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json and the provider in PUDDLE_HOME/provider.json.
 

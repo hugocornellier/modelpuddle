@@ -78,6 +78,9 @@ func answerRepo(t *testing.T) {
 	}
 	t.Chdir(dir)
 	t.Setenv("PUDDLE_HOME", t.TempDir())
+	old := workLock
+	workLock = filepath.Join(t.TempDir(), "lock")
+	t.Cleanup(func() { workLock = old })
 }
 
 func TestWorkEditPrintsOneLine(t *testing.T) {
@@ -118,8 +121,8 @@ func TestWorkEditReportsErrorsAsJSON(t *testing.T) {
 		err := runWorkEdit(context.Background(), args, strings.NewReader("x"), &stdout, &stderr)
 		var code exitCode
 		var res map[string]any
-		if !errors.As(err, &code) || code == 0 {
-			t.Errorf("%v: %v", args, err)
+		if !errors.As(err, &code) || code != 2 {
+			t.Errorf("%v: %v, want exit code 2", args, err)
 		}
 		if e := json.Unmarshal(stdout.Bytes(), &res); e != nil || res["status"] != "error" || !strings.Contains(fmt.Sprint(res["error"]), want) {
 			t.Errorf("%v printed %q, %v", args, stdout.String(), e)

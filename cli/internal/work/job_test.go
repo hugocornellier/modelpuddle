@@ -179,6 +179,9 @@ func runEngine(t *testing.T, ctx context.Context, job Job, e *scripted) Result {
 	if job.Home == "" {
 		job.Home = t.TempDir()
 	}
+	if job.Lock == "" {
+		job.Lock = filepath.Join(t.TempDir(), "lock")
+	}
 	if job.Brief == "" {
 		job.Brief = "Make the answer 42."
 	}
@@ -445,7 +448,7 @@ func TestEditJobErrors(t *testing.T) {
 				e := &scripted{t: t, steps: []step{fix(), use("run_tests")}}
 				url := e.start()
 				home := t.TempDir()
-				res := RunJob(context.Background(), Job{Home: home, Repo: c.job.Repo, Brief: "x", Check: answerCheck, Log: &onLine{"run_tests: pass", func() { put(t, c.job.Repo, "src/answer.txt", "7\n") }},
+				res := RunJob(context.Background(), Job{Home: home, Lock: filepath.Join(home, "lock"), Repo: c.job.Repo, Brief: "x", Check: answerCheck, Log: &onLine{"run_tests: pass", func() { put(t, c.job.Repo, "src/answer.txt", "7\n") }},
 					Connect: func(context.Context) (string, string, error) { return url, "test:latest", nil }})
 				wantStatus(t, res, StatusError)
 				contains(t, res.Error, c.want)
@@ -723,8 +726,8 @@ func TestEditJobRepairRoundFixesIt(t *testing.T) {
 		t.Errorf("repair message %q, want %q", got, want)
 	}
 	// It is the same conversation, and the hidden files and the report are gone again.
-	if n := len(e.requests[3]); n != 7 {
-		t.Errorf("the repair round starts with %d messages, want 7", n)
+	if n := len(e.requests[3]); n != 8 {
+		t.Errorf("the repair round starts with %d messages, want 8", n)
 	}
 	if strings.Contains(e.last(5), "hidden") || strings.Contains(e.last(5), "report") {
 		t.Errorf("listing in the repair round: %q", e.last(5))

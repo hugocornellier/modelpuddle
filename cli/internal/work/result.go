@@ -1,6 +1,11 @@
 package work
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+)
 
 // The outcomes of an edit job.
 const (
@@ -8,8 +13,26 @@ const (
 	StatusPartial = "partial" // the check passes, the hidden one still fails after the repair round
 	StatusFail    = "fail"    // the check does not pass, or the model changed nothing
 	StatusLimit   = "limit"   // the time ran out first
+	StatusBusy    = "busy"    // another job is using the local model
 	StatusError   = "error"   // the job could not run or finish
 )
+
+// ExitCode is the exit code of puddle work --brief for a status.
+func ExitCode(status string) int {
+	switch status {
+	case StatusPass:
+		return 0
+	case StatusFail:
+		return 1
+	case StatusLimit:
+		return 3
+	case StatusBusy:
+		return 4
+	case StatusPartial:
+		return 5
+	}
+	return 2
+}
 
 // Check is one run of a command: passed or not, and its exit code (-1 when it was stopped).
 type Check struct {
@@ -21,28 +44,79 @@ type Check struct {
 type Result struct {
 	Status      string   `json:"status"`
 	CheckBefore *Check   `json:"check_before"`
-	CheckAfter  *Check   `json:"check_after"`
-	VerifyAfter *Check   `json:"verify_after"` // null when the hidden check did not run on the final change
+	CheckAfter  *Check   `json:"check_after"`  // null when the check did not run on the final change
+	VerifyAfter *Check   `json:"verify_after"` // the same for the hidden check
 	Repaired    bool     `json:"repaired"`     // the repair round was used, whatever came of it
 	Retried     bool     `json:"retried"`
 	Files       []Change `json:"files"`
+	MoreFiles   int      `json:"files_left_out,omitempty"` // changed files that did not fit in the line
 	Patch       string   `json:"patch,omitempty"`
 	Protected   int      `json:"protected"` // how many files the model could not change
 	// CheckChangedFiles is true when running the check itself changed tracked files in the
 	// copy; they were put back and are not in the patch.
-	CheckChangedFiles bool   `json:"check_command_changed_files"`
-	Model             string `json:"model,omitempty"`
-	Seconds           int    `json:"seconds"`
-	LocalTokens       int    `json:"local_tokens"`
-	Log               string `json:"log,omitempty"`
-	Error             string `json:"error,omitempty"`
+	CheckChangedFiles bool    `json:"check_command_changed_files"`
+	Claims            []Claim `json:"claims,omitempty"` // the model's own words, not verified
+	Model             string  `json:"model,omitempty"`
+	Seconds           int     `json:"seconds"`
+	LocalTokens       int     `json:"local_tokens"`
+	Log               string  `json:"log,omitempty"`
+	Error             string  `json:"error,omitempty"`
 }
 
-// Line is the result as one line of JSON, without a line break.
+// lineBytes is the most a result line takes, its line break included: an agent reads it.
+const lineBytes = 2000
+
+// Line is the result as one line of JSON, without a line break and small enough: long texts
+// are cut, then claims and then files are left out, until it fits.
 func (r Result) Line() string {
-	b, err := json.Marshal(r)
-	if err != nil {
+	r.Files, r.Claims = append([]Change{}, r.Files...), append([]Claim(nil), r.Claims...)
+	r.Error, r.Model = cutText(r.Error, 400), cutText(r.Model, 200)
+	for {
+		line := r.json()
+		if len(line) < lineBytes {
+			return line
+		}
+		switch n := len(r.Files); {
+		case len(r.Claims) > 0 && len(r.Claims[0].ModelSays) > 60:
+			for i := range r.Claims {
+				r.Claims[i].ModelSays = cutText(r.Claims[i].ModelSays, 60)
+			}
+		case len(r.Claims) > 0:
+			r.Claims = r.Claims[:len(r.Claims)-1]
+		case n > 0:
+			r.Files, r.MoreFiles = r.Files[:n-1], r.MoreFiles+1
+		case r.Log != "":
+			r.Log = ""
+		case len(r.Error) > 80:
+			r.Error = cutText(r.Error, 80)
+		default:
+			return Result{Status: StatusError, Seconds: r.Seconds, LocalTokens: r.LocalTokens, Error: "the path of the patch is too long for the result; set PUDDLE_HOME to a shorter one"}.json()
+		}
+	}
+}
+
+func (r Result) json() string {
+	if r.Files == nil {
+		r.Files = []Change{}
+	}
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(r); err != nil {
 		return `{"status":"error","error":"the result could not be written"}`
 	}
-	return string(b)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// cutText is text in one line and at most limit bytes, on a whole character.
+func cutText(text string, limit int) string {
+	text = strings.Join(strings.Fields(strings.ToValidUTF8(text, "?")), " ")
+	if len(text) <= limit {
+		return text
+	}
+	text = text[:limit-3]
+	for !utf8.ValidString(text) {
+		text = text[:len(text)-1]
+	}
+	return text + "..."
 }

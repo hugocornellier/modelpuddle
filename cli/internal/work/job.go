@@ -55,7 +55,8 @@ type Job struct {
 
 	Limit, CheckLimit time.Duration // 0 means JobLimit and CheckLimit
 
-	Keep bool // keep the copy
+	Keep bool   // keep the copy
+	Lock string // the file that keeps two jobs apart, LockFile when empty
 	// Connect opens the engine and chooses the model.
 	Connect func(context.Context) (url, model string, err error)
 	Log     io.Writer // progress, one line each
@@ -64,15 +65,16 @@ type Job struct {
 // jobRun is a job under way.
 type jobRun struct {
 	Job
-	res    Result
-	dir    string // the job's folder
-	log    io.Writer
-	w      *workcopy
-	client *ollama.Client
-	s      *Session
-	win    *window
-	edit   *editor
-	rules  *harness.BenchRules
+	res     Result
+	release func() // gives up the lock
+	dir     string // the job's folder
+	log     io.Writer
+	w       *workcopy
+	client  *ollama.Client
+	s       *Session
+	win     *window
+	edit    *editor
+	rules   *harness.BenchRules
 
 	last   outcome // the latest run of the check
 	edited bool    // files changed since then
@@ -103,12 +105,21 @@ func RunJob(ctx context.Context, job Job) Result {
 	if job.Log == nil {
 		job.Log = io.Discard
 	}
+	if job.Lock == "" {
+		job.Lock = LockFile()
+	}
 	r := &jobRun{Job: job, log: job.Log}
 	r.res.Files = []Change{}
 	limited, cancel := context.WithTimeout(ctx, job.Limit)
 	defer cancel()
 	err := r.run(limited)
+	if err == nil {
+		r.claims(limited)
+	}
 	r.finish(ctx, limited, err)
+	if r.release != nil {
+		r.release()
+	}
 	r.res.Seconds = int(time.Since(start).Round(time.Second).Seconds())
 	return r.res
 }
@@ -142,6 +153,10 @@ func (r *jobRun) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if r.release, err = lockJob(r.Lock); err != nil {
+		return err
+	}
+	sweep(r.Home)
 	if err := r.folder(); err != nil {
 		return err
 	}
@@ -260,6 +275,11 @@ func (r *jobRun) folder() error {
 	log, err := os.OpenFile(filepath.Join(dir, "log.txt"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err
+	}
+	if r.Keep {
+		if err := os.WriteFile(filepath.Join(dir, keepFile), nil, 0600); err != nil {
+			return err
+		}
 	}
 	r.dir, r.log, r.res.Log = dir, io.MultiWriter(r.Job.Log, log), log.Name()
 	return nil
@@ -531,7 +551,9 @@ func (r *jobRun) finish(ctx, limited context.Context, err error) {
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishLimit)
 	defer cancel()
 	fail := func(err error) {
-		r.res.Status = StatusError
+		if r.res.Status = StatusError; errors.Is(err, ErrBusy) {
+			r.res.Status = StatusBusy
+		}
 		if r.res.Error == "" {
 			r.res.Error = err.Error()
 		}
