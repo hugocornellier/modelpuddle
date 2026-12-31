@@ -1304,10 +1304,12 @@ func (a *app) benchBoard(scope string, args []any, colors modelBadges, every, on
 			scope, args = scope+cond, append(append([]any(nil), args...), more...)
 		}
 		scope += harnessCounted("r") + a.effortCond("r", which)
-		label = func(model, _ string) string { return a.effortLabel(which, "", model) }
+		labels := a.effortLabels()
+		label = func(model, _ string) string { return labels(which, "", model) }
 	case onBoard:
 		scope += harnessCounted("r") + a.effortCond("r", effortByChallenge)
-		label = func(model, challenge string) string { return a.effortLabel(effortByChallenge, challenge, model) }
+		labels := a.effortLabels()
+		label = func(model, challenge string) string { return labels(effortByChallenge, challenge, model) }
 	default:
 		scope += harnessCounted("r")
 		cond, picks, e := a.scopeEffort(scope, args, !every)

@@ -208,6 +208,7 @@ type effortPicks struct {
 
 // effortCache keeps the picks until the runs they come from change.
 type effortCache struct {
+	state boardState // the database and settings key was last read from
 	key   string
 	picks *effortPicks
 }
@@ -241,16 +242,27 @@ func (a *app) effortFingerprint() (string, bool, error) {
 	return runs + "|" + other + "|" + settings, levels > 0, nil
 }
 
-// loadEffortPicks is the picks of every round, from the cache when the runs are unchanged.
+// loadEffortPicks is the picks of every round, from the cache when the runs are unchanged. The
+// fingerprint scans every run, so it is only read when the database changed since the last time.
 func (a *app) loadEffortPicks() (*effortPicks, error) {
-	key, levels, e := a.effortFingerprint()
+	state, e := a.boardState()
 	if e != nil {
 		return nil, e
 	}
 	a.mu.Lock()
 	hit := a.effort
 	a.mu.Unlock()
+	if hit.picks != nil && hit.state == state {
+		return hit.picks, nil
+	}
+	key, levels, e := a.effortFingerprint()
+	if e != nil {
+		return nil, e
+	}
 	if hit.picks != nil && hit.key == key {
+		a.mu.Lock()
+		a.effort = effortCache{state: state, key: key, picks: hit.picks}
+		a.mu.Unlock()
 		return hit.picks, nil
 	}
 	p := &effortPicks{Levels: levels, Rounds: map[string]map[string]effortPick{}, Scored: map[string][]overallRow{}}
@@ -260,7 +272,7 @@ func (a *app) loadEffortPicks() (*effortPicks, error) {
 		}
 	}
 	a.mu.Lock()
-	a.effort = effortCache{key: key, picks: p}
+	a.effort = effortCache{state: state, key: key, picks: p}
 	a.mu.Unlock()
 	return p, nil
 }
@@ -362,13 +374,11 @@ func (a *app) effortCond(alias, round string) string {
 	return p.cond(alias, round)
 }
 
-// effortLabel is the model's label on round (effortPick.Label), "" when unknown.
-func (a *app) effortLabel(round, challenge, model string) string {
-	p, e := a.loadEffortPicks()
-	if e != nil {
-		return ""
-	}
-	return p.pick(round, challenge, model).Label()
+// effortLabels gives a model's label on a round (effortPick.Label), "" when unknown. The picks
+// are read once, here: a board calls the function it returns for every row.
+func (a *app) effortLabels() func(round, challenge, model string) string {
+	p, _ := a.loadEffortPicks() // nil on an error, which picks nothing
+	return func(round, challenge, model string) string { return p.pick(round, challenge, model).Label() }
 }
 
 // boardRuns is the SQL condition for the runs the home table and the challenge boards count:

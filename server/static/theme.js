@@ -481,6 +481,13 @@
     if (dialog.open && tab && location.pathname === dialog.getAttribute("data-path")) codeDialogAddress("code", file);
   });
 
+  // The leaderboard's size, page and rows-per-page links are loaded ahead (data-turbo-preload), so
+  // a click shows the new view at once and Turbo then reads it again behind it. Turbo keeps ten
+  // pages; one board has more views than that, and a view dropped would be loaded again.
+  document.addEventListener("turbo:load", function () {
+    var view = window.Turbo && window.Turbo.session && window.Turbo.session.view;
+    if (view && view.snapshotCache && view.snapshotCache.size < 40) view.snapshotCache.size = 40;
+  });
   document.addEventListener("turbo:before-visit", closeSearch);
   document.addEventListener("turbo:load", updateShell);
   document.addEventListener("turbo:frame-load", markScrollers);
