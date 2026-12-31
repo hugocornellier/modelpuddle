@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"regexp"
 	"strings"
 	"testing"
@@ -197,4 +198,39 @@ func TestAttemptedNotSolved(t *testing.T) {
 		t.Fatal(e)
 	}
 	check("/c/abc-001")
+}
+
+// Turbo writes its progress bar's CSS into the page as a <style> element, which the CSP refuses
+// unless it names the CSS's hash. The hash is worked out here from the Turbo file the site
+// serves: the ProgressBar.defaultCSS template with its two durations filled in and its indent
+// taken off, as Turbo's unindent does.
+func TestCSPAllowsTurboProgressBar(t *testing.T) {
+	js := string(mustAsset(t, "static/turbo-8.0.23.js"))
+	_, css, ok := strings.Cut(js, "static get defaultCSS() {\n      return unindent`\n")
+	if !ok || strings.Count(js, "static animationDuration = 300 /*ms*/") != 1 {
+		t.Fatal("the progress bar's CSS is not where it was in the Turbo file")
+	}
+	css, _, _ = strings.Cut(css, "`")
+	css = strings.NewReplacer("${ProgressBar.animationDuration}", "300", "${ProgressBar.animationDuration / 2}", "150").Replace(css)
+	lines := strings.Split(css, "\n")
+	indent := len(lines[0]) - len(strings.TrimLeft(lines[0], " "))
+	for i, line := range lines {
+		lines[i] = line[min(indent, len(line)):]
+	}
+	css = strings.Join(lines, "\n")
+	if strings.Contains(css, "${") || !strings.HasPrefix(css, ".turbo-progress-bar {\n  position: fixed;") || !strings.HasSuffix(css, "}\n") {
+		t.Fatalf("progress bar CSS: %q", css)
+	}
+	if got := styleDigest([]byte(css)); got != turboStyleHash {
+		t.Fatalf("turboStyleHash is %s, but Turbo's CSS hashes to %s", turboStyleHash, got)
+	}
+	env := newBenchEnv(t)
+	res, e := http.Get(env.srv.URL + "/")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer res.Body.Close()
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "; style-src 'self' 'sha256-"+styleHash+"' 'sha256-"+turboStyleHash+"'; ") {
+		t.Errorf("CSP: %s", csp)
+	}
 }
