@@ -394,6 +394,43 @@ func cutToolCallMessages(t *testing.T) []string {
 	return append(msgs, err.Error())
 }
 
+// Only a message that is given for nothing but a reply that ended inside a call is a cut call;
+// one that a finished but wrong call gives too may be one, and the rest say nothing of it.
+func TestToolCallCut(t *testing.T) {
+	for _, tc := range []struct {
+		msg, tool string
+		cut       CutCall
+	}{
+		{"nemochonk: the response ended inside a tool call", "", CallCut},
+		{`llama-server returned invalid tool call arguments for "edit_file": unexpected end of JSON input`, "edit_file", CallCut},
+		{`llama-server returned invalid tool call arguments for "edit\"file": unexpected end of JSON input`, `edit"file`, CallCut},
+		{`llama-server returned invalid tool call arguments for "edit_file": invalid character 'x' after object key:value pair`, "", CallUnreadable},
+		{"parse Glimmer call to edit_file: missing ATEM function_calls wrapper", "edit_file", CallMaybeCut},
+		{"parse Glimmer call to edit_file: missing ATEM invoke wrapper", "", CallUnreadable},
+		{`undeclared Glimmer function "write_file"`, "", CallUnreadable},
+		{"incomplete GLM tool call: XML syntax error on line 1: element <arg_key> closed by </tool_call>", "", CallMaybeCut},
+		{"mismatched arg_key and arg_value counts: 0 keys, 1 values", "", CallUnreadable},
+		{"invalid Inkling2 tool call: unexpected end of JSON input", "", CallUnreadable},
+		{"expected element type <function> but have <tool>", "", CallUnreadable},
+		{"XML syntax error on line 6: unexpected EOF", "", CallUnreadable},
+		{"tool 'create_directory' not found", "", CallUnreadable},
+	} {
+		for _, err := range []error{errors.New(tc.msg), api.StatusError{StatusCode: 500, ErrorMessage: tc.msg}} {
+			if tool, cut := ToolCallCut(err); tool != tc.tool || cut != tc.cut {
+				t.Errorf("%q: tool %q, cut %d", err, tool, cut)
+			}
+			if !ToolCallParseError(err) {
+				t.Errorf("%q not seen as a tool call parse error", err)
+			}
+		}
+	}
+	for _, err := range []error{nil, errors.New("chat: nemochonk: the response ended inside a tool call"), errors.New("model runner has unexpectedly stopped")} {
+		if tool, cut := ToolCallCut(err); tool != "" || cut != CallUnreadable {
+			t.Errorf("%v: tool %q, cut %d", err, tool, cut)
+		}
+	}
+}
+
 // A call cut off by the reply cap, or one these parsers cannot read, is the model's malformed
 // call, as a stream's last line or as an error status; only the parser's whole message counts,
 // never a crashed or overloaded engine.

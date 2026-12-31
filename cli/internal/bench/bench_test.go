@@ -704,7 +704,12 @@ func TestMalformedToolCallFromEngineParserContinuesTheRun(t *testing.T) {
 				t.Fatalf("line: %+v", line)
 			}
 			notice := f.messages[1][len(f.messages[1])-1]
-			if !strings.HasPrefix(notice, "Malformed tool call") || !strings.Contains(notice, parseErr) {
+			cut := strings.HasPrefix(parseErr, "nemochonk: ") || strings.HasSuffix(parseErr, `"edit_file": unexpected end of JSON input`)
+			if cut {
+				if !strings.HasPrefix(notice, "Your last reply was cut off before the ") || !strings.Contains(notice, "The call was NOT run; the calls before it in the same reply were run.") {
+					t.Fatalf("second request did not tell the model of the cut: %q", f.messages[1])
+				}
+			} else if notice != "Malformed tool call: the engine could not parse it ("+parseErr+"). Call the tool again with well-formed arguments." {
 				t.Fatalf("second request did not tell the model: %q", f.messages[1])
 			}
 			evs := events(t, line.RunDir)
@@ -721,7 +726,7 @@ func TestMalformedToolCallFromEngineParserContinuesTheRun(t *testing.T) {
 			if reply["tool_call_error"] != parseErr || reply["prompt_eval_count"] != nil || reply["eval_count"] != nil || reply["thinking"] != "I will read the file." || len(reply["tool_calls"].([]any)) != 1 {
 				t.Fatalf("malformed reply: %v", reply)
 			}
-			if malformed == nil || malformed["tool_call_error"] != parseErr {
+			if malformed == nil || malformed["tool_call_error"] != parseErr || (malformed["reply_cut"] == true) != cut || (line.ToolCallCuts == 1) != cut {
 				t.Fatalf("llm.malformed: %v", malformed)
 			}
 			if count(evs, "tool.result") != 3 {
@@ -956,7 +961,7 @@ func TestCutLlamaServerCallThenFullWindowEndsOnACap(t *testing.T) {
 	if line.Reason != "cap_hit" || line.Cap != "context window full" || line.Error != "" || len(f.requests) != 4 {
 		t.Fatalf("line %+v after %d requests", line, len(f.requests))
 	}
-	if notice := f.messages[2][len(f.messages[2])-1]; !strings.HasPrefix(notice, "Malformed tool call") || !strings.Contains(notice, cut) {
+	if notice := f.messages[2][len(f.messages[2])-1]; !strings.HasPrefix(notice, "Your last reply was cut off before the edit_file call was complete. The call was NOT run and nothing was written. ") {
 		t.Fatalf("third request did not tell the model: %q", f.messages[2])
 	}
 	evs := events(t, line.RunDir)
@@ -965,6 +970,152 @@ func TestCutLlamaServerCallThenFullWindowEndsOnACap(t *testing.T) {
 	}
 	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// fastReply is a done reply of a model so fast that any time is enough for it to reach a
+// limit, with the conversation at prompt tokens.
+func fastReply(msg string, prompt int) string {
+	return fmt.Sprintf(`raw:{"message":%s,"done":true,"done_reason":"stop","prompt_eval_count":%d,"eval_count":10,"prompt_eval_duration":2000000,"eval_duration":1}`+"\n", msg, prompt)
+}
+
+// A reply cut off inside a tool call is not only malformed: the model is told that it was cut,
+// by which limit when the run's own numbers show it, and what to do. What the cut reply wrote
+// is not sent back, and the system prompt and the tools stay as they were.
+func TestCutToolCallTellsTheModelWhy(t *testing.T) {
+	const nemo = "nemochonk: the response ended inside a tool call"
+	const glimmer = "parse Glimmer call to edit_file: missing ATEM function_calls wrapper"
+	const glm = "incomplete GLM tool call: XML syntax error on line 1: element <arg_key> closed by </tool_call>"
+	const ranOut = "Your last reply ran out of context room before the edit_file call was complete. "
+	for _, tc := range []struct {
+		name, parseErr string
+		small          bool // the 16K window
+		first          string
+		want           string // the notice's start, {{cap}} for the request's own reply cap
+		cause          any
+	}{
+		{"reply cap, tool not named", nemo, false, fastReply(readCall, 100), "Your last reply hit the output limit ({{cap}} tokens) before the tool call was complete. ", "reply_cap"},
+		{"reply cap, tool named", glimmer, false, fastReply(readCall, 100), "Your last reply hit the output limit ({{cap}} tokens) before the edit_file call was complete. ", "reply_cap"},
+		{"full window", glimmer, true, fastReply(readCall, 12000), ranOut, "context_window"},
+		{"reply far from a limit", nemo, false, readCall, "Your last reply was cut off before the tool call was complete. ", nil},
+		{"wrong Glimmer call far from a limit", glimmer, false, readCall, "Malformed tool call: the engine could not parse it (" + glimmer + "). ", nil},
+		{"wrong GLM call far from a limit", glm, false, readCall, "Malformed tool call: the engine could not parse it (" + glm + "). ", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeOllama(t, func(i int) string {
+				return []string{tc.first, malformedStream("", tc.parseErr), fixCall, testCall, stopReply}[min(i, 5)-1]
+			})
+			c := loadABC(t)
+			if tc.small {
+				c = loadABC16K(t)
+			}
+			line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: c, Seed: 1}, minimal(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line.Reason != "done" || !line.Solved || line.Error != "" {
+				t.Fatalf("line: %+v", line)
+			}
+			want := strings.ReplaceAll(tc.want, "{{cap}}", fmt.Sprint(f.requests[1]["options"].(map[string]any)["num_predict"]))
+			notice := f.messages[2][len(f.messages[2])-1]
+			if !strings.HasPrefix(notice, want) {
+				t.Fatalf("notice %q, want %q", notice, want)
+			}
+			cut := !strings.HasPrefix(want, "Malformed")
+			before, after := f.requests[1]["messages"].([]any), f.requests[2]["messages"].([]any)
+			added := 2 // the malformed reply and the message about it
+			if cut {
+				added = 1
+			}
+			if len(after) != len(before)+added {
+				t.Fatalf("%d messages after the reply, %d before it", len(after), len(before))
+			}
+			if fmt.Sprint(before[0]) != fmt.Sprint(after[0]) || fmt.Sprint(f.requests[1]["tools"]) != fmt.Sprint(f.requests[2]["tools"]) {
+				t.Fatal("the system prompt or the tools changed")
+			}
+			evs := events(t, line.RunDir)
+			assertBenchOrder(t, evs)
+			for _, e := range evs {
+				if e["event"] == "llm.malformed" && ((e["reply_cut"] == true) != cut || cut && (e["notice"] != notice || e["cuts_in_row"] != 1.0 || e["cut_cause"] != tc.cause)) {
+					t.Fatalf("llm.malformed: %v", e)
+				}
+			}
+			if count(evs, "llm.malformed") != 1 || count(evs, "llm.reply_cut") != 0 {
+				t.Fatal("one message to the model is one event")
+			}
+			if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Cuts in a row are counted, the second and later ones are told so first, and a tool call that
+// works starts the count over. Calls that ran before a cut one do not, and stay in the
+// conversation without the reply's text.
+func TestCutToolCallsInARowAreCounted(t *testing.T) {
+	const nemo = "nemochonk: the response ended inside a tool call"
+	badEdit := strings.Replace(fixCall, "[options]", "no such text", 1)
+	f := newFakeOllama(t, func(i int) string {
+		return []string{malformedStream("", nemo), malformedStream(readCall, nemo), badEdit, malformedStream("", nemo), fixCall, malformedStream("", nemo), testCall, stopReply}[min(i, 8)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "done" || !line.Solved || line.ToolCallCuts != 4 {
+		t.Fatalf("line: %+v", line)
+	}
+	for _, tc := range []struct {
+		request int
+		want    string
+	}{
+		{2, "Your last reply was cut off before the tool call was complete. "},
+		{3, "This is cut number 2 in a row. You must change your approach. Your last reply was cut off before the tool call was complete. "},
+		{5, "This is cut number 3 in a row. You must change your approach. Your last reply was cut off before the tool call was complete. "},
+		{7, "Your last reply was cut off before the tool call was complete. "},
+	} {
+		users := f.messages[tc.request-1]
+		if got := users[len(users)-1]; !strings.HasPrefix(got, tc.want) {
+			t.Fatalf("request %d: %q, want %q", tc.request, got, tc.want)
+		}
+	}
+	msgs := f.requests[2]["messages"].([]any)
+	reply := msgs[len(msgs)-3].(map[string]any)
+	if reply["role"] != "assistant" || len(reply["tool_calls"].([]any)) != 1 || strings.Contains(fmt.Sprint(msgs), "I will read the file.") {
+		t.Fatalf("the cut reply in the conversation: %v", reply)
+	}
+	var rows []any
+	evs := events(t, line.RunDir)
+	for _, e := range evs {
+		if e["event"] == "llm.malformed" {
+			rows = append(rows, e["cuts_in_row"])
+		}
+	}
+	if fmt.Sprint(rows) != "[1 2 3 1]" || evs[len(evs)-1]["tool_call_cuts"] != 4.0 {
+		t.Fatalf("cuts_in_row %v, run.end %v", rows, evs[len(evs)-1])
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The way out the message names works with the tools the model has: a skeleton with
+// placeholders put in with edit_file, then one edit_file per placeholder.
+func TestCutToolCallAdviceWorksWithEditFile(t *testing.T) {
+	edit := func(old, text string) string {
+		b, _ := json.Marshal(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"function": map[string]any{"name": "edit_file", "arguments": map[string]any{"path": "src/useProfile.ts", "old_text": old, "new_text": text}}}}})
+		return string(b)
+	}
+	f := newFakeOllama(t, func(i int) string {
+		return []string{malformedStream("", "nemochonk: the response ended inside a tool call"), edit("[options]", "[/* part one */ /* part two */]"), edit("/* part one */", "userId,"), edit("/* part two */", "// the end\n"), testCall, stopReply}[min(i, 6)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "done" || !line.Solved || count(events(t, line.RunDir), "fs.diff") != 3 {
+		t.Fatalf("line: %+v", line)
 	}
 }
 
