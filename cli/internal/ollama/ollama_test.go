@@ -3,6 +3,7 @@ package ollama
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -343,6 +344,124 @@ func TestToolCallParseErrorTakesLlamaServerMessages(t *testing.T) {
 	} {
 		if ToolCallParseError(err) {
 			t.Errorf("%q seen as a tool call parse error", err)
+		}
+	}
+}
+
+// cutToolCallMessages are the messages of the NemoChonk parser (engine v0.40.26), and of the
+// Glimmer, Inkling 2 and Qwen3-Coder parsers (engine v0.40.22), for a call that was cut off or
+// that they cannot read. NemoChonk's ended two Dec 31 runs of rust-rewrite-003 seed 1 (run
+// 20261231T194640 and its retry 20261231T200005), and Glimmer's first two were seen in real runs.
+// The Inkling 2 and Qwen3-Coder ones are built the way the parsers build them, with encoding/json's
+// and encoding/xml's own errors.
+func cutToolCallMessages(t *testing.T) []string {
+	t.Helper()
+	msgs := []string{
+		"nemochonk: the response ended inside a tool call",
+		"parse Glimmer call to edit_file: missing ATEM function_calls wrapper",
+		"parse Glimmer call to list_files.list_files: missing ATEM function_calls wrapper",
+		"parse Glimmer call to edit_file: missing ATEM invoke wrapper",
+		"parse Glimmer call to edit_file: malformed ATEM invoke name",
+		"parse Glimmer call to edit_file: malformed ATEM parameter",
+		"parse Glimmer call to edit_file: malformed ATEM parameter name",
+		fmt.Sprintf("parse Glimmer call to edit_file: unterminated ATEM parameter %q", "new_text"),
+		fmt.Sprintf("parse Glimmer call to edit_file: unterminated ATEM parameter %q", "odd \"name\"\n"),
+		"empty Glimmer function name",
+		fmt.Sprintf("undeclared Glimmer function %q", "create_directory"),
+		fmt.Sprintf("Glimmer recipient %q does not match ATEM invoke %q", "read_file", "edit_file"),
+		fmt.Sprintf("missing Inkling2 tool name for header %q", "edit_file"),
+		fmt.Sprintf("missing Inkling2 tool name for header %q", ""),
+		fmt.Sprintf("invalid Inkling2 tool name %q for header %q", "read_file", "edit_file"),
+	}
+	for _, body := range []string{`{"name":"edit_file","args":{"path":"a.rs"`, `{"name":"edit_file","args":{path}}`, `["edit_file"]`} {
+		var call struct {
+			Name *string        `json:"name"`
+			Args map[string]any `json:"args"`
+		}
+		err := json.Unmarshal([]byte(body), &call)
+		if err == nil {
+			t.Fatalf("%s parsed", body)
+		}
+		msgs = append(msgs, fmt.Errorf("invalid Inkling2 tool call: %w", err).Error())
+	}
+	var call struct {
+		XMLName xml.Name `xml:"function"`
+	}
+	err := xml.Unmarshal([]byte(`<tool name="edit_file"></tool>`), &call)
+	if err == nil || err.Error() != "expected element type <function> but have <tool>" {
+		t.Fatalf("encoding/xml's message: %v", err)
+	}
+	return append(msgs, err.Error())
+}
+
+// A call cut off by the reply cap, or one these parsers cannot read, is the model's malformed
+// call, as a stream's last line or as an error status; only the parser's whole message counts,
+// never a crashed or overloaded engine.
+func TestToolCallParseErrorTakesCutToolCallMessages(t *testing.T) {
+	line := func(msg string) string {
+		b, _ := json.Marshal(map[string]string{"error": msg})
+		return string(b)
+	}
+	reply := `{"message":{"role":"assistant","thinking":"I will edit the file."},"done":false}` + "\n"
+	msgs := cutToolCallMessages(t)
+	for _, msg := range msgs {
+		if !ToolCallParseError(errors.New(msg)) || !ToolCallParseError(api.StatusError{StatusCode: 500, ErrorMessage: msg}) {
+			t.Errorf("%q not seen as a tool call parse error", msg)
+		}
+		// The same words inside another failure, or with more around them, are not the parser's.
+		for _, err := range []error{
+			errors.New("error unmarshalling llama-server response: " + msg),
+			errors.New("chat: " + msg),
+			&net.OpError{Op: "read", Net: "tcp", Err: errors.New(msg)},
+		} {
+			if ToolCallParseError(err) {
+				t.Errorf("%q seen as a tool call parse error", err)
+			}
+		}
+		for _, body := range []struct {
+			status int
+			text   string
+		}{{200, reply + line(msg) + "\n"}, {500, line(msg)}} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				w.WriteHeader(body.status)
+				fmt.Fprint(w, body.text)
+			}))
+			client, err := New(server.URL, "nemochonk:latest", harness.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _, _ := client.Request(nil)
+			_, _, _, err = client.Chat(context.Background(), req, nil)
+			server.Close()
+			if err == nil || !ToolCallParseError(err) {
+				t.Errorf("%q with status %d through the client: %v", msg, body.status, err)
+			}
+		}
+	}
+	for _, msg := range []string{
+		"model runner has unexpectedly stopped, this may be due to resource limitations or an internal error, check ollama server logs for details",
+		"model requires more system memory (40.1 GiB) than is available (30.2 GiB)",
+		"llama-server process has terminated: signal: killed",
+		"nemochonk: the response ended",
+		"nemochonk: the response ended inside a tool call, retrying",
+		"nemochonk: failed to load the model",
+		"parse Glimmer call to edit_file: ",
+		"parse Glimmer call to edit_file: unexpected EOF",
+		"parse Glimmer call to edit_file: missing ATEM function_calls wrapper in the chat template",
+		"parse Glimmer call to edit_file: unterminated ATEM parameter new_text",
+		"missing ATEM function_calls wrapper",
+		"undeclared Glimmer function",
+		"empty Glimmer function name in the chat template",
+		"invalid Inkling2 tool call: ",
+		"invalid Inkling2 tool call",
+		"missing Inkling2 tool name",
+		"invalid Inkling2 config",
+		"expected element type <tool_call> but have <function>",
+		"expected element type <function> but have <tool> in the template",
+	} {
+		if ToolCallParseError(errors.New(msg)) || ToolCallParseError(api.StatusError{StatusCode: 500, ErrorMessage: msg}) {
+			t.Errorf("%q seen as a tool call parse error", msg)
 		}
 	}
 }

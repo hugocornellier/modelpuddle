@@ -47,6 +47,9 @@ func FriendlyError(err error) error {
 //     net error, and bufio.Scanner never returns io.EOF itself. So it counts only exactly, only
 //     as a stream's last line (an error status "EOF" before any reply can be the engine
 //     failing to read its own files), and never as io.EOF itself.
+//   - The same parser, also used for qwen3.5 and qwen4, on a <tool_call> block whose first XML
+//     element is not <function>: encoding/xml's "expected element type <function> but have
+//     <tool>". Only that parser reads a <function> element, and it is matched whole.
 //   - Ollama's Ministral parser ([TOOL_CALLS]name[ARGS]{...}): a call to a tool the request
 //     does not have ("tool 'create_directory' not found"), or arguments that are not JSON,
 //     sent as encoding/json's bare message ("invalid character 'o' looking for beginning of
@@ -78,6 +81,20 @@ func FriendlyError(err error) error {
 //     after llama-server finished the reply (a finish_reason), so a dropped connection or a
 //     crashed runner never gets here. Matched whole, with only encoding/json's syntax
 //     messages after the name, so it counts however it came.
+//   - Ollama's NemoChonk parser (nemochonk, model/parsers/nemochonk.go, engine v0.40.26): a
+//     call cut off by the end of the reply, such as one that ran into the reply cap
+//     ("nemochonk: the response ended inside a tool call"). The parser says so only once the
+//     model's reply is done, so a dropped connection or a crashed runner never gets here. Its
+//     other messages are the Ministral parser's above.
+//   - Ollama's Glimmer parser (muse-glimmer and muse-glimmer-1.5, model/parsers/glimmer.go, engine
+//     v0.40.22): a call that names no tool or a tool the request does not have, or whose
+//     <atem:function_calls> markup is broken or cut off ("parse Glimmer call to edit_file:
+//     missing ATEM function_calls wrapper"). Each is matched whole and is the parser's own, so
+//     it counts however it came.
+//   - Ollama's Inkling 2 parser (inkling, model/parsers/inkling2.go, engines v0.40.22 and
+//     v0.40.26): a call that is not the JSON object it must be ("invalid Inkling2 tool call:
+//     invalid character ..."), or whose name is missing or not the one in its header. The
+//     prefix is the parser's own, so it counts however it came.
 func ToolCallParseError(err error) bool {
 	msg, streamed, ok := engineMessage(err)
 	if !ok {
@@ -85,8 +102,33 @@ func ToolCallParseError(err error) bool {
 	}
 	return strings.Contains(msg, "XML syntax error") || unknownToolMessage.MatchString(msg) || streamed && strings.HasPrefix(msg, "invalid character '") ||
 		strings.HasPrefix(msg, harmonyCallPrefix) || glmCallMessage.MatchString(msg) || gemma4CallMessage.MatchString(msg) ||
-		llamaServerCallMessage.MatchString(msg) || streamed && msg == "EOF" && !errors.Is(err, io.EOF)
+		llamaServerCallMessage.MatchString(msg) || streamed && msg == "EOF" && !errors.Is(err, io.EOF) ||
+		wrongElementMessage.MatchString(msg) || msg == nemoChonkCutCall || glimmerCallMessage.MatchString(msg) || inkling2CallMessage.MatchString(msg)
 }
+
+// wrongElementMessage is encoding/xml's message when the Qwen3-Coder parser's block opens with
+// an element other than <function> (model/parsers/qwen3coder.go, parseToolCall).
+var wrongElementMessage = regexp.MustCompile(`^expected element type <function> but have <[^<>\s]+>$`)
+
+// nemoChonkCutCall is the NemoChonk parser's message for a call the reply's end cut off
+// (model/parsers/nemochonk.go, unfinished).
+const nemoChonkCutCall = "nemochonk: the response ended inside a tool call"
+
+// glimmerCallMessage is the Glimmer parser's messages for a call it cannot take
+// (model/parsers/glimmer.go, parseToolCall and parseGlimmerATEM). The names are Go-quoted (%q),
+// but for the tool name after "parse Glimmer call to", which is one the request has.
+var glimmerCallMessage = regexp.MustCompile(`^(?:empty Glimmer function name` +
+	`|undeclared Glimmer function "(?:[^"\\\n]|\\.)*"` +
+	`|parse Glimmer call to \S+: (?:missing ATEM (?:function_calls|invoke) wrapper|malformed ATEM invoke name` +
+	`|malformed ATEM parameter(?: name)?|unterminated ATEM parameter "(?:[^"\\\n]|\\.)*")` +
+	`|Glimmer recipient "(?:[^"\\\n]|\\.)*" does not match ATEM invoke "(?:[^"\\\n]|\\.)*")$`)
+
+// inkling2CallMessage is the Inkling 2 parser's messages for a call it cannot take
+// (model/parsers/inkling2.go, Add): encoding/json's error for the call's text, or a tool name
+// that is missing or differs from the header's, both Go-quoted (%q).
+var inkling2CallMessage = regexp.MustCompile(`^(?s:invalid Inkling2 tool call: .+` +
+	`|missing Inkling2 tool name for header "(?:[^"\\\n]|\\.)*"` +
+	`|invalid Inkling2 tool name "(?:[^"\\\n]|\\.)*" for header "(?:[^"\\\n]|\\.)*")$`)
 
 // llamaServerCallMessage is the llama-server runner's message for a call whose arguments are
 // not JSON (llm/llama_server.go, accumulatedToolCalls: fmt.Errorf("llama-server returned
