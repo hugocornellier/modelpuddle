@@ -126,11 +126,17 @@ func lineArg(args map[string]any, key string, def int) (int, error) {
 	return int(f), nil
 }
 
+// errProtectedFile is what the model reads when it tries to change a protected file.
+var errProtectedFile = tools.Kinded(tools.KindNotAllowed, errors.New("This file is protected: it holds the tests your change must pass. Change the code, not the tests."))
+
 // edit is the edit_file tool.
 func (e *editor) edit(ctx context.Context, args map[string]any) (string, bool, error) {
 	rel, err := e.w.rel(args["path"].(string))
 	if err != nil {
 		return "", false, err
+	}
+	if e.w.protected.match(rel) {
+		return "", false, errProtectedFile
 	}
 	files, err := e.w.files(ctx)
 	if err != nil {
@@ -258,6 +264,9 @@ func (e *editor) delete(ctx context.Context, name string) (string, bool, error) 
 	rel, err := e.w.rel(name)
 	if err != nil {
 		return "", false, err
+	}
+	if e.w.protected.match(rel) {
+		return "", false, errProtectedFile
 	}
 	files, err := e.w.files(ctx)
 	if err != nil {

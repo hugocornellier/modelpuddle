@@ -24,6 +24,7 @@ type Result struct {
 	Retried     bool     `json:"retried"`
 	Files       []Change `json:"files"`
 	Patch       string   `json:"patch,omitempty"`
+	Protected   int      `json:"protected"` // how many files the model could not change
 	// CheckChangedFiles is true when running the check itself changed tracked files in the
 	// copy; they were put back and are not in the patch.
 	CheckChangedFiles bool   `json:"check_command_changed_files"`

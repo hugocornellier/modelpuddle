@@ -22,7 +22,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
 // workEditFlags are the flags that make puddle work an edit job instead of a chat.
-var workEditFlags = []string{"--brief", "--check", "--check-limit", "--files", "--keep", "--limit"}
+var workEditFlags = []string{"--brief", "--check", "--check-limit", "--files", "--keep", "--limit", "--protect"}
 
 func isWorkEdit(args []string) bool {
 	return len(args) > 1 && args[0] == "work" && slices.ContainsFunc(args[1:], func(arg string) bool {
@@ -42,7 +42,7 @@ type workEditOptions struct {
 func parseWorkEdit(args []string) (workEditOptions, error) {
 	var o workEditOptions
 	texts := map[string]*string{"--brief": &o.brief, "--check": &o.job.Check, "--model": &o.model, "--ollama-url": &o.ollamaURL}
-	lists := map[string]*[]string{"--files": &o.job.Files}
+	lists := map[string]*[]string{"--files": &o.job.Files, "--protect": &o.job.Protect}
 	limits := map[string]*time.Duration{"--limit": &o.job.Limit, "--check-limit": &o.job.CheckLimit}
 	switches := map[string]*bool{"--keep": &o.job.Keep, "--help": &o.help, "-h": &o.help}
 	for i := 0; i < len(args); i++ {

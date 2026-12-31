@@ -34,11 +34,12 @@ Work mode can use the web with any model that supports tools, with no account or
 `puddle work --brief <file or -> --check "<command>"` gives one coding task to a local model, without a screen. It is meant to be called by a stronger agent or a script: the caller writes the task (the brief) and the tests that say when it is done, and the local model finds the code, changes it and runs those tests until they pass. Run it in the top folder of a git repository.
 
 ```
-puddle work --brief task.md --check "go test ./internal/parse"
+puddle work --brief task.md --check "go test ./internal/parse" --protect "internal/parse/*_test.go"
 ```
 
 - **Your files are never changed.** The model works in a copy of the repository under `PUDDLE_HOME/work/edit/<id>/`, with your uncommitted changes, dependencies and build output. The copy is a copy-on-write clone where the disk supports it (APFS on a Mac, Btrfs or XFS on Linux) and a plain copy otherwise. The result is a patch file in that folder, new and deleted files included, for you to read and apply with `git apply <patch>`. The copy is removed afterwards unless you pass `--keep`.
 - **The check** runs with `sh -c` in the copy, once before the model starts and then whenever the model runs the tests. One run may take 5 minutes (`--check-limit`). Tracked files that the check itself changes are put back and are not in the patch.
+- **Protect the tests.** `--protect <path or glob>` (repeatable; `*` stays within one folder, `**` crosses folders, and a folder covers everything in it) names files the model can read but not change, create or delete. **Protect every test file the check uses, and the settings of the test runner**: otherwise a model can make the check pass by changing the test. Nothing is protected by default, because Puddle cannot know which files the check uses; `"protected": 0` in the result says so. The finished patch is checked again: one that touches a protected file gives the status `error` and is not offered. A pattern that matches no file is an error.
 - **The time limit** for the whole job is 20 minutes (`--limit`). A model that stops while the check fails is told to go on, as in the benchmark, and gets one more round with the failing output when there is time.
 - **The tools**: list files, search, read, edit, create, delete, and run the check. There is no shell and no web access. A new file is an edit with an empty old text; git-ignored paths, links and nested repositories are refused.
 - `--files <path>` (repeatable) names files for the model to start with. `--model` and `--ollama-url` work as they do for `puddle play`.

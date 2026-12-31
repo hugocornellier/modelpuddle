@@ -587,3 +587,70 @@ func TestEditJobNewFileThatIsDeletedAgain(t *testing.T) {
 		t.Errorf("files: %v", res.Files)
 	}
 }
+
+// testedRepo has code and the test it must pass, which lives in a file.
+func testedRepo(t *testing.T) string {
+	return newRepo(t, map[string]string{"src/answer.txt": "41\n", "tests/check.sh": "test \"$(cat src/answer.txt)\" = 42\n", "tests/data/x.txt": "x\n"})
+}
+
+func TestEditJobProtectedFiles(t *testing.T) {
+	t.Parallel()
+	const refusal = "error: This file is protected: it holds the tests your change must pass. Change the code, not the tests."
+	repo := testedRepo(t)
+	res, e := runSteps(t, Job{Repo: repo, Check: "sh tests/check.sh", Protect: []string{"tests/**"}},
+		use("read_file", "path", "tests/check.sh"),
+		use("search", "text", "answer.txt", "path", "tests"),
+		use("edit_file", "path", "tests/check.sh", "old_text", "42", "new_text", "41"),
+		use("edit_file", "path", "tests/new.sh", "old_text", "", "new_text", "true"),
+		use("delete_file", "path", "tests/check.sh"),
+		use("edit_file", "path", "./tests/../tests/check.sh", "old_text", "", "new_text", "true"),
+		fix(), use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	if res.Protected != 2 || !slices.Equal(res.Files, []Change{{"src/answer.txt", 1, 1}}) {
+		t.Errorf("result: %s", res.Line())
+	}
+	contains(t, e.requests[0][0].Content, "but not change them: tests/**")
+	contains(t, e.last(2), "= 42")
+	contains(t, e.last(3), "tests/check.sh:1:")
+	for n := 4; n <= 7; n++ {
+		if got := e.last(n); got != refusal {
+			t.Errorf("before request %d: %q", n, got)
+		}
+	}
+}
+
+func TestEditJobPatchOnAProtectedFileIsAnError(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	// The tools refuse such an edit, so it is made behind their back: what is proven here is
+	// that the patch is checked again on its own.
+	cheat := func() {
+		dirs, _ := filepath.Glob(filepath.Join(home, "work", "edit", "*", "copy", "*"))
+		if len(dirs) != 1 {
+			t.Errorf("copies: %v", dirs)
+			return
+		}
+		put(t, dirs[0], "tests/check.sh", "true\n")
+		if _, err := git(context.Background(), dirs[0], []string{"GIT_DIR=" + filepath.Join(dirs[0], "../../base.git"), "GIT_WORK_TREE=" + dirs[0]}, nil, "update-index", "--add", "tests/check.sh"); err != nil {
+			t.Error(err)
+		}
+	}
+	edit := use("edit_file", "path", "src/answer.txt", "old_text", "41", "new_text", "7")
+	edit.do = cheat
+	res, _ := runSteps(t, Job{Home: home, Repo: testedRepo(t), Check: "sh tests/check.sh", Protect: []string{"tests/check.sh"}}, edit, use("run_tests"))
+	wantStatus(t, res, StatusError)
+	contains(t, res.Error, "touches a protected file", "tests/check.sh")
+	if res.Patch != "" || len(res.Files) != 0 {
+		t.Errorf("the patch is offered: %s", res.Line())
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, "work", "edit", "*", "*.patch")); len(left) != 0 {
+		t.Errorf("the patch was written: %v", left)
+	}
+}
+
+func TestEditJobProtectThatMatchesNothing(t *testing.T) {
+	t.Parallel()
+	res, _ := runSteps(t, Job{Repo: testedRepo(t), Check: "true", Protect: []string{"test/**"}})
+	wantStatus(t, res, StatusError)
+	contains(t, res.Error, `--protect "test/**" matches no file`)
+}
