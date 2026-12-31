@@ -25,7 +25,7 @@ func TestFamilyOf(t *testing.T) {
 		"qwen":             {"qwen3.5:9b", "qwen3.5:4b", "qwen3.5:27b", "qwen3.5:35b", "qwen3:4b-instruct", "qwen3:8b", "qwen3:14b", "qwen3.8:27b", "qwen3.6:27b", "qwen3.6:35b", "qwen3-coder:30b", "hf.co/org/Qwen3-8B-GGUF:Q4_K_M"},
 		"gemma":            {"gemma4:12b", "gemma4:e2b", "gemma4:e4b", "gemma4:26b", "gemma4:31b"},
 		"meta":             {"llama3.2:3b", "muse-glimmer:30b"},
-		"mistral":          {"devstral:24b", "devstral-small-2:24b", "ministral-3:3b", "ministral-3:8b", "ministral-3:14b", "mistral-small3.2:24b"},
+		"mistral":          {"devstral:24b", "devstral-small-2:24b", "ministral-3:3b", "ministral-3:8b", "ministral-3:14b", "mistral-small3.2:24b", "hf.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ2_S"},
 		"nvidia":           {"nemotron-3.5-bolt:e4b", "nemotron-3-nano:4b", "nemotron-3-nano:30b", "nemotron-cascade-2:30b", "nemotron-3.5-lightning:30b"},
 		"ibm":              {"granite4.1:3b", "granite4.1:8b", "granite4.1:30b"},
 		"microsoft":        {"phi4-mini"},
