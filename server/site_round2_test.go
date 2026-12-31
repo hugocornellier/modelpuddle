@@ -52,3 +52,17 @@ func TestPhoneThinkingTagKeepsItsPadding(t *testing.T) {
 		t.Errorf("model page thinking tag: %s", body)
 	}
 }
+
+// Beside the board, a challenge's title has a narrow column (255px at 1101px wide, 341px from
+// 1440px): its size must leave room for the longest word of a title, SimulationCraft, which is
+// about 8 times the font size wide.
+func TestChallengeTitleFitsItsColumn(t *testing.T) {
+	if body := cssRuleBody(t, "@media(min-width:1101px)", ".challenge-intro h1"); body != "font-size:clamp(1.75rem,2.7vw,2.4rem)" {
+		t.Errorf("challenge title size: %s", body)
+	}
+	for _, x := range []struct{ window, column float64 }{{1101, 255}, {1280, 299}, {1440, 341}, {1920, 341}} {
+		if size := min(max(28, .027*x.window), 38.4); 8*size > x.column {
+			t.Errorf("at %.0fpx a 15-letter word is about %.0fpx wide in a %.0fpx column", x.window, 8*size, x.column)
+		}
+	}
+}
