@@ -239,7 +239,7 @@ Each page explanation (the "(i) How scoring works", "How this board works", "How
 
 Tags live only in the `challenge_tags` database table (migration 015), never in `challenge.yaml` or published files. They do not affect publishing, grading, bundles, or the content hash; republishing identical content preserves them. The vocabulary is the `challengeTagVocabulary` slice in `server/challenge_tags.go`; adding a tag takes one entry. Several tags from each group are allowed.
 
-`GET /?tag=<tag-id>` filters the challenge list by one tag. Absent, empty, or unknown values select All with HTTP 200. The filter chips show All plus tags used by published challenges, in vocabulary order, and mark the selection. Card chips and the chips beside the difficulty badge on `/c/<id>` link to the filtered list. A known but unused tag gives a short empty message.
+`GET /?tag=<tag-id>` filters the challenge list by one tag. The tag's group prefix may be left out: `rust-rewrite` is `task-rust-rewrite`. Absent, empty, or unknown values select All with HTTP 200. The filter chips show All plus tags used by published challenges, in vocabulary order, and mark the selection. Card chips and the chips beside the difficulty badge on `/c/<id>` link to the filtered list. A known but unused tag gives a short empty message.
 
 ## Renaming a challenge
 

@@ -13,7 +13,8 @@ import (
 // list, so a new filter is one more entry.
 //
 // URL: ?difficulty=easy&difficulty=medium&category=lang-dart. A filter that is absent keeps
-// every value; "none" keeps none. The old ?tag=<id> links still select that one category.
+// every value; "none" keeps none. The old ?tag=<id> links still select that one category,
+// and the ID's group prefix may be left out (?tag=rust-rewrite).
 
 type challengeFilter struct {
 	Key, Label string
@@ -99,8 +100,10 @@ var challengeFilters = []challengeFilter{
 // absent (every value checked).
 func selectedValues(q url.Values, f challengeFilter, options []filterOption) map[string]bool {
 	raw, present := q[f.Key]
-	if !present && f.Key == "category" && knownChallengeTag(q.Get("tag")) {
-		raw, present = []string{q.Get("tag")}, true
+	if !present && f.Key == "category" {
+		if tag := linkedChallengeTag(q.Get("tag")); tag != "" {
+			raw, present = []string{tag}, true
+		}
 	}
 	if !present {
 		return nil

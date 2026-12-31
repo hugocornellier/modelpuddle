@@ -46,6 +46,20 @@ func knownChallengeTag(id string) bool {
 	return false
 }
 
+// linkedChallengeTag is the tag a ?tag= link names: a tag's ID, or its ID without the group
+// prefix (rust-rewrite is task-rust-rewrite). "" when no tag has that name.
+func linkedChallengeTag(name string) string {
+	if knownChallengeTag(name) {
+		return name
+	}
+	for _, tag := range challengeTagVocabulary {
+		if _, short, _ := strings.Cut(tag.ID, "-"); short == name {
+			return tag.ID
+		}
+	}
+	return ""
+}
+
 func orderedChallengeTags(ids map[string]bool) []challengeTag {
 	tags := make([]challengeTag, 0)
 	for _, tag := range challengeTagVocabulary {
