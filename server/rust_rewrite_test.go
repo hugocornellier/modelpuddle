@@ -124,6 +124,9 @@ func TestRustRewriteCategory(t *testing.T) {
 			}
 		}
 	}
+	if short, full := getPage(a, "/challenges?tag=rust-rewrite", ""), getPage(a, "/challenges?category=task-rust-rewrite", ""); short.Code != 200 || tagSection(t, short.Body.String(), `<table class="challenge-table">`, "</tbody>") != tagSection(t, full.Body.String(), `<table class="challenge-table">`, "</tbody>") {
+		t.Fatalf("/challenges?tag=rust-rewrite (%d) does not show the Rust Rewrite category", short.Code)
+	}
 	page := getPage(a, "/c/rust-rewrite-001", "").Body.String()
 	if !strings.Contains(page, `<a class="tag" href="/?tag=task-rust-rewrite">Rust Rewrite</a>`) || !strings.Contains(page, `<span class="cid">rust-rewrite-001</span>`) {
 		t.Fatal("challenge page lacks its category or ID")

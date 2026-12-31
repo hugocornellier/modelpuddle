@@ -208,6 +208,9 @@ func TestChallengeTagPagesAndCatalog(t *testing.T) {
 		{"?tag=lang-sql", all, nil, nil}, // no challenge has it: not an option
 		{"?category=banana", all, nil, nil},
 		{"?tag=lang-dart", []string{"dart-001"}, nil, []string{"lang-dart"}},
+		{"?tag=dart", []string{"dart-001"}, nil, []string{"lang-dart"}},
+		{"?tag=sql", all, nil, nil}, // the short name of a tag no challenge has
+		{"?tag=lang", all, nil, nil},
 		{"?category=lang-dart&category=lang-go", []string{"dart-001", "go-001"}, nil, []string{"lang-dart", "lang-go"}},
 		{"?category=lang-dart,domain-web", []string{"dart-001", "web-001"}, nil, []string{"lang-dart", "domain-web"}},
 		{"?difficulty=hard", []string{"go-001"}, []string{"hard"}, nil},
@@ -417,5 +420,20 @@ func TestChallengeTagsMigrationFrom014(t *testing.T) {
 	var count int
 	if err := upgraded.QueryRow("SELECT count(*) FROM schema_migrations WHERE version='015_challenge_tags'").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("015 not recorded: %d %v", count, err)
+	}
+}
+
+// Every tag can be linked by its ID and by its short name, so no two tags may share one.
+func TestLinkedChallengeTag(t *testing.T) {
+	for _, tag := range challengeTagVocabulary {
+		_, short, found := strings.Cut(tag.ID, "-")
+		if !found || linkedChallengeTag(tag.ID) != tag.ID || linkedChallengeTag(short) != tag.ID {
+			t.Errorf("%s: by ID %q, as %q %q", tag.ID, linkedChallengeTag(tag.ID), short, linkedChallengeTag(short))
+		}
+	}
+	for _, name := range []string{"", "banana", "task", "task-", "lang-rewrite"} {
+		if got := linkedChallengeTag(name); got != "" {
+			t.Errorf("%q names %q", name, got)
+		}
 	}
 }
