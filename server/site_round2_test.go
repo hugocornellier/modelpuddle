@@ -36,3 +36,19 @@ func TestPhoneChallengeBoardCutsLongModelNames(t *testing.T) {
 		t.Errorf("the rule's selector no longer matches the board's markup: %s", table)
 	}
 }
+
+// Tables on the site collapse their borders, and a table with collapsed borders has no padding:
+// the thinking tag must not be laid out as one on phones. The tag on model pages keeps its own
+// size, which centres its text.
+func TestPhoneThinkingTagKeepsItsPadding(t *testing.T) {
+	body := cssRuleBody(t, phone, ".table-scroll .model-name .tag.thinking")
+	if strings.Contains(body, "table") || strings.Contains(body, "padding") || !strings.Contains(body, "display:block") || !strings.Contains(body, "width:fit-content") {
+		t.Errorf("phone thinking tag: %s", body)
+	}
+	if body = cssRuleBody(t, "", ".tag.thinking"); !strings.Contains(body, "padding:2px 5px") {
+		t.Errorf("thinking tag: %s", body)
+	}
+	if body = cssRuleBody(t, "", ".model-tags .tag.thinking"); body != "margin-left:0;padding:4px 8px;font-size:.7rem" {
+		t.Errorf("model page thinking tag: %s", body)
+	}
+}
