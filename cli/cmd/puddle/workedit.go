@@ -22,7 +22,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
 // workEditFlags are the flags that make puddle work an edit job instead of a chat.
-var workEditFlags = []string{"--brief", "--check", "--check-limit", "--files", "--hide", "--keep", "--limit", "--protect", "--verify"}
+var workEditFlags = []string{"--brief", "--check", "--check-limit", "--files", "--fit", "--hide", "--keep", "--limit", "--protect", "--verify"}
 
 func isWorkEdit(args []string) bool {
 	return len(args) > 1 && args[0] == "work" && slices.ContainsFunc(args[1:], func(arg string) bool {
@@ -39,7 +39,7 @@ type workEditOptions struct {
 	job              work.Job
 	brief            string // the file with the brief, or -
 	model, ollamaURL string
-	help             bool
+	fit, help        bool
 }
 
 func parseWorkEdit(args []string) (workEditOptions, error) {
@@ -47,7 +47,7 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 	texts := map[string]*string{"--brief": &o.brief, "--check": &o.job.Check, "--verify": &o.job.Verify, "--model": &o.model, "--ollama-url": &o.ollamaURL}
 	lists := map[string]*[]string{"--files": &o.job.Files, "--protect": &o.job.Protect, "--hide": &o.job.Hide}
 	limits := map[string]*time.Duration{"--limit": &o.job.Limit, "--check-limit": &o.job.CheckLimit}
-	switches := map[string]*bool{"--keep": &o.job.Keep, "--help": &o.help, "-h": &o.help}
+	switches := map[string]*bool{"--keep": &o.job.Keep, "--fit": &o.fit, "--help": &o.help, "-h": &o.help}
 	for i := 0; i < len(args); i++ {
 		name, value, inline := strings.Cut(args[i], "=")
 		if on := switches[name]; on != nil && !inline {
@@ -91,6 +91,9 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		fmt.Fprint(stdout, usage())
 		return nil
 	}
+	if o.fit {
+		return o.runFit(ctx, err, stdout, stderr)
+	}
 	var res work.Result
 	// The result is printed first: stopping Puddle's own engine can take a while.
 	stop := func() {}
@@ -117,6 +120,38 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	fmt.Fprintln(stdout, res.Line())
 	if code := work.ExitCode(res.Status); code != 0 {
 		return exitCode(code)
+	}
+	return nil
+}
+
+// runFit runs puddle work --fit: one line with the model and the hardest work to give it.
+func (o workEditOptions) runFit(ctx context.Context, err error, stdout, stderr io.Writer) error {
+	fit := work.Fit{Level: work.LevelNone}
+	var session *provider.Session
+	if err == nil && (o.brief != "" || o.job.Check != "" || o.job.Verify != "") {
+		err = errors.New("--fit only names the model; it does not take a brief or a check")
+	}
+	if err == nil {
+		var home, model string
+		if home, err = puddleHome(); err == nil {
+			session, model, err = connectWork(ctx, home, o.ollamaURL, o.model, stderr)
+		}
+		if err == nil {
+			fit, err = work.FitOf(model)
+		}
+	}
+	if err != nil {
+		fit.Error = err.Error()
+	}
+	fmt.Fprintln(stdout, fit.Line())
+	if session != nil {
+		session.Stop()
+	}
+	switch {
+	case errors.Is(err, work.ErrBusy):
+		return exitCode(work.ExitCode(work.StatusBusy))
+	case err != nil:
+		return exitCode(work.ExitCode(work.StatusError))
 	}
 	return nil
 }

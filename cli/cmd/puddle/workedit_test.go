@@ -19,7 +19,7 @@ import (
 func TestWorkEditArguments(t *testing.T) {
 	for args, want := range map[string]bool{
 		"work": false, "work --model x": false, "work --server http://localhost:1": false, "--check": false, "bench --check x": false,
-		"work --brief b.md": true, "work --model x --brief=b.md": true, "work --check true": true,
+		"work --brief b.md": true, "work --model x --brief=b.md": true, "work --check true": true, "work --fit": true,
 	} {
 		if got := isWorkEdit(strings.Fields(args)); got != want {
 			t.Errorf("isWorkEdit(%q) = %v", args, got)
@@ -126,6 +126,28 @@ func TestWorkEditReportsErrorsAsJSON(t *testing.T) {
 		}
 		if e := json.Unmarshal(stdout.Bytes(), &res); e != nil || res["status"] != "error" || !strings.Contains(fmt.Sprint(res["error"]), want) {
 			t.Errorf("%v printed %q, %v", args, stdout.String(), e)
+		}
+	}
+}
+
+func TestWorkEditFit(t *testing.T) {
+	answerRepo(t)
+	url := editEngine(t)
+	for _, c := range []struct {
+		args []string
+		want string
+		code int
+	}{
+		{[]string{"--fit", "--ollama-url", url}, `{"model":"test:latest","level":"none","tested":false,"board_date":`, 0},
+		{[]string{"--fit", "--model", "other:1", "--ollama-url", url}, `"error":"the model other:1 is not installed"`, 2},
+		{[]string{"--fit", "--brief", "-"}, `"level":"none","tested":false,"error":"--fit only names the model`, 2},
+	} {
+		var stdout, stderr bytes.Buffer
+		err := runWorkEdit(context.Background(), c.args, strings.NewReader(""), &stdout, &stderr)
+		var code exitCode
+		errors.As(err, &code)
+		if int(code) != c.code || (err == nil) != (c.code == 0) || !strings.Contains(stdout.String(), c.want) || strings.Count(stdout.String(), "\n") != 1 {
+			t.Errorf("%v: exit code %d (%v), printed %q", c.args, code, err, stdout.String())
 		}
 	}
 }

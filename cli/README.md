@@ -70,6 +70,14 @@ Standard output is exactly one line of JSON of at most 2,000 bytes; progress goe
 - `claims` is there when the brief has numbered lines (`1.` or `1)`): for each, the model's own words on what it did. **They are claims. Nothing has verified them.**
 - `local_tokens` counts what the local model read and wrote, each prompt token once.
 
+`puddle work --fit` prints one line about the model an edit job would use here: `--model`, else your saved model, else the installed one that did best on the public board.
+
+```
+{"model":"gemma4:26b","level":"easy","tested":true,"easy":[31,33],"medium":[2,3],"board_date":"2026-12-31"}
+```
+
+`level` is the hardest work to give it: `none`, `easy` or `medium`. A model gets a level when it solved at least 85% of that level's runs on the public board on the first try, hidden tests included (`easy` and `medium` are runs solved and runs made). A model that the board does not have gets `none` and `"tested": false`. The results are a copy bundled with this version of Puddle (`internal/work/routing.json`). **`medium` rests on three runs of one challenge so far**: treat it as a hint. The exit code is 0 when there is a model, 4 when Puddle's own engine is in use, and 2 when there is no model or no engine.
+
 One edit job runs at a time for each user of a computer, because two would share one graphics card. A job that was killed does not block the next one, which also removes the copy it left behind. Edit jobs do not wait for `puddle bench`, `puddle play` or a work chat: do not start one while those run.
 
 --plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --model <name> overrides the saved model. Without a saved model, the TUI picks the first installed model with tool support; script mode asks you to choose one and lists installed models. --ollama-url <url> explicitly selects an Ollama server for that play command. Without it, Puddle uses the saved provider, or `http://127.0.0.1:11434` in noninteractive scripts that have not run setup. By default, puddle lists server challenges and uses ready local copies when offline. `--challenges <dir>` or `PUDDLE_CHALLENGES` instead selects a local development catalog. On first setup, puddle downloads the challenge and its pinned Node runtime under PUDDLE_HOME, then installs dependencies with npm lifecycle scripts disabled. Later starts reuse the ready copy. puddle --help lists commands and flags. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json and the provider in PUDDLE_HOME/provider.json.

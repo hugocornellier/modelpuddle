@@ -1,0 +1,26 @@
+{
+ "source": "https://modelpuddle.com/leaderboard",
+ "date": "2026-12-31",
+ "note": "[tasks solved on the first try, hidden tests included, runs] on the public board. Easy includes very easy.",
+ "models": {
+  "flint-1.1:40b-a2b": {"easy": [33, 33], "medium": [3, 3], "hard": [8, 18]},
+  "flint:40b": {"easy": [33, 33], "medium": [1, 3], "hard": [3, 18]},
+  "gemma4:26b": {"easy": [31, 33], "medium": [2, 3], "hard": [5, 18]},
+  "gemma4:31b": {"easy": [32, 33], "medium": [3, 3], "hard": [7, 18]},
+  "gpt-oss:20b": {"easy": [26, 33], "medium": [1, 3], "hard": [0, 18]},
+  "hf.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ2_S": {"easy": [32, 33], "medium": [3, 3], "hard": [15, 18]},
+  "hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M": {"easy": [31, 33], "medium": [1, 3], "hard": [1, 18]},
+  "hf.co/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF:Q4_K_M": {"easy": [22, 33], "medium": [0, 3], "hard": [0, 18]},
+  "inkling-2-mini": {"easy": [32, 33], "medium": [3, 3], "hard": [10, 18]},
+  "laguna-xs-2.1": {"easy": [28, 33], "medium": [0, 3], "hard": [0, 18]},
+  "muse-glimmer-1.5:30b": {"easy": [33, 33], "medium": [3, 3], "hard": [12, 18]},
+  "muse-glimmer:30b": {"easy": [33, 33], "medium": [2, 3], "hard": [6, 18]},
+  "nemotron-cascade-2:30b": {"easy": [27, 33], "medium": [0, 3], "hard": [0, 18]},
+  "nemotron-cascade-3:30b": {"easy": [27, 33], "medium": [1, 3], "hard": [0, 18]},
+  "ornith-1.5:35b": {"easy": [30, 33], "medium": [1, 3], "hard": [7, 18]},
+  "qwen3.5:27b": {"easy": [30, 33], "medium": [0, 3], "hard": [0, 18]},
+  "qwen3.6:27b": {"easy": [30, 33], "medium": [0, 3], "hard": [1, 18]},
+  "qwen3.8:27b": {"easy": [33, 33], "medium": [2, 3], "hard": [8, 18]},
+  "qwen4:35b-a3b": {"easy": [32, 33], "medium": [1, 3], "hard": [14, 18]}
+ }
+}
