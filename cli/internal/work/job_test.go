@@ -654,3 +654,154 @@ func TestEditJobProtectThatMatchesNothing(t *testing.T) {
 	wantStatus(t, res, StatusError)
 	contains(t, res.Error, `--protect "test/**" matches no file`)
 }
+
+// reviewedRepo has a public test and a hidden one that asks for more.
+func reviewedRepo(t *testing.T) string {
+	return newRepo(t, map[string]string{
+		"src/answer.txt":   "41\n",
+		"tests/check.sh":   "test \"$(cat src/answer.txt)\" -gt 41\n",
+		"hidden/review.sh": "# secret-review\ncat src/answer.txt > hidden/seen.txt\necho \"answer is $(cat src/answer.txt), want 42 (zebra)\"\necho report > review-report.txt\ntest \"$(cat src/answer.txt)\" = 42\n",
+	})
+}
+
+func reviewed(t *testing.T) Job {
+	return Job{Repo: reviewedRepo(t), Check: "sh tests/check.sh", Verify: "sh hidden/review.sh", Hide: []string{"hidden/**"}, Protect: []string{"tests/**"}}
+}
+
+func change(from, to string) step {
+	return use("edit_file", "path", "src/answer.txt", "old_text", from, "new_text", to)
+}
+
+func TestEditJobVerifyPasses(t *testing.T) {
+	t.Parallel()
+	res, e := runSteps(t, reviewed(t),
+		use("list_files"),
+		use("read_file", "path", "hidden/review.sh"),
+		use("search", "text", "secret-review"),
+		use("list_files", "path", "hidden"),
+		use("edit_file", "path", "hidden/review.sh", "old_text", "", "new_text", "true"),
+		fix(), use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	if res.VerifyAfter == nil || *res.VerifyAfter != (Check{true, 0}) || res.Repaired || !slices.Equal(res.Files, []Change{{"src/answer.txt", 1, 1}}) {
+		t.Errorf("result: %s", res.Line())
+	}
+	contains(t, e.last(3), "error: ")
+	if got := e.last(4); got != "no matches" {
+		t.Errorf("search found %q", got)
+	}
+	contains(t, e.last(5), "error: ")
+	contains(t, e.last(6), "error: this path is reserved")
+	// Neither the hidden files nor the command ever reach the model, apart from the names it
+	// guessed itself.
+	for n, messages := range e.requests {
+		for _, m := range messages {
+			if m.Role != "assistant" && (strings.Contains(m.Content, "sh hidden/review.sh") || strings.Contains(m.Content, "zebra") || strings.Contains(m.Content, "# secret")) {
+				t.Errorf("request %d shows the hidden check: %q", n+1, m.Content)
+			}
+		}
+	}
+	if strings.Contains(e.requests[0][0].Content, "hidden") || strings.Contains(e.last(2), "hidden") {
+		t.Errorf("the hidden files are listed: %q, %q", e.requests[0][0].Content, e.last(2))
+	}
+	patch, err := os.ReadFile(res.Patch)
+	if err != nil || strings.Contains(string(patch), "hidden") || strings.Contains(string(patch), "report") {
+		t.Errorf("patch: %v\n%s", err, patch)
+	}
+}
+
+func TestEditJobRepairRoundFixesIt(t *testing.T) {
+	t.Parallel()
+	res, e := runSteps(t, reviewed(t),
+		change("41", "50"), use("run_tests"), say("Done."),
+		use("list_files"), use("read_file", "path", "review-report.txt"), change("50", "42"), use("run_tests"), say("Fixed."))
+	wantStatus(t, res, StatusPass)
+	if !res.Repaired || res.Retried || res.VerifyAfter == nil || !res.VerifyAfter.Pass || e.count() != 8 {
+		t.Errorf("%d requests, result: %s", e.count(), res.Line())
+	}
+	want := "A reviewer ran more tests on your work. These failed:\nanswer is 50, want 42 (zebra)\nFix the code so they pass. You cannot see these tests."
+	if got := e.last(4); got != want {
+		t.Errorf("repair message %q, want %q", got, want)
+	}
+	// It is the same conversation, and the hidden files and the report are gone again.
+	if n := len(e.requests[3]); n != 7 {
+		t.Errorf("the repair round starts with %d messages, want 7", n)
+	}
+	if strings.Contains(e.last(5), "hidden") || strings.Contains(e.last(5), "report") {
+		t.Errorf("listing in the repair round: %q", e.last(5))
+	}
+	contains(t, e.last(6), "error: ")
+}
+
+func TestEditJobStillFailsVerifyAfterRepair(t *testing.T) {
+	t.Parallel()
+	res, e := runSteps(t, reviewed(t),
+		change("41", "50"), use("run_tests"), say("Done."),
+		change("50", "51"), use("run_tests"), say("Done."))
+	wantStatus(t, res, StatusPartial)
+	if !res.Repaired || res.VerifyAfter == nil || *res.VerifyAfter != (Check{false, 1}) || !res.CheckAfter.Pass || res.Patch == "" || e.count() != 6 {
+		t.Errorf("%d requests, result: %s", e.count(), res.Line())
+	}
+}
+
+func TestEditJobRepairThatBreaksTheCheckFails(t *testing.T) {
+	t.Parallel()
+	res, _ := runSteps(t, reviewed(t), change("41", "50"), use("run_tests"), say("Done."), change("50", "7"))
+	wantStatus(t, res, StatusFail)
+	if !res.Repaired || res.VerifyAfter != nil || res.CheckAfter == nil || res.CheckAfter.Pass {
+		t.Errorf("result: %s", res.Line())
+	}
+}
+
+func TestEditJobVerifyDoesNotRunWhenTheCheckFails(t *testing.T) {
+	t.Parallel()
+	marker := filepath.Join(t.TempDir(), "ran")
+	job := reviewed(t)
+	job.Verify = "touch '" + marker + "'"
+	res, _ := runSteps(t, job, change("41", "7"))
+	wantStatus(t, res, StatusFail)
+	if _, err := os.Stat(marker); err == nil || res.VerifyAfter != nil {
+		t.Errorf("verify ran: %s", res.Line())
+	}
+}
+
+func TestEditJobTimeRunsOutInVerify(t *testing.T) {
+	t.Parallel()
+	job := reviewed(t)
+	job.Verify, job.Limit = "sleep 600", 10*time.Second
+	res, _ := runSteps(t, job, fix(), use("run_tests"))
+	wantStatus(t, res, StatusLimit)
+	if res.VerifyAfter != nil || !res.CheckAfter.Pass || res.Patch == "" {
+		t.Errorf("result: %s", res.Line())
+	}
+}
+
+func TestEditJobHideNeedsVerify(t *testing.T) {
+	t.Parallel()
+	job := reviewed(t)
+	job.Verify = ""
+	res, _ := runSteps(t, job)
+	wantStatus(t, res, StatusError)
+	contains(t, res.Error, "--hide needs --verify")
+	job = reviewed(t)
+	job.Hide = []string{"hiden/**"}
+	res, _ = runSteps(t, job)
+	wantStatus(t, res, StatusError)
+	contains(t, res.Error, `--hide "hiden/**" matches no file`)
+}
+
+func TestEditJobFailuresAreCut(t *testing.T) {
+	long := outcome{code: 1, output: "first\n" + strings.Repeat("é", 5000) + "\nlast"}
+	got := long.failures(time.Minute, 2048)
+	if len(got) > 2048 || !strings.HasPrefix(got, "first\n") || !strings.HasSuffix(got, "\nlast") || strings.ContainsRune(got, '\uFFFD') {
+		t.Errorf("%d bytes: %q", len(got), got)
+	}
+	for want, o := range map[string]outcome{
+		"The tests ended with exit code 3 and printed nothing.": {code: 3},
+		"The tests did not finish within 1m0s.\nabc":            {code: -1, stopped: true, output: "abc"},
+		"short": {code: 1, output: "short"},
+	} {
+		if got := o.failures(time.Minute, 2048); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

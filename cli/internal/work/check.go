@@ -72,6 +72,40 @@ func (o outcome) text(limit time.Duration) string {
 	return first + " Output:\n" + o.output
 }
 
+// failures is what a failed run of the hidden check printed, in at most limit bytes: a short
+// start and mostly the end, where the failures and the summary are.
+func (o outcome) failures(timeout time.Duration, limit int) string {
+	text := o.output
+	switch {
+	case o.stopped:
+		text = fmt.Sprintf("The tests did not finish within %s.\n%s", timeout, text)
+	case text == "":
+		text = fmt.Sprintf("The tests ended with exit code %d and printed nothing.", o.code)
+	}
+	const cut = "\n...\n"
+	if len(text) <= limit {
+		return text
+	}
+	head := limit / 4
+	tail := limit - head - len(cut)
+	return strings.ToValidUTF8(text[:head], "") + cut + strings.ToValidUTF8(text[len(text)-tail:], "")
+}
+
+// verify runs the hidden check: the hidden files are in the copy only while it runs.
+func (w *workcopy) verify(ctx context.Context, command string, limit time.Duration) (outcome, error) {
+	hide, err := w.showHidden(ctx)
+	if err != nil {
+		return outcome{}, err
+	}
+	o, err := w.command(ctx, command, limit)
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if e := hide(after); e != nil {
+		return outcome{}, fmt.Errorf("could not take the hidden files out of the copy: %w", e)
+	}
+	return o, err
+}
+
 // command runs a shell command in the copy, with the copy as its working folder, and puts back
 // every file it changed. There is no sandbox: the command and the code it runs can do what the
 // user can. The error is not nil only when ctx ended or the copy could not be kept in order.

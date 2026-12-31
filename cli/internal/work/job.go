@@ -48,6 +48,10 @@ type Job struct {
 	Files []string // files named first to the model
 	// Protect names files, as paths or globs, that the model may read but not change.
 	Protect []string
+	// Verify is a second check that the model never sees and cannot run. Hide names the files,
+	// as paths or globs, that only it may see.
+	Verify string
+	Hide   []string
 
 	Limit, CheckLimit time.Duration // 0 means JobLimit and CheckLimit
 
@@ -123,6 +127,13 @@ func (r *jobRun) run(ctx context.Context) error {
 	case strings.TrimSpace(r.Check) == "":
 		return errors.New("--check needs a command")
 	}
+	if len(r.Hide) > 0 && strings.TrimSpace(r.Verify) == "" {
+		return errors.New("--hide needs --verify: hidden files are only there while that command runs")
+	}
+	hide, err := newPatterns("--hide", r.Hide)
+	if err != nil {
+		return err
+	}
 	protect, err := newPatterns("--protect", r.Protect)
 	if err != nil {
 		return err
@@ -142,7 +153,7 @@ func (r *jobRun) run(ctx context.Context) error {
 	if err := r.open(ctx, url, model); err != nil {
 		return err
 	}
-	w, err := newWorkcopy(ctx, root, r.dir, nil, protect)
+	w, err := newWorkcopy(ctx, root, r.dir, hide, protect)
 	if err != nil {
 		// Whatever was copied so far.
 		_ = (&workcopy{job: r.dir, hiddenAt: filepath.Join(r.dir, "hidden")}).remove()
@@ -174,15 +185,44 @@ func (r *jobRun) run(ctx context.Context) error {
 	r.logf("check before: %s", passText(before.ok, before.code))
 
 	passed, err := r.work(ctx, "Do the task. The tests were run once before you started. "+before.text(r.CheckLimit))
-	if err != nil || passed {
-		return err
-	}
-	if left := timeLeft(ctx); !r.stuck() && left >= retryTime {
+	if err == nil && !passed && !r.stuck() && timeLeft(ctx) >= retryTime {
 		r.res.Retried = true
 		r.logf("retry: the check still fails")
-		_, err = r.work(ctx, "You stopped, but the task is not done. "+r.last.text(r.CheckLimit)+"\nRead the code this points to, find the cause and fix it.")
+		passed, err = r.work(ctx, "You stopped, but the task is not done. "+r.last.text(r.CheckLimit)+"\nRead the code this points to, find the cause and fix it.")
 	}
-	return err
+	if err != nil || !passed || r.Verify == "" {
+		return err
+	}
+	return r.verify(ctx)
+}
+
+// verify runs the hidden check. When it fails, the model gets the benchmark's repair round:
+// one message with what failed, in the same conversation, and then the hidden check runs once
+// more.
+func (r *jobRun) verify(ctx context.Context) error {
+	for {
+		o, err := r.w.verify(ctx, r.Verify, r.CheckLimit)
+		if err != nil {
+			return err
+		}
+		r.res.VerifyAfter = &Check{Pass: o.ok, ExitCode: o.code}
+		r.logf("verify: %s", passText(o.ok, o.code))
+		rules := r.rules.Repair
+		if o.ok || r.res.Repaired || rules == nil || r.stuck() {
+			return nil
+		}
+		r.res.Repaired = true
+		r.logf("repair: the model reads what failed")
+		text := strings.ReplaceAll(rules.Template, "{{failures}}", o.failures(r.CheckLimit, rules.ReportMaxBytes))
+		if passed, err := r.work(ctx, text); err != nil || !passed {
+			return err
+		}
+	}
+}
+
+// verified says whether the hidden check, when there is one, passes on the change as it is.
+func (r *jobRun) verified() bool {
+	return r.Verify == "" || r.res.VerifyAfter != nil && r.res.VerifyAfter.Pass
 }
 
 // stuck says whether another message would not help: the conversation no longer fits.
@@ -468,7 +508,7 @@ func (r *jobRun) call(ctx context.Context, name string, args map[string]any) (st
 		return "", ctx.Err()
 	}
 	if changed {
-		r.edited, r.any = true, true
+		r.edited, r.any, r.res.VerifyAfter = true, true, nil
 	}
 	if err == nil {
 		r.failKey, r.fails = "", 0
@@ -499,12 +539,14 @@ func (r *jobRun) finish(ctx, limited context.Context, err error) {
 	switch {
 	case ctx.Err() != nil:
 		fail(errors.New("interrupted"))
-	case limited.Err() != nil && !r.passing():
+	case limited.Err() != nil && !(r.passing() && r.verified()):
 		r.res.Status = StatusLimit
 	case err != nil && limited.Err() == nil:
 		fail(err)
-	case r.passing():
+	case r.passing() && r.verified():
 		r.res.Status = StatusPass
+	case r.passing():
+		r.res.Status = StatusPartial
 	default:
 		r.res.Status = StatusFail
 	}
@@ -521,7 +563,7 @@ func (r *jobRun) finish(ctx, limited context.Context, err error) {
 			if err := r.w.applies(after, file); err != nil {
 				fail(err)
 			}
-		} else if r.res.Status == StatusPass {
+		} else if r.res.Status == StatusPass || r.res.Status == StatusPartial {
 			// Every edit was undone again.
 			r.res.Status = StatusFail
 		}

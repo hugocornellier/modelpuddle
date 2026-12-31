@@ -4,10 +4,11 @@ import "encoding/json"
 
 // The outcomes of an edit job.
 const (
-	StatusPass  = "pass"  // the check passes on the model's change
-	StatusFail  = "fail"  // the check does not pass, or the model changed nothing
-	StatusLimit = "limit" // the time ran out first
-	StatusError = "error" // the job could not run or finish
+	StatusPass    = "pass"    // the check passes on the model's change, and so does the hidden one
+	StatusPartial = "partial" // the check passes, the hidden one still fails after the repair round
+	StatusFail    = "fail"    // the check does not pass, or the model changed nothing
+	StatusLimit   = "limit"   // the time ran out first
+	StatusError   = "error"   // the job could not run or finish
 )
 
 // Check is one run of a command: passed or not, and its exit code (-1 when it was stopped).
@@ -21,6 +22,8 @@ type Result struct {
 	Status      string   `json:"status"`
 	CheckBefore *Check   `json:"check_before"`
 	CheckAfter  *Check   `json:"check_after"`
+	VerifyAfter *Check   `json:"verify_after"` // null when the hidden check did not run on the final change
+	Repaired    bool     `json:"repaired"`     // the repair round was used, whatever came of it
 	Retried     bool     `json:"retried"`
 	Files       []Change `json:"files"`
 	Patch       string   `json:"patch,omitempty"`
