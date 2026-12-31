@@ -73,6 +73,7 @@ type Line struct {
 	InferenceMS    int64         `json:"inference_ms"`
 	WallMS         int64         `json:"wall_ms"`
 	Nudges         int           `json:"nudges"`
+	ToolCallCuts   int           `json:"tool_call_cuts,omitempty"` // replies cut off inside a tool call
 	Error          string        `json:"error,omitempty"`
 	Machine        *Machine      `json:"machine,omitempty"`
 	QuietGate      *Gate         `json:"quiet_gate,omitempty"`
@@ -383,6 +384,7 @@ func endRun(a *agent.Agent, line *Line, reason string, extra map[string]any, mac
 	}
 	line.Solved = reason == "done" && a.LastTest != nil && a.LastTest.AllPassed()
 	line.TotalTokens, line.InferenceMS = a.Total(), a.InferenceMS
+	line.ToolCallCuts = a.ToolCallCuts
 	line.WallMS = a.Wall().Milliseconds()
 	line.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	return nil
