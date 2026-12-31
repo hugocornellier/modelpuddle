@@ -1521,7 +1521,7 @@ func TestHomeListKeepsSelectionAndNoticesOnScreen(t *testing.T) {
 	for i := range len(m.entries) {
 		m.selected = i
 		view := ansi.Strip(m.render())
-		id := short(m.entries[i].Challenge.Meta.ID, 10)
+		id := short(m.entries[i].Challenge.Meta.ID, m.idWidth())
 		if len(strings.Split(view, "\n")) != m.height || !strings.Contains(view, "❯ "+id) || !strings.Contains(view, notice) || !strings.Contains(view, "40 challenges") {
 			t.Fatalf("row %d (%s) of 40 at height %d:\n%s", i, id, m.height, view)
 		}
@@ -1533,5 +1533,38 @@ func TestHomeListKeepsSelectionAndNoticesOnScreen(t *testing.T) {
 	m.selected = 0
 	if view := ansi.Strip(m.render()); strings.Contains(view, "to scroll") || !strings.Contains(view, notice) {
 		t.Fatalf("short list:\n%s", view)
+	}
+}
+
+// The ID column cut decompile-001 and decompile-002 to the same text, and would do the same to
+// the rust-rewrite challenges.
+func TestHomeListShowsWholeIDs(t *testing.T) {
+	m, err := New(Options{Home: t.TempDir(), ChallengesDir: "../../../challenges", Model: "fake:latest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := m.entries[0]
+	m.entries = nil
+	ids := []string{"decompile-001", "rust-001", "rust-rewrite-001", "rust-rewrite-002"}
+	for _, id := range ids {
+		first.Challenge.Meta.ID = id
+		m.entries = append(m.entries, first)
+	}
+	m.width = 80
+	m.height = 24
+	view := ansi.Strip(m.render())
+	for _, id := range ids {
+		if !strings.Contains(view, " "+id+" ") {
+			t.Fatalf("%s is not whole in the list:\n%s", id, view)
+		}
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if ansi.StringWidth(line) > m.width {
+			t.Fatalf("line wider than the screen: %q", line)
+		}
+	}
+	m.entries = m.entries[1:2]
+	if m.idWidth() != 10 {
+		t.Fatalf("short IDs: column of %d", m.idWidth())
 	}
 }
