@@ -656,7 +656,10 @@ func TestTableMediansAndSolved(t *testing.T) {
 // in the Dec 2-3 v2 sweep, qwen3:4b-instruct (the llama-server runner, engine v0.40.21:
 // webdev-001 seed 2, run 20261205T031017) in the Dec 4-5 rerun, and nemotron-cascade-2:30b
 // (Qwen3-Coder parser, a <tool_call> block with no XML element in it, engine v0.40.21:
-// flutter-002 seed 2, run 20261217T023559) on Dec 16.
+// flutter-002 seed 2, run 20261217T023559) on Dec 16, then NemoChonk (engine v0.40.26:
+// rust-rewrite-003 seed 1, run 20261231T194640), whose call the reply cap cut off, and Muse 1.5
+// (Glimmer parser, engine v0.40.22: decompile-007 seed 3) on Dec 30-31. The last two are the
+// Inkling 2 and Qwen3-Coder parsers' own forms, not seen in a run.
 var parseFailures = []string{
 	"XML syntax error on line 3: element <function> closed by </parameter>",
 	"XML syntax error on line 6: element <function> closed by </parameter>",
@@ -667,6 +670,10 @@ var parseFailures = []string{
 	"error parsing tool call: raw='{\"path\":\"src/limit/bucket.go\",\"old_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\tb.last = now\\n\",\"new_text\":\"\tif now.Before(b.last) {\\n\\t\\t// A clock that steps back earns nothing until it catches up.\\n\\t\\treturn\\n\\t}\\n\\tearned := int(now.Sub(b.last) / b.interval)\\n\\tb.tokens += earned\\n\\tif b.tokens > b.burst {\\n\\t\\tb.tokens = b.burst\\n\\t}\\n\\t// Update last only if tokens were earned. This keeps the \\\"last\\\" timestamp\\n\\t// anchored to the most recent moment tokens were actually increased.\\n\\t// When no tokens were earned, keep the original last value so that\\n\\t// subsequent calculations of wait time are based on the true last\\n\\t// refill moment.\\n\\tif earned > 0 {\\n\\t\\tb.last = now\\n\\t}\\n\"}', err=invalid character '\\t' in string literal",
 	`llama-server returned invalid tool call arguments for "edit_file": unexpected end of JSON input`,
 	"EOF",
+	"nemochonk: the response ended inside a tool call",
+	"parse Glimmer call to edit_file: missing ATEM function_calls wrapper",
+	"invalid Inkling2 tool call: unexpected end of JSON input",
+	"expected element type <function> but have <tool>",
 }
 
 // malformedStream is how the engine streams such a reply: thinking, any calls it parsed
