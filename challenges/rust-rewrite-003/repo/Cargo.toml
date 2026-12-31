@@ -1,0 +1,12 @@
+[package]
+name = "expressions"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Conditional expressions for action lists"
+
+[profile.dev]
+overflow-checks = true
+
+[profile.release]
+overflow-checks = true
