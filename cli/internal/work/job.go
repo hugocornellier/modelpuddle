@@ -159,7 +159,7 @@ func (r *jobRun) run(ctx context.Context) error {
 		return err
 	}
 	r.checked(before)
-	r.res.CheckBefore, r.res.CheckAfter = r.res.CheckAfter, nil
+	r.res.CheckBefore = r.res.CheckAfter
 	r.logf("check before: %s", passText(before.ok, before.code))
 
 	passed, err := r.work(ctx, "Do the task. The tests were run once before you started. "+before.text(r.CheckLimit))

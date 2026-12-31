@@ -365,7 +365,7 @@ func TestEditJobToolMistakes(t *testing.T) {
 		fix(), use("run_tests"))
 	wantStatus(t, res, StatusPass)
 	contains(t, e.last(2), "Malformed tool call. Use the native tool-calling interface.")
-	contains(t, e.last(3), "error: ", "path")
+	contains(t, e.last(3), "error: missing path: read_file requires path.")
 	contains(t, e.last(4), "file not found")
 	if a, b := e.last(5), e.last(6); a == b || !strings.HasPrefix(b, a) {
 		t.Errorf("the third failure in a row should add a notice: %q then %q", a, b)
@@ -380,7 +380,7 @@ func TestEditJobToolMistakes(t *testing.T) {
 	}
 	contains(t, e.last(12), "error: ")
 	contains(t, e.last(13), "Your tool call was inside your thinking, so it was not run.")
-	contains(t, e.last(14), "src/answer.txt")
+	contains(t, e.last(14), "In src/:\nanswer.txt")
 	contains(t, e.last(15), "src/answer.txt:1:")
 }
 
@@ -518,5 +518,72 @@ func TestEditCommand(t *testing.T) {
 	}
 	if o := run("sleep 600 & sleep 600", time.Second); o.ok || !o.stopped || o.code != -1 {
 		t.Errorf("time limit: %+v", o)
+	}
+}
+
+func TestEditJobCreatesAndDeletesFiles(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t, map[string]string{"src/old.txt": "old\n", "src/empty.txt": "", "readme.txt": "Hello.\n", ".gitignore": "build/\n"})
+	if err := os.Symlink("src", filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, repo, "vendor/other/main.txt", "x\n")
+	gitIn(t, filepath.Join(repo, "vendor/other"), "init", "-q")
+	create := func(path, text string) step {
+		return use("edit_file", "path", path, "old_text", "", "new_text", text)
+	}
+	res, e := runSteps(t, Job{Repo: repo, Check: `test "$(cat src/new/a.txt)" = "new file" && ! test -e src/old.txt`},
+		create("src/new/a.txt", "new file\n"),                                // 1
+		use("delete_file", "path", "src/old.txt"),                            // 2
+		create("src/empty.txt", "filled\n"),                                  // 3
+		create("readme.txt", "over\n"),                                       // 4: exists
+		create("link/b.txt", "x"),                                            // 5: through a link
+		create(".git/hooks/post-commit", "x"),                                // 6
+		create("build/out.txt", "x"),                                         // 7: ignored
+		create("vendor/other/new.txt", "x"),                                  // 8: another repository
+		create("../out.txt", "x"),                                            // 9
+		create("src", "x"),                                                   // 10: a folder
+		create("link", "x"),                                                  // 11: a link
+		use("delete_file", "path", "src"),                                    // 12
+		use("delete_file", "path", "link"),                                   // 13
+		use("delete_file"),                                                   // 14
+		use("edit_file", "path", "no.txt", "old_text", "a", "new_text", "b"), // 15
+		use("list_files"),                                                    // 16
+		use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	if want := []Change{{"src/empty.txt", 1, 0}, {"src/new/a.txt", 1, 0}, {"src/old.txt", 0, 1}}; !slices.Equal(res.Files, want) {
+		t.Errorf("files %v, want %v", res.Files, want)
+	}
+	contains(t, e.last(2), "created src/new/a.txt (1 line)")
+	contains(t, e.last(3), "deleted src/old.txt")
+	for n, want := range map[int]string{5: "the file exists already", 6: "link is not a folder", 7: "cannot be created", 8: "git ignores this path", 9: "a repository of its own",
+		10: "outside the repository", 11: "path is a directory", 12: "not one of the repository's own files", 13: "delete its files one by one", 14: "file not found", 15: "missing path: delete_file requires path. path: File relative to the repository.", 16: "To create it, use an empty old_text"} {
+		if got := e.last(n); !strings.HasPrefix(got, "error: ") || !strings.Contains(got, want) {
+			t.Errorf("before request %d: %q, want %q", n, got, want)
+		}
+	}
+	if list := e.last(17); strings.Contains(list, "old.txt") || !strings.Contains(list, "src/new/a.txt") {
+		t.Errorf("list after the changes:\n%s", list)
+	}
+	gitIn(t, repo, "apply", res.Patch)
+	if got := read(t, repo, "src/new/a.txt"); got != "new file\n" {
+		t.Errorf("created file after git apply: %q", got)
+	}
+	if info, err := os.Stat(filepath.Join(repo, "src/new/a.txt")); err != nil || info.Mode().Perm()&0111 != 0 {
+		t.Errorf("mode of the created file: %v, %v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "src/old.txt")); !os.IsNotExist(err) {
+		t.Errorf("the deleted file is still there: %v", err)
+	}
+}
+
+func TestEditJobNewFileThatIsDeletedAgain(t *testing.T) {
+	t.Parallel()
+	res, _ := runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck},
+		use("edit_file", "path", "scratch.txt", "old_text", "", "new_text", "notes"), use("run_tests"),
+		fix(), use("delete_file", "path", "scratch.txt"), use("run_tests"))
+	wantStatus(t, res, StatusPass)
+	if !slices.Equal(res.Files, []Change{{"src/answer.txt", 1, 1}}) {
+		t.Errorf("files: %v", res.Files)
 	}
 }

@@ -40,6 +40,7 @@ puddle work --brief task.md --check "go test ./internal/parse"
 - **Your files are never changed.** The model works in a copy of the repository under `PUDDLE_HOME/work/edit/<id>/`, with your uncommitted changes, dependencies and build output. The copy is a copy-on-write clone where the disk supports it (APFS on a Mac, Btrfs or XFS on Linux) and a plain copy otherwise. The result is a patch file in that folder, new and deleted files included, for you to read and apply with `git apply <patch>`. The copy is removed afterwards unless you pass `--keep`.
 - **The check** runs with `sh -c` in the copy, once before the model starts and then whenever the model runs the tests. One run may take 5 minutes (`--check-limit`). Tracked files that the check itself changes are put back and are not in the patch.
 - **The time limit** for the whole job is 20 minutes (`--limit`). A model that stops while the check fails is told to go on, as in the benchmark, and gets one more round with the failing output when there is time.
+- **The tools**: list files, search, read, edit, create, delete, and run the check. There is no shell and no web access. A new file is an edit with an empty old text; git-ignored paths, links and nested repositories are refused.
 - `--files <path>` (repeatable) names files for the model to start with. `--model` and `--ollama-url` work as they do for `puddle play`.
 - The model sees the files git would add: not `.git`, git-ignored files or symbolic links. A long list is cut, and the model is told how to see more.
 

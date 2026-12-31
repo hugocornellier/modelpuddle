@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ollama/ollama/api"
 	"modelpuddle.com/puddle/internal/agent"
@@ -22,7 +26,8 @@ const jobToolsJSON = `[
  {"type":"function","function":{"name":"list_files","description":"List the repository's files, sorted, under an optional relative directory.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Directory relative to the repository; omit or use \".\" for the whole repository."}}}}},
  {"type":"function","function":{"name":"search","description":"Find plain text in the repository's files, matched exactly (not a regex, no wildcards). Returns matching lines sorted by path and line.","parameters":{"type":"object","properties":{"text":{"type":"string","description":"Exact text to find."},"path":{"type":"string","description":"Directory or file to search in; omit for the whole repository."}},"required":["text"]}}},
  {"type":"function","function":{"name":"read_file","description":"Read numbered lines from a file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"File relative to the repository."},"start_line":{"type":"integer","description":"First line, 1 based."},"end_line":{"type":"integer","description":"Last line, inclusive."}},"required":["path"]}}},
- {"type":"function","function":{"name":"edit_file","description":"Replace text in an existing file when it occurs exactly once.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"File relative to the repository."},"old_text":{"type":"string","description":"Exact existing text, without the \"N: \" line numbers read_file shows."},"new_text":{"type":"string","description":"Text to put in its place."}},"required":["path","old_text","new_text"]}}},
+ {"type":"function","function":{"name":"edit_file","description":"Replace text in a file when it occurs exactly once. To create a new file, give its path, an empty old_text and the whole content as new_text.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"File relative to the repository."},"old_text":{"type":"string","description":"Exact existing text, without the \"N: \" line numbers read_file shows; empty to create a file."},"new_text":{"type":"string","description":"Text to put in its place."}},"required":["path","old_text","new_text"]}}},
+ {"type":"function","function":{"name":"delete_file","description":"Delete one file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"File relative to the repository."}},"required":["path"]}}},
  {"type":"function","function":{"name":"run_tests","description":"Run the tests of this task and show their output.","parameters":{"type":"object","properties":{}}}}
 ]`
 
@@ -51,12 +56,8 @@ func newEditor(w *workcopy, cfg harness.Config) *editor {
 
 // call runs one file tool and says whether it changed a file.
 func (e *editor) call(ctx context.Context, name string, args map[string]any) (out string, changed bool, err error) {
-	// A required argument that is missing or not text gets the benchmark's message.
-	for _, key := range map[string][]string{"search": {"text"}, "read_file": {"path"}, "edit_file": {"path"}}[name] {
-		if _, ok := args[key].(string); !ok {
-			_, err := e.bench.Call(ctx, name, args)
-			return "", false, err
-		}
+	if err := e.required(name, args); err != nil {
+		return "", false, err
 	}
 	dir := "."
 	if v, ok := args["path"]; ok && v != nil {
@@ -79,10 +80,37 @@ func (e *editor) call(ctx context.Context, name string, args map[string]any) (ou
 		}
 	case "edit_file":
 		return e.edit(ctx, args)
+	case "delete_file":
+		return e.delete(ctx, dir)
 	default:
 		err = tools.Kinded(tools.KindUnknownTool, fmt.Errorf("unknown tool %q", name))
 	}
 	return out, false, err
+}
+
+// required checks that the call has every argument the tool needs, as text. The text for a
+// missing one says what it is, like the benchmark's.
+func (e *editor) required(name string, args map[string]any) error {
+	for _, tool := range e.bench.Config.Tools {
+		if tool.Function.Name != name {
+			continue
+		}
+		needs := tool.Function.Parameters.Required
+		for _, key := range needs {
+			switch args[key].(type) {
+			case string:
+			case nil:
+				text := fmt.Sprintf("missing %s: %s requires %s.", key, name, strings.Join(needs, ", "))
+				if p, ok := tool.Function.Parameters.Properties.Get(key); ok {
+					text += fmt.Sprintf(" %s: %s", key, p.Description)
+				}
+				return &tools.KindError{Kind: tools.KindMissingArg, Arg: key, Err: errors.New(text)}
+			default:
+				return tools.Kinded(tools.KindBadArg, fmt.Errorf("%s must be a string", key))
+			}
+		}
+	}
+	return nil
 }
 
 // lineArg reads a line number, which models send as a number or as text.
@@ -108,7 +136,26 @@ func (e *editor) edit(ctx context.Context, args map[string]any) (string, bool, e
 	if err != nil {
 		return "", false, err
 	}
+	_, listed := slices.BinarySearch(files, rel)
+	if args["old_text"] == "" {
+		if listed {
+			if b, err := e.w.read(rel, 1); err != nil || len(b) > 0 {
+				return "", false, tools.Kinded(tools.KindBadArg, errors.New("the file exists already and old_text is empty. Give the exact text to replace"))
+			}
+		} else if err := e.newPlace(ctx, files, rel); err != nil {
+			return "", false, err
+		}
+		text := args["new_text"].(string)
+		if err := e.write(rel, text, listed); err != nil {
+			return "", false, err
+		}
+		e.w.touched[rel] = true
+		return fmt.Sprintf("created %s (%s)", rel, plural(lineCount(text), "line")), true, nil
+	}
 	if err := e.w.file(files, rel); err != nil {
+		if tools.ErrorKind(err) == tools.KindNotFound {
+			err = tools.Kinded(tools.KindNotFound, errors.New("file not found. To create it, use an empty old_text"))
+		}
 		return "", false, err
 	}
 	key := agent.RepeatStreakKey(rel, args, "")
@@ -124,4 +171,112 @@ func (e *editor) edit(ctx context.Context, args map[string]any) (string, bool, e
 	e.done[key] = true
 	e.w.touched[rel] = true
 	return res.Output, true, nil
+}
+
+func lineCount(text string) int {
+	n := strings.Count(text, "\n")
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		n++
+	}
+	return n
+}
+
+// newPlace says whether the model may create a file at rel. Everything there or on the way
+// there must be a plain folder of this repository, under its exact name: a disk that ignores
+// case would otherwise let another spelling reach a file the model may not touch.
+func (e *editor) newPlace(ctx context.Context, files []string, rel string) error {
+	bad := func(text string) error { return tools.Kinded(tools.KindBadPath, errors.New(text)) }
+	switch {
+	case rel == "." || len(under(files, rel)) > 0:
+		return bad("path is a directory")
+	case inGit(rel) || strings.ContainsFunc(rel, func(c rune) bool { return c < ' ' || c == 0x7f }):
+		return bad("a file cannot be created at this path")
+	case e.w.hidden.match(rel):
+		return bad("this path is reserved. Use another name")
+	}
+	dir := e.w.dir
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		full := filepath.Join(dir, part)
+		info, err := os.Lstat(full)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if i == len(parts)-1 {
+			return bad("something that is not one of the repository's own files is at this path. Use another name")
+		}
+		if !info.IsDir() {
+			return bad(strings.Join(parts[:i+1], "/") + " is not a folder of the repository")
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(entries, func(d os.DirEntry) bool { return d.Name() == part }) {
+			return bad("the folder " + strings.Join(parts[:i+1], "/") + " exists with another spelling. Use list_files to see it")
+		}
+		if _, err := os.Lstat(filepath.Join(full, ".git")); err == nil {
+			return bad(strings.Join(parts[:i+1], "/") + " is a repository of its own")
+		}
+		dir = full
+	}
+	// check-ignore ends with an error when no path is ignored.
+	if out, _ := git(ctx, e.w.dir, e.w.env, strings.NewReader(rel+"\x00"), "check-ignore", "-z", "--stdin"); len(out) > 0 {
+		return bad("git ignores this path, so the file would not be part of the change. Use another name")
+	}
+	return ctx.Err()
+}
+
+// write creates a file, or fills an empty one.
+func (e *editor) write(rel, text string, exists bool) error {
+	root, err := os.OpenRoot(e.w.dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name, flag := filepath.FromSlash(rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL
+	if exists {
+		flag = os.O_WRONLY | os.O_TRUNC
+	} else if dir := path.Dir(rel); dir != "." {
+		if err := root.MkdirAll(filepath.FromSlash(dir), 0755); err != nil {
+			return err
+		}
+	}
+	f, err := root.OpenFile(name, flag, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(text)
+	return errors.Join(err, f.Close())
+}
+
+// delete is the delete_file tool.
+func (e *editor) delete(ctx context.Context, name string) (string, bool, error) {
+	rel, err := e.w.rel(name)
+	if err != nil {
+		return "", false, err
+	}
+	files, err := e.w.files(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if err := e.w.file(files, rel); err != nil {
+		if rel == "." || len(under(files, rel)) > 0 {
+			err = tools.Kinded(tools.KindBadPath, errors.New("path is a directory; delete its files one by one"))
+		}
+		return "", false, err
+	}
+	root, err := os.OpenRoot(e.w.dir)
+	if err != nil {
+		return "", false, err
+	}
+	defer root.Close()
+	if err := root.Remove(filepath.FromSlash(rel)); err != nil {
+		return "", false, err
+	}
+	e.w.touched[rel] = true
+	return "deleted " + rel, true, nil
 }
