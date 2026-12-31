@@ -69,10 +69,7 @@ func git(ctx context.Context, dir string, env []string, input io.Reader, args ..
 		if errors.Is(err, exec.ErrNotFound) {
 			return nil, errors.New("git is not installed")
 		}
-		if text := strings.TrimSpace(stderr.String()); text != "" {
-			return nil, fmt.Errorf("git: %s", text)
-		}
-		return nil, fmt.Errorf("git: %w", err)
+		return nil, fmt.Errorf("git: %s (%w)", strings.TrimSpace(stderr.String()), err)
 	}
 	return stdout.Bytes(), nil
 }
