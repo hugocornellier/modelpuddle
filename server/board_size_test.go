@@ -10,7 +10,7 @@ import (
 
 var (
 	sizeNavRe   = regexp.MustCompile(`<nav class="tabs size-tabs" aria-label="Model size">(.*?)</nav>`)
-	sizeTabRe   = regexp.MustCompile(`<a href="([^"]+)"( aria-current="page")?>([^<]+)</a>`)
+	sizeTabRe   = regexp.MustCompile(`<a href="([^"]+)"( aria-current="page"| data-turbo-preload)?>([^<]+)</a>`)
 	rowScoreRe  = regexp.MustCompile(`<span class="token-value mono">([0-9.]+)</span>`)
 	sizeAnyNote = "Models up to 8 GB, the model files as Ollama stores them. The context cache is not included."
 )
@@ -24,7 +24,7 @@ func sizeTabsOf(page string) []string {
 	var out []string
 	for _, a := range sizeTabRe.FindAllStringSubmatch(m[1], -1) {
 		line := a[3] + " " + strings.ReplaceAll(a[1], "&amp;", "&")
-		if a[2] != "" {
+		if strings.Contains(a[2], "aria-current") {
 			line = "*" + line
 		}
 		out = append(out, line)

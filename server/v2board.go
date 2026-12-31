@@ -248,11 +248,12 @@ func (a *app) loadRounds() (*rounds, error) {
 		r.New = 0
 	}
 	r.qual, r.v2 = overallScores(r.qualIn), overallScores(r.v2In)
+	label := a.effortLabels()
 	for i := range r.qual {
-		r.qual[i].Effort = a.effortLabel(boardQualifying, "", r.qual[i].Model)
+		r.qual[i].Effort = label(boardQualifying, "", r.qual[i].Model)
 	}
 	for i := range r.v2 {
-		r.v2[i].Effort = a.effortLabel(boardV2, "", r.v2[i].Model)
+		r.v2[i].Effort = label(boardV2, "", r.v2[i].Model)
 	}
 	r.qualBy, r.v2By = map[string]int{}, map[string]int{}
 	for i, x := range r.qual {
@@ -518,9 +519,9 @@ const (
 func (a *app) roundBoard(which string, live bool) ([]overallRow, overallInput, map[string]any, error) {
 	if !v2On() {
 		in, e := a.loadOverall()
-		board := overallScores(in)
+		board, label := overallScores(in), a.effortLabels()
 		for i := range board {
-			board[i].Effort = a.effortLabel(effortAll, "", board[i].Model)
+			board[i].Effort = label(effortAll, "", board[i].Model)
 		}
 		return board, in, nil, e
 	}
@@ -574,7 +575,11 @@ func (r *rounds) notes(asked string) map[string]any {
 	if r.New > 0 {
 		extra = len(r.Extra)
 	}
-	return map[string]any{"Round": which, "Asked": asked, "Cut": v2Config.Cut, "Complete": r.Complete, "Live": r.Live, "New": r.New + extra, "Extra": extra, "MinRuns": overallMinRuns, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2) + extra}
+	qualRank := make(map[string]int, len(r.qual)) // the qualifying places, for a size view of the v2 board
+	for _, x := range r.qual {
+		qualRank[x.Model] = x.Rank
+	}
+	return map[string]any{"QualRank": qualRank, "Round": which, "Asked": asked, "Cut": v2Config.Cut, "Complete": r.Complete, "Live": r.Live, "New": r.New + extra, "Extra": extra, "MinRuns": overallMinRuns, "QualifyingCount": len(r.Qualifying), "V2Count": len(r.V2) + extra}
 }
 
 // roundOf is the round a challenge belongs to, as the challenge lists mark it: boardQualifying,

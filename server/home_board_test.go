@@ -76,11 +76,11 @@ func TestHomeTopEightAndLeaderboardPage(t *testing.T) {
 
 	// 17 models: /leaderboard pages them, 10 a page by default; per=all shows every row.
 	page1 := overallSection(env.get("/leaderboard"))
-	if got := len(boardModelRe.FindAllStringSubmatch(page1, -1)); got != 10 || !strings.Contains(page1, `<span class="mono">Page 1 of 2</span><a href="/leaderboard?page=2" rel="next">Next →</a>`) || !strings.Contains(page1, `1 to 10 of 17 models`) || !strings.Contains(page1, `<a class="mono" href="/leaderboard?per=25">25</a>`) || !strings.Contains(page1, `<span class="mono" aria-current="true">10</span>`) || strings.Contains(page1, "See more") {
+	if got := len(boardModelRe.FindAllStringSubmatch(page1, -1)); got != 10 || !strings.Contains(page1, `<span class="mono">Page 1 of 2</span><a href="/leaderboard?page=2" rel="next" data-turbo-preload>Next →</a>`) || !strings.Contains(page1, `1 to 10 of 17 models`) || !strings.Contains(page1, `<a class="mono" href="/leaderboard?per=25" data-turbo-preload>25</a>`) || !strings.Contains(page1, `<span class="mono" aria-current="true">10</span>`) || strings.Contains(page1, "See more") {
 		t.Errorf("/leaderboard page 1: 10 rows and a pager: %d rows", got)
 	}
 	page2 := env.get("/leaderboard?page=2")
-	if got := len(boardModelRe.FindAllStringSubmatch(overallSection(page2), -1)); got != 7 || !strings.Contains(page2, `<a href="/leaderboard" rel="prev">← Previous</a>`) || !strings.Contains(overallSection(page2), `<span class="unranked-note">Provisional (not placed)</span>`) {
+	if got := len(boardModelRe.FindAllStringSubmatch(overallSection(page2), -1)); got != 7 || !strings.Contains(page2, `<a href="/leaderboard" rel="prev" data-turbo-preload>← Previous</a>`) || !strings.Contains(overallSection(page2), `<span class="unranked-note">Provisional (not placed)</span>`) {
 		t.Errorf("/leaderboard page 2: the last 7 rows, a way back, and the provisional divider carried over: %d rows", got)
 	}
 	if strings.Contains(env.get("/leaderboard?page=9"), "Page 9") || !strings.Contains(env.get("/leaderboard?page=9"), "Page 2 of 2") {

@@ -41,6 +41,7 @@ type app struct {
 	limits   map[string]bucket
 	commands commandRunner
 	effort   effortCache // the reasoning effort picks (effort.go), under mu
+	boards   boardCache  // the full boards (board_cache.go), under their own lock
 }
 
 func main() {

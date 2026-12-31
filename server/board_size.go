@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"strconv"
 )
@@ -164,40 +165,27 @@ func sizeUnranked(list []unrankedModel, sizes map[string]int64, limit int64) []u
 	return kept
 }
 
-// sizeBoard is a full board's view cut to the models up to limit GB (sizeBoardRows), with the
+// sized is the board's view cut to the models up to limit GB (sizeBoardRows), with the
 // notes under the board worked out again for the rows kept, the links between the boards
 // keeping the size, and the "Tested, not ranked" list cut the same way. Empty is the line shown
 // in place of a table with no row.
-func (a *app) sizeBoard(view map[string]any, unranked []unrankedModel, limit int64) (map[string]any, []unrankedModel, error) {
-	sizes, e := a.boardModelSizes()
-	if e != nil {
-		return nil, nil, e
-	}
+func (b *fullBoard) sized(limit int64) (map[string]any, []unrankedModel) {
+	out := maps.Clone(b.view)
 	var qualRank map[string]int
-	if notes, _ := view["Rounds"].(map[string]any); notes != nil {
+	if notes, _ := b.view["Rounds"].(map[string]any); notes != nil {
 		if notes["Round"] == boardV2 {
-			qual, _, _, e := a.roundBoard(boardQualifying, false)
-			if e != nil {
-				return nil, nil, e
-			}
-			qualRank = map[string]int{}
-			for _, x := range qual {
-				qualRank[x.Model] = x.Rank
-			}
+			qualRank, _ = notes["QualRank"].(map[string]int)
 		}
+		notes = maps.Clone(notes)
 		notes["SizeQuery"] = "?size=" + strconv.FormatInt(limit, 10)
+		out["Rounds"] = notes
 	}
-	rows, _ := view["Rows"].([]overallRow)
-	rows = sizeBoardRows(rows, sizes, limit, qualRank)
-	challenges, _ := view["Challenges"].(int)
-	out := overallView(rows, challenges)
-	for k, v := range view {
-		if _, ok := out[k]; !ok {
-			out[k] = v
-		}
-	}
+	rows, _ := b.view["Rows"].([]overallRow)
+	rows = sizeBoardRows(rows, b.sizes, limit, qualRank)
+	challenges, _ := b.view["Challenges"].(int)
+	maps.Copy(out, overallView(rows, challenges))
 	if len(rows) == 0 {
 		out["Empty"] = fmt.Sprintf("No model up to %d GB is ranked yet.", limit)
 	}
-	return out, sizeUnranked(unranked, sizes, limit), nil
+	return out, sizeUnranked(b.unranked, b.sizes, limit)
 }

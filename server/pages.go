@@ -196,14 +196,15 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) {
 	for _, f := range filters {
 		active = active || f.Active
 	}
-	overall, in, board, e := a.homeBoard()
+	full, e := a.fullBoardOf(boardHome)
 	if e != nil {
 		fail(w, 500, "challenges unavailable")
 		return
 	}
-	if len(board) > homeBoardRows {
+	overall, _ := full.shown(0)
+	if board := overall["Rows"].([]overallRow); len(board) > homeBoardRows {
 		rounds := overall["Rounds"]
-		overall = topOverall(board, len(in.Challenges), homeBoardRows)
+		overall = topOverall(board, overall["Challenges"].(int), homeBoardRows)
 		overall["Rounds"] = rounds
 	}
 	overall["SeeMore"] = true // a grey "See more" under the top rows, to the whole board on /leaderboard
@@ -255,29 +256,13 @@ func (a *app) fullBoard(w http.ResponseWriter, r *http.Request, which, title str
 		http.Redirect(w, r, "/leaderboard", http.StatusFound)
 		return
 	}
-	var overall map[string]any
-	var e error
-	if which == boardHome {
-		overall, _, _, e = a.homeBoard()
-	} else {
-		overall, _, _, e = a.overallBoardOf(which, "")
-	}
-	if e != nil {
-		fail(w, 500, "leaderboard unavailable")
-		return
-	}
-	unranked, e := a.unrankedModels()
+	board, e := a.fullBoardOf(which)
 	if e != nil {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
 	size := modelSizeClass(r.URL.Query().Get("size"))
-	if size != 0 {
-		if overall, unranked, e = a.sizeBoard(overall, unranked, size); e != nil {
-			fail(w, 500, "leaderboard unavailable")
-			return
-		}
-	}
+	overall, unranked := board.shown(size)
 	overall["SizeTabs"], overall["SizeExplanation"] = boardSizeTabs(r.URL.Path, r.URL.Query(), size), sizeExplanation(size)
 	last := true
 	if rows, ok := overall["Rows"].([]overallRow); ok {
