@@ -700,7 +700,7 @@ func TestMalformedToolCallFromEngineParserContinuesTheRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if line.Reason != "done" || !line.Solved || line.Error != "" || line.TotalTokens != 16 || line.InferenceMS != 15 {
+			if line.Reason != "done" || !line.Solved || line.Error != "" || line.TotalTokens != 16 {
 				t.Fatalf("line: %+v", line)
 			}
 			notice := f.messages[1][len(f.messages[1])-1]
@@ -725,6 +725,10 @@ func TestMalformedToolCallFromEngineParserContinuesTheRun(t *testing.T) {
 			}
 			if reply["tool_call_error"] != parseErr || reply["prompt_eval_count"] != nil || reply["eval_count"] != nil || reply["thinking"] != "I will read the file." || len(reply["tool_calls"].([]any)) != 1 {
 				t.Fatalf("malformed reply: %v", reply)
+			}
+			// 5 ms for each of the three replies the engine measured, and this one's own time.
+			if reply["inference_wall_ms"] != reply["latency_ms"] || float64(line.InferenceMS) != 15+reply["latency_ms"].(float64) {
+				t.Fatalf("inference time %d ms with a malformed reply of %v ms", line.InferenceMS, reply["latency_ms"])
 			}
 			if malformed == nil || malformed["tool_call_error"] != parseErr || (malformed["reply_cut"] == true) != cut || (line.ToolCallCuts == 1) != cut {
 				t.Fatalf("llm.malformed: %v", malformed)
@@ -1096,6 +1100,41 @@ func TestCutToolCallReplyIsKeptInTheTrace(t *testing.T) {
 	}
 	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The time of a cut request, which has no counts, is part of the run's inference time, in the
+// line and in the trace's totals; its tokens are not known and are not made up.
+func TestCutToolCallTimeCounts(t *testing.T) {
+	const wait = 300 * time.Millisecond
+	f := newFakeOllama(t, func(i int) string {
+		if i == 1 {
+			time.Sleep(wait)
+		}
+		return []string{malformedStream("", "nemochonk: the response ended inside a tool call"), fixCall, testCall, stopReply}[min(i, 4)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := events(t, line.RunDir)
+	var cut map[string]any
+	for _, e := range evs {
+		if e["event"] == "llm.response" {
+			if e["reply_cut"] == true {
+				cut = e
+			} else if _, wall := e["inference_wall_ms"]; wall {
+				t.Fatalf("a reply the engine measured has a wall time too: %v", e)
+			}
+		}
+	}
+	took, _ := cut["inference_wall_ms"].(float64)
+	if took < float64(wait.Milliseconds()) || took != cut["latency_ms"] || cut["eval_count"] != nil || cut["prompt_eval_count"] != nil {
+		t.Fatalf("the cut reply: %v", cut)
+	}
+	totals := evs[len(evs)-1]["totals"].(map[string]any)
+	if float64(line.InferenceMS) != 15+took || totals["inference_ms"] != 15+took || line.TotalTokens != 16 {
+		t.Fatalf("line %+v, totals %v, the cut reply took %v ms", line, totals, took)
 	}
 }
 
