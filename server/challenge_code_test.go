@@ -257,8 +257,9 @@ func TestChallengeCodeButtonAtTop(t *testing.T) {
 		w := codeGet(t, a, target, "")
 		_, page := dialogPart(t, w.Body.String())
 		button := `<a class="button primary code-open" href="` + href + `" data-code-open aria-haspopup="dialog" aria-controls="code-dialog" data-turbo-prefetch="false">View Codebase and Details</a>`
-		if w.Code != 200 || strings.Count(page, button) != 1 || strings.Count(page, "data-code-open") != 1 {
-			t.Fatalf("%s: %d, want one %s in %s", target, w.Code, button, page)
+		// The page carries theme.js inline, which names data-code-open too, so count the label.
+		if w.Code != 200 || strings.Count(page, button) != 1 || strings.Count(page, ">View Codebase and Details</a>") != 1 {
+			t.Fatalf("%s: status %d, want the button once: %s", target, w.Code, button)
 		}
 		last := -1
 		for _, part := range []string{"<h1>", `<div class="model-tags">`, button, "What the challenge asks for.", `<turbo-frame id="leaderboard"`} {
