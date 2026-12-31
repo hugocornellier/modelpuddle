@@ -112,7 +112,8 @@ func (m *Model) homeView() ([]string, string) {
 		titleWidth = 65
 	}
 	lines := []string{"", "  " + t.accent("FIND YOUR NEXT CHALLENGE"), "  " + t.subtle("Pick a problem, choose a local model, and solve it through chat."), "  " + t.accent("[w] Work mode") + "  " + t.subtle("Use your local model for anything on this computer."), "", t.rule(w), ""}
-	lines = append(lines, "  "+t.subtle(fmt.Sprintf("%-10s %-*s %-9s %-12s %s", "ID", titleWidth, "TITLE", "DIFFICULTY", "STATUS", "BEST")), "")
+	idWidth := m.idWidth()
+	lines = append(lines, "  "+t.subtle(fmt.Sprintf("%-*s %-*s %-9s %-12s %s", idWidth, "ID", titleWidth, "TITLE", "DIFFICULTY", "STATUS", "BEST")), "")
 	head := len(lines)
 	selectedRow := 0
 	ids := m.matches()
@@ -138,10 +139,10 @@ func (m *Model) homeView() ([]string, string) {
 		}
 		if i == m.selected {
 			selectedRow = len(lines) - head
-			prefix := fmt.Sprintf("❯ %-10s %-*s %-9s ", short(meta.ID, 10), titleWidth, short(meta.Title, titleWidth), strings.ToUpper(meta.Difficulty))
+			prefix := fmt.Sprintf("❯ %-*s %-*s %-9s ", idWidth, short(meta.ID, idWidth), titleWidth, short(meta.Title, titleWidth), strings.ToUpper(meta.Difficulty))
 			lines = append(lines, t.selectedStatus(prefix, fmt.Sprintf("%-12s", status), " "+best, w))
 		} else {
-			prefix := fmt.Sprintf("  %-10s %-*s ", short(meta.ID, 10), titleWidth, short(meta.Title, titleWidth))
+			prefix := fmt.Sprintf("  %-*s %-*s ", idWidth, short(meta.ID, idWidth), titleWidth, short(meta.Title, titleWidth))
 			diff := t.difficulty(meta.Difficulty)
 			statusStyled := t.text(fmt.Sprintf("%-12s", status))
 			if e.Status == "Solved" {
@@ -178,6 +179,17 @@ func (m *Model) homeView() ([]string, string) {
 		return lines, "  " + t.bad("s new model folder") + t.subtle("    ↑↓ / j k move    enter open    / filter    ? help    q quit")
 	}
 	return lines, t.subtle("  ↑↓ / j k move    enter open    w work    / filter    m models    ? help    q quit")
+}
+
+// idWidth is the challenge list's ID column: as wide as the longest ID, so that IDs which differ
+// only in their number stay apart. 16 (rust-rewrite-001) is the most an 80 column screen has
+// room for.
+func (m *Model) idWidth() int {
+	width := 10
+	for _, e := range m.entries {
+		width = max(width, len(e.Challenge.Meta.ID))
+	}
+	return min(width, 16)
 }
 
 // fitRows keeps the challenge list within room lines so the notices under it stay on screen:
