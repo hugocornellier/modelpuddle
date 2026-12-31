@@ -20,6 +20,7 @@ var challengeTagVocabulary = []challengeTag{
 	{"Language", "lang-go", "Go"},
 	{"Language", "lang-python", "Python"},
 	{"Language", "lang-cpp", "C++"},
+	{"Language", "lang-rust", "Rust"},
 	{"Language", "lang-sql", "SQL"},
 	{"Language", "lang-ppc-asm", "PowerPC asm"},
 	{"Domain", "domain-web", "Web"},
@@ -33,6 +34,7 @@ var challengeTagVocabulary = []challengeTag{
 	{"Task", "task-refactor", "Refactor"},
 	{"Task", "task-performance", "Performance"},
 	{"Task", "task-decompile", "Decompile"},
+	{"Task", "task-rust-rewrite", "Rust Rewrite"},
 }
 
 func knownChallengeTag(id string) bool {

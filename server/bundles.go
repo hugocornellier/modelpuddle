@@ -34,8 +34,19 @@ func safeBundlePath(p string) bool {
 }
 
 type bundleEntry struct {
-	name string
-	dir  bool
+	name   string
+	source string // the file in the challenge folder, when it has another name there
+	dir    bool
+}
+
+// A challenge with code under its own license has a LICENSE and, usually, a NOTICE.md at the
+// top of its folder. The license has to travel with the code, so both go into the bundle. They
+// go under scripts/ because every CLI released so far refuses a top level entry it does not
+// know, and accepts any file under scripts/. The model does not see them: only repo/ is copied
+// into its workspace. A challenge without these files gets the same bundle as before.
+var bundleLicenseFiles = []struct{ source, name string }{
+	{"LICENSE", "scripts/LICENSE"},
+	{"NOTICE.md", "scripts/NOTICE.md"},
 }
 
 func buildChallengeBundle(root string, meta challengeMeta) ([]byte, string, error) {
@@ -64,6 +75,19 @@ func buildChallengeBundle(root string, meta challengeMeta) ([]byte, string, erro
 		if err := addFile(name); err != nil {
 			return nil, "", err
 		}
+	}
+	for _, f := range bundleLicenseFiles {
+		info, err := os.Lstat(filepath.Join(root, f.source))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, "", fmt.Errorf("bundle requires regular file: %s", f.source)
+		}
+		entries = append(entries, bundleEntry{name: f.name, source: f.source})
 	}
 	kind, err := lookupChallengeKind(meta.Kind)
 	if err != nil {
@@ -155,6 +179,10 @@ func buildChallengeBundle(root string, meta challengeMeta) ([]byte, string, erro
 	gz.Header.OS = 255
 	tw := tar.NewWriter(gz)
 	for _, entry := range entries {
+		source := filepath.Join(root, filepath.FromSlash(entry.name))
+		if entry.source != "" {
+			source = filepath.Join(root, entry.source)
+		}
 		h := &tar.Header{Name: entry.name, Uid: 0, Gid: 0, ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}
 		if entry.dir {
 			h.Typeflag, h.Mode = tar.TypeDir, 0755
@@ -163,7 +191,7 @@ func buildChallengeBundle(root string, meta challengeMeta) ([]byte, string, erro
 			if entry.name == "scripts/run-tests.sh" {
 				h.Mode = 0755
 			}
-			info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(entry.name)))
+			info, err := os.Lstat(source)
 			if err != nil || !info.Mode().IsRegular() {
 				return nil, "", fmt.Errorf("bundle source changed: %s", entry.name)
 			}
@@ -173,7 +201,7 @@ func buildChallengeBundle(root string, meta challengeMeta) ([]byte, string, erro
 			return nil, "", err
 		}
 		if !entry.dir {
-			f, err := os.Open(filepath.Join(root, filepath.FromSlash(entry.name)))
+			f, err := os.Open(source)
 			if err != nil {
 				return nil, "", err
 			}
