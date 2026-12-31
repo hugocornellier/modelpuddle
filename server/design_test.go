@@ -282,8 +282,8 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 	board := strings.Index(page, `class="board-panel"`)
 	if intro < 0 || details < intro || board < details ||
 		!strings.Contains(page[intro:details], `<h1>Title</h1>`) ||
-		!strings.Contains(page[intro:details], `It should request it once per user.`) ||
 		!strings.Contains(page[details:board], `>View Codebase and Details</a>`) ||
+		!strings.Contains(page[details:board], `It should request it once per user.`) ||
 		!strings.Contains(page[board:], `aria-label="Ranking"`) {
 		t.Fatal("challenge intro, board or details markup missing")
 	}
@@ -301,10 +301,9 @@ func TestChallengeFactsDescriptionAndMobileOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(css), ".challenge-layout>aside{display:contents}") ||
-		!strings.Contains(string(css), ".challenge-intro{order:1}") ||
-		!strings.Contains(string(css), ".challenge-details{order:2}") ||
-		!strings.Contains(string(css), ".challenge-layout>.board-panel{order:3}") {
-		t.Fatal("mobile intro, details, board order missing")
+		!strings.Contains(string(css), ".challenge-intro{order:1;min-width:0}") ||
+		!strings.Contains(string(css), ".challenge-layout>.board-panel{order:2}") {
+		t.Fatal("mobile intro, board order missing")
 	}
 	if !strings.Contains(string(css), "td:nth-child(6),.challenge-layout") ||
 		!strings.Contains(string(css), ".facts dt{color:var(--muted);white-space:nowrap;flex-shrink:0}") {
