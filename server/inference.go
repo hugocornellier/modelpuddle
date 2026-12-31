@@ -37,6 +37,11 @@ func addDuration(sum, n int64) (int64, error) {
 	return sum + n, nil
 }
 
+// timingFromTrace is a trace's inference time: the engine's own prompt and reply durations when
+// every counted reply has them, else the wall-clock latencies. A reply that ended without counts
+// (its tool call was cut off or unreadable) has no durations; newer CLIs send the time it took as
+// inference_wall_ms and count it in run.end's totals.inference_ms, so it is added here too. It is
+// the reply's latency_ms and nothing else, and a reply without it adds nothing, as before.
 func timingFromTrace(trace []byte) (inferenceTiming, error) {
 	measured, wall := int64(0), int64(0)
 	counted, latencies := 0, 0
@@ -63,6 +68,13 @@ func timingFromTrace(trace []byte) (inferenceTiming, error) {
 			}
 			latencies++
 		}
+		elapsed, hasElapsed, err := optionalNonnegative(v["inference_wall_ms"])
+		if err != nil {
+			return inferenceTiming{}, err
+		}
+		if hasElapsed && (!hasLatency || elapsed != latency) {
+			return inferenceTiming{}, errors.New("inference_wall_ms is not the reply's latency_ms")
+		}
 		_, hasIn, err := optionalNonnegative(v["prompt_eval_count"])
 		if err != nil {
 			return inferenceTiming{}, err
@@ -72,6 +84,10 @@ func timingFromTrace(trace []byte) (inferenceTiming, error) {
 			return inferenceTiming{}, err
 		}
 		if !hasIn || !hasOut {
+			// elapsed is 0 when the reply has no inference_wall_ms.
+			if measured, err = addDuration(measured, elapsed); err != nil {
+				return inferenceTiming{}, err
+			}
 			continue
 		}
 		counted++
