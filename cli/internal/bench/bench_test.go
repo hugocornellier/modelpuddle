@@ -1050,6 +1050,55 @@ func TestCutToolCallTellsTheModelWhy(t *testing.T) {
 	}
 }
 
+// The trace keeps what a cut reply had written before the call, marked as cut, with the time
+// it took and the engine's error, and shortens only a runaway one.
+func TestCutToolCallReplyIsKeptInTheTrace(t *testing.T) {
+	const nemo = "nemochonk: the response ended inside a tool call"
+	stream := func(text, thinking string) string {
+		b, _ := json.Marshal(map[string]any{"message": map[string]any{"role": "assistant", "content": text, "thinking": thinking}, "done": false})
+		return "raw:" + string(b) + "\n" + `{"error":"` + nemo + `"}` + "\n"
+	}
+	whole, runaway := strings.Repeat("0123456789abcdef", 8<<10), strings.Repeat("0123456789abcdef", 20<<10)
+	f := newFakeOllama(t, func(i int) string {
+		return []string{stream("I will write the whole file.", whole), stream(runaway, ""), fixCall, testCall, stopReply}[min(i, 5)-1]
+	})
+	line, err := RunOne(context.Background(), t.TempDir(), f.URL, Job{Model: "fake:latest", Challenge: loadABC(t), Seed: 1}, minimal(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Reason != "done" || !line.Solved || line.ToolCallCuts != 2 {
+		t.Fatalf("line: %+v", line)
+	}
+	var replies, notices []map[string]any
+	for _, e := range events(t, line.RunDir) {
+		switch e["event"] {
+		case "llm.response":
+			replies = append(replies, e)
+		case "llm.malformed":
+			notices = append(notices, e)
+		}
+	}
+	first, second := replies[0], replies[1]
+	if _, timed := first["latency_ms"].(float64); !timed || first["reply_cut"] != true || first["tool_call_error"] != nemo || first["text"] != "I will write the whole file." || first["thinking"] != whole {
+		t.Fatalf("the first cut reply is not whole in the trace: text %v, %d bytes of thinking", first["text"], len(fmt.Sprint(first["thinking"])))
+	}
+	text, _ := second["text"].(string)
+	if second["reply_cut"] != true || second["thinking"] != nil || len(text) > 256<<10+100 || !strings.Contains(text, "\n[65536 bytes left out]\n") || notices[1]["text"] != text {
+		t.Fatalf("the runaway cut reply: %d bytes of text", len(text))
+	}
+	if _, marked := replies[2]["reply_cut"]; marked {
+		t.Fatal("a whole reply is marked as cut")
+	}
+	for _, body := range f.requests[1:] {
+		if s := fmt.Sprint(body["messages"]); strings.Contains(s, "I will write the whole file.") || strings.Contains(s, "0123456789abcdef") {
+			t.Fatal("a cut reply was sent back to the model")
+		}
+	}
+	if err := trace.CheckBenchSubmission(line.RunDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Cuts in a row are counted, the second and later ones are told so first, and a tool call that
 // works starts the count over. Calls that ran before a cut one do not, and stay in the
 // conversation without the reply's text.

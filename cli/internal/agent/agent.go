@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // CLIVersion names this puddle build in run.start; main sets it.
@@ -447,6 +448,27 @@ func (a *Agent) cutCause(latency time.Duration, replyCap int) string {
 	return cause
 }
 
+// maxCutText is how much of the text, and of the thinking, of a reply cut off inside a tool
+// call its trace events keep. A whole reply of 32768 tokens is about 130 KB, so only a runaway
+// one is shortened; the server refuses a trace over 5 MiB.
+const maxCutText = 256 << 10
+
+// keepEnds is s, or its first and last halves of limit bytes with a mark between them that
+// says how much was left out.
+func keepEnds(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	head, tail := limit/2, len(s)-limit/2
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	for tail < len(s) && !utf8.RuneStart(s[tail]) {
+		tail++
+	}
+	return fmt.Sprintf("%s\n[%d bytes left out]\n%s", s[:head], tail-head, s[tail:])
+}
+
 // CutCallText is what the model is told when its reply was cut off inside a tool call (to
 // tool, "" when the engine did not name it) for the inARow-th time in a row. The limit is
 // named only when cause says the reply ran into it. ranEarlier says that calls before the cut
@@ -624,6 +646,12 @@ func (a *Agent) work(ctx context.Context) error {
 		reply := map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens_est": nullableCount(thinking), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks}
 		if parseErr != nil {
 			reply["tool_call_error"] = parseErr.Error()
+			if cutNotice != "" {
+				// The engine never sends the text of the call it could not finish, only what came
+				// before it.
+				reply["reply_cut"] = true
+				reply["text"], reply["thinking"] = nullableString(keepEnds(resp.Message.Content, maxCutText)), nullableString(keepEnds(resp.Message.Thinking, maxCutText))
+			}
 		}
 		// In a harness that enforces the window, a reply that fills it ends the run before
 		// its tool calls run.
@@ -674,6 +702,7 @@ func (a *Agent) work(ctx context.Context) error {
 		if parseErr != nil {
 			malformed := map[string]any{"text": resp.Message.Content, "tool_call_error": parseErr.Error()}
 			if cutNotice != "" {
+				malformed["text"] = keepEnds(resp.Message.Content, maxCutText)
 				malformed["reply_cut"], malformed["notice"], malformed["reply_cap"], malformed["cuts_in_row"] = true, cutNotice, sentCap, a.cutsInRow
 				malformed["cut_cause"] = nullableString(cutCause)
 			}

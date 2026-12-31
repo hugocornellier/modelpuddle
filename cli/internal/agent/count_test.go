@@ -107,3 +107,18 @@ func TestCutCause(t *testing.T) {
 		}
 	}
 }
+
+// A long cut reply keeps its start and its end in the trace, never half a character.
+func TestKeepEnds(t *testing.T) {
+	for _, s := range []string{"", "short", strings.Repeat("a", 10)} {
+		if got := keepEnds(s, 10); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+	if got, want := keepEnds("abcdeXXXfghij", 10), "abcde\n[3 bytes left out]\nfghij"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got, want := keepEnds("abcd\u00e9XXX\u00e9fghi", 10), "abcd\n[7 bytes left out]\nfghi"; got != want || !utf8.ValidString(got) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
