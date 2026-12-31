@@ -54,9 +54,10 @@ type codeFile struct {
 }
 
 type codeListing struct {
-	Files []codeFile
-	index map[string]int
-	First string
+	Files   []codeFile
+	License *codeLicense // nil unless the bundle has a LICENSE
+	index   map[string]int
+	First   string
 }
 
 var errNoCode = errors.New("challenge code unavailable")
@@ -79,6 +80,9 @@ func codeListingFromBundle(body []byte) (*codeListing, error) {
 		}
 		if h.Typeflag != tar.TypeReg {
 			continue
+		}
+		if err := l.readLicense(h.Name, tr); err != nil {
+			return nil, err
 		}
 		rel, ok := strings.CutPrefix(h.Name, "repo/")
 		if !ok || !modelVisiblePath(rel) {
@@ -322,7 +326,7 @@ func lineNumbers(n int) string {
 // codeViewBody is the Codebase tab's content: the tree and the open file, in the frame that a
 // click on a file navigates. The sidebar is permanent across those clicks, so its scroll and
 // its folded folders stay; theme.js moves the open-file mark.
-const codeViewBody = `{{define "codetree"}}<ul>{{range .}}{{if .Dir}}<li><details open><summary>{{.Name}}</summary>{{template "codetree" .Children}}</details></li>{{else}}<li><a href="{{.URL}}" data-file="{{.Path}}" rel="nofollow"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a></li>{{end}}{{end}}</ul>{{end}}<turbo-frame id="challenge-code" data-turbo-prefetch="false"><div class="code-view" data-code-file="{{.File.Path}}"><div class="code-side" id="code-side-{{.Digest}}" data-turbo-permanent><button type="button" class="button code-files-toggle" data-code-files aria-expanded="false">Files</button><nav class="code-tree" aria-label="Files">{{template "codetree" .Tree}}</nav></div><div class="code-file"><div class="code-file-head"><span class="code-path">{{.File.Path}}</span><small>{{if not .File.Binary}}{{.File.Lines}} {{if eq .File.Lines 1}}line{{else}}lines{{end}} · {{end}}{{.Size}}</small></div>{{if .File.Binary}}<p class="code-note">binary file, {{.File.Size}} bytes</p>{{else}}{{if .File.Cut}}<p class="code-note">This file is {{.Size}}. Only the first 256 KB are shown.</p>{{end}}{{if .File.Lines}}<div class="code-scroll" tabindex="0" role="region" aria-label="{{.File.Path}}"><div class="code-lines"><pre class="code-gutter" aria-hidden="true">{{.Numbers}}</pre><pre class="code-text"><code>{{.Code}}</code></pre></div></div>{{else}}<p class="code-note">empty file</p>{{end}}{{end}}</div></div></turbo-frame>`
+const codeViewBody = `{{define "codetree"}}<ul>{{range .}}{{if .Dir}}<li><details open><summary>{{.Name}}</summary>{{template "codetree" .Children}}</details></li>{{else}}<li><a href="{{.URL}}" data-file="{{.Path}}" rel="nofollow"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a></li>{{end}}{{end}}</ul>{{end}}<turbo-frame id="challenge-code" data-turbo-prefetch="false"><div class="code-view" data-code-file="{{.File.Path}}"><div class="code-side" id="code-side-{{.Digest}}" data-turbo-permanent><button type="button" class="button code-files-toggle" data-code-files aria-expanded="false">Files</button><nav class="code-tree" aria-label="Files">{{template "codetree" .Tree}}</nav></div><div class="code-file"><div class="code-file-head"><span class="code-path">{{.File.Path}}</span><small>{{if not .File.Binary}}{{.File.Lines}} {{if eq .File.Lines 1}}line{{else}}lines{{end}} · {{end}}{{.Size}}</small></div>{{with .License}}<p class="code-note">This challenge contains code under <a href="{{$.LicenseURL}}" target="_top" data-turbo="false">{{.Name}}</a>.</p>{{end}}{{if .File.Binary}}<p class="code-note">binary file, {{.File.Size}} bytes</p>{{else}}{{if .File.Cut}}<p class="code-note">This file is {{.Size}}. Only the first 256 KB are shown.</p>{{end}}{{if .File.Lines}}<div class="code-scroll" tabindex="0" role="region" aria-label="{{.File.Path}}"><div class="code-lines"><pre class="code-gutter" aria-hidden="true">{{.Numbers}}</pre><pre class="code-text"><code>{{.Code}}</code></pre></div></div>{{else}}<p class="code-note">empty file</p>{{end}}{{end}}</div></div></turbo-frame>`
 
 var codeViewTemplate = template.Must(template.New("code").Parse(codeViewBody))
 
@@ -333,7 +337,7 @@ func codeFileURL(id, file string) string {
 // renderCodeView is the Codebase tab for one file of the listing.
 func renderCodeView(id, digest string, l *codeListing, f codeFile) (template.HTML, error) {
 	var b strings.Builder
-	err := codeViewTemplate.Execute(&b, map[string]any{"Digest": digest[:16], "Tree": l.tree(id, f.Path), "File": f, "Size": formatFileSize(f.Size), "Numbers": lineNumbers(f.Lines), "Code": colourCode(f.Path, f.Text)})
+	err := codeViewTemplate.Execute(&b, map[string]any{"License": l.License, "LicenseURL": licenseURL(id), "Digest": digest[:16], "Tree": l.tree(id, f.Path), "File": f, "Size": formatFileSize(f.Size), "Numbers": lineNumbers(f.Lines), "Code": colourCode(f.Path, f.Text)})
 	return template.HTML(b.String()), err
 }
 

@@ -47,7 +47,7 @@ func TestEnsurePythonUsesSetupHook(t *testing.T) {
 }
 
 func TestArchiveAllowsRunner(t *testing.T) {
-	for _, name := range []string{"runner", "runner/image.bin", "runner/puddle_report.py", "tests/public/test_ledger.py", "scripts/run-tests.sh"} {
+	for _, name := range []string{"runner", "runner/image.bin", "runner/puddle_report.py", "tests/public/test_ledger.py", "scripts/run-tests.sh", "scripts/LICENSE", "scripts/NOTICE.md"} {
 		if !safeBundleRoot(name) {
 			t.Errorf("%s must be allowed", name)
 		}

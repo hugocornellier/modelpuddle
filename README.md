@@ -68,3 +68,5 @@ More: [CLI guide](cli/README.md), [server API](server/API.md).
 ## License
 
 [MIT](LICENSE). Bundled third-party files (Ollama, Turbo, Source Sans 3, the model logos) keep their own terms, noted next to them.
+
+The `challenges/rust-rewrite-*` folders are not MIT. They contain code from [SimulationCraft](https://github.com/simulationcraft/simc) and are under the GPL-3.0: see `LICENSE` and `NOTICE.md` in each folder. A port of that code, including one a model writes, is under the GPL-3.0 too.
