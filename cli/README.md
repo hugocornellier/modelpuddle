@@ -87,6 +87,40 @@ Standard output is exactly one line of JSON of at most 2,000 bytes; progress goe
 
 `level` is the hardest work to give it: `none`, `easy` or `medium`. A model gets a level when it solved at least 85% of that level's runs on the public board on the first try, hidden tests included (`easy` and `medium` are runs solved and runs made). A model that the board does not have gets `none` and `"tested": false`. The results are a copy bundled with this version of Puddle (`internal/work/routing.json`). **`medium` rests on three runs of one challenge so far**: treat it as a hint. The exit code is 0 when there is a model, 4 when Puddle's own engine is in use, and 2 when there is no model or no engine.
 
+#### Starting a job and waiting for it: `--detach` and `puddle wait`
+
+A job takes minutes. An agent that starts it in the foreground and keeps looking at its output pays one turn for each look. **Waiting costs the calling agent one turn per call: use one long wait, not many short ones.**
+
+```
+puddle work --detach --brief task.md --check "go test ./internal/parse"
+puddle wait --timeout 30
+```
+
+`puddle work --detach`, with any of the flags above, starts the job as a process of its own and returns within about a second:
+
+```
+{"job":"20270104T101500-1a2b3c4d","status":"started","log":"/home/me/.puddle/work/edit/20270104T101500-1a2b3c4d/log.txt"}
+```
+
+When the job cannot start, for example because an argument is wrong or another job runs, the line and the exit code are those of a job in the foreground, and nothing is started. What only shows later, such as a model that is not installed, is the job's result.
+
+`puddle wait [<job> ...] [--timeout <minutes>]` prints nothing until the job has ended. Then it prints the job's result line and exits with the job's exit code, both as in the table above. Without a job it takes the newest one that was started from the current repository. Without `--timeout` it waits as long as the job runs; `--timeout 0` looks once. When the time has passed and the job still runs, the exit code is 3 and the line says how far the job is:
+
+```
+{"job":"20270104T101500-1a2b3c4d","status":"running","minutes":10,"files_changed":2,"checks_run":4,"last_check":"fail","limit_minutes":20}
+```
+
+- **Exit code 3 has two meanings**: a job that ran out of time (`"status":"limit"`) and one that still runs (`"status":"running"`). Read `status`.
+- `files_changed` counts the files the model has changed so far. `checks_run` and `last_check` include the check before the model started.
+- With several jobs, it waits until all have ended or the time has passed and prints one line for each, in the order given. The exit code is 3 when one still runs, else that of the first job that did not pass, else 0.
+- `puddle wait --stop [<job> ...]` ends the job as Ctrl+C does in the foreground, and prints its result: `"status":"error","error":"interrupted"`, with the patch so far. A job that has already ended is left as it is.
+- Stopping or killing `puddle wait` does not stop the job (the exit code is 130 after Ctrl+C). Any number of them can wait for the same job, and one that comes after the end prints the same line again.
+- A job whose process was killed gives `"status":"error"` with the reason. A wait never hangs on it.
+- An unknown job, or a wrong argument, gives one line on standard error and exit code 2. Only jobs started with `--detach` can be waited for.
+- The job has its own session and does not end with the shell, the terminal or the process group that started it. A container or a sandbox that kills every process in it when the command ends also ends the job.
+
+One job still runs at a time (see below): start the next one after `puddle wait` has returned.
+
 One edit job runs at a time for each user of a computer, because two would share one graphics card. A job that was killed does not block the next one, which also removes the copy it left behind. Edit jobs do not wait for `puddle bench`, `puddle play` or a work chat: do not start one while those run.
 
 --plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --model <name> overrides the saved model. Without a saved model, the TUI picks the first installed model with tool support; script mode asks you to choose one and lists installed models. --ollama-url <url> explicitly selects an Ollama server for that play command. Without it, Puddle uses the saved provider, or `http://127.0.0.1:11434` in noninteractive scripts that have not run setup. By default, puddle lists server challenges and uses ready local copies when offline. `--challenges <dir>` or `PUDDLE_CHALLENGES` instead selects a local development catalog. On first setup, puddle downloads the challenge and its pinned Node runtime under PUDDLE_HOME, then installs dependencies with npm lifecycle scripts disabled. Later starts reuse the ready copy. puddle --help lists commands and flags. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json and the provider in PUDDLE_HOME/provider.json.

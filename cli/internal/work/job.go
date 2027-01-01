@@ -121,6 +121,9 @@ type Job struct {
 	// Connect opens the engine and chooses the model.
 	Connect func(context.Context) (url, model string, err error)
 	Log     io.Writer // progress, one line each
+	// Started makes the job one that puddle wait can find. It is called once the job has the
+	// lock and its folder; an error ends the job.
+	Started func(Detached) error
 }
 
 // jobRun is a job under way.
@@ -241,10 +244,13 @@ func (r *jobRun) run(ctx context.Context) error {
 	if r.release, err = lockJob(r.Lock); err != nil {
 		return err
 	}
-	sweep(r.Home)
 	if err := r.folder(); err != nil {
 		return err
 	}
+	if err := r.detach(root); err != nil {
+		return err
+	}
+	sweep(r.Home)
 	url, model, err := r.Connect(ctx)
 	if err != nil {
 		return err
@@ -354,7 +360,7 @@ func (r *jobRun) folder() error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(home, "work", "edit", time.Now().UTC().Format("20060102T150405")+"-"+hex.EncodeToString(random[:]))
+	dir := filepath.Join(JobsDir(home), time.Now().UTC().Format("20060102T150405")+"-"+hex.EncodeToString(random[:]))
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -441,6 +447,7 @@ func (r *jobRun) checked(o outcome) {
 	r.checks++
 	r.unchecked, r.staleTold = 0, false
 	r.res.CheckAfter = &Check{Pass: o.ok, ExitCode: o.code}
+	r.progress()
 	if len(o.changed) > 0 {
 		r.res.CheckChangedFiles = true
 		r.logf("the check changed %s, put back: %s", plural(len(o.changed), "tracked file"), strings.Join(o.changed[:min(len(o.changed), 5)], ", "))
@@ -760,6 +767,9 @@ func (r *jobRun) call(ctx context.Context, name, id string, args map[string]any)
 	if err == nil {
 		if rel, e := r.w.rel(path); e == nil {
 			r.memory.note(name, rel, id, args, changed)
+			if changed {
+				r.progress()
+			}
 		}
 		if changed && r.drafted {
 			r.wrote()

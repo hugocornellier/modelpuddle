@@ -23,7 +23,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
 // workEditFlags are the flags that make puddle work an edit job instead of a chat.
-var workEditFlags = []string{"--brief", "--check", "--check-limit", "--claims", "--draft-requests", "--draft-tokens", "--files", "--first-reply-tokens", "--fit", "--hide", "--keep", "--limit", "--no-claims", "--no-summary", "--protect", "--stale-requests", "--steps", "--verify"}
+var workEditFlags = []string{"--brief", "--check", "--check-limit", "--claims", "--detach", "--draft-requests", "--draft-tokens", "--files", "--first-reply-tokens", "--fit", "--hide", "--keep", "--limit", "--no-claims", "--no-summary", "--protect", "--stale-requests", "--steps", "--verify"}
 
 func isWorkEdit(args []string) bool {
 	return len(args) > 1 && args[0] == "work" && slices.ContainsFunc(args[1:], func(arg string) bool {
@@ -42,6 +42,8 @@ type workEditOptions struct {
 	model, ollamaURL string
 	fit, help        bool
 	noClaims         bool // the default, kept for callers that still say it
+	start            bool // --detach: start the job and do not wait for it
+	detached         bool // --detached: this is the process that --detach started
 }
 
 func parseWorkEdit(args []string) (workEditOptions, error) {
@@ -50,7 +52,7 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 	lists := map[string]*[]string{"--files": &o.job.Files, "--protect": &o.job.Protect, "--hide": &o.job.Hide}
 	limits := map[string]*time.Duration{"--limit": &o.job.Limit, "--check-limit": &o.job.CheckLimit}
 	counts := map[string]*int{"--draft-requests": &o.job.DraftRequests, "--draft-tokens": &o.job.DraftTokens, "--stale-requests": &o.job.StaleRequests, "--first-reply-tokens": &o.job.FirstReplyTokens}
-	switches := map[string]*bool{"--keep": &o.job.Keep, "--claims": &o.job.Claims, "--no-claims": &o.noClaims, "--no-summary": &o.job.NoSummary, "--fit": &o.fit, "--help": &o.help, "-h": &o.help}
+	switches := map[string]*bool{"--keep": &o.job.Keep, "--claims": &o.job.Claims, "--no-claims": &o.noClaims, "--no-summary": &o.job.NoSummary, "--fit": &o.fit, "--detach": &o.start, "--detached": &o.detached, "--help": &o.help, "-h": &o.help}
 	for i := 0; i < len(args); i++ {
 		name, value, inline := strings.Cut(args[i], "=")
 		if on := switches[name]; on != nil && !inline {
@@ -109,7 +111,13 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	if o.fit {
 		return o.runFit(ctx, err, stdout, stderr)
 	}
+	if o.detached {
+		o.brief = "-"
+	} else if o.start && err == nil {
+		return o.detach(ctx, args, stdin, stdout, stderr)
+	}
 	var res work.Result
+	var own *work.Detached // the job, when it runs on its own
 	// The result is printed first: stopping Puddle's own engine can take a while.
 	stop := func() {}
 	defer func() { stop() }()
@@ -120,6 +128,16 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		res = work.Result{Status: work.StatusError, Error: err.Error()}
 	} else {
 		o.job.Log, o.job.Lock = stderr, workLock
+		if o.detached {
+			o.job.Log = io.Discard // standard error is the job's log too
+			o.job.Started = func(job work.Detached) error {
+				err := letGo(job)
+				if err == nil {
+					own = &job
+				}
+				return err
+			}
+		}
 		o.job.Connect = func(ctx context.Context) (string, string, error) {
 			session, model, err := connectWork(ctx, o.job.Home, o.ollamaURL, o.model, stderr)
 			if session != nil {
@@ -132,7 +150,11 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		}
 		res = work.RunJob(ctx, o.job)
 	}
-	fmt.Fprintln(stdout, res.Line())
+	if own == nil {
+		fmt.Fprintln(stdout, res.Line())
+	} else if err := own.SaveResult(res); err != nil {
+		fmt.Fprintln(stderr, "could not save the result:", err)
+	}
 	if code := work.ExitCode(res.Status); code != 0 {
 		return exitCode(code)
 	}
@@ -143,6 +165,9 @@ func runWorkEdit(ctx context.Context, args []string, stdin io.Reader, stdout, st
 func (o workEditOptions) runFit(ctx context.Context, err error, stdout, stderr io.Writer) error {
 	fit := work.Fit{Level: work.LevelNone}
 	var session *provider.Session
+	if err == nil && o.start {
+		err = errors.New("--fit answers at once; it does not take --detach")
+	}
 	if err == nil && (o.brief != "" || o.job.Check != "" || o.job.Verify != "") {
 		err = errors.New("--fit only names the model; it does not take a brief or a check")
 	}

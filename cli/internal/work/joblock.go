@@ -23,13 +23,7 @@ func lockJob(file string) (release func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not open the lock %s: %w", file, err)
 	}
-	for {
-		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
-		if !errors.Is(err, unix.EINTR) {
-			break
-		}
-	}
-	if err != nil {
+	if err = flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		unix.Close(fd)
 		if errors.Is(err, unix.EWOULDBLOCK) {
 			return nil, ErrBusy
@@ -45,7 +39,7 @@ const keepFile = "keep"
 // sweep removes the copies of jobs that were killed before they could. The caller holds the
 // lock, so no job is running.
 func sweep(home string) {
-	dirs, _ := filepath.Glob(filepath.Join(home, "work", "edit", "*"))
+	dirs, _ := filepath.Glob(filepath.Join(JobsDir(home), "*"))
 	for _, dir := range dirs {
 		if _, err := os.Lstat(filepath.Join(dir, keepFile)); err == nil {
 			continue

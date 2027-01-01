@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 func TestWorkEditArguments(t *testing.T) {
 	for args, want := range map[string]bool{
 		"work": false, "work --model x": false, "work --server http://localhost:1": false, "--check": false, "bench --check x": false,
-		"work --brief b.md": true, "work --model x --brief=b.md": true, "work --check true": true, "work --fit": true, "work --no-claims": true, "work --claims": true, "work --no-summary": true, "work --steps small": true, "work --first-reply-tokens 9": true,
+		"work --brief b.md": true, "work --model x --brief=b.md": true, "work --check true": true, "work --fit": true, "work --detach": true, "work --detached": false, "work --no-claims": true, "work --claims": true, "work --no-summary": true, "work --steps small": true, "work --first-reply-tokens 9": true,
 	} {
 		if got := isWorkEdit(strings.Fields(args)); got != want {
 			t.Errorf("isWorkEdit(%q) = %v", args, got)
@@ -57,15 +58,17 @@ func TestWorkEditArguments(t *testing.T) {
 	}
 }
 
-// editEngine is an engine whose model makes one edit, runs the tests and stops.
-func editEngine(t *testing.T) string {
+// editEngine is an engine whose model makes one edit, runs the tests and stops. It holds back
+// the replies that have a gate.
+func editEngine(t *testing.T, gates ...*gate) string {
 	t.Helper()
 	calls := []string{
 		`"tool_calls":[{"function":{"name":"edit_file","arguments":{"path":"answer.txt","old_text":"41","new_text":"42"}}}]`,
 		`"tool_calls":[{"function":{"name":"run_tests","arguments":{}}}]`,
 		`"role":"assistant"`,
 	}
-	n := 0
+	var asked atomic.Int32
+	over := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/tags":
@@ -75,17 +78,26 @@ func editEngine(t *testing.T) string {
 		case "/api/version":
 			fmt.Fprint(w, `{"version":"0.0.0"}`)
 		case "/api/chat":
+			n := int(asked.Add(1)) - 1
+			if n < len(gates) && gates[n] != nil {
+				close(gates[n].reached)
+				select {
+				case <-gates[n].release:
+				case <-over:
+				}
+			}
 			fmt.Fprintf(w, `{"model":"test:latest","message":{"content":"",%s},"done":true,"done_reason":"stop","prompt_eval_count":100,"eval_count":10}`+"\n", calls[min(n, len(calls)-1)])
-			n++
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(over) })
 	return server.URL
 }
 
-func answerRepo(t *testing.T) {
+// newAnswerRepo is a repository with a file answer.txt that says 41.
+func newAnswerRepo(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -97,7 +109,12 @@ func answerRepo(t *testing.T) {
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
-	t.Chdir(dir)
+	return dir
+}
+
+func answerRepo(t *testing.T) {
+	t.Helper()
+	t.Chdir(newAnswerRepo(t))
 	t.Setenv("PUDDLE_HOME", t.TempDir())
 	old := workLock
 	workLock = filepath.Join(t.TempDir(), "lock")
