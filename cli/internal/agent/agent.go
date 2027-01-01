@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // CLIVersion names this puddle build in run.start; main sets it.
@@ -91,6 +92,13 @@ type Agent struct {
 	// reply was dropped), ctxBytes the bytes its request was built from, replyAt where the
 	// messages added after it start, and sentBytes the bytes of the request in flight.
 	ctxPrompt, ctxEval, ctxBytes, replyAt, sentBytes int
+	// genTokens and genTime are the generated tokens and the generation time of the replies
+	// that had both: the run's own speed, for cutCause.
+	genTokens int
+	genTime   time.Duration
+	// cutsInRow counts the replies cut off since the last tool call that worked, and
+	// ToolCallCuts those of the whole run that were cut off inside a tool call.
+	cutsInRow, ToolCallCuts int
 	// refreshLog is what the file refresh after a summary-first compaction (harness 0.3.4-dev
 	// on, refresh.go) draws from.
 	refreshLog refreshLog
@@ -401,6 +409,102 @@ func ReplyCutThinkingText(replyCap int, thinking string, chars int) string {
 	}
 	return fmt.Sprintf("Your reply reached the %d-token limit before any tool call, so it was cut off. Your thinking ended with:\n\n%s\n\nGo on from there, keep it short, and call a tool now.", replyCap, quote)
 }
+
+// Why a reply was cut off inside a tool call (cutCause).
+const (
+	cutUnknown = ""               // nothing shows that the reply ran into a limit
+	cutLimit   = "limit"          // it ran into the reply cap or the full window, too close to say which
+	cutReply   = "reply_cap"      // it ran into the reply cap
+	cutWindow  = "context_window" // it filled the context window
+)
+
+// cutCause is why a reply the engine sent no counts for ended inside a tool call, from what
+// the run has measured: at its own speed so far, the time the request took is enough for the
+// tokens up to the nearer limit (the reply cap, or the room left in the window), or it is
+// not. The size of the conversation is an estimate, so the two limits are told apart only
+// when they are more than a sixteenth of the window apart. It is asked before the reply or
+// anything after it is added to the conversation. replyCap is the cap the request was sent with.
+func (a *Agent) cutCause(latency time.Duration, replyCap int) string {
+	limit := replyCap
+	if limit <= 0 || a.genTokens <= 0 || a.genTime <= 0 {
+		return cutUnknown
+	}
+	cause := cutReply
+	if a.Config.NumCtx > 0 {
+		room, margin := max(a.Config.NumCtx-a.contextNow(), 0), a.Config.NumCtx/16
+		if room < limit+margin {
+			cause = cutLimit
+			if room < limit-margin {
+				cause = cutWindow
+			}
+			limit = min(limit, room)
+		}
+	}
+	// The time includes reading the prompt, so it is at most this many tokens; a fifth is
+	// left for a slower reply.
+	if float64(a.genTokens)*float64(latency)/float64(a.genTime) < 0.8*float64(limit) {
+		return cutUnknown
+	}
+	return cause
+}
+
+// maxCutText is how much of the text, and of the thinking, of a reply cut off inside a tool
+// call its trace events keep. A whole reply of 32768 tokens is about 130 KB, so only a runaway
+// one is shortened; the server refuses a trace over 5 MiB.
+const maxCutText = 256 << 10
+
+// keepEnds is s, or its first and last halves of limit bytes with a mark between them that
+// says how much was left out.
+func keepEnds(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	head, tail := limit/2, len(s)-limit/2
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	for tail < len(s) && !utf8.RuneStart(s[tail]) {
+		tail++
+	}
+	return fmt.Sprintf("%s\n[%d bytes left out]\n%s", s[:head], tail-head, s[tail:])
+}
+
+// CutCallText is what the model is told when its reply was cut off inside a tool call (to
+// tool, "" when the engine did not name it) for the inARow-th time in a row. The limit is
+// named only when cause says the reply ran into it. ranEarlier says that calls before the cut
+// one in the same reply were run. The way to split the call is the one the tools have:
+// edit_file only changes text that is already in an existing file.
+func CutCallText(tool, cause string, replyCap int, ranEarlier bool, inARow int) string {
+	call := "the tool call"
+	if tool != "" {
+		call = "the " + tool + " call"
+	}
+	var b strings.Builder
+	if inARow > 1 {
+		fmt.Fprintf(&b, "This is cut number %d in a row. You must change your approach. ", inARow)
+	}
+	switch cause {
+	case cutReply:
+		fmt.Fprintf(&b, "Your last reply hit the output limit (%d tokens) before %s was complete. ", replyCap, call)
+	case cutWindow:
+		fmt.Fprintf(&b, "Your last reply ran out of context room before %s was complete. ", call)
+	default:
+		fmt.Fprintf(&b, "Your last reply was cut off before %s was complete. ", call)
+	}
+	if ranEarlier {
+		b.WriteString("The call was NOT run; the calls before it in the same reply were run. ")
+	} else {
+		b.WriteString("The call was NOT run and nothing was written. ")
+	}
+	b.WriteString("Do not send the same large content again. ")
+	if cause == cutWindow {
+		b.WriteString("Keep your next reply short: one edit_file call of at most about 100 lines.")
+	} else {
+		b.WriteString("Split it: first use edit_file to put in a short skeleton with a different placeholder comment for each section, then use edit_file to replace one placeholder per reply, at most about 100 lines each.")
+	}
+	return b.String()
+}
+
 func (a *Agent) Turn(ctx context.Context, input string) error {
 	if a.Turns+a.HarnessTurns >= a.Config.Caps.MaxTurns {
 		return fmt.Errorf("turn cap reached")
@@ -469,8 +573,10 @@ func (a *Agent) work(ctx context.Context) error {
 		if a.RequestTimeout > 0 {
 			reqCtx, cancelReq = context.WithTimeout(ctx, a.RequestTimeout)
 		}
+		sentCap := a.replyCap() // a reply that shows thinking can raise the cap of the next one
 		resp, latency, chunks, e := a.Client.Chat(reqCtx, req, a.OnText)
 		var parseErr error
+		var cutNotice, cutCause string // set for a reply cut off inside a tool call
 		timedOut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
 		cancelReq()
 		if a.Bench != nil && !a.Client.Think && resp.Message.Thinking != "" {
@@ -515,17 +621,41 @@ func (a *Agent) work(ctx context.Context) error {
 			// counts (the stream ended without done); any calls parsed before the bad one
 			// still run, and the model is told and goes on.
 			parseErr = e
+			// A call the end of the reply cut off gets its own message. When the engine's words
+			// do not settle it, the time the reply took must show that it ran into a limit.
+			if tool, cut := ollama.ToolCallCut(e); cut != ollama.CallUnreadable {
+				cutCause = a.cutCause(latency, sentCap)
+				if cut == ollama.CallCut || cutCause != cutUnknown {
+					a.cutsInRow++
+					a.ToolCallCuts++
+					cutNotice = CutCallText(tool, cutCause, sentCap, len(resp.Message.ToolCalls) > 0, a.cutsInRow)
+				}
+			}
 		}
 		for i := range resp.Message.ToolCalls {
 			resp.Message.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", a.Requests, i+1)
 		}
 		a.countReply(resp.PromptEvalCount, resp.EvalCount)
 		a.InferenceMS += countedDurationMS(resp.PromptEvalDuration) + countedDurationMS(resp.EvalDuration)
+		if resp.EvalCount > 0 && resp.EvalDuration > 0 {
+			a.genTokens += resp.EvalCount
+			a.genTime += resp.EvalDuration
+		}
 		thinking := thinkingEstimate(resp)
 		a.ThinkingTokens += thinking
 		reply := map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nullableCount(resp.PromptEvalCount), "eval_count": nullableCount(resp.EvalCount), "thinking_tokens_est": nullableCount(thinking), "prompt_eval_duration_ms": durationMS(resp.PromptEvalDuration), "eval_duration_ms": durationMS(resp.EvalDuration), "load_duration_ms": durationMS(resp.LoadDuration), "total_duration_ms": durationMS(resp.TotalDuration), "done_reason": nullableString(resp.DoneReason), "latency_ms": latency.Milliseconds(), "streamed_chunks": chunks}
 		if parseErr != nil {
 			reply["tool_call_error"] = parseErr.Error()
+			// The engine measured nothing, but the model did work for this long: the time the
+			// request took counts as inference time, so a run is not faster for it.
+			a.InferenceMS += latency.Milliseconds()
+			reply["inference_wall_ms"] = latency.Milliseconds()
+			if cutNotice != "" {
+				// The engine never sends the text of the call it could not finish, only what came
+				// before it.
+				reply["reply_cut"] = true
+				reply["text"], reply["thinking"] = nullableString(keepEnds(resp.Message.Content, maxCutText)), nullableString(keepEnds(resp.Message.Thinking, maxCutText))
+			}
 		}
 		// In a harness that enforces the window, a reply that fills it ends the run before
 		// its tool calls run.
@@ -549,7 +679,13 @@ func (a *Agent) work(ctx context.Context) error {
 			}
 			continue
 		}
-		a.Messages = append(a.Messages, resp.Message)
+		if cutNotice == "" {
+			a.Messages = append(a.Messages, resp.Message)
+		} else if len(resp.Message.ToolCalls) > 0 {
+			// What a cut reply wrote stays out of the conversation, where it could fill half
+			// the window; the calls that will run stay, for their results.
+			a.Messages = append(a.Messages, api.Message{Role: "assistant", ToolCalls: resp.Message.ToolCalls})
+		}
 		a.noteCounted(resp.PromptEvalCount, resp.EvalCount, true)
 		if !full {
 			a.compacted = false
@@ -568,7 +704,13 @@ func (a *Agent) work(ctx context.Context) error {
 		}
 		calls := resp.Message.ToolCalls
 		if parseErr != nil {
-			a.Trace.Event("llm.malformed", map[string]any{"text": resp.Message.Content, "tool_call_error": parseErr.Error()})
+			malformed := map[string]any{"text": resp.Message.Content, "tool_call_error": parseErr.Error()}
+			if cutNotice != "" {
+				malformed["text"] = keepEnds(resp.Message.Content, maxCutText)
+				malformed["reply_cut"], malformed["notice"], malformed["reply_cap"], malformed["cuts_in_row"] = true, cutNotice, sentCap, a.cutsInRow
+				malformed["cut_cause"] = nullableString(cutCause)
+			}
+			a.Trace.Event("llm.malformed", malformed)
 		} else if len(calls) == 0 && malformedCallText(resp.Message.Content) {
 			a.Trace.Event("llm.malformed", map[string]any{"text": resp.Message.Content})
 			a.Messages = append(a.Messages, api.Message{Role: "user", Content: "Malformed tool call. Use the native tool-calling interface."})
@@ -580,6 +722,7 @@ func (a *Agent) work(ctx context.Context) error {
 			if a.Config.Bench != nil && a.Config.Bench.ReplyCutThinkingChars > 0 && strings.TrimSpace(resp.Message.Content) == "" {
 				notice = ReplyCutThinkingText(a.replyCap(), resp.Message.Thinking, a.Config.Bench.ReplyCutThinkingChars)
 			}
+			a.cutsInRow++
 			a.Trace.Event("llm.reply_cut", map[string]any{"text": notice, "reply_cap": a.replyCap()})
 			a.Messages = append(a.Messages, api.Message{Role: "user", Content: notice})
 			continue
@@ -592,6 +735,9 @@ func (a *Agent) work(ctx context.Context) error {
 			a.Trace.Event("tool.call", map[string]any{"name": call.Function.Name, "arguments": args})
 			result, e := a.guardedCall(ctx, call.Function.Name, args)
 			fields := map[string]any{}
+			if e == nil && cutNotice == "" {
+				a.cutsInRow = 0
+			}
 			if e != nil {
 				result = a.Tools.ErrorResult(e)
 				if a.Config.RunRecords {
@@ -621,7 +767,9 @@ func (a *Agent) work(ctx context.Context) error {
 				a.OnTool(call.Function.Name, path, result.Summary)
 			}
 		}
-		if parseErr != nil {
+		if cutNotice != "" {
+			a.Messages = append(a.Messages, api.Message{Role: "user", Content: cutNotice})
+		} else if parseErr != nil {
 			a.Messages = append(a.Messages, api.Message{Role: "user", Content: "Malformed tool call: the engine could not parse it (" + parseErr.Error() + "). Call the tool again with well-formed arguments."})
 		}
 	}
@@ -869,6 +1017,9 @@ func (a *Agent) EndWith(reason string, extra map[string]any) (string, error) {
 		end["wall_ms"] = a.Wall().Milliseconds()
 		if a.Config.Bench != nil && a.Config.Bench.Compaction != nil {
 			totals["compactions"] = a.Compactions
+		}
+		if a.ToolCallCuts > 0 {
+			end["tool_call_cuts"] = a.ToolCallCuts
 		}
 	}
 	for k, v := range extra {
