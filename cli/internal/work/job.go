@@ -39,6 +39,16 @@ const (
 	finishLimit = time.Minute // time to make the patch once the limit is reached
 )
 
+// When the model is reminded of what it is not doing. The numbers are from eight edit jobs on
+// real code that passed: none took more than 23 requests or 22,157 tokens to its first change,
+// and all but one ran the tests within two requests of the last one. Two that failed read and
+// planned for 72,000 and 105,000 tokens and never changed a file.
+const (
+	DraftRequests = 30
+	DraftTokens   = 30000
+	StaleRequests = 3
+)
+
 // Job is one edit job.
 type Job struct {
 	Home  string // Puddle's own folder; the job keeps its files in work/edit/<id>
@@ -54,6 +64,12 @@ type Job struct {
 	Hide   []string
 
 	Limit, CheckLimit time.Duration // 0 means JobLimit and CheckLimit
+
+	// After this many requests, or this many tokens written, without a change to a file, the
+	// model is told once to write a first version. After StaleRequests requests on a change
+	// it has not tested, it is told once to run the tests. 0 means the constant of the same
+	// name, and less than 0 never.
+	DraftRequests, DraftTokens, StaleRequests int
 
 	Keep bool   // keep the copy
 	Lock string // the file that keeps two jobs apart, LockFile when empty
@@ -79,6 +95,17 @@ type jobRun struct {
 	last   outcome // the latest run of the check
 	edited bool    // files changed since then
 	any    bool    // the model changed a file
+	checks int     // runs of the check
+
+	dry struct { // since the start or the last change
+		requests, tokens int
+		told             bool
+	}
+	unchecked  int  // requests since a change that was not tested
+	staleTold  bool // and whether the model was told
+	memory     memory
+	repair     string // the message of the repair round
+	cutMessage *stoppedMessage
 
 	requests             int
 	prompt, eval         int // the last counted reply's tokens
@@ -107,6 +134,11 @@ func RunJob(ctx context.Context, job Job) Result {
 	}
 	if job.Lock == "" {
 		job.Lock = LockFile()
+	}
+	for limit, standard := range map[*int]int{&job.DraftRequests: DraftRequests, &job.DraftTokens: DraftTokens, &job.StaleRequests: StaleRequests} {
+		if *limit == 0 {
+			*limit = standard
+		}
 	}
 	r := &jobRun{Job: job, log: job.Log}
 	r.res.Files = []Change{}
@@ -229,6 +261,7 @@ func (r *jobRun) verify(ctx context.Context) error {
 		r.res.Repaired = true
 		r.logf("repair: the model reads what failed")
 		text := strings.ReplaceAll(rules.Template, "{{failures}}", o.failures(r.CheckLimit, rules.ReportMaxBytes))
+		r.repair = text
 		if passed, err := r.work(ctx, text); err != nil || !passed {
 			return err
 		}
@@ -346,6 +379,8 @@ func (r *jobRun) system(ctx context.Context) (string, error) {
 // checked records a run of the check.
 func (r *jobRun) checked(o outcome) {
 	r.last, r.edited = o, false
+	r.checks++
+	r.unchecked, r.staleTold = 0, false
 	r.res.CheckAfter = &Check{Pass: o.ok, ExitCode: o.code}
 	if len(o.changed) > 0 {
 		r.res.CheckChangedFiles = true
@@ -397,15 +432,16 @@ func (r *jobRun) work(ctx context.Context, text string) (bool, error) {
 // callText matches a tool call written as text instead of made, in the formats models use.
 var callText = regexp.MustCompile(`</?tool_call>|</?arg_(key|value)>|<function[-_]call>|\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"(arguments|parameters)"\s*:`)
 
-// turn sends one message and runs the model's tool calls until it ends its turn. The steps
-// are Turn's, with the benchmark's notices for a reply that was cut or a call that was not
-// well formed.
+// turn sends one message and runs the model's tool calls until it ends its turn, or until the
+// check, which failed when the message was sent, passes on its change. The steps are Turn's,
+// with the benchmark's notices for a reply that was cut or a call that was not well formed.
 func (r *jobRun) turn(ctx context.Context, text string) error {
 	r.s.add(api.Message{Role: "user", Content: text})
 	r.calledInsideThinking = false
+	failing := !r.last.ok
 	say := func(text string) { r.s.add(api.Message{Role: "user", Content: text}) }
 	for n := 0; n < jobRequests; n++ {
-		if _, err := r.win.maybeCompact(ctx); err != nil {
+		if err := r.maybeCompact(ctx); err != nil {
 			return err
 		}
 		sent := compaction.MessagesBytes(r.s.Messages) + r.win.tools
@@ -414,8 +450,9 @@ func (r *jobRun) turn(ctx context.Context, text string) error {
 			return err
 		}
 		r.requests++
-		resp, took, _, err := r.client.Chat(ctx, req, nil)
+		resp, took, chunks, err := r.client.Chat(ctx, req, nil)
 		if ctx.Err() != nil {
+			r.stopped(ctx, resp, chunks, took, false)
 			return ctx.Err()
 		}
 		if !r.client.Think && resp.Message.Thinking != "" {
@@ -442,6 +479,11 @@ func (r *jobRun) turn(ctx context.Context, text string) error {
 		}
 		r.count(resp)
 		r.logf("reply %d: %d tokens in %s", r.requests, resp.EvalCount, took.Round(100*time.Millisecond))
+		r.dry.requests++
+		r.dry.tokens += resp.EvalCount
+		if r.edited {
+			r.unchecked++
+		}
 		size := resp.PromptEvalCount + resp.EvalCount
 		full := parseErr == nil && size >= r.win.numCtx()
 		if full {
@@ -474,12 +516,21 @@ func (r *jobRun) turn(ctx context.Context, text string) error {
 			r.calledInsideThinking = callText.MatchString(resp.Message.Thinking)
 			return nil
 		}
-		for _, call := range calls {
-			out, err := r.call(ctx, call.Function.Name, call.Function.Arguments.ToMap())
+		done := false
+		for i, call := range calls {
+			out, err := r.call(ctx, call.Function.Name, call.ID, call.Function.Arguments.ToMap())
 			if err != nil {
 				return err
 			}
+			if i == len(calls)-1 {
+				if done = failing && r.passing(); !done {
+					out += r.reminder()
+				}
+			}
 			r.s.add(api.Message{Role: "tool", ToolName: call.Function.Name, ToolCallID: call.ID, Content: out})
+		}
+		if done {
+			return nil
 		}
 		if parseErr != nil {
 			say("Malformed tool call: the engine could not parse it (" + parseErr.Error() + "). Call the tool again with well-formed arguments.")
@@ -497,7 +548,49 @@ func (r *jobRun) makeRoom(ctx context.Context, size, base int) (bool, error) {
 	if base == 0 {
 		base = size
 	}
-	return r.win.compact(ctx, "context_full", size, base, "")
+	return r.compact(ctx, "context_full", size, base)
+}
+
+// reminder is what the model is told after its latest tool result: to test its change, or to
+// write a first version. Each is said once, until the model does it.
+func (r *jobRun) reminder() string {
+	text := ""
+	switch {
+	case r.edited && !r.staleTold && r.StaleRequests > 0 && r.unchecked >= r.StaleRequests:
+		r.staleTold = true
+		r.res.StaleReminders++
+		text = "You changed files after the last run of the tests, so its result is out of date. Run the tests now with run_tests."
+	case !r.dry.told && (r.DraftRequests > 0 && r.dry.requests >= r.DraftRequests || r.DraftTokens > 0 && r.dry.tokens >= r.DraftTokens):
+		r.dry.told = true
+		r.res.DraftNudges++
+		text = fmt.Sprintf("You have made %s without changing a file. Write a first version now, then run the tests and read the difference. The expected values in the tests are correct.", plural(r.dry.requests, "request"))
+		if r.any {
+			text = fmt.Sprintf("You have made %s since your last change to a file. Make the next change now, then run the tests and read the difference. The expected values in the tests are correct.", plural(r.dry.requests, "request"))
+		}
+	default:
+		return ""
+	}
+	r.logf("reminder: %s", text)
+	return "\n\n" + text
+}
+
+// stoppedMessage is a reply that was stopped, as the trace keeps it: the model did not see
+// it again, so it is not one of the messages.
+type stoppedMessage struct {
+	StoppedReply
+	Summary bool        `json:"summary,omitempty"` // it was a summary for a compaction
+	Message api.Message `json:"message"`
+}
+
+// stopped records a reply that did not end because the job did. The engine gives no count for
+// such a reply, so its tokens are the pieces that arrived, one token each or a little more.
+func (r *jobRun) stopped(ctx context.Context, resp api.ChatResponse, chunks int, took time.Duration, summary bool) {
+	reply := StoppedReply{Tokens: max(chunks, resp.EvalCount), Seconds: int(took.Round(time.Second).Seconds())}
+	r.logf("reply %d: stopped after %s, about %d tokens so far", r.requests, took.Round(100*time.Millisecond), reply.Tokens)
+	r.cutMessage = &stoppedMessage{reply, summary, resp.Message}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		r.res.StoppedReply = &reply
+	}
 }
 
 // count adds a reply's tokens, each prompt token once, as the benchmark counts them.
@@ -511,7 +604,7 @@ func (r *jobRun) count(resp api.ChatResponse) {
 
 // call runs one tool call and returns what the model sees. The error is not nil only when the
 // job cannot go on.
-func (r *jobRun) call(ctx context.Context, name string, args map[string]any) (string, error) {
+func (r *jobRun) call(ctx context.Context, name, id string, args map[string]any) (string, error) {
 	path, _ := args["path"].(string)
 	if name == "run_tests" {
 		o, err := r.w.command(ctx, r.Check, r.CheckLimit)
@@ -529,8 +622,13 @@ func (r *jobRun) call(ctx context.Context, name string, args map[string]any) (st
 	}
 	if changed {
 		r.edited, r.any, r.res.VerifyAfter = true, true, nil
+		r.dry.requests, r.dry.tokens, r.dry.told = 0, 0, false
+		r.unchecked = 0
 	}
 	if err == nil {
+		if rel, e := r.w.rel(path); e == nil {
+			r.memory.note(name, rel, id, args, changed)
+		}
 		r.failKey, r.fails = "", 0
 		r.logf("%s %s", name, path)
 		return out, nil
@@ -599,7 +697,11 @@ func (r *jobRun) finish(ctx, limited context.Context, err error) {
 		}
 	}
 	if r.s != nil {
-		if b, err := json.MarshalIndent(r.s, "", " "); err == nil {
+		trace := struct {
+			*Session
+			Stopped *stoppedMessage `json:"stopped_reply,omitempty"`
+		}{r.s, r.cutMessage}
+		if b, err := json.MarshalIndent(trace, "", " "); err == nil {
 			_ = os.WriteFile(filepath.Join(r.dir, "conversation.json"), b, 0600)
 		}
 	}

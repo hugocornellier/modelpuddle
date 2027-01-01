@@ -29,7 +29,11 @@ func TestWorkEditArguments(t *testing.T) {
 	if err != nil || o.brief != "-" || o.job.Check != "go test ./..." || strings.Join(o.job.Files, ",") != "a,b" || o.job.Limit != 90*time.Second || !o.job.Keep || o.model != "m" {
 		t.Errorf("parsed %+v, %v", o, err)
 	}
-	for _, args := range [][]string{{"--brief"}, {"--brief="}, {"--limit", "20"}, {"--limit", "-5m"}, {"--no-such-flag"}, {"extra"}} {
+	o, err = parseWorkEdit([]string{"--draft-requests", "12", "--draft-tokens=0"})
+	if err != nil || o.job.DraftRequests != 12 || o.job.DraftTokens != -1 || o.job.StaleRequests != 0 {
+		t.Errorf("parsed %+v, %v", o, err)
+	}
+	for _, args := range [][]string{{"--stale-requests", "-1"}, {"--draft-tokens", "many"}, {"--brief"}, {"--brief="}, {"--limit", "20"}, {"--limit", "-5m"}, {"--no-such-flag"}, {"extra"}} {
 		if _, err := parseWorkEdit(args); err == nil {
 			t.Errorf("%v was accepted", args)
 		}

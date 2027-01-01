@@ -40,6 +40,13 @@ type Check struct {
 	ExitCode int  `json:"exit_code"`
 }
 
+// StoppedReply is a reply that was stopped before its end: how many tokens had arrived, which
+// is an estimate, and how long it had run.
+type StoppedReply struct {
+	Tokens  int `json:"tokens"`
+	Seconds int `json:"seconds"`
+}
+
 // Result is what an edit job reports, as one line of JSON.
 type Result struct {
 	Status      string   `json:"status"`
@@ -54,13 +61,19 @@ type Result struct {
 	Protected   int      `json:"protected"` // how many files the model could not change
 	// CheckChangedFiles is true when running the check itself changed tracked files in the
 	// copy; they were put back and are not in the patch.
-	CheckChangedFiles bool    `json:"check_command_changed_files"`
-	Claims            []Claim `json:"claims,omitempty"` // the model's own words, not verified
-	Model             string  `json:"model,omitempty"`
-	Seconds           int     `json:"seconds"`
-	LocalTokens       int     `json:"local_tokens"`
-	Log               string  `json:"log,omitempty"`
-	Error             string  `json:"error,omitempty"`
+	CheckChangedFiles bool `json:"check_command_changed_files"`
+	// How often the model was told to write a first version, and to test its change.
+	DraftNudges    int `json:"draft_nudges"`
+	StaleReminders int `json:"stale_reminders"`
+	// StoppedReply is the reply the time limit stopped; null when it stopped none. It is not
+	// in LocalTokens.
+	StoppedReply *StoppedReply `json:"stopped_reply"`
+	Claims       []Claim       `json:"claims,omitempty"` // the model's own words, not verified
+	Model        string        `json:"model,omitempty"`
+	Seconds      int           `json:"seconds"`
+	LocalTokens  int           `json:"local_tokens"`
+	Log          string        `json:"log,omitempty"`
+	Error        string        `json:"error,omitempty"`
 }
 
 // lineBytes is the most a result line takes, its line break included: an agent reads it.

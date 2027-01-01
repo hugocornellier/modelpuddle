@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
 // workEditFlags are the flags that make puddle work an edit job instead of a chat.
-var workEditFlags = []string{"--brief", "--check", "--check-limit", "--files", "--fit", "--hide", "--keep", "--limit", "--protect", "--verify"}
+var workEditFlags = []string{"--brief", "--check", "--check-limit", "--draft-requests", "--draft-tokens", "--files", "--fit", "--hide", "--keep", "--limit", "--protect", "--stale-requests", "--verify"}
 
 func isWorkEdit(args []string) bool {
 	return len(args) > 1 && args[0] == "work" && slices.ContainsFunc(args[1:], func(arg string) bool {
@@ -47,6 +48,7 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 	texts := map[string]*string{"--brief": &o.brief, "--check": &o.job.Check, "--verify": &o.job.Verify, "--model": &o.model, "--ollama-url": &o.ollamaURL}
 	lists := map[string]*[]string{"--files": &o.job.Files, "--protect": &o.job.Protect, "--hide": &o.job.Hide}
 	limits := map[string]*time.Duration{"--limit": &o.job.Limit, "--check-limit": &o.job.CheckLimit}
+	counts := map[string]*int{"--draft-requests": &o.job.DraftRequests, "--draft-tokens": &o.job.DraftTokens, "--stale-requests": &o.job.StaleRequests}
 	switches := map[string]*bool{"--keep": &o.job.Keep, "--fit": &o.fit, "--help": &o.help, "-h": &o.help}
 	for i := 0; i < len(args); i++ {
 		name, value, inline := strings.Cut(args[i], "=")
@@ -54,8 +56,8 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 			*on = true
 			continue
 		}
-		text, list, limit := texts[name], lists[name], limits[name]
-		if text == nil && list == nil && limit == nil {
+		text, list, limit, count := texts[name], lists[name], limits[name], counts[name]
+		if text == nil && list == nil && limit == nil && count == nil {
 			return o, fmt.Errorf("unknown argument %q for puddle work --brief", args[i])
 		}
 		if !inline {
@@ -72,6 +74,14 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 			*text = value
 		case list != nil:
 			*list = append(*list, value)
+		case count != nil:
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 {
+				return o, fmt.Errorf("%s needs a whole number, 0 for never", name)
+			}
+			if *count = n; n == 0 {
+				*count = -1
+			}
 		default:
 			d, err := time.ParseDuration(value)
 			if err != nil || d <= 0 {

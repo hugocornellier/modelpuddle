@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ollama/ollama/api"
+	"modelpuddle.com/puddle/internal/compaction"
 	"modelpuddle.com/puddle/internal/testutil"
 )
 
@@ -31,6 +32,8 @@ type step struct {
 	do                func()        // runs before the reply
 	fail              string        // answers with this error instead
 	wait              time.Duration // before the reply
+	tokens            int           // the reply's tokens, 10 when 0
+	parts             []string      // thinking sent piece by piece first
 }
 
 // use is a step that calls a tool; pairs are the argument names and values.
@@ -45,21 +48,33 @@ func use(tool string, pairs ...any) step {
 func say(text string) step { return step{content: text} }
 
 // scripted is an engine whose model answers with the steps in order, and "Done." after them.
-// Requests without tools get answers from plain.
+// Requests without tools get answers from plain, or are never answered with plainHangs.
 type scripted struct {
 	t     *testing.T
 	steps []step
 	plain string
 
+	plainHangs bool
+	// realCounts reports a prompt of one token for each byte of the request, so that the
+	// window fills as in a real run.
+	realCounts bool
+
 	mu       sync.Mutex
 	n        int
 	requests [][]api.Message // what the model saw, per request with tools
+	plains   [][]api.Message // the same per request without tools
 	tools    []string        // the tool names it was offered
 }
 
 func (e *scripted) start() string {
 	stop := make(chan struct{})
-	reply := func(w http.ResponseWriter, s step) {
+	hang := func(r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-stop:
+		}
+	}
+	reply := func(w http.ResponseWriter, s step, prompt int) {
 		m := map[string]any{"role": "assistant", "content": s.content}
 		if s.thinking != "" {
 			m["thinking"] = s.thinking
@@ -71,7 +86,7 @@ func (e *scripted) start() string {
 			s.done = "stop"
 		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
-		_ = json.NewEncoder(w).Encode(map[string]any{"model": "test:latest", "message": m, "done": true, "done_reason": s.done, "prompt_eval_count": 100, "eval_count": 10})
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "test:latest", "message": m, "done": true, "done_reason": s.done, "prompt_eval_count": prompt, "eval_count": max(s.tokens, 10)})
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -101,8 +116,19 @@ func (e *scripted) start() string {
 		if err := json.Unmarshal(b, &seen); err != nil {
 			e.t.Error(err)
 		}
+		prompt := 100
+		if e.realCounts {
+			prompt = compaction.MessagesBytes(seen.Messages) + compaction.ToolsBytes(seen.Tools)
+		}
 		if len(seen.Tools) == 0 {
-			reply(w, say(e.plain))
+			e.mu.Lock()
+			e.plains = append(e.plains, seen.Messages)
+			e.mu.Unlock()
+			if e.plainHangs {
+				hang(r)
+				return
+			}
+			reply(w, say(e.plain), prompt)
 			return
 		}
 		e.mu.Lock()
@@ -120,11 +146,12 @@ func (e *scripted) start() string {
 		if s.do != nil {
 			s.do()
 		}
+		for _, part := range s.parts {
+			_ = json.NewEncoder(w).Encode(map[string]any{"model": "test:latest", "message": map[string]any{"role": "assistant", "content": "", "thinking": part}, "done": false})
+			_ = http.NewResponseController(w).Flush()
+		}
 		if s.hang {
-			select {
-			case <-r.Context().Done():
-			case <-stop:
-			}
+			hang(r)
 			return
 		}
 		if s.fail != "" {
@@ -133,7 +160,7 @@ func (e *scripted) start() string {
 			return
 		}
 		time.Sleep(s.wait)
-		reply(w, s)
+		reply(w, s, prompt)
 	}))
 	e.t.Cleanup(server.Close)
 	e.t.Cleanup(func() { close(stop) })
@@ -244,8 +271,7 @@ func TestEditJobEditAndPass(t *testing.T) {
 		use("read_file", "path", "src/answer.txt"),
 		use("read_file", "path", "readme.txt"),
 		fix(),
-		use("run_tests"),
-		say("The answer is 42 now."))
+		use("run_tests"))
 	wantStatus(t, res, StatusPass)
 	if res.CheckBefore == nil || *res.CheckBefore != (Check{false, 1}) || res.CheckAfter == nil || *res.CheckAfter != (Check{true, 0}) {
 		t.Errorf("checks: %s", res.Line())
@@ -260,9 +286,12 @@ func TestEditJobEditAndPass(t *testing.T) {
 	contains(t, first[0].Content, "Make the answer 42.", answerCheck, "Start with these files:\nsrc/answer.txt\n", "Files in the repository:\nnew.txt\nreadme.txt\nsrc/answer.txt")
 	contains(t, first[1].Content, "The tests failed (exit code 1). Output:\nanswer is 41")
 	contains(t, e.last(3), "Hello, not committed.")
-	contains(t, e.last(5), "The tests passed (exit code 0). Output:\nanswer is 42")
-	if e.count() != 5 {
-		t.Errorf("%d requests, want 5", e.count())
+	// The job ends with the run that passes: the model is not asked again.
+	if e.count() != 4 {
+		t.Errorf("%d requests, want 4", e.count())
+	}
+	if res.DraftNudges != 0 || res.StaleReminders != 0 || res.StoppedReply != nil {
+		t.Errorf("reminders or a stopped reply: %s", res.Line())
 	}
 	// The patch is outside the repository and applies to it, uncommitted work included.
 	if rel, err := filepath.Rel(repo, res.Patch); err == nil && filepath.IsLocal(rel) {
@@ -333,9 +362,13 @@ func TestEditJobTimeLimit(t *testing.T) {
 	if len(res.Files) != 1 || res.Patch == "" || res.CheckAfter != nil || res.Seconds < 9 {
 		t.Errorf("result: %s", res.Line())
 	}
-	// A change that passed before the time was up counts.
-	res, _ = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck, Limit: 10 * time.Second}, fix(), use("run_tests"), step{hang: true})
+	// A change that passed before the time was up counts. The check passed before the job too,
+	// so its pass does not end the job and the model goes on.
+	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: "true", Limit: 10 * time.Second}, fix(), use("run_tests"), step{hang: true})
 	wantStatus(t, res, StatusPass)
+	if e.count() != 3 || res.StoppedReply == nil {
+		t.Errorf("%d requests, want 3 with the last one stopped: %s", e.count(), res.Line())
+	}
 }
 
 func TestEditJobCheckThatHangs(t *testing.T) {
@@ -399,13 +432,14 @@ func TestEditJobRefusesARepeatedEdit(t *testing.T) {
 func TestEditJobCheckThatChangesFiles(t *testing.T) {
 	t.Parallel()
 	res, e := runSteps(t, Job{Repo: answerRepo(t), Check: "echo changed by the check >> readme.txt; " + answerCheck},
-		fix(), use("run_tests"), use("read_file", "path", "readme.txt"))
+		use("read_file", "path", "readme.txt"), fix(), use("run_tests"))
 	wantStatus(t, res, StatusPass)
 	if !res.CheckChangedFiles || len(res.Files) != 1 {
 		t.Errorf("result: %s", res.Line())
 	}
-	if strings.Contains(e.last(4), "changed by the check") {
-		t.Errorf("the check's change was not put back: %q", e.last(4))
+	// The check ran once before the model did.
+	if got := e.last(2); got != "1: Hello." {
+		t.Errorf("the check's change was not put back: %q", got)
 	}
 }
 
@@ -485,7 +519,7 @@ func TestEditJobInterrupted(t *testing.T) {
 	e := &scripted{t: t, steps: []step{fix(), {hang: true, do: cancel}}}
 	res := runEngine(t, ctx, Job{Repo: answerRepo(t), Check: answerCheck}, e)
 	wantStatus(t, res, StatusError)
-	if res.Error != "interrupted" || len(res.Files) != 1 {
+	if res.Error != "interrupted" || len(res.Files) != 1 || res.StoppedReply != nil {
 		t.Errorf("result: %s", res.Line())
 	}
 }
@@ -715,40 +749,40 @@ func TestEditJobVerifyPasses(t *testing.T) {
 func TestEditJobRepairRoundFixesIt(t *testing.T) {
 	t.Parallel()
 	res, e := runSteps(t, reviewed(t),
-		change("41", "50"), use("run_tests"), say("Done."),
+		change("41", "50"), use("run_tests"),
 		use("list_files"), use("read_file", "path", "review-report.txt"), change("50", "42"), use("run_tests"), say("Fixed."))
 	wantStatus(t, res, StatusPass)
-	if !res.Repaired || res.Retried || res.VerifyAfter == nil || !res.VerifyAfter.Pass || e.count() != 8 {
+	if !res.Repaired || res.Retried || res.VerifyAfter == nil || !res.VerifyAfter.Pass || e.count() != 7 {
 		t.Errorf("%d requests, result: %s", e.count(), res.Line())
 	}
 	want := "A reviewer ran more tests on your work. These failed:\nanswer is 50, want 42 (zebra)\nFix the code so they pass. You cannot see these tests."
-	if got := e.last(4); got != want {
+	if got := e.last(3); got != want {
 		t.Errorf("repair message %q, want %q", got, want)
 	}
 	// It is the same conversation, and the hidden files and the report are gone again.
-	if n := len(e.requests[3]); n != 8 {
-		t.Errorf("the repair round starts with %d messages, want 8", n)
+	if n := len(e.requests[2]); n != 7 {
+		t.Errorf("the repair round starts with %d messages, want 7", n)
 	}
-	if strings.Contains(e.last(5), "hidden") || strings.Contains(e.last(5), "report") {
-		t.Errorf("listing in the repair round: %q", e.last(5))
+	if strings.Contains(e.last(4), "hidden") || strings.Contains(e.last(4), "report") {
+		t.Errorf("listing in the repair round: %q", e.last(4))
 	}
-	contains(t, e.last(6), "error: ")
+	contains(t, e.last(5), "error: ")
 }
 
 func TestEditJobStillFailsVerifyAfterRepair(t *testing.T) {
 	t.Parallel()
 	res, e := runSteps(t, reviewed(t),
-		change("41", "50"), use("run_tests"), say("Done."),
+		change("41", "50"), use("run_tests"),
 		change("50", "51"), use("run_tests"), say("Done."))
 	wantStatus(t, res, StatusPartial)
-	if !res.Repaired || res.VerifyAfter == nil || *res.VerifyAfter != (Check{false, 1}) || !res.CheckAfter.Pass || res.Patch == "" || e.count() != 6 {
+	if !res.Repaired || res.VerifyAfter == nil || *res.VerifyAfter != (Check{false, 1}) || !res.CheckAfter.Pass || res.Patch == "" || e.count() != 5 {
 		t.Errorf("%d requests, result: %s", e.count(), res.Line())
 	}
 }
 
 func TestEditJobRepairThatBreaksTheCheckFails(t *testing.T) {
 	t.Parallel()
-	res, _ := runSteps(t, reviewed(t), change("41", "50"), use("run_tests"), say("Done."), change("50", "7"))
+	res, _ := runSteps(t, reviewed(t), change("41", "50"), use("run_tests"), change("50", "7"))
 	wantStatus(t, res, StatusFail)
 	if !res.Repaired || res.VerifyAfter != nil || res.CheckAfter == nil || res.CheckAfter.Pass {
 		t.Errorf("result: %s", res.Line())
