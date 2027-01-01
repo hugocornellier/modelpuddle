@@ -101,6 +101,15 @@ func TestEditJobCompactsFromRealContent(t *testing.T) {
 	// The summary was asked for while everything was still there.
 	asked := text(e.plains[0])
 	contains(t, asked, numbered(notes("fact-a")), numbered(notes("fact-b")), "answer is 40", "1501: row 1501 of the long table", "will be replaced by your summary")
+	// It starts as the request before it did, with the tools, so the engine reads only what is new.
+	if e.offered[0] == 0 {
+		t.Error("the summary request has no tools")
+	}
+	for i, m := range e.plains[0][:len(e.plains[0])-1] {
+		if was := e.requests[6][i]; m.Role != was.Role || m.Content != was.Content || m.Thinking != was.Thinking || len(m.ToolCalls) != len(was.ToolCalls) {
+			t.Errorf("message %d of the summary request is not that of the request before: %.200q, was %.200q", i, m.Content, was.Content)
+		}
+	}
 	if strings.Contains(asked, "output dropped") {
 		t.Error("the summary request holds stubs")
 	}
@@ -113,7 +122,7 @@ func TestEditJobCompactsFromRealContent(t *testing.T) {
 		t.Fatalf("on the disk: %.200q", onDisk)
 	}
 	again := e.last(8)
-	contains(t, again, againIntro, "The task again:\nMake the answer 42.", "Files you changed so far: src/answer.txt\n",
+	contains(t, again, againIntro, "The task again:\nMake the answer 42.", "Files you changed so far: src/answer.txt (1 line now, 1 new or changed)\nThe tests ("+answerCheck+") ran 2 times, the first time before you started. The last run failed (exit code 1), on the files as they are now.\n",
 		"=== src/answer.txt ===\n"+numbered(onDisk["src/answer.txt"])+"\n",
 		"=== notes/d.txt ===\n"+numbered(onDisk["notes/d.txt"])+"\n",
 		"=== notes/long.txt ===\n1500: row 1500 of the long table\n",
@@ -254,7 +263,7 @@ func TestEditJobRemindsOfAStaleCheck(t *testing.T) {
 	if res.StaleReminders != 2 || res.DraftNudges != 0 || e.count() != 15 {
 		t.Errorf("%d requests: %s", e.count(), res.Line())
 	}
-	contains(t, res.Line(), `"draft_nudges":0,"stale_reminders":2,"stopped_reply":null`)
+	contains(t, res.Line(), `"draft_nudges":0,"stale_reminders":2,"first_version_at":9,"stopped_reply":null,"largest_reply":10,"long_replies":0,`)
 
 	// Edits in a row, then the tests: nothing to say.
 	res, e = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck},

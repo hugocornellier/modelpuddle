@@ -20,10 +20,12 @@ import (
 // (internal/compaction), not the chat's (compact.go):
 //
 //  1. summarize: the model is asked for a summary while the tool results are still whole.
-//     Only when that request does not fit are the oldest results stubbed first.
+//     Only when that request does not fit are the oldest results stubbed first. NoSummary
+//     leaves this step out.
 //  2. elide, elide_all: when there is no summary to trust, old tool results are stubbed.
-//  3. Then one message gives the task again, the files changed so far, the current contents
-//     of the files the model most likely needs, and the last output of the check.
+//  3. Then one message gives the task again, what the harness knows for sure (the files changed
+//     so far and the runs of the check), the current contents of the files the model most likely
+//     needs, and the last output of the check.
 //
 // These things differ from the benchmark, each because of what a real edit job did:
 //
@@ -32,11 +34,16 @@ import (
 //   - The summary is short, and the conversation restarts at about a third of the window instead
 //     of two thirds: a job that only read compacted fourteen times in forty minutes.
 //   - Files come back by how much they are needed, not the latest first: the file to change, read
-//     first after each compaction, was left out twelve times.
+//     first after each compaction, was left out twelve times. The visible tests come right
+//     after the changed files: they were left out four times in five and read again each time.
+//   - The harness's record outranks the summary: one said "Nothing changed yet" after the whole
+//     file had been written.
+//   - The summary request offers the tools, though it asks for no call: without them the engine
+//     reads the whole prompt again, which took 14 to 65 seconds each time.
 //   - The end of a long reply is carried over until the model changes a file, in place of its
 //     whole thinking, and the compaction right after such a reply waits while there is room.
-//   - The reminder to write a first version is given again: it went with the tool result it
-//     was attached to.
+//   - The reminder to write a first version, or to run the tests, is given again: it went with
+//     the tool result it was attached to.
 //   - A job has no limit on its compactions.
 
 // The numbers of an edit job's compaction. Percentages are of the window.
@@ -53,8 +60,9 @@ const (
 )
 
 // summaryPrompt asks for the summary. What the message after the compaction says anyway is
-// left out of it.
-const summaryPrompt = "The conversation is close to filling the context window, so its older part will be replaced by your summary, and you will go on from that summary. Do not call any tools now. Write at most 400 words. Do not repeat the task and do not copy code: you get the task, the files you changed or need most, and the last test output again. Write the most important first, with exact names and values:\n1. What to do next, and how.\n2. What you found out: files, functions, causes, decisions.\n3. What you changed so far, or \"nothing\".\n4. What you tried that did not work."
+// left out of it. What the reply must not hold comes last: of the first five asked for in
+// 400 words, two held the model's next tool call instead and two reached the limit.
+const summaryPrompt = "The conversation is close to filling the context window, so its older part will be replaced by your summary, and you will go on from that summary. Write at most 400 words. Do not repeat the task and do not copy code: you get the task, the list of the files you changed, the files you need most, and the last test output again. Write the most important first, with exact names and values:\n1. What to do next, and how.\n2. What you found out: files, functions, causes, decisions.\n3. Which parts of the change are written, and which are still missing.\n4. What you tried that did not work.\nAnswer now with the summary as plain text and nothing else. Do not plan or think further first. Do not call a tool: a reply with a tool call is thrown away."
 
 // jobCompaction is the benchmark's compaction rules with an edit job's numbers.
 func jobCompaction(rules harness.CompactionRules) *harness.CompactionRules {
@@ -103,10 +111,10 @@ func latest(m map[string]int) []string {
 	return paths
 }
 
-// order is the files the model changed or read, the most needed first: those it changed, those
-// the brief or --files names (the ones it may change before the protected ones), those the last
-// output of the check names, and the rest; within each, the most read and then the latest read.
-// named is how many of them come before the protected ones.
+// order is the files the model changed or read, the most needed first: those it changed, the
+// visible tests, those the brief or --files names (the ones it may change before the protected
+// ones), those the last output of the check names, and the rest; within each, the most read and
+// then the latest read. named is how many of them come before the protected ones.
 func (r *jobRun) order() (paths []string, named int) {
 	m := &r.memory
 	brief, check := r.Brief+"\n"+strings.Join(r.Files, "\n"), r.last.text(r.CheckLimit)
@@ -118,14 +126,16 @@ func (r *jobRun) order() (paths []string, named int) {
 			continue
 		}
 		switch {
-		case names(brief, p) && !r.w.protected.match(p):
+		case r.visibleTest(p, check):
 			rank[p] = 1
-		case names(brief, p):
+		case names(brief, p) && !r.w.protected.match(p):
 			rank[p] = 2
-		case names(check, p):
+		case names(brief, p):
 			rank[p] = 3
-		default:
+		case names(check, p):
 			rank[p] = 4
+		default:
+			rank[p] = 5
 		}
 		rest = append(rest, p)
 	}
@@ -134,7 +144,7 @@ func (r *jobRun) order() (paths []string, named int) {
 	})
 	named = len(paths)
 	for _, p := range rest {
-		if rank[p] == 1 {
+		if rank[p] <= 2 {
 			named++
 		}
 	}
@@ -268,10 +278,17 @@ func (r *jobRun) compact(ctx context.Context, trigger string, before, base int) 
 		record.Conclusion = true
 		r.res.ConclusionsCarried++
 	}
-	if r.dry.told {
+	switch r.due() {
+	case "":
+	case staleText:
+		record.Reminder = true
+		r.res.StaleCarried++
+	default:
 		record.Reminder = true
 		r.res.DraftCarried++
 	}
+	record.Shortened = given.shortened
+	r.res.TestsShortened += len(given.shortened)
 	s.Compactions = append(s.Compactions, record)
 	r.res.Compactions = append(r.res.Compactions, [4]int{before, est, len(given.files), len(given.leftOut)})
 	// The estimate stands in for the next reply's counts, at the same rate.
@@ -283,6 +300,9 @@ func (r *jobRun) compact(ctx context.Context, trigger string, before, base int) 
 // summarize asks the model for a summary of the conversation between the first message and
 // the last replies, and puts it in their place. Without a summary to use it says why.
 func (r *jobRun) summarize(ctx context.Context, rules *harness.CompactionRules, rate float64, est *int) (*api.Message, string, error) {
+	if r.NoSummary {
+		return nil, "turned off", nil
+	}
 	const head = 1 // the system message and the first message always stay
 	ms := r.s.Messages
 	tail := compaction.SummaryTail(ms, head, rules.SummaryKeepReplies)
@@ -313,7 +333,7 @@ func (r *jobRun) summarize(ctx context.Context, rules *harness.CompactionRules, 
 	if stubs > whole {
 		return nil, "most tool results are gone already", nil
 	}
-	req, _, err := r.client.SummaryRequest(append(slices.Clone(ms[:tail]), ask), rules.SummaryReplyCap)
+	req, _, err := r.client.RequestWithCap(append(slices.Clone(ms[:tail]), ask), rules.SummaryReplyCap)
 	if err != nil {
 		return nil, err.Error(), nil
 	}
@@ -414,6 +434,15 @@ func (r *jobRun) forget(rate float64, est *int) bool {
 type againFile struct {
 	path, text string
 	redundant  func(api.Message) bool
+	test       bool   // one of the visible tests
+	part       bool   // text is only a part of it
+	short      string // a test's shortened form, for when text does not fit
+}
+
+// shorten is f in its shortened form. What the model read of it before stays: it may hold more.
+func (f againFile) shorten() againFile {
+	f.text, f.short, f.redundant = f.short, "", func(api.Message) bool { return false }
+	return f
 }
 
 // again reads a file for the message after a compaction. A file too long for one read is
@@ -427,6 +456,7 @@ func (r *jobRun) again(ctx context.Context, path string) (againFile, error) {
 	f := againFile{path: path, text: out, redundant: func(msg api.Message) bool { return m.calls[msg.ToolCallID] == path }}
 	// Every line of a file starts with its number; a notice that the rest is missing does not.
 	if notice := out[strings.LastIndex(out, "\n")+1:]; strings.HasPrefix(notice, "(") && strings.Contains(out, "\n") {
+		f.part = true
 		id := m.lastID[path]
 		f.redundant = func(msg api.Message) bool { return id != "" && msg.ToolCallID == id }
 		if args := m.last[path]; args != nil {
@@ -439,49 +469,85 @@ func (r *jobRun) again(ctx context.Context, path string) (againFile, error) {
 }
 
 // givenAgain is what the message after a compaction holds: the files, those left out, and a
-// line for the log.
+// line for the log. shortened are those of the files of which it holds only the shortened form.
 type givenAgain struct {
-	files, leftOut []string
-	line           string
+	files, leftOut, shortened []string
+	line                      string
+}
+
+// record is what the harness knows for sure about the work so far, in words: a summary is the
+// model's memory and can be wrong.
+func (r *jobRun) record(ctx context.Context) string {
+	m := &r.memory
+	files := "You have not changed any file yet."
+	if edited := latest(m.edited); len(edited) > 0 {
+		var list []string
+		for _, p := range edited {
+			if m.deleted[p] {
+				list = append(list, p+" (deleted)")
+				continue
+			}
+			before, _ := git(ctx, r.w.dir, r.w.env, nil, "cat-file", "blob", r.w.tree+":"+p) // a new file has none
+			after, err := r.w.read(p, measureBytes)
+			switch {
+			case err != nil:
+				list = append(list, p)
+			case string(before) == string(after):
+				list = append(list, p+" (the same as at the start again)")
+			default:
+				now := strings.Split(strings.TrimSuffix(string(after), "\n"), "\n")
+				list = append(list, fmt.Sprintf("%s (%s now, %d new or changed)", p, plural(len(now), "line"), newLines(strings.Split(string(before), "\n"), now)))
+			}
+		}
+		files = "Files you changed so far: " + strings.Join(list, ", ")
+	}
+	last := "passed"
+	if !r.last.ok {
+		last = fmt.Sprintf("failed (exit code %d)", r.last.code)
+	}
+	tests := fmt.Sprintf("The tests (%s) ran %s, the first time before you started. The last run %s", r.Check, plural(r.checks, "time"), last)
+	switch {
+	case r.edited:
+		tests += ", and you changed files after it."
+	case r.any && r.checks > 1:
+		tests += ", on the files as they are now."
+	default:
+		tests += "."
+	}
+	return "This is the harness's own record. It is exact: where your summary or memory says something else, the record is right.\n" + files + "\n" + tests
 }
 
 // giveAgain adds the message that follows a compaction and stubs the results it makes
 // redundant. The message takes at most RefreshPercent of the window and the conversation
 // with it at most RefreshCeilingPercent, or restartCeiling for a file that is neither changed
-// nor named to be changed. The list of changed files, the repair text, the end of a long reply
-// and the reminder are always in it.
+// nor a visible test nor named to be changed. The harness's record, the repair text, the end of
+// a long reply and the reminder are always in it. A visible test that does not fit, or that
+// would take the visible tests over half of the message, is shortened.
 func (r *jobRun) giveAgain(ctx context.Context, rules *harness.CompactionRules, rate float64, est *int) givenAgain {
-	m, ms := &r.memory, r.s.Messages
+	ms := r.s.Messages
 	has := func(text string) bool {
 		return slices.ContainsFunc(ms[min(2, len(ms)):], func(m api.Message) bool { return strings.Contains(m.Content, text) })
 	}
-	changed := "You have not changed any file yet."
-	edited := latest(m.edited)
-	if len(edited) > 0 {
-		var names []string
-		for _, p := range edited {
-			if m.deleted[p] {
-				p += " (deleted)"
-			}
-			names = append(names, p)
-		}
-		changed = "Files you changed so far: " + strings.Join(names, ", ")
-	}
+	changed := r.record(ctx)
 	if r.repair != "" && !has(r.repair) {
 		changed += "\n\nAfter the tests passed you were told:\n" + r.repair
 	}
 	if r.long.end != "" {
 		changed += "\n\nYour last long reply was removed too. It ended with:\n\n" + r.long.end + "\n\nGo on from there. Do not work it out again."
 	}
-	reminder := ""
-	if r.dry.told {
-		reminder = r.draftText()
-	}
+	reminder, output := r.due(), r.last.text(r.CheckLimit)
 	var files []againFile
 	first := 0 // how many of them may go up to the higher ceiling
 	paths, named := r.order()
 	for i, p := range paths {
 		if f, err := r.again(ctx, p); err == nil {
+			if f.test = r.visibleTest(p, output); f.test {
+				if whole, err := r.w.read(p, measureBytes); err == nil {
+					if s := shortened(p, string(whole), output); f.part || len(s) < len(f.text) {
+						f.short = s
+					}
+				}
+			}
 			if files = append(files, f); i < named {
 				first++
 			}
@@ -518,24 +584,41 @@ func (r *jobRun) giveAgain(ctx context.Context, rules *harness.CompactionRules, 
 	if tokens(task) > limit/2 || !fits(ceiling, task, nil, pathsOf(files), "") {
 		task = ""
 	}
-	if text := r.last.text(r.CheckLimit); r.checks > 1 && !has(text) {
+	if r.checks > 1 && !has(output) {
 		check = rules.RefreshTests
 		if r.edited {
 			check = rules.RefreshTestsStale
 		}
-		if check += "\n" + text; !fits(ceiling, task, nil, pathsOf(files), check) {
+		if check += "\n" + output; !fits(ceiling, task, nil, pathsOf(files), check) {
 			check = ""
 		}
 	}
 	var chosen []againFile
-	var omitted []string
+	var omitted, short []string
+	tests := 0 // tokens of the visible tests so far
 	for i, f := range files {
 		if i == first {
 			ceiling = lower
 		}
-		if try := append(slices.Clone(chosen), f); fits(ceiling, task, try, append(slices.Clone(omitted), pathsOf(files[i+1:])...), check) {
-			chosen = try
-		} else {
+		forms := []againFile{f}
+		if f.short != "" {
+			if forms = append(forms, f.shorten()); f.part || tests+tokens(f.text) > limit/2 {
+				forms = forms[1:]
+			}
+		}
+		taken := false
+		for _, form := range forms {
+			if try := append(slices.Clone(chosen), form); fits(ceiling, task, try, append(slices.Clone(omitted), pathsOf(files[i+1:])...), check) {
+				if chosen, taken = try, true; f.test {
+					tests += tokens(form.text)
+				}
+				if f.short != "" && form.short == "" {
+					short = append(short, f.path)
+				}
+				break
+			}
+		}
+		if !taken {
 			omitted = append(omitted, f.path)
 		}
 	}
@@ -554,17 +637,20 @@ func (r *jobRun) giveAgain(ctx context.Context, rules *harness.CompactionRules, 
 	if len(omitted) > 0 {
 		line += "; left out: " + strings.Join(omitted, ", ")
 	}
-	return givenAgain{pathsOf(chosen), omitted, line}
+	if len(short) > 0 {
+		line += "; shortened: " + strings.Join(short, ", ")
+	}
+	return givenAgain{pathsOf(chosen), omitted, short, line}
 }
 
 // againText is the message that follows a compaction. The reminder comes last, where a reminder
 // after a tool result would be.
-func againText(rules *harness.CompactionRules, task, changed string, files []againFile, omitted []string, check, reminder string) string {
+func againText(rules *harness.CompactionRules, task, record string, files []againFile, omitted []string, check, reminder string) string {
 	parts := []string{againIntro}
 	if task != "" {
 		parts = append(parts, task)
 	}
-	parts = append(parts, changed)
+	parts = append(parts, record)
 	if len(files) > 0 {
 		parts = append(parts, rules.RefreshIntro)
 	}

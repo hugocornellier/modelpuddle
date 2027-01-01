@@ -42,15 +42,21 @@ func TestEditFilesInOrderOfNeed(t *testing.T) {
 	// The file to write is read first and only once, as in the real job.
 	read("src/model.rs", "cpp/model.cpp", "src/twice.rs", "src/list.rs", "tests/all.rs", "src/twice.rs", "src/other.rs", "src/late.rs")
 	paths, named := r.order()
-	if want := []string{"src/list.rs", "src/model.rs", "cpp/model.cpp", "tests/all.rs", "src/twice.rs", "src/late.rs", "src/other.rs"}; !slices.Equal(paths, want) || named != 2 {
-		t.Errorf("order %v with %d named, want %v with 2", paths, named, want)
+	if want := []string{"tests/all.rs", "src/list.rs", "src/model.rs", "cpp/model.cpp", "src/twice.rs", "src/late.rs", "src/other.rs"}; !slices.Equal(paths, want) || named != 3 {
+		t.Errorf("order %v with %d named, want %v with 3", paths, named, want)
+	}
+	// A test file that only the check command names is a visible test too.
+	r.last, r.Check = outcome{code: 1, output: "panicked at src/late.rs:9"}, "cargo test --test all"
+	paths, named = r.order()
+	if want := []string{"tests/all.rs", "src/list.rs", "src/model.rs", "cpp/model.cpp", "src/late.rs", "src/twice.rs", "src/other.rs"}; !slices.Equal(paths, want) || named != 3 {
+		t.Errorf("order %v with %d named, want %v with 3", paths, named, want)
 	}
 	// What it changed comes first, the latest before the others.
 	r.memory.note("edit_file", "src/other.rs", "", nil, true)
 	r.memory.note("edit_file", "src/new.rs", "", nil, true)
 	paths, named = r.order()
-	if want := []string{"src/new.rs", "src/other.rs", "src/list.rs", "src/model.rs", "cpp/model.cpp", "tests/all.rs", "src/twice.rs", "src/late.rs"}; !slices.Equal(paths, want) || named != 4 {
-		t.Errorf("order %v with %d named, want %v with 4", paths, named, want)
+	if want := []string{"src/new.rs", "src/other.rs", "tests/all.rs", "src/list.rs", "src/model.rs", "cpp/model.cpp", "src/late.rs", "src/twice.rs"}; !slices.Equal(paths, want) || named != 5 {
+		t.Errorf("order %v with %d named, want %v with 5", paths, named, want)
 	}
 }
 
@@ -160,12 +166,13 @@ func TestEditJobCarriesTheReminder(t *testing.T) {
 			t.Errorf("request %d has the reminder %d times", n, c)
 		}
 	}
-	// Once the model has changed a file, the next compaction does not repeat it.
-	if got := e.last(11); !strings.HasPrefix(got, againIntro) || strings.Contains(got, "You have made") {
+	// Then it changed a file and went on reading: now the reminder to test is the one that
+	// counts, and the second compaction repeats that.
+	if got := e.last(11); !strings.HasPrefix(got, againIntro) || !strings.HasSuffix(got, "\n\n"+staleText) || strings.Contains(got, "You have made") {
 		t.Errorf("after the second compaction: %q", got)
 	}
 	s, _ := trace(t, res)
-	if len(s.Compactions) != 2 || !s.Compactions[0].Reminder || s.Compactions[1].Reminder || res.DraftNudges != 1 || res.DraftCarried != 1 {
+	if len(s.Compactions) != 2 || !s.Compactions[0].Reminder || !s.Compactions[1].Reminder || res.DraftNudges != 2 || res.DraftCarried != 1 || res.StaleReminders != 1 || res.StaleCarried != 1 {
 		t.Errorf("compactions %+v: %s", s.Compactions, res.Line())
 	}
 }
@@ -197,11 +204,12 @@ func TestEditJobCarriesTheEndOfALongReply(t *testing.T) {
 		t.Errorf("the compaction did not wait: %s", res.Line())
 	}
 
-	// Here the model goes on reading: the end of the reply is carried until it changes a file.
+	// Here the model goes on reading: the end of the reply is carried until there is a first
+	// version, which a change of one line is once the tests have run on it.
 	e = &scripted{t: t, steps: []step{
 		readNotes("a"), readNotes("b"), readNotes("c"), think(decision), readNotes("d"), // 1 to 5
 		readNotes("a"), readNotes("b"), readNotes("c"), // 6 to 8
-		change("41", "40"), readNotes("a"), readNotes("b"), readNotes("c"), // 9 to 12
+		change("41", "40"), use("run_tests"), readNotes("a"), readNotes("b"), readNotes("c"), // 9 to 13
 		change("40", "42"), use("run_tests"),
 	}, plain: "SUMMARY.", realCounts: true}
 	res = runEngine(t, context.Background(), Job{Repo: notesRepo(t), Check: answerCheck}, e)
@@ -219,7 +227,7 @@ func TestEditJobCarriesTheEndOfALongReply(t *testing.T) {
 			t.Errorf("request %d has %d lines of the reply", n, c)
 		}
 	}
-	if got := e.last(13); !strings.HasPrefix(got, againIntro) || strings.Contains(got, decision) {
+	if got := e.last(14); !strings.HasPrefix(got, againIntro) || strings.Contains(got, decision) {
 		t.Errorf("after the change: %q", got)
 	}
 	log, _ := os.ReadFile(res.Log)
@@ -228,11 +236,12 @@ func TestEditJobCarriesTheEndOfALongReply(t *testing.T) {
 
 func TestEditJobFirstReplyLimit(t *testing.T) {
 	t.Parallel()
-	steps := []step{{thinking: "hm", done: "length", tokens: 500}, fix(), use("run_tests")}
+	steps := []step{{thinking: "hm", done: "length", tokens: 500}, change("41", "40"), use("run_tests"), change("40", "42"), use("run_tests")}
 	job := Job{Repo: answerRepo(t), Check: answerCheck, FirstReplyTokens: 500}
 	res, e := runSteps(t, job, steps...)
 	wantStatus(t, res, StatusPass)
-	if len(e.limits) != 3 || e.limits[0] != 500 || e.limits[1] != 500 || e.limits[2] < ReplyCap || res.FirstReplyStops != 1 {
+	// The change of one line is a first version from the run of the tests on.
+	if len(e.limits) != 5 || slices.Max(e.limits[:3]) != 500 || slices.Min(e.limits[3:]) < ReplyCap || res.FirstReplyStops != 1 {
 		t.Errorf("limits %v: %s", e.limits, res.Line())
 	}
 	contains(t, e.last(2), "500", "You have not changed a file yet: write a first version now")

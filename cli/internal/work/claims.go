@@ -61,7 +61,7 @@ func readClaims(answer string, numbers []int) []Claim {
 func (r *jobRun) claims(ctx context.Context) {
 	numbers := requirements(r.Brief)
 	left := min(claimsTime, timeLeft(ctx)-5*time.Second)
-	if r.NoClaims || len(numbers) == 0 || !r.any || left < 10*time.Second || r.stuck() {
+	if !r.Claims || len(numbers) == 0 || !r.any || left < 10*time.Second || r.stuck() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, left)
@@ -71,7 +71,7 @@ func (r *jobRun) claims(ctx context.Context) {
 		list = append(list, strconv.Itoa(n))
 	}
 	ask := api.Message{Role: "user", Content: "The task has numbered requirements: " + strings.Join(list, ", ") + ". For each one write one line: its number, a colon, and in at most 15 words what you did for it, or \"not done\". Write nothing else."}
-	req, _, err := r.client.SummaryRequest(append(slices.Clone(r.s.Messages), ask), claimsReply)
+	req, _, err := r.client.RequestWithCap(append(slices.Clone(r.s.Messages), ask), claimsReply)
 	if err != nil {
 		return
 	}

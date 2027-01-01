@@ -14,12 +14,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"modelpuddle.com/puddle/internal/work"
 )
 
 func TestWorkEditArguments(t *testing.T) {
 	for args, want := range map[string]bool{
 		"work": false, "work --model x": false, "work --server http://localhost:1": false, "--check": false, "bench --check x": false,
-		"work --brief b.md": true, "work --model x --brief=b.md": true, "work --check true": true, "work --fit": true, "work --no-claims": true, "work --first-reply-tokens 9": true,
+		"work --brief b.md": true, "work --model x --brief=b.md": true, "work --check true": true, "work --fit": true, "work --no-claims": true, "work --claims": true, "work --no-summary": true, "work --steps small": true, "work --first-reply-tokens 9": true,
 	} {
 		if got := isWorkEdit(strings.Fields(args)); got != want {
 			t.Errorf("isWorkEdit(%q) = %v", args, got)
@@ -33,14 +35,22 @@ func TestWorkEditArguments(t *testing.T) {
 	if err != nil || o.job.DraftRequests != 12 || o.job.DraftTokens != -1 || o.job.StaleRequests != 0 {
 		t.Errorf("parsed %+v, %v", o, err)
 	}
-	if o.job.NoClaims || o.job.FirstReplyTokens != 0 {
+	if o.job.Claims || o.job.NoSummary || o.job.Steps != "" || o.job.FirstReplyTokens != 0 {
 		t.Errorf("not off by default: %+v", o)
 	}
 	o, err = parseWorkEdit([]string{"--no-claims", "--first-reply-tokens", "6000"})
-	if err != nil || !o.job.NoClaims || o.job.FirstReplyTokens != 6000 {
+	if err != nil || o.job.Claims || o.job.FirstReplyTokens != 6000 {
 		t.Errorf("parsed %+v, %v", o, err)
 	}
-	for _, args := range [][]string{{"--first-reply-tokens", "-1"}, {"--stale-requests", "-1"}, {"--draft-tokens", "many"}, {"--brief"}, {"--brief="}, {"--limit", "20"}, {"--limit", "-5m"}, {"--no-such-flag"}, {"extra"}} {
+	o, err = parseWorkEdit([]string{"--claims", "--no-summary", "--steps", "small"})
+	if err != nil || !o.job.Claims || !o.job.NoSummary || o.job.Steps != work.StepsSmall {
+		t.Errorf("parsed %+v, %v", o, err)
+	}
+	// A caller that says no means it.
+	if o, err = parseWorkEdit([]string{"--no-claims", "--claims", "--steps=off"}); err != nil || o.job.Claims || o.job.Steps != work.StepsOff {
+		t.Errorf("parsed %+v, %v", o, err)
+	}
+	for _, args := range [][]string{{"--steps", "large"}, {"--steps="}, {"--first-reply-tokens", "-1"}, {"--stale-requests", "-1"}, {"--draft-tokens", "many"}, {"--brief"}, {"--brief="}, {"--limit", "20"}, {"--limit", "-5m"}, {"--no-such-flag"}, {"extra"}} {
 		if _, err := parseWorkEdit(args); err == nil {
 			t.Errorf("%v was accepted", args)
 		}

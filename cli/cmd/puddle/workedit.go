@@ -23,7 +23,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
 // workEditFlags are the flags that make puddle work an edit job instead of a chat.
-var workEditFlags = []string{"--brief", "--check", "--check-limit", "--draft-requests", "--draft-tokens", "--files", "--first-reply-tokens", "--fit", "--hide", "--keep", "--limit", "--no-claims", "--protect", "--stale-requests", "--verify"}
+var workEditFlags = []string{"--brief", "--check", "--check-limit", "--claims", "--draft-requests", "--draft-tokens", "--files", "--first-reply-tokens", "--fit", "--hide", "--keep", "--limit", "--no-claims", "--no-summary", "--protect", "--stale-requests", "--steps", "--verify"}
 
 func isWorkEdit(args []string) bool {
 	return len(args) > 1 && args[0] == "work" && slices.ContainsFunc(args[1:], func(arg string) bool {
@@ -41,15 +41,16 @@ type workEditOptions struct {
 	brief            string // the file with the brief, or -
 	model, ollamaURL string
 	fit, help        bool
+	noClaims         bool // the default, kept for callers that still say it
 }
 
 func parseWorkEdit(args []string) (workEditOptions, error) {
 	var o workEditOptions
-	texts := map[string]*string{"--brief": &o.brief, "--check": &o.job.Check, "--verify": &o.job.Verify, "--model": &o.model, "--ollama-url": &o.ollamaURL}
+	texts := map[string]*string{"--brief": &o.brief, "--check": &o.job.Check, "--verify": &o.job.Verify, "--model": &o.model, "--ollama-url": &o.ollamaURL, "--steps": &o.job.Steps}
 	lists := map[string]*[]string{"--files": &o.job.Files, "--protect": &o.job.Protect, "--hide": &o.job.Hide}
 	limits := map[string]*time.Duration{"--limit": &o.job.Limit, "--check-limit": &o.job.CheckLimit}
 	counts := map[string]*int{"--draft-requests": &o.job.DraftRequests, "--draft-tokens": &o.job.DraftTokens, "--stale-requests": &o.job.StaleRequests, "--first-reply-tokens": &o.job.FirstReplyTokens}
-	switches := map[string]*bool{"--keep": &o.job.Keep, "--no-claims": &o.job.NoClaims, "--fit": &o.fit, "--help": &o.help, "-h": &o.help}
+	switches := map[string]*bool{"--keep": &o.job.Keep, "--claims": &o.job.Claims, "--no-claims": &o.noClaims, "--no-summary": &o.job.NoSummary, "--fit": &o.fit, "--help": &o.help, "-h": &o.help}
 	for i := 0; i < len(args); i++ {
 		name, value, inline := strings.Cut(args[i], "=")
 		if on := switches[name]; on != nil && !inline {
@@ -90,6 +91,10 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 			*limit = d
 		}
 	}
+	if s := o.job.Steps; s != "" && s != work.StepsSmall && s != work.StepsOff {
+		return o, fmt.Errorf("--steps is %s or %s", work.StepsSmall, work.StepsOff)
+	}
+	o.job.Claims = o.job.Claims && !o.noClaims
 	return o, nil
 }
 

@@ -65,12 +65,22 @@ type Result struct {
 	// How often the model was told to write a first version, and to test its change.
 	DraftNudges    int `json:"draft_nudges"`
 	StaleReminders int `json:"stale_reminders"`
+	// FirstVersionAt is the model request that wrote a first version, or the last one before
+	// the check ran on a smaller change; 0 when there is none.
+	FirstVersionAt int `json:"first_version_at"`
 	// StoppedReply is the reply the time limit stopped; null when it stopped none. It is not
 	// in LocalTokens.
 	StoppedReply *StoppedReply `json:"stopped_reply"`
-	// What kept the model going across compactions: how often the reminder to write and the
-	// end of a long reply were carried over, and how many compactions waited after a long one.
+	// The tokens of the largest reply, and how many had more than StepTokens; summaries and
+	// the reply the time limit stopped do not count.
+	LargestReply int `json:"largest_reply"`
+	LongReplies  int `json:"long_replies"`
+	// What kept the model going across compactions: how often the reminder to write, the one
+	// to test and the end of a long reply were carried over, how often a test file was given
+	// again shortened, and how many compactions waited after a long reply.
 	DraftCarried       int `json:"draft_carried"`
+	StaleCarried       int `json:"stale_carried"`
+	TestsShortened     int `json:"tests_shortened"`
 	ConclusionsCarried int `json:"conclusions_carried"`
 	CompactionsHeld    int `json:"compactions_held"`
 	// Summaries that reached their limit, those of them that were still used, and the time all

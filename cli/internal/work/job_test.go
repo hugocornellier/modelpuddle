@@ -50,7 +50,8 @@ func use(tool string, pairs ...any) step {
 func say(text string) step { return step{content: text} }
 
 // scripted is an engine whose model answers with the steps in order, and "Done." after them.
-// Requests without tools get answers from plain, or are never answered with plainHangs.
+// Requests for a summary or for claims get answers from plain, or are never answered with
+// plainHangs.
 type scripted struct {
 	t     *testing.T
 	steps []step
@@ -63,16 +64,22 @@ type scripted struct {
 	// rate is the tokens for each byte of a real count, 1 when 0. With a rate the window is
 	// real too: it cuts a reply that does not fit.
 	rate float64
-	// answer answers a request without tools, in place of plain, from what it asks.
+	// answer answers such a request, in place of plain, from what it asks.
 	answer func(asked string) step
 
 	mu       sync.Mutex
 	n        int
-	requests [][]api.Message // what the model saw, per request with tools
-	plains   [][]api.Message // the same per request without tools
+	requests [][]api.Message // what the model saw, per request for the next step
+	plains   [][]api.Message // the same per request for a summary or for claims
+	offered  []int           // the tools offered with each of plains
 	tools    []string        // the tool names it was offered
-	limits   []int           // the most tokens of a reply, per request with tools
-	thoughts []*string       // the thinking it was answered with, per request with tools
+	limits   []int           // the most tokens of a reply, as requests
+	thoughts []*string       // the thinking it was answered with, as requests
+}
+
+// aside says whether a message asks for a summary or for claims, not for the next step.
+func aside(text string) bool {
+	return strings.HasPrefix(text, "The conversation is close to filling the context window") || strings.HasPrefix(text, "The task has numbered requirements")
 }
 
 func (e *scripted) start() string {
@@ -155,9 +162,9 @@ func (e *scripted) start() string {
 				prompt = compaction.TokensFor(prompt, e.rate)
 			}
 		}
-		if len(seen.Tools) == 0 {
+		if asked := seen.Messages[len(seen.Messages)-1].Content; aside(asked) {
 			e.mu.Lock()
-			e.plains = append(e.plains, seen.Messages)
+			e.plains, e.offered = append(e.plains, seen.Messages), append(e.offered, len(seen.Tools))
 			e.mu.Unlock()
 			if e.plainHangs {
 				hang(r)
@@ -165,7 +172,7 @@ func (e *scripted) start() string {
 			}
 			s := say(e.plain)
 			if e.answer != nil {
-				s = e.answer(seen.Messages[len(seen.Messages)-1].Content)
+				s = e.answer(asked)
 			}
 			reply(w, s, prompt)
 			return

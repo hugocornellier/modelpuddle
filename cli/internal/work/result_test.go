@@ -166,21 +166,21 @@ func TestEditJobAfterADeadOne(t *testing.T) {
 func TestEditJobClaims(t *testing.T) {
 	t.Parallel()
 	e := &scripted{t: t, steps: []step{fix(), use("run_tests")}, plain: "Here:\n1. Set the answer to 42.\n**2**: not done\n7: invented\n"}
-	res := runEngine(t, context.Background(), Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Do this:\n1. The answer is 42.\n2) Say why.\n3. Keep the readme.\nNot 4. a requirement"}, e)
+	res := runEngine(t, context.Background(), Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Do this:\n1. The answer is 42.\n2) Say why.\n3. Keep the readme.\nNot 4. a requirement", Claims: true}, e)
 	wantStatus(t, res, StatusPass)
 	if want := []Claim{{1, "Set the answer to 42."}, {2, "not done"}}; !slices.Equal(res.Claims, want) {
 		t.Errorf("claims %v, want %v", res.Claims, want)
 	}
 	contains(t, res.Line(), `"claims":[{"requirement":1,"model_says":"Set the answer to 42."}`)
-	// It is not asked with NoClaims.
+	// It is not asked by default.
 	e = &scripted{t: t, steps: []step{fix(), use("run_tests")}, plain: "1. Set it."}
-	res = runEngine(t, context.Background(), Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Do this:\n1. The answer is 42.", NoClaims: true}, e)
+	res = runEngine(t, context.Background(), Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Do this:\n1. The answer is 42."}, e)
 	wantStatus(t, res, StatusPass)
 	if len(e.plains) != 0 || res.Claims != nil {
 		t.Errorf("%d requests for claims: %s", len(e.plains), res.Line())
 	}
 	// Without numbered lines the model is not asked.
-	res, _ = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Make version 1.2 say 42."}, fix(), use("run_tests"))
+	res, _ = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Make version 1.2 say 42.", Claims: true}, fix(), use("run_tests"))
 	if res.Claims != nil || strings.Contains(res.Line(), "claims") {
 		t.Errorf("claims without requirements: %s", res.Line())
 	}

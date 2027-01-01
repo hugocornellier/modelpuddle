@@ -479,6 +479,13 @@ func (c *Client) SummaryRequest(messages []api.Message, replyCap int) (*api.Chat
 	return c.request(messages, nil, replyCap)
 }
 
+// RequestWithCap is Request with a reply cap of its own. Its prompt starts like the one before
+// it, so the engine reads only what is new. The engine puts the tools at the front of the
+// prompt, so a request without them, as SummaryRequest is, has to be read from the start.
+func (c *Client) RequestWithCap(messages []api.Message, replyCap int) (*api.ChatRequest, string, error) {
+	return c.request(messages, c.Config.Tools, replyCap)
+}
+
 func (c *Client) request(messages []api.Message, tools api.Tools, replyCap int) (*api.ChatRequest, string, error) {
 	opts := map[string]any{}
 	for k, v := range c.EffectiveSampler() {
