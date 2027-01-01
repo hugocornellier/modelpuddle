@@ -175,7 +175,8 @@ func TestPhoneBoardsAndScrollFade(t *testing.T) {
 		l + "{min-width:100%;width:max-content}",
 		l + " td.model-name{width:8.5rem}",
 		".table-scroll .model-line,.table-scroll .model-line a{white-space:nowrap;overflow-wrap:normal}",
-		".table-scroll .model-name .tag.thinking{display:table;margin:4px 0 0}",
+		// Not display:table: tables here collapse borders, which drops the padding of the tag.
+		".table-scroll .model-name .tag.thinking{display:block;width:fit-content;margin:4px 0 0}",
 		".table-scroll.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)",
 		".table-scroll.fits::before{display:none}",
 		// A player page's tables have no rank column: natural width, cells never broken mid-word.

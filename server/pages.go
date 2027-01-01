@@ -17,6 +17,11 @@ var assets embed.FS
 var styleBytes, styleHash = embeddedStyle()
 var themeBytes, themeHash = embeddedTheme()
 
+// turboStyleHash is the hash of the one <style> Turbo adds itself, for its progress bar
+// (ProgressBar.defaultCSS in static/turbo-8.0.23.js), so the CSP lets it in. A test works it out
+// from that file again: a new Turbo version needs a new hash.
+const turboStyleHash = "WAyOw4V+FqDc35lQPyRADLBWbuNK8ahvYEaQIYF1+Ps="
+
 // assetVersion changes whenever the inline CSS or script does. Its meta tag is Turbo-tracked,
 // so the first Turbo visit after a deploy reloads the page: an open tab would otherwise keep
 // the old inline assets, since its CSP only allows the old hashes.
