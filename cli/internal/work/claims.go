@@ -61,7 +61,7 @@ func readClaims(answer string, numbers []int) []Claim {
 func (r *jobRun) claims(ctx context.Context) {
 	numbers := requirements(r.Brief)
 	left := min(claimsTime, timeLeft(ctx)-5*time.Second)
-	if len(numbers) == 0 || !r.any || left < 10*time.Second || r.stuck() {
+	if r.NoClaims || len(numbers) == 0 || !r.any || left < 10*time.Second || r.stuck() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, left)

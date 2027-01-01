@@ -34,6 +34,8 @@ type step struct {
 	wait              time.Duration // before the reply
 	tokens            int           // the reply's tokens, 10 when 0
 	parts             []string      // thinking sent piece by piece first
+	calls             []step        // more tool calls in the same reply
+	thought           *string       // gets the thinking that was sent
 }
 
 // use is a step that calls a tool; pairs are the argument names and values.
@@ -58,12 +60,19 @@ type scripted struct {
 	// realCounts reports a prompt of one token for each byte of the request, so that the
 	// window fills as in a real run.
 	realCounts bool
+	// rate is the tokens for each byte of a real count, 1 when 0. With a rate the window is
+	// real too: it cuts a reply that does not fit.
+	rate float64
+	// answer answers a request without tools, in place of plain, from what it asks.
+	answer func(asked string) step
 
 	mu       sync.Mutex
 	n        int
 	requests [][]api.Message // what the model saw, per request with tools
 	plains   [][]api.Message // the same per request without tools
 	tools    []string        // the tool names it was offered
+	limits   []int           // the most tokens of a reply, per request with tools
+	thoughts []*string       // the thinking it was answered with, per request with tools
 }
 
 func (e *scripted) start() string {
@@ -79,14 +88,34 @@ func (e *scripted) start() string {
 		if s.thinking != "" {
 			m["thinking"] = s.thinking
 		}
-		if s.tool != "" {
-			m["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": s.tool, "arguments": s.args}}}
+		var calls []any
+		for _, c := range append([]step{s}, s.calls...) {
+			if c.tool != "" {
+				calls = append(calls, map[string]any{"function": map[string]any{"name": c.tool, "arguments": c.args}})
+			}
 		}
 		if s.done == "" {
 			s.done = "stop"
 		}
+		s.tokens = max(s.tokens, 10)
+		if free := NumCtx - prompt; e.rate > 0 && s.tokens >= free {
+			if free <= 0 {
+				e.t.Errorf("a request of %d tokens does not fit", prompt)
+			}
+			s.thinking, calls = s.thinking[:len(s.thinking)*max(free, 0)/s.tokens], nil
+			m["thinking"] = s.thinking
+			s.tokens, s.done = free, "length"
+		}
+		if s.thought != nil {
+			e.mu.Lock()
+			*s.thought = s.thinking
+			e.mu.Unlock()
+		}
+		if calls != nil {
+			m["tool_calls"] = calls
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
-		_ = json.NewEncoder(w).Encode(map[string]any{"model": "test:latest", "message": m, "done": true, "done_reason": s.done, "prompt_eval_count": prompt, "eval_count": max(s.tokens, 10)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "test:latest", "message": m, "done": true, "done_reason": s.done, "prompt_eval_count": prompt, "eval_count": s.tokens})
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -112,6 +141,9 @@ func (e *scripted) start() string {
 		var seen struct {
 			Messages []api.Message
 			Tools    api.Tools
+			Options  struct {
+				NumPredict int `json:"num_predict"`
+			}
 		}
 		if err := json.Unmarshal(b, &seen); err != nil {
 			e.t.Error(err)
@@ -119,6 +151,9 @@ func (e *scripted) start() string {
 		prompt := 100
 		if e.realCounts {
 			prompt = compaction.MessagesBytes(seen.Messages) + compaction.ToolsBytes(seen.Tools)
+			if e.rate > 0 {
+				prompt = compaction.TokensFor(prompt, e.rate)
+			}
 		}
 		if len(seen.Tools) == 0 {
 			e.mu.Lock()
@@ -128,7 +163,11 @@ func (e *scripted) start() string {
 				hang(r)
 				return
 			}
-			reply(w, say(e.plain), prompt)
+			s := say(e.plain)
+			if e.answer != nil {
+				s = e.answer(seen.Messages[len(seen.Messages)-1].Content)
+			}
+			reply(w, s, prompt)
 			return
 		}
 		e.mu.Lock()
@@ -137,7 +176,10 @@ func (e *scripted) start() string {
 			s = e.steps[e.n]
 		}
 		e.n++
+		s.thought = new(string)
+		e.thoughts = append(e.thoughts, s.thought)
 		e.requests = append(e.requests, seen.Messages)
+		e.limits = append(e.limits, seen.Options.NumPredict)
 		e.tools = nil
 		for _, tool := range seen.Tools {
 			e.tools = append(e.tools, tool.Function.Name)

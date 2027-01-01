@@ -66,10 +66,15 @@ type Job struct {
 	Limit, CheckLimit time.Duration // 0 means JobLimit and CheckLimit
 
 	// After this many requests, or this many tokens written, without a change to a file, the
-	// model is told once to write a first version. After StaleRequests requests on a change
-	// it has not tested, it is told once to run the tests. 0 means the constant of the same
-	// name, and less than 0 never.
+	// model is told to write a first version, and again after as many more. After
+	// StaleRequests requests on a change it has not tested, it is told once to run the tests.
+	// 0 means the constant of the same name, and less than 0 never.
 	DraftRequests, DraftTokens, StaleRequests int
+
+	// FirstReplyTokens stops a reply at this many tokens, and asks for a first version, as
+	// long as the model has not changed a file. 0 or less is no such limit.
+	FirstReplyTokens int
+	NoClaims         bool // do not ask what was done for each numbered requirement
 
 	Keep bool   // keep the copy
 	Lock string // the file that keeps two jobs apart, LockFile when empty
@@ -98,13 +103,17 @@ type jobRun struct {
 	checks int     // runs of the check
 
 	dry struct { // since the start or the last change
-		requests, tokens int
-		told             bool
+		requests, tokens         int
+		told                     bool // the model was told to write, last at
+		toldRequests, toldTokens int
 	}
 	unchecked  int  // requests since a change that was not tested
 	staleTold  bool // and whether the model was told
 	memory     memory
-	repair     string // the message of the repair round
+	long       thought       // the last long reply since the last change
+	given      int           // files given again after the latest compaction
+	summaries  time.Duration // spent on summaries
+	repair     string        // the message of the repair round
 	cutMessage *stoppedMessage
 
 	requests             int
@@ -324,7 +333,9 @@ func (r *jobRun) open(ctx context.Context, url, model string) error {
 	if err != nil {
 		return err
 	}
-	r.rules = bench.Bench
+	rules := *bench.Bench
+	rules.Compaction = jobCompaction(*rules.Compaction)
+	r.rules = &rules
 	cfg, err := jobConfig()
 	if err != nil {
 		return err
@@ -449,6 +460,12 @@ func (r *jobRun) turn(ctx context.Context, text string) error {
 		if err != nil {
 			return err
 		}
+		replyCap := r.client.ReplyCap()
+		early := r.FirstReplyTokens > 0 && !r.any && r.FirstReplyTokens < replyCap
+		if early {
+			replyCap = r.FirstReplyTokens
+			req.Options["num_predict"] = replyCap
+		}
 		r.requests++
 		resp, took, chunks, err := r.client.Chat(ctx, req, nil)
 		if ctx.Err() != nil {
@@ -484,6 +501,7 @@ func (r *jobRun) turn(ctx context.Context, text string) error {
 		if r.edited {
 			r.unchecked++
 		}
+		r.remember(resp.Message, resp.EvalCount)
 		size := resp.PromptEvalCount + resp.EvalCount
 		full := parseErr == nil && size >= r.win.numCtx()
 		if full {
@@ -506,9 +524,13 @@ func (r *jobRun) turn(ctx context.Context, text string) error {
 				say("Malformed tool call. Use the native tool-calling interface.")
 				continue
 			case resp.DoneReason == "length":
-				notice := agent.ReplyCutText(r.client.ReplyCap())
+				notice := agent.ReplyCutText(replyCap)
 				if strings.TrimSpace(content) == "" {
-					notice = agent.ReplyCutThinkingText(r.client.ReplyCap(), resp.Message.Thinking, r.rules.ReplyCutThinkingChars)
+					notice = agent.ReplyCutThinkingText(replyCap, resp.Message.Thinking, r.rules.ReplyCutThinkingChars)
+				}
+				if early {
+					r.res.FirstReplyStops++
+					notice += " You have not changed a file yet: write a first version now with edit_file, then run the tests and read the difference."
 				}
 				say(notice)
 				continue
@@ -551,8 +573,9 @@ func (r *jobRun) makeRoom(ctx context.Context, size, base int) (bool, error) {
 	return r.compact(ctx, "context_full", size, base)
 }
 
-// reminder is what the model is told after its latest tool result: to test its change, or to
-// write a first version. Each is said once, until the model does it.
+// reminder is what the model is told after its latest tool result: to test its change, which is
+// said once, or to write a first version, which is said again after as long a stretch without
+// a change.
 func (r *jobRun) reminder() string {
 	text := ""
 	switch {
@@ -560,18 +583,24 @@ func (r *jobRun) reminder() string {
 		r.staleTold = true
 		r.res.StaleReminders++
 		text = "You changed files after the last run of the tests, so its result is out of date. Run the tests now with run_tests."
-	case !r.dry.told && (r.DraftRequests > 0 && r.dry.requests >= r.DraftRequests || r.DraftTokens > 0 && r.dry.tokens >= r.DraftTokens):
-		r.dry.told = true
+	case r.DraftRequests > 0 && r.dry.requests-r.dry.toldRequests >= r.DraftRequests || r.DraftTokens > 0 && r.dry.tokens-r.dry.toldTokens >= r.DraftTokens:
+		r.dry.told, r.dry.toldRequests, r.dry.toldTokens = true, r.dry.requests, r.dry.tokens
 		r.res.DraftNudges++
-		text = fmt.Sprintf("You have made %s without changing a file. Write a first version now, then run the tests and read the difference. The expected values in the tests are correct.", plural(r.dry.requests, "request"))
-		if r.any {
-			text = fmt.Sprintf("You have made %s since your last change to a file. Make the next change now, then run the tests and read the difference. The expected values in the tests are correct.", plural(r.dry.requests, "request"))
-		}
+		text = r.draftText()
 	default:
 		return ""
 	}
 	r.logf("reminder: %s", text)
 	return "\n\n" + text
+}
+
+// draftText tells the model to write. It is also in the message after each compaction from the
+// first time it was said until the model changes a file.
+func (r *jobRun) draftText() string {
+	if r.any {
+		return fmt.Sprintf("You have made %s since your last change to a file. Make the next change now, then run the tests and read the difference. The expected values in the tests are correct.", plural(r.dry.requests, "request"))
+	}
+	return fmt.Sprintf("You have made %s without changing a file. Write a first version now, then run the tests and read the difference. The expected values in the tests are correct.", plural(r.dry.requests, "request"))
 }
 
 // stoppedMessage is a reply that was stopped, as the trace keeps it: the model did not see
@@ -622,7 +651,8 @@ func (r *jobRun) call(ctx context.Context, name, id string, args map[string]any)
 	}
 	if changed {
 		r.edited, r.any, r.res.VerifyAfter = true, true, nil
-		r.dry.requests, r.dry.tokens, r.dry.told = 0, 0, false
+		r.dry.requests, r.dry.tokens, r.dry.told, r.dry.toldRequests, r.dry.toldTokens = 0, 0, false, 0, 0
+		r.long = thought{}
 		r.unchecked = 0
 	}
 	if err == nil {

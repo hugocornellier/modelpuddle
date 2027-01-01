@@ -68,19 +68,34 @@ type Result struct {
 	// StoppedReply is the reply the time limit stopped; null when it stopped none. It is not
 	// in LocalTokens.
 	StoppedReply *StoppedReply `json:"stopped_reply"`
-	Claims       []Claim       `json:"claims,omitempty"` // the model's own words, not verified
-	Model        string        `json:"model,omitempty"`
-	Seconds      int           `json:"seconds"`
-	LocalTokens  int           `json:"local_tokens"`
-	Log          string        `json:"log,omitempty"`
-	Error        string        `json:"error,omitempty"`
+	// What kept the model going across compactions: how often the reminder to write and the
+	// end of a long reply were carried over, and how many compactions waited after a long one.
+	DraftCarried       int `json:"draft_carried"`
+	ConclusionsCarried int `json:"conclusions_carried"`
+	CompactionsHeld    int `json:"compactions_held"`
+	// Summaries that reached their limit, those of them that were still used, and the time all
+	// summaries took.
+	SummariesCut        int `json:"summaries_cut"`
+	SummariesPartlyKept int `json:"summaries_partly_kept"`
+	SummarySeconds      int `json:"summary_seconds"`
+	FirstReplyStops     int `json:"first_reply_stops"` // replies stopped by FirstReplyTokens
+	// Compactions has four numbers for each: the tokens before and after, which are estimates,
+	// the files given again and the files left out.
+	Compactions     [][4]int `json:"compactions"`
+	MoreCompactions int      `json:"compactions_left_out,omitempty"` // the oldest, when the line is too long
+	Claims          []Claim  `json:"claims,omitempty"`               // the model's own words, not verified
+	Model           string   `json:"model,omitempty"`
+	Seconds         int      `json:"seconds"`
+	LocalTokens     int      `json:"local_tokens"`
+	Log             string   `json:"log,omitempty"`
+	Error           string   `json:"error,omitempty"`
 }
 
 // lineBytes is the most a result line takes, its line break included: an agent reads it.
 const lineBytes = 2000
 
 // Line is the result as one line of JSON, without a line break and small enough: long texts
-// are cut, then claims and then files are left out, until it fits.
+// are cut, then compactions, claims and files are left out, until it fits.
 func (r Result) Line() string {
 	r.Files, r.Claims = append([]Change{}, r.Files...), append([]Claim(nil), r.Claims...)
 	r.Error, r.Model = cutText(r.Error, 400), cutText(r.Model, 200)
@@ -90,6 +105,8 @@ func (r Result) Line() string {
 			return line
 		}
 		switch n := len(r.Files); {
+		case len(r.Compactions) > 0:
+			r.Compactions, r.MoreCompactions = r.Compactions[1:], r.MoreCompactions+1
 		case len(r.Claims) > 0 && len(r.Claims[0].ModelSays) > 60:
 			for i := range r.Claims {
 				r.Claims[i].ModelSays = cutText(r.Claims[i].ModelSays, 60)
@@ -111,6 +128,9 @@ func (r Result) Line() string {
 func (r Result) json() string {
 	if r.Files == nil {
 		r.Files = []Change{}
+	}
+	if r.Compactions == nil {
+		r.Compactions = [][4]int{}
 	}
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)

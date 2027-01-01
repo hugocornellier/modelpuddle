@@ -28,7 +28,15 @@ func TestEditResultLineIsCapped(t *testing.T) {
 	long.Error = strings.Repeat("é\n\"", 5000)
 	path := big
 	path.Patch, path.Log = "/"+strings.Repeat("p/", 600)+"change.patch", "/"+strings.Repeat("p/", 600)+"log.txt"
-	for name, r := range map[string]Result{"files and claims": big, "error": long, "long paths": path, "zero": {}, "failed": {Status: StatusError, Error: strings.Repeat("\x01", 5000)}} {
+	small := Result{Status: StatusLimit}
+	for i := range 90 {
+		small.Compactions = append(small.Compactions, [4]int{52429 + i, 20000 + i, 3, 9})
+	}
+	if line := small.Line(); !strings.Contains(line, "[52518,20089,3,9]]") || strings.Contains(line, "[52429,") || !strings.Contains(line, `"compactions_left_out":`) {
+		t.Errorf("the latest compactions: %s", line)
+	}
+	big.Compactions = small.Compactions
+	for name, r := range map[string]Result{"compactions": small, "files and claims": big, "error": long, "long paths": path, "zero": {}, "failed": {Status: StatusError, Error: strings.Repeat("\x01", 5000)}} {
 		line := r.Line()
 		var got Result
 		if err := json.Unmarshal([]byte(line), &got); err != nil {
@@ -44,7 +52,7 @@ func TestEditResultLineIsCapped(t *testing.T) {
 			t.Errorf("%s: %d files and %d left out, want %d together", name, len(got.Files), got.MoreFiles, many)
 		}
 	}
-	if len(big.Files) != many || len(big.Claims) != 20 || len(big.Claims[0].ModelSays) < 100 {
+	if len(big.Files) != many || len(big.Compactions) != 90 || len(big.Claims) != 20 || len(big.Claims[0].ModelSays) < 100 {
 		t.Error("Line changed the result")
 	}
 	tooLong := Result{Status: StatusPass, Patch: "/" + strings.Repeat("p", 3000)}
@@ -164,6 +172,13 @@ func TestEditJobClaims(t *testing.T) {
 		t.Errorf("claims %v, want %v", res.Claims, want)
 	}
 	contains(t, res.Line(), `"claims":[{"requirement":1,"model_says":"Set the answer to 42."}`)
+	// It is not asked with NoClaims.
+	e = &scripted{t: t, steps: []step{fix(), use("run_tests")}, plain: "1. Set it."}
+	res = runEngine(t, context.Background(), Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Do this:\n1. The answer is 42.", NoClaims: true}, e)
+	wantStatus(t, res, StatusPass)
+	if len(e.plains) != 0 || res.Claims != nil {
+		t.Errorf("%d requests for claims: %s", len(e.plains), res.Line())
+	}
 	// Without numbered lines the model is not asked.
 	res, _ = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck, Brief: "Make version 1.2 say 42."}, fix(), use("run_tests"))
 	if res.Claims != nil || strings.Contains(res.Line(), "claims") {

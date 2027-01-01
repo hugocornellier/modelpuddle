@@ -50,6 +50,12 @@ type CompactionRecord struct {
 	Step         string `json:"step"`
 	TokensBefore int    `json:"tokens_before"`
 	TokensAfter  int    `json:"tokens_after_est"`
+	// The rest is an edit job's only: the files whose contents it gave again and those it only
+	// named, and whether it carried over the end of a long reply and the reminder to write.
+	Given      []string `json:"given,omitempty"`
+	LeftOut    []string `json:"left_out,omitempty"`
+	Conclusion bool     `json:"conclusion,omitempty"`
+	Reminder   bool     `json:"reminder,omitempty"`
 }
 
 // add appends m to the conversation, and to History once there is one.

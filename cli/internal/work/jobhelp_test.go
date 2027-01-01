@@ -117,13 +117,15 @@ func TestEditJobCompactsFromRealContent(t *testing.T) {
 		"=== src/answer.txt ===\n"+numbered(onDisk["src/answer.txt"])+"\n",
 		"=== notes/d.txt ===\n"+numbered(onDisk["notes/d.txt"])+"\n",
 		"=== notes/long.txt ===\n1500: row 1500 of the long table\n",
-		"Not included, to save context (read them again if you need them): notes/c.txt, notes/b.txt, notes/a.txt",
+		"Not included, to save context (read them again if you need them): notes/c.txt, notes/b.txt, notes/a.txt\n",
 		"Output of your last run_tests call:\nThe tests failed (exit code 1). Output:\nanswer is 40")
-	// The same contents are not there twice, and what was not given again is not lost.
+	// The same contents are not there twice, and the files not given again made room.
 	if n := strings.Count(text(after), "fact-d"); n != 1 {
 		t.Errorf("notes/d.txt is there %d times", n)
 	}
-	contains(t, text(after), numbered(notes("fact-c")))
+	if strings.Contains(text(after), "fact-c") || len(text(after)) > restartCeiling*NumCtx/100 {
+		t.Errorf("the model goes on with %d bytes", len(text(after)))
+	}
 	s, _ := trace(t, res)
 	if len(s.Compactions) != 1 || s.Compactions[0].Step != "summarize" || s.Compactions[0].TokensAfter >= s.Compactions[0].TokensBefore {
 		t.Errorf("compactions: %+v", s.Compactions)
@@ -199,16 +201,30 @@ func TestEditJobAsksForADraft(t *testing.T) {
 		t.Errorf("nudged although it edits: %s", res.Line())
 	}
 
-	// Tokens count as well, and each dry stretch has its own nudge.
+	// It is told again after each further stretch.
+	res, e = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck, DraftRequests: 10}, append(repeat(look(), 35), fix(), use("run_tests"))...)
+	wantStatus(t, res, StatusPass)
+	for n := 2; n <= 37; n++ {
+		if got, want := strings.Contains(e.last(n), "Write a first version"), n == 11 || n == 21 || n == 31; got != want {
+			t.Errorf("before request %d: told %v, want %v", n, got, want)
+		}
+	}
+	contains(t, e.last(31), "You have made 30 requests without changing a file.")
+	if res.DraftNudges != 3 || res.DraftCarried != 0 {
+		t.Errorf("nudges: %s", res.Line())
+	}
+
+	// Tokens count as well, and each dry stretch has its own nudges.
 	long := look()
 	long.tokens = 16000
 	res, e = runSteps(t, Job{Repo: answerRepo(t), Check: answerCheck},
 		long, long, long, long, change("41", "40"), use("run_tests"), long, long, change("40", "42"), use("run_tests"))
 	wantStatus(t, res, StatusPass)
-	if res.DraftNudges != 2 || strings.Contains(e.last(2), "You have made") {
+	if res.DraftNudges != 3 || strings.Contains(e.last(2), "You have made") || strings.Contains(e.last(4), "You have made") {
 		t.Errorf("nudges by tokens: %s", res.Line())
 	}
 	contains(t, e.last(3), "You have made 2 requests without changing a file.")
+	contains(t, e.last(5), "You have made 4 requests without changing a file.")
 	contains(t, e.last(9), "You have made 3 requests since your last change to a file. Make the next change now")
 
 	// Both limits are settings.
