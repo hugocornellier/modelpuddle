@@ -163,7 +163,7 @@ func TestTaglineInMeta(t *testing.T) {
 	if strings.Contains(home, "<h1>"+tagline+"</h1>") || strings.Contains(home, "guiding local models") {
 		t.Error("the home page has no hero headline")
 	}
-	for _, path := range []string{"/", "/leaderboard", "/bench", "/about", "/c/abc-001"} {
+	for _, path := range []string{"/", "/leaderboard", "/bench", "/about", "/challenges"} {
 		page := env.get(path)
 		for _, tag := range []string{`<meta name="description" content="` + tagline + ` `, `<meta property="og:description" content="` + tagline + ` `} {
 			if !strings.Contains(page, tag) || strings.Count(page, tag) != 1 {

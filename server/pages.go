@@ -53,7 +53,8 @@ func embeddedTheme() ([]byte, string) {
 	return b, styleDigest(b)
 }
 
-// siteDescription, which starts with siteTagline, is every page's meta and og:description.
+// siteDescription, which starts with siteTagline, is the meta and og:description of every page
+// whose data has no Description of its own (a challenge's page has one).
 const (
 	siteTagline     = "Local models, real coding bugs, server-graded."
 	siteDescription = siteTagline + " Run a local model on real, immutable coding challenges; the server replays each patch and runs the full test suite."
@@ -64,7 +65,7 @@ const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 <main>{{template "body" .Data}}</main><footer><span>server-graded, self-reported</span><a href="/privacy">privacy</a></footer></body></html>`
 
 // pageFuncs are the helpers every page template can call.
-var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return withPartialCredit(scoreMeaning) }, "repairCredit": func() string { return creditText(repairCredit) }, "challengeScoreMeaning": func() string { return withPartialCredit(challengeScoreMeaning) }, "partialCredit": partialCreditShown, "peakMeaning": func() string { return peakMeaning }, "typicalMeaning": func() string { return typicalMeaning }, "computeMeaning": func() string { return computeMeaning }, "cids": cids, "badge": func(b modelBadge) template.HTML { return badgeHTML(b, "") }, "badgeSized": badgeHTML, "familyTitle": familyTitle, "codeSpans": codeSpans, "ticketMarkdown": ticketMarkdown, "modelName": modelDisplayName, "modelAliasTag": modelAliasTag}
+var pageFuncs = template.FuncMap{"modelURL": modelURL, "noActiveParams": func() string { return noActiveParams }, "scoreMeaning": func() string { return withPartialCredit(scoreMeaning) }, "repairCredit": func() string { return creditText(repairCredit) }, "challengeScoreMeaning": func() string { return withPartialCredit(challengeScoreMeaning) }, "partialCredit": partialCreditShown, "peakMeaning": func() string { return peakMeaning }, "typicalMeaning": func() string { return typicalMeaning }, "computeMeaning": func() string { return computeMeaning }, "cids": cids, "badge": func(b modelBadge) template.HTML { return badgeHTML(b, "") }, "badgeSized": badgeHTML, "familyTitle": familyTitle, "ticketMarkdown": ticketMarkdown, "modelName": modelDisplayName, "modelAliasTag": modelAliasTag}
 
 // inlineCID is a challenge ID inside running text (safeID with at least one hyphen, as every
 // challenge ID has): "sql-001", "webdev-001".
@@ -78,11 +79,14 @@ func cids(text string) template.HTML {
 
 func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body string, data any) {
 	u, signed := a.session(r)
+	m, _ := data.(map[string]any)
+	description, _ := m["Description"].(string)
+	if description == "" {
+		description = siteDescription
+	}
 	csrf := ""
 	if signed {
-		if m, ok := data.(map[string]any); ok {
-			csrf, _ = m["CSRF"].(string)
-		}
+		csrf, _ = m["CSRF"].(string)
 		if csrf == "" {
 			csrf = a.csrf(w, r)
 		}
@@ -106,7 +110,7 @@ func (a *app) renderPage(w http.ResponseWriter, r *http.Request, title, body str
 			nav = append(nav, name)
 		}
 	}
-	t.Execute(w, map[string]any{"Title": title, "Description": siteDescription, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "AssetVersion": assetVersion, "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "Nav": strings.Join(nav, " "), "HomeCurrent": current["home"], "ChallengesCurrent": current["challenges"], "AboutCurrent": current["about"], "ProfileCurrent": current["profile"], "SettingsCurrent": current["settings"], "BenchCurrent": current["bench"]})
+	t.Execute(w, map[string]any{"Title": title, "Description": description, "InlineCSS": template.CSS(styleBytes), "InlineThemeJS": template.JS(themeBytes), "AssetVersion": assetVersion, "Signed": signed, "Name": u.Name, "Avatar": u.Avatar, "CSRF": csrf, "Data": data, "Nav": strings.Join(nav, " "), "HomeCurrent": current["home"], "ChallengesCurrent": current["challenges"], "AboutCurrent": current["about"], "ProfileCurrent": current["profile"], "SettingsCurrent": current["settings"], "BenchCurrent": current["bench"]})
 }
 
 func renderLeaderboardFrame(w http.ResponseWriter, data any) {
