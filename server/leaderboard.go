@@ -26,27 +26,6 @@ func formatCount(n int64) string {
 	return b.String()
 }
 
-func normalizeDescription(description string) string {
-	description = strings.ReplaceAll(description, "\r\n", "\n")
-	var paragraphs []string
-	var lines []string
-	flush := func() {
-		if len(lines) > 0 {
-			paragraphs = append(paragraphs, strings.Join(strings.Fields(strings.Join(lines, " ")), " "))
-			lines = nil
-		}
-	}
-	for _, line := range strings.Split(description, "\n") {
-		if strings.TrimSpace(line) == "" {
-			flush()
-		} else {
-			lines = append(lines, line)
-		}
-	}
-	flush()
-	return strings.Join(paragraphs, "\n\n")
-}
-
 type challengeCard struct {
 	Tags                                                                             []challengeTag
 	ID, Title, Difficulty, DifficultyClass, Acceptance, BestShort, BestTime, Fastest string
@@ -325,9 +304,9 @@ func (a *app) attemptedNotSolved(id string, size int64, colors modelBadges, pick
 func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Turbo-Frame")
 	id := r.PathValue("id")
-	var title, description, difficulty, harness string
+	var title, ticket, difficulty, harness string
 	var contextWindow int
-	e := a.db.QueryRow("SELECT title,description,difficulty,harness_version,context_window FROM challenges WHERE id=?", id).Scan(&title, &description, &difficulty, &harness, &contextWindow)
+	e := a.db.QueryRow("SELECT title,description,difficulty,harness_version,context_window FROM challenges WHERE id=?", id).Scan(&title, &ticket, &difficulty, &harness, &contextWindow)
 	if e == sql.ErrNoRows {
 		var target string
 		if a.db.QueryRow("SELECT new_id FROM challenge_aliases WHERE old_id=?", id).Scan(&target) == nil && safeID.MatchString(target) {
@@ -345,8 +324,6 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "challenge unavailable")
 		return
 	}
-	ticket := description
-	description = normalizeDescription(description)
 	tags, e := loadChallengeTags(r.Context(), a.db, id)
 	if e != nil {
 		fail(w, 500, "challenge unavailable")
@@ -369,7 +346,7 @@ func (a *app) challengePage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "leaderboard unavailable")
 		return
 	}
-	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": description, "DescriptionHTML": descriptionHTML(ticket), "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "FailSplit": split.String(), "Round": roundOf(id), "Cut": v2Config.Cut, "Ticket": ticket}
+	data := map[string]any{"Tags": tags[id], "ID": id, "Title": title, "Description": challengeSummary(id, ticket), "Difficulty": difficulty, "DifficultyClass": difficultyClass(difficulty), "IncludedTests": publicTests.Int64, "ContextWindow": contextWindowLabel(contextWindow), "Frame": true, "Acceptance": acceptance, "FailSplit": split.String(), "Round": roundOf(id), "Cut": v2Config.Cut, "Ticket": ticket}
 	// The "View Codebase and Details" dialog (challenge_code.go); the board's own frame
 	// requests do not need it.
 	if r.Header.Get("Turbo-Frame") != "leaderboard" {
