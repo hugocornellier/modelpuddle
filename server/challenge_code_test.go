@@ -173,7 +173,7 @@ func TestChallengeCodeDialog(t *testing.T) {
 		t.Fatalf("page: %d %v", w.Code, w.Header())
 	}
 	dialog, outside := dialogPart(t, page)
-	if !strings.Contains(outside, `<a class="button code-open" href="/c/abc-001?view=details" data-code-open`) || !strings.Contains(outside, ">View Codebase and Details</a>") {
+	if !strings.Contains(outside, `<a class="button primary code-open" href="/c/abc-001?view=details" data-code-open`) || !strings.Contains(outside, ">View Codebase and Details</a>") {
 		t.Fatal("button missing")
 	}
 	for _, gone := range []string{"Challenge facts", "Play it", "This challenge never changes.", "<dt>Mode</dt>", "puddle login"} {
@@ -238,6 +238,37 @@ func TestChallengeCodeDialog(t *testing.T) {
 	}
 	if frame := codeGet(t, a, "/c/abc-001?sort=tokens", "leaderboard").Body.String(); strings.Contains(frame, "code-dialog") || !strings.HasPrefix(frame, `<turbo-frame id="leaderboard"`) {
 		t.Fatalf("board frame: %s", frame)
+	}
+}
+
+// The button that opens the dialog sits under the title and its tags, before the description and
+// the board, once per page, and it leads to the ticket details with the board's settings kept.
+func TestChallengeCodeButtonAtTop(t *testing.T) {
+	a := codeFixture(t)
+	if _, err := a.db.Exec("UPDATE challenges SET description='What the challenge asks for.' WHERE id='abc-001'"); err != nil {
+		t.Fatal(err)
+	}
+	for target, href := range map[string]string{
+		"/c/abc-001":                          "/c/abc-001?view=details",
+		"/c/abc-001?sort=tokens":              "/c/abc-001?sort=tokens&amp;view=details",
+		"/c/abc-001?sort=tokens&view=code":    "/c/abc-001?sort=tokens&amp;view=details",
+		"/c/abc-001?sort=tokens&view=details": "/c/abc-001?sort=tokens&amp;view=details",
+	} {
+		w := codeGet(t, a, target, "")
+		_, page := dialogPart(t, w.Body.String())
+		button := `<a class="button primary code-open" href="` + href + `" data-code-open aria-haspopup="dialog" aria-controls="code-dialog" data-turbo-prefetch="false">View Codebase and Details</a>`
+		// The page carries theme.js inline, which names data-code-open too, so count the label.
+		if w.Code != 200 || strings.Count(page, button) != 1 || strings.Count(page, ">View Codebase and Details</a>") != 1 {
+			t.Fatalf("%s: status %d, want the button once: %s", target, w.Code, button)
+		}
+		last := -1
+		for _, part := range []string{"<h1>", `<div class="model-tags">`, button, "What the challenge asks for.", `<turbo-frame id="leaderboard"`} {
+			at := strings.Index(page, part)
+			if at <= last {
+				t.Fatalf("%s: %q is missing or out of order", target, part)
+			}
+			last = at
+		}
 	}
 }
 
