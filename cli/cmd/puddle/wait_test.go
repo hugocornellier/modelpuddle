@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,10 +158,21 @@ func (r ran) refused(front ran) bool {
 // detach starts a job in dir and returns it.
 func detach(t *testing.T, home, dir, url string, args ...string) work.Detached {
 	t.Helper()
+	return handOver(t, home, dir, url, `"status":"started"`, args...)
+}
+
+// queue puts a job in the queue.
+func queue(t *testing.T, home, dir, url string, position int, args ...string) work.Detached {
+	t.Helper()
+	return handOver(t, home, dir, url, fmt.Sprintf(`"status":"queued","position":%d`, position), append([]string{"--queue"}, args...)...)
+}
+
+func handOver(t *testing.T, home, dir, url, status string, args ...string) work.Detached {
+	t.Helper()
 	r := puddle(t, dir, "Make it 42.", append([]string{"work", "--detach", "--brief", "-", "--check", answerCheck, "--ollama-url", url}, args...)...)
 	id := fmt.Sprint(r.fields(t)["job"])
 	log := filepath.Join(work.JobsDir(home), id, "log.txt")
-	if want := fmt.Sprintf(`{"job":%q,"status":"started","log":%q}`+"\n", id, log); r.code != 0 || r.stdout != want || r.stderr != "" {
+	if want := fmt.Sprintf(`{"job":%q,%s,"log":%q}`+"\n", id, status, log); r.code != 0 || r.stdout != want || r.stderr != "" {
 		t.Fatalf("exit code %d, printed %q and %q, want %q", r.code, r.stdout, r.stderr, want)
 	}
 	if _, err := os.Stat(log); err != nil {
@@ -453,6 +466,12 @@ func TestWorkDetachBadArguments(t *testing.T) {
 	if r := puddle(t, dir, "", "work", "--detach", "--fit"); r.code != 2 || !strings.Contains(r.stdout, "does not take --detach") {
 		t.Errorf("with --fit: %+v", r)
 	}
+	if r := puddle(t, dir, "x", "work", "--queue", "--brief", "-", "--check", "true"); r.code != 2 || !strings.Contains(r.stdout, "--queue needs --detach") {
+		t.Errorf("--queue alone: %+v", r)
+	}
+	if r := puddle(t, outside, "x", "work", "--detach", "--queue", "--brief", "-", "--check", "true"); r.code != 2 || !strings.Contains(r.stdout, "not a git repository") {
+		t.Errorf("queued outside a repository: %+v", r)
+	}
 	if jobs := detachedJobs(t, home); len(jobs) > 0 {
 		t.Errorf("started %v", jobs)
 	}
@@ -492,10 +511,190 @@ func TestWorkWaitHelp(t *testing.T) {
 	jobsHome(t)
 	for _, args := range [][]string{{"wait", "--help"}, {"wait", "-h"}, {"work", "--help"}, {"work", "--detach", "--help"}, {"--help"}} {
 		r := puddle(t, dir, "", args...)
-		for _, want := range []string{"puddle work --detach", "puddle wait [<job> ...] [--timeout <minutes>]", "puddle wait --stop", "Waiting costs the calling agent one turn per call: use one long wait, not many short ones."} {
+		for _, want := range []string{"puddle work --detach", "puddle work --detach --queue", "puddle wait [<job> ...] [--timeout <minutes>]", "puddle wait --stop", "Waiting costs the calling agent one turn per call: use one long wait, not many short ones."} {
 			if r.code != 0 || !strings.Contains(r.stdout, want) {
 				t.Errorf("%v: exit code %d, no %q in %q", args, r.code, want, r.stdout)
 			}
 		}
+	}
+}
+
+// look is what puddle wait says now about each job: its status, and its place in the queue.
+func look(t *testing.T, home string, jobs ...work.Detached) string {
+	t.Helper()
+	args := []string{"wait", "--timeout", "0"}
+	for _, job := range jobs {
+		args = append(args, job.ID)
+	}
+	r := puddle(t, home, "", args...)
+	var said []string
+	for i, text := range strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n") {
+		var line struct {
+			Job, Status, Error, Log string
+			Position                int
+		}
+		if err := json.Unmarshal([]byte(text), &line); err != nil || i >= len(jobs) || line.Job != jobs[i].ID && line.Log != jobs[i].Log() {
+			t.Fatalf("line %d, %v: %+v", i, err, r)
+		}
+		if line.Position > 0 {
+			line.Status += fmt.Sprintf(" %d", line.Position)
+		}
+		said = append(said, line.Status)
+	}
+	return fmt.Sprintf("%s, exit code %d", strings.Join(said, ", "), r.code)
+}
+
+func wantLook(t *testing.T, want, home string, jobs ...work.Detached) {
+	t.Helper()
+	if got := look(t, home, jobs...); got != want {
+		t.Errorf("puddle wait says %q, want %q", got, want)
+	}
+}
+
+func TestWorkQueueInOrder(t *testing.T) {
+	home, one, two := jobsHome(t), newAnswerRepo(t), newAnswerRepo(t)
+	first, second, third := newGate(), newGate(), newGate()
+	// With nothing before it a job starts at once.
+	a := detach(t, home, one, editEngine(t, first), "--queue")
+	first.wait(t)
+	b := queue(t, home, two, editEngine(t, second), 1)
+	c := queue(t, home, one, editEngine(t, third), 2)
+	wantLook(t, "running, queued 1, queued 2, exit code 3", home, a, b, c)
+	// Without --queue a job is still refused.
+	if r := puddle(t, two, "x", "work", "--detach", "--brief", "-", "--check", "true"); r.code != 4 || r.fields(t)["status"] != "busy" {
+		t.Errorf("a job without --queue: %+v", r)
+	}
+	all := begin(t, home, "", "wait", a.ID, b.ID, c.ID)
+	close(first.release)
+	second.wait(t)
+	r := puddle(t, home, "", "wait", a.ID) // its process may still be ending
+	wantLook(t, "pass, running, queued 1, exit code 3", home, a, b, c)
+	if res := r.fields(t); r.code != 0 || res["status"] != "pass" {
+		t.Errorf("the first job: %+v", r)
+	}
+	// A queued job copies the repository when it starts: this is not too late for it.
+	if err := os.WriteFile(filepath.Join(one, "answer.txt"), []byte("41 later\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	close(second.release)
+	third.wait(t)
+	puddle(t, home, "", "wait", b.ID)
+	wantLook(t, "pass, pass, running, exit code 3", home, a, b, c)
+	close(third.release)
+	r = all()
+	lines := strings.Split(r.stdout, "\n")
+	if r.code != 0 || r.stderr != "" || len(lines) != 4 {
+		t.Fatalf("all: %+v", r)
+	}
+	for i, want := range []string{"+42\n", "+42\n", "+42 later\n"} {
+		var res work.Result
+		if err := json.Unmarshal([]byte(lines[i]), &res); err != nil {
+			t.Fatal(err)
+		}
+		if patch, err := os.ReadFile(res.Patch); err != nil || !strings.Contains(string(patch), want) {
+			t.Errorf("job %d: %v, no %q in\n%s", i, err, want, patch)
+		}
+	}
+}
+
+// Three pieces handed over in one script, with one wait for all.
+func TestWorkQueueOneHandoff(t *testing.T) {
+	home := jobsHome(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-c", `for i in 1 2 3; do
+	id=$(cd "$1" && "$0" work --detach --queue --brief "$1/brief.md" --check "$2" --ollama-url "$3" | sed 's/.*"job":"\([^"]*\)".*/\1/') || exit 9
+	ids="$ids $id"; shift 3
+done
+"$0" wait $ids`, self}
+	for range 3 {
+		dir := newAnswerRepo(t)
+		if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte("Make it 42."), 0644); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, dir, answerCheck, editEngine(t))
+	}
+	out, err := exec.Command("sh", args...).CombinedOutput()
+	if err != nil || strings.Count(string(out), "\n") != 3 || strings.Count(string(out), `{"status":"pass",`) != 3 {
+		t.Fatalf("%v: %s", err, out)
+	}
+	jobs := detachedJobs(t, home)
+	slices.SortFunc(jobs, func(a, b work.Detached) int { return a.Created.Compare(b.Created) })
+	if len(jobs) != 3 || jobs[1].Started.Before(jobs[0].Started) || jobs[2].Started.Before(jobs[1].Started) {
+		t.Errorf("the jobs: %+v", jobs)
+	}
+}
+
+func TestWorkQueueStop(t *testing.T) {
+	home, one, two := jobsHome(t), newAnswerRepo(t), newAnswerRepo(t)
+	first, third := newGate(), newGate()
+	a := detach(t, home, one, editEngine(t, first))
+	first.wait(t)
+	b := queue(t, home, two, editEngine(t), 1)
+	c := queue(t, home, two, editEngine(t, third), 2)
+	r := puddle(t, home, "", "wait", "--stop", b.ID)
+	if res := r.fields(t); r.code != 2 || res["status"] != "error" || res["error"] != "stopped before it started" || res["log"] != b.Log() || res["check_before"] != nil {
+		t.Errorf("a queued job that was stopped: %+v", r)
+	}
+	if again := puddle(t, home, "", "wait", b.ID); again != r {
+		t.Errorf("later: %+v, want %+v", again, r)
+	}
+	wantLook(t, "running, error, queued 1, exit code 3", home, a, b, c)
+	if r := puddle(t, one, "", "wait", "--stop"); r.code != 2 || r.fields(t)["error"] != "interrupted" {
+		t.Errorf("the running job: %+v", r)
+	}
+	third.wait(t)
+	d, e := queue(t, home, one, editEngine(t), 1), queue(t, home, one, editEngine(t), 2)
+	// All at once: none of the queued ones asks a model.
+	if r := puddle(t, home, "", "wait", "--stop", c.ID, d.ID, e.ID); r.code != 2 || strings.Count(r.stdout, `"status":"error"`) != 3 || strings.Count(r.stdout, `"error":"stopped before it started"`) != 2 {
+		t.Errorf("all: %+v", r)
+	}
+	detach(t, home, one, editEngine(t), "--queue")
+	if r := puddle(t, one, "", "wait"); r.code != 0 {
+		t.Errorf("the next job: %+v", r)
+	}
+}
+
+// Nothing in front of a job keeps it in the queue for good.
+func TestWorkQueueAfterDeadJobs(t *testing.T) {
+	home, one, two := jobsHome(t), newAnswerRepo(t), newAnswerRepo(t)
+	first := newGate()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	a := detach(t, home, one, editEngine(t, first))
+	first.wait(t)
+	b := queue(t, home, two, editEngine(t), 1)
+	c := queue(t, home, two, gone.URL, 2)
+	d := queue(t, home, one, editEngine(t), 3)
+	kill := func(job work.Detached) {
+		t.Helper()
+		if err := unix.Kill(job.PID, unix.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		<-job.Ended()
+	}
+	kill(b)
+	wantLook(t, "running, error, queued 1, queued 2, exit code 3", home, a, b, c, d)
+	kill(a)
+	r := puddle(t, home, "", "wait", a.ID, b.ID, c.ID, d.ID)
+	lines := strings.Split(r.stdout, "\n")
+	if r.code != 2 || len(lines) != 5 {
+		t.Fatalf("all: %+v", r)
+	}
+	for i, want := range []string{"ended without a result", "ended before it was the job's turn", `"status":"error"`, `"status":"pass"`} {
+		if !strings.Contains(lines[i], want) {
+			t.Errorf("job %d: no %q in %s", i, want, lines[i])
+		}
+	}
+	// The place of the killed one is taken away by the next job that comes.
+	detach(t, home, two, editEngine(t), "--queue")
+	if r := puddle(t, two, "", "wait"); r.code != 0 {
+		t.Errorf("the next job: %+v", r)
+	}
+	left, err := filepath.Glob(os.Getenv(testMain) + ".queue/0*")
+	if err != nil || len(left) > 0 {
+		t.Errorf("left in the queue: %v, %v", left, err)
 	}
 }

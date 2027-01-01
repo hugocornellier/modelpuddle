@@ -119,7 +119,27 @@ When the job cannot start, for example because an argument is wrong or another j
 - An unknown job, or a wrong argument, gives one line on standard error and exit code 2. Only jobs started with `--detach` can be waited for.
 - The job has its own session and does not end with the shell, the terminal or the process group that started it. A container or a sandbox that kills every process in it when the command ends also ends the job.
 
-One job still runs at a time (see below): start the next one after `puddle wait` has returned.
+##### Several pieces at once: `--queue`
+
+One job runs at a time (see below), and a second `--detach` is refused with `"status":"busy"`. With `--queue` it waits for its turn instead, so several pieces can be handed over in one go:
+
+```
+a=$(puddle work --detach --queue --brief a.md --check "go test ./a" | sed 's/.*"job":"\([^"]*\)".*/\1/')
+b=$(puddle work --detach --queue --brief b.md --check "go test ./b" | sed 's/.*"job":"\([^"]*\)".*/\1/')
+puddle wait "$a" "$b"
+```
+
+When no other job runs, it starts at once and prints the line above. Otherwise it prints this one, also with exit code 0; `position` 1 is the next job to start:
+
+```
+{"job":"20270104T101502-5e6f7a8b","status":"queued","position":1,"log":"/home/me/.puddle/work/edit/20270104T101502-5e6f7a8b/log.txt"}
+```
+
+- The queue is one for each user of a computer, for all repositories. Queued jobs start in the order they were handed over, each with its full time limit from when it starts. A job without `--queue` is not in the queue: it can get in between two queued ones.
+- For `puddle wait` a queued job has not ended. After the timeout it prints the line above with the job's position now, and the exit code is 3.
+- `puddle wait --stop <job>` takes a queued job out: `"status":"error","error":"stopped before it started"`. When the running job is stopped, the next one starts.
+- **Each job copies the repository when it starts, not when it is queued.** Jobs never change the repository, so a second job in the same repository does not see the patch of the first one unless you applied it before the second one started. Queue pieces that do not depend on each other, and leave the repository alone until they have ended.
+- Every queued job is a process that waits by itself. When one is killed, or ends with an error because the engine is gone, those behind it move up. After a restart of the computer the queue is empty, and `puddle wait` reports the jobs that were in it with `"status":"error"`.
 
 One edit job runs at a time for each user of a computer, because two would share one graphics card. A job that was killed does not block the next one, which also removes the copy it left behind. Edit jobs do not wait for `puddle bench`, `puddle play` or a work chat: do not start one while those run.
 

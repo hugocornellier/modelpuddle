@@ -20,7 +20,7 @@ import (
 // job, and never mistakes another process with the same number for it.
 const (
 	runningFile  = "running"
-	jobFile      = "job.json"      // what the job is, written once
+	jobFile      = "job.json"      // what the job is, written again when a queued one starts
 	progressFile = "progress.json" // how far it is
 	resultFile   = "result.json"   // the line a foreground job prints
 )
@@ -30,8 +30,10 @@ type Detached struct {
 	ID      string        `json:"id"`
 	Repo    string        `json:"repo"`
 	PID     int           `json:"pid"`
-	Started time.Time     `json:"started"`
+	Created time.Time     `json:"created"` // when it was handed over
+	Started time.Time     `json:"started"` // zero while it is in the queue
 	Limit   time.Duration `json:"limit_ns"`
+	Ticket  string        `json:"ticket,omitempty"` // its place in the queue
 
 	dir string
 }
@@ -46,13 +48,53 @@ type Progress struct {
 // JobsDir is where edit jobs keep their folders.
 func JobsDir(home string) string { return filepath.Join(home, "work", "edit") }
 
-// detach records a job that was started with --detach and tells the caller that it runs.
-func (r *jobRun) detach(root string) error {
+// queue hands over a job and waits for its turn.
+func (r *jobRun) queue(ctx context.Context, root string) error {
+	if err := r.folder(); err != nil {
+		return err
+	}
+	place, err := takeTicket(r.Lock)
+	if err != nil {
+		return err
+	}
+	if len(before(place.file)) == 0 {
+		if r.release, err = lockJob(r.Lock); !errors.Is(err, ErrBusy) {
+			place.leave()
+			if err != nil {
+				return err
+			}
+			return r.detach(root, "")
+		}
+	}
+	// The place is left once the job is recorded as started, so that puddle wait sees it in
+	// the queue or running.
+	defer place.leave()
+	if err := r.detach(root, place.file); err != nil {
+		return err
+	}
+	r.logf("queued: another job is running")
+	r.release, err = place.wait(ctx, r.Lock)
+	r.began = time.Now()
+	if ctx.Err() != nil {
+		r.res.Error = "stopped before it started"
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	r.own.Started = r.began
+	r.logf("started")
+	return writeJSON(filepath.Join(r.dir, jobFile), r.own)
+}
+
+// detach records a job that was started with --detach and tells the caller that it runs, or
+// that it waits with its ticket.
+func (r *jobRun) detach(root, ticket string) error {
 	if r.Started == nil {
 		return nil
 	}
-	// The lock is taken before there is a jobFile: a job that can be found is a running one or
-	// an ended one. It is never given up, the end of the process does that.
+	// The lock is taken before there is a jobFile: a job that can be found is alive or has
+	// ended. It is never given up, the end of the process does that.
 	fd, err := unix.Open(filepath.Join(r.dir, runningFile), unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return fmt.Errorf("could not open the job's lock: %w", err)
@@ -61,11 +103,14 @@ func (r *jobRun) detach(root string) error {
 		unix.Close(fd)
 		return fmt.Errorf("could not take the job's lock: %w", err)
 	}
-	job := Detached{ID: filepath.Base(r.dir), Repo: root, PID: os.Getpid(), Started: time.Now(), Limit: r.Limit, dir: r.dir}
-	if err := writeJSON(filepath.Join(r.dir, jobFile), job); err != nil {
+	r.own = Detached{ID: filepath.Base(r.dir), Repo: root, PID: os.Getpid(), Created: time.Now(), Limit: r.Limit, Ticket: ticket, dir: r.dir}
+	if ticket == "" {
+		r.own.Started = r.own.Created
+	}
+	if err := writeJSON(filepath.Join(r.dir, jobFile), r.own); err != nil {
 		return err
 	}
-	return r.Started(job)
+	return r.Started(r.own)
 }
 
 // progress records how far a detached job is.
@@ -95,11 +140,17 @@ func (d Detached) Log() string { return filepath.Join(d.dir, "log.txt") }
 
 // StartedLine is what puddle work --detach prints.
 func (d Detached) StartedLine() string {
-	return line(struct {
-		Job    string `json:"job"`
-		Status string `json:"status"`
-		Log    string `json:"log"`
-	}{d.ID, "started", d.Log()})
+	type started struct {
+		Job      string `json:"job"`
+		Status   string `json:"status"`
+		Position int    `json:"position,omitempty"`
+		Log      string `json:"log"`
+	}
+	if d.Started.IsZero() {
+		// The next one to start is number 1.
+		return line(started{d.ID, "queued", len(before(d.Ticket)) + 1, d.Log()})
+	}
+	return line(started{d.ID, "started", 0, d.Log()})
 }
 
 // SaveResult leaves the job's result for puddle wait.
@@ -137,7 +188,7 @@ func NewestJob(ctx context.Context, home, dir string) (Detached, error) {
 	files, _ := filepath.Glob(filepath.Join(JobsDir(home), "*", jobFile))
 	for _, file := range files {
 		d, err := readJob(filepath.Dir(file))
-		if err != nil || !d.Started.After(newest.Started) {
+		if err != nil || !d.Created.After(newest.Created) {
 			continue
 		}
 		if there, err := os.Stat(d.Repo); err == nil && os.SameFile(here, there) {
@@ -163,14 +214,7 @@ func readJob(dir string) (Detached, error) {
 }
 
 // Running says whether the job's process is alive.
-func (d Detached) Running() bool {
-	fd, err := d.openLock()
-	if err != nil {
-		return false
-	}
-	defer unix.Close(fd)
-	return errors.Is(flock(fd, unix.LOCK_SH|unix.LOCK_NB), unix.EWOULDBLOCK)
-}
+func (d Detached) Running() bool { return held(filepath.Join(d.dir, runningFile)) }
 
 // Ended is closed when the job's process has ended. Any number of commands can wait for one
 // job: they share the lock.
@@ -178,24 +222,12 @@ func (d Detached) Ended() <-chan struct{} {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		if fd, err := d.openLock(); err == nil {
+		if fd, err := unix.Open(filepath.Join(d.dir, runningFile), unix.O_RDONLY|unix.O_CLOEXEC, 0); err == nil {
 			_ = flock(fd, unix.LOCK_SH)
-			unix.Close(fd)
+			unlock(fd)
 		}
 	}()
 	return ended
-}
-
-func (d Detached) openLock() (int, error) {
-	return unix.Open(filepath.Join(d.dir, runningFile), unix.O_RDONLY|unix.O_CLOEXEC, 0)
-}
-
-func flock(fd, how int) error {
-	for {
-		if err := unix.Flock(fd, how); !errors.Is(err, unix.EINTR) {
-			return err
-		}
-	}
 }
 
 // Stop asks a running job to end, as Ctrl+C does for one in the foreground. It does not wait.
@@ -220,11 +252,20 @@ func (d Detached) Result() (line, status string) {
 		}
 	}
 	lost := Result{Status: StatusError, Log: d.Log(), Error: "the job's process ended without a result: it was killed or it crashed; the log says how far it got"}
+	if now, err := readJob(d.dir); err == nil && now.Started.IsZero() {
+		lost.Error = "the job's process ended before it was the job's turn: it was killed or it crashed"
+	}
 	return lost.Line(), lost.Status
 }
 
-// RunningLine is what puddle wait prints for a job that is still running.
+// RunningLine is what puddle wait prints for a job that is still running, or in the queue.
 func (d Detached) RunningLine() string {
+	if now, err := readJob(d.dir); err == nil {
+		d = now // it may have started since it was looked up
+	}
+	if d.Started.IsZero() {
+		return d.StartedLine()
+	}
 	p := Progress{LastCheck: "none"}
 	if b, err := os.ReadFile(filepath.Join(d.dir, progressFile)); err == nil {
 		_ = json.Unmarshal(b, &p)

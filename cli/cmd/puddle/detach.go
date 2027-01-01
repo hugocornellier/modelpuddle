@@ -91,8 +91,9 @@ func startDetached(ctx context.Context, args []string, brief string, stderr io.W
 	return "", 0, err
 }
 
-// letGo is called in the job's process once the job runs: it tells the caller and then drops
-// everything of the caller's. What the process prints from here on goes to the job's log.
+// letGo is called in the job's process once the job runs or is in the queue: it tells the caller
+// and then drops everything of the caller's. What the process prints from here on goes to the
+// job's log.
 func letGo(job work.Detached) error {
 	null, err := os.Open(os.DevNull)
 	if err != nil {

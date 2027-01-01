@@ -19,7 +19,7 @@ func LockFile() string { return fmt.Sprintf("/tmp/puddle-work-%d.lock", os.Getui
 // lockJob takes the lock or returns ErrBusy at once. The system frees it when the process
 // ends, however it ends, so a dead job never blocks the next one. The file stays.
 func lockJob(file string) (release func(), err error) {
-	fd, err := unix.Open(file, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	fd, err := openLock(file)
 	if err != nil {
 		return nil, fmt.Errorf("could not open the lock %s: %w", file, err)
 	}
@@ -30,7 +30,48 @@ func lockJob(file string) (release func(), err error) {
 		}
 		return nil, fmt.Errorf("could not lock %s: %w", file, err)
 	}
-	return func() { unix.Close(fd) }, nil
+	return func() { unlock(fd) }, nil
+}
+
+func openLock(file string) (int, error) {
+	return unix.Open(file, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+}
+
+// lockFile opens a file, which it makes when there is none, and locks it.
+func lockFile(file string, how int) (fd int, err error) {
+	if fd, err = openLock(file); err != nil {
+		return -1, err
+	}
+	if err = flock(fd, how); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+// held says whether a process holds the lock on a file.
+func held(file string) bool {
+	fd, err := unix.Open(file, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer unlock(fd)
+	return errors.Is(flock(fd, unix.LOCK_SH|unix.LOCK_NB), unix.EWOULDBLOCK)
+}
+
+// unlock frees a lock and closes its file. Closing alone is not enough: a program that this
+// process starts at the same moment has the file open too, until it runs.
+func unlock(fd int) {
+	_ = flock(fd, unix.LOCK_UN)
+	unix.Close(fd)
+}
+
+func flock(fd, how int) error {
+	for {
+		if err := unix.Flock(fd, how); !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
 }
 
 // keepFile marks the folder of a job whose copy the caller asked to keep.

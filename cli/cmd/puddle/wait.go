@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 )
 
 const waitUsage = "  puddle work --detach <the flags of puddle work --brief>  (starts the job on its own and prints its id at once)\n" +
+	"  puddle work --detach --queue <...>  (when another job runs, this one is queued instead of refused, and starts by itself after those before it)\n" +
 	"  puddle wait [<job> ...] [--timeout <minutes>]  (waits until the jobs have ended and prints the result line of each; without a job,\n" +
 	"               the newest one of this repository; after the timeout it prints a line with \"status\":\"running\" and exits with 3)\n" +
 	"  puddle wait --stop [<job> ...]  (ends the job and prints its result line)\n" +
@@ -94,7 +96,8 @@ func runWait(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		jobs, err = o.find(ctx)
 	}
 	if o.stop && err == nil {
-		for _, job := range jobs {
+		// The last one first: a queued job would start when the one before it ends.
+		for _, job := range slices.Backward(jobs) {
 			err = errors.Join(err, job.Stop())
 		}
 	}

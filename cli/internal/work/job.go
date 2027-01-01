@@ -121,17 +121,26 @@ type Job struct {
 	// Connect opens the engine and chooses the model.
 	Connect func(context.Context) (url, model string, err error)
 	Log     io.Writer // progress, one line each
-	// Started makes the job one that puddle wait can find. It is called once the job has the
-	// lock and its folder; an error ends the job.
+	// Started makes the job one that puddle wait can find. It is called once the job has its
+	// folder and the lock, or its place in the queue; an error ends the job.
 	Started func(Detached) error
+	// Queue makes a job that Started knows wait while another one runs. Its time starts after that.
+	Queue bool
+	// Hold gets the function that frees the lock, for a caller that still has to stop the
+	// engine. Without it the lock is free when RunJob returns.
+	Hold func(release func())
 }
 
 // jobRun is a job under way.
 type jobRun struct {
 	Job
 	res     Result
+	began   time.Time
 	release func() // gives up the lock
 	dir     string // the job's folder
+	own     Detached
+	hide    patterns
+	protect patterns
 	log     io.Writer
 	w       *workcopy
 	client  *ollama.Client
@@ -176,7 +185,7 @@ func (g giveUp) Error() string { return g.why }
 
 // RunJob does one edit job and reports it. The user's repository is only read.
 func RunJob(ctx context.Context, job Job) Result {
-	start := time.Now()
+	began := time.Now()
 	if job.Limit <= 0 {
 		job.Limit = JobLimit
 	}
@@ -194,19 +203,24 @@ func RunJob(ctx context.Context, job Job) Result {
 			*limit = standard
 		}
 	}
-	r := &jobRun{Job: job, log: job.Log}
+	r := &jobRun{Job: job, log: job.Log, began: began}
 	r.res.Files = []Change{}
-	limited, cancel := context.WithTimeout(ctx, job.Limit)
+	root, err := r.admit(ctx)
+	limited, cancel := context.WithDeadline(ctx, r.began.Add(job.Limit))
 	defer cancel()
-	err := r.run(limited)
+	if err == nil {
+		err = r.run(limited, root)
+	}
 	if err == nil {
 		r.claims(limited)
 	}
 	r.finish(ctx, limited, err)
-	if r.release != nil {
+	if r.release != nil && job.Hold != nil {
+		job.Hold(r.release)
+	} else if r.release != nil {
 		r.release()
 	}
-	r.res.Seconds = int(time.Since(start).Round(time.Second).Seconds())
+	r.res.Seconds = int(time.Since(r.began).Round(time.Second).Seconds())
 	return r.res
 }
 
@@ -214,42 +228,44 @@ func (r *jobRun) logf(format string, args ...any) {
 	fmt.Fprintf(r.log, time.Now().Format("15:04:05 ")+format+"\n", args...)
 }
 
-// run does the job up to the point where the model is done or the time is up.
-func (r *jobRun) run(ctx context.Context) error {
+// admit checks what was asked for and takes the lock. It returns the repository.
+func (r *jobRun) admit(ctx context.Context) (root string, err error) {
 	switch {
 	case strings.TrimSpace(r.Brief) == "":
-		return errors.New("the brief is empty")
+		return "", errors.New("the brief is empty")
 	case len(r.Brief) > briefBytes:
-		return fmt.Errorf("the brief is larger than %d KB", briefBytes>>10)
+		return "", fmt.Errorf("the brief is larger than %d KB", briefBytes>>10)
 	case strings.TrimSpace(r.Check) == "":
-		return errors.New("--check needs a command")
+		return "", errors.New("--check needs a command")
 	case r.Steps != "" && r.Steps != StepsOff && r.Steps != StepsSmall:
-		return fmt.Errorf("--steps is %s or %s", StepsSmall, StepsOff)
+		return "", fmt.Errorf("--steps is %s or %s", StepsSmall, StepsOff)
 	}
 	if len(r.Hide) > 0 && strings.TrimSpace(r.Verify) == "" {
-		return errors.New("--hide needs --verify: hidden files are only there while that command runs")
+		return "", errors.New("--hide needs --verify: hidden files are only there while that command runs")
 	}
-	hide, err := newPatterns("--hide", r.Hide)
-	if err != nil {
-		return err
+	if r.hide, err = newPatterns("--hide", r.Hide); err != nil {
+		return "", err
 	}
-	protect, err := newPatterns("--protect", r.Protect)
-	if err != nil {
-		return err
+	if r.protect, err = newPatterns("--protect", r.Protect); err != nil {
+		return "", err
 	}
-	root, err := repoRoot(ctx, r.Repo)
-	if err != nil {
-		return err
+	if root, err = repoRoot(ctx, r.Repo); err != nil {
+		return "", err
+	}
+	if r.Queue && r.Started != nil {
+		return root, r.queue(ctx, root)
 	}
 	if r.release, err = lockJob(r.Lock); err != nil {
-		return err
+		return "", err
 	}
 	if err := r.folder(); err != nil {
-		return err
+		return "", err
 	}
-	if err := r.detach(root); err != nil {
-		return err
-	}
+	return root, r.detach(root, "")
+}
+
+// run does the job up to the point where the model is done or the time is up.
+func (r *jobRun) run(ctx context.Context, root string) error {
 	sweep(r.Home)
 	url, model, err := r.Connect(ctx)
 	if err != nil {
@@ -259,14 +275,14 @@ func (r *jobRun) run(ctx context.Context) error {
 	if err := r.open(ctx, url, model); err != nil {
 		return err
 	}
-	w, err := newWorkcopy(ctx, root, r.dir, hide, protect)
+	w, err := newWorkcopy(ctx, root, r.dir, r.hide, r.protect)
 	if err != nil {
 		// Whatever was copied so far.
 		_ = (&workcopy{job: r.dir, hiddenAt: filepath.Join(r.dir, "hidden")}).remove()
 		return err
 	}
 	r.w = w
-	if tests, err := protect.matching("--protect", w.start); err != nil {
+	if tests, err := r.protect.matching("--protect", w.start); err != nil {
 		return err
 	} else {
 		r.res.Protected = len(tests)
