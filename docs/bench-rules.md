@@ -4,7 +4,7 @@ The standing rules for challenges, runs and the Score. Every one of them is a de
 of the decision is given with each. When a rule changes, change this file in the same commit or the same day.
 The running log with the evidence behind each decision is `bench-v2/PLAN.md` in the owner's local notes.
 
-Last updated: 2026-12-25.
+Last updated: 2026-12-31.
 
 ## 1. What "hard" means (2026-12-13, changed 2026-12-16)
 
@@ -81,6 +81,14 @@ trimmed.
   as an error that was not counted: 8 of nemotron-cascade-2:30b's 120 runs, always the same three or four cells,
   so it could not be ranked. A dropped connection still ends the run as an error. Changed in place on 0.3.3-dev,
   since no run had used it yet.
+- A reply cut off inside a tool call (2026-12-31) does not end the run either. The model is told that the call was
+  not run, why the reply was cut when the run's own numbers show it (the reply cap or a full window), and how to
+  split the work into smaller edits. The cut reply's text stays in the trace but is not sent back to the model. The
+  unreadable and cut calls of Ollama's NemoChonk, Glimmer (Muse), Inkling 2 and Qwen XML parsers are covered too;
+  until then they ended the run as an error that was not counted. The engine reports no counts for such a reply, so
+  the time the request took counts as inference time and no tokens are added. The system prompt, tools, limits and
+  settings are the same. Installed on the benchmark's 0.3.6-dev and 0.3.8-dev builds on 2026-12-31 (owner's yes)
+  without a new version name, so runs of those two versions made before that day do not have it.
 - Context window: 65,536 tokens.
 - 0.3.5-dev (2026-12-19): 0.3.4-dev's settings on v0.40.22 with two changes. (1) A run limit per challenge: a
   challenge may set `run_timeout_seconds` in its challenge.yaml to 1,200, 1,800 or 2,400 (any other value is

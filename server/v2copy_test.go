@@ -1,9 +1,7 @@
 package main
 
 import (
-	"html"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -140,47 +138,8 @@ func TestV2ChallengesMarkTheirRound(t *testing.T) {
 	}
 }
 
-// A challenge description is plain text with Markdown code spans: the spans show as code, and
-// every other character as it was, escaped, line breaks included.
-func TestDescriptionCodeSpans(t *testing.T) {
-	for in, want := range map[string]string{
-		"plain <b>text</b> & \"quotes\"\n\nnext": "plain &lt;b&gt;text&lt;/b&gt; &amp; &#34;quotes&#34;\n\nnext",
-		"the share `\\\\fs01\\new-hires` here":   `the share <code>\\fs01\new-hires</code> here`,
-		"`<script>` and `a & b`":                 "<code>&lt;script&gt;</code> and <code>a &amp; b</code>",
-		"one ` lone backtick":                    "one ` lone backtick",
-		"empty `` pair":                          "empty `` pair",
-	} {
-		if got := string(codeSpans(in)); got != want {
-			t.Errorf("codeSpans(%q) = %q, want %q", in, got, want)
-		}
-	}
-	// Every published description that the page shows as plain text (descriptionHTML; the ones
-	// with headings, lists or bold go through ticketMarkdown instead): only dart-002 has code
-	// spans, and the rest show the same text as before.
-	paths, e := filepath.Glob("../challenges/*/description.md")
-	if e != nil || len(paths) < 15 {
-		t.Fatalf("descriptions: %v %d", e, len(paths))
-	}
-	tags := regexp.MustCompile(`</?code>`)
-	for _, p := range paths {
-		b, e := os.ReadFile(p)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if hasTicketMarks(string(b)) {
-			continue
-		}
-		d := normalizeDescription(string(b))
-		got := string(codeSpans(d))
-		spans := strings.Count(got, "<code>")
-		if id := filepath.Base(filepath.Dir(p)); (id == "dart-002") != (spans > 0) {
-			t.Errorf("%s: %d code spans", id, spans)
-		}
-		if html.UnescapeString(tags.ReplaceAllString(got, "")) != strings.ReplaceAll(d, "`", "") {
-			t.Errorf("%s: the text changed", p)
-		}
-	}
-
+// A ticket's code spans show as code in the page's dialog, backslashes and all.
+func TestTicketCodeSpans(t *testing.T) {
 	env := newRoundsEnv(t, "dart-002")
 	b, e := os.ReadFile("../challenges/dart-002/description.md")
 	if e != nil {
@@ -189,15 +148,14 @@ func TestDescriptionCodeSpans(t *testing.T) {
 	if _, e = env.db.Exec("UPDATE challenges SET description=? WHERE id='dart-002'", string(b)); e != nil {
 		t.Fatal(e)
 	}
-	page := env.get("/c/dart-002")
+	ticket := ticketPart(t, env.get("/c/dart-002"))
 	for _, want := range []string{`links to the share <code>\\fs01\new-hires</code>, which`, `(<code>\\\\fs01\\new-hires</code>)`, `<code>CATEGORIES:Lee\, Sam,Planning</code> should`} {
-		if !strings.Contains(page, want) {
+		if !strings.Contains(ticket, want) {
 			t.Errorf("/c/dart-002 lacks %q", want)
 		}
 	}
-	description := page[strings.Index(page, `<p class="description">`):]
-	if description = description[:strings.Index(description, "</p>")]; strings.Contains(description, "`") {
-		t.Errorf("raw backticks in the description: %s", description)
+	if strings.Contains(ticket, "`") {
+		t.Errorf("raw backticks in the ticket: %s", ticket)
 	}
 }
 
