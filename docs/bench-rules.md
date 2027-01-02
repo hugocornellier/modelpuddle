@@ -89,14 +89,14 @@ trimmed.
   the time the request took counts as inference time and no tokens are added. The system prompt, tools, limits and
   settings are the same. Installed on the benchmark's 0.3.6-dev and 0.3.8-dev builds on 2026-12-31 (owner's yes)
   without a new version name, so runs of those two versions made before that day do not have it.
-- A reply the engine stops for repetition ends the run as not solved (rule of 2027-01-01). Ollama stops a reply
-  when the model writes the same token more than 100 times in a row ("prediction aborted, token repeat limit
-  reached"). The run ends there with the end reason `repeat_abort`: it is uploaded, its tests and time are kept as
-  they were at that point, it gets no repair round, and it never counts as solved, even when its patch passes every
-  test. With partial credit on, it can earn the same credit as any other unsolved run. Until then it ended the run as
-  an error that was not counted and was run again. Only this exact engine message is treated this way; every other
-  engine error still ends the run as an error. Nothing else changes: prompt, tools, sampler, limits and engine are
-  the same, and there is no retry inside the run.
+- A reply the engine stops for repetition ends the run, and the run is graded like one that reaches the time limit
+  (rule of January 2027). Ollama stops a reply when the model writes the same token more than 100 times in a row
+  ("prediction aborted, token repeat limit reached"). The run ends there with the end reason `repeat_abort`: it is
+  uploaded with its time up to that point, and the hidden tests grade the patch it had. It is solved when they all
+  pass; otherwise it earns the same partial credit as a timed-out run with that patch. Like a timed-out run it gets no
+  repair round. Until then it ended the run as an error that was not counted and was run again. Only this exact engine
+  message is treated this way; every other engine error still ends the run as an error. Nothing else changes: prompt,
+  tools, sampler, limits and engine are the same, and there is no retry inside the run.
 - Context window: 65,536 tokens.
 - 0.3.5-dev (2026-12-19): 0.3.4-dev's settings on v0.40.22 with two changes. (1) A run limit per challenge: a
   challenge may set `run_timeout_seconds` in its challenge.yaml to 1,200, 1,800 or 2,400 (any other value is

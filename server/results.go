@@ -174,7 +174,7 @@ func displayResult(status, errorCode string, includedPassed, includedTotal, full
 				return couldNotRunResult, couldNotRunDetail
 			}
 			detail := ""
-			if includedPassed.Valid && includedTotal.Valid && includedTotal.Int64 > 0 && includedPassed.Int64 == includedTotal.Int64 && fullPassed.Int64 < total {
+			if includedPassed.Valid && includedTotal.Valid && includedTotal.Int64 > 0 && includedPassed.Int64 == includedTotal.Int64 {
 				detail = "Passed the included tests, but not the full suite."
 			}
 			return fmt.Sprintf("%d of %d tests passed", fullPassed.Int64, total), detail

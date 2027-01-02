@@ -117,7 +117,7 @@ func traceBlocks(b []byte, showReport bool) []traceBlock {
 				blocks = append(blocks, traceBlock{Kind: "CONTEXT WINDOW FULL", Text: "The context window is full: the run ended here, and this reply's tool calls were not run", Test: true})
 			}
 			if string(v["repeat_abort"]) == "true" {
-				blocks = append(blocks, traceBlock{Kind: "REPLY STOPPED", Text: "The engine stopped this reply because the model repeated the same token more than 100 times in a row: the run ended here and counts as not solved", Test: true})
+				blocks = append(blocks, traceBlock{Kind: "REPLY STOPPED", Text: "The engine stopped this reply because the model repeated the same token more than 100 times in a row: the run ended here, and the patch it had was graded", Test: true})
 			}
 		case "context.compact":
 			if field(v, "trigger") == "context_full" && fullBlock >= 0 {
@@ -366,7 +366,10 @@ func (a *app) runPage(w http.ResponseWriter, r *http.Request) {
 	result, resultDetail := outcomeWords.Result, outcomeWords.Detail
 	verdict := fmt.Sprintf("%s · %s", strings.ToUpper(status), result)
 	why := a.runFailReason(id)
-	if why.Kind != "" {
+	if status == "passed" && track == "benchmark" && endReason.String == endRepeatAbort {
+		why = repeatSolved
+	}
+	if why.Label != "" {
 		verdict = fmt.Sprintf("%s · %s · %s", strings.ToUpper(status), why.Label, result)
 	}
 	if status == "passed" && rep.state.String == "graded" && rep.status.String != "passed" && benchHarnesses[harness].Repair != nil {
@@ -428,8 +431,8 @@ var capEndText = map[string]string{
 	turnCap:        "it used up its turns",
 }
 
-// passedAtStop explains a passed run that a cap or the clock ended: the server grades the patch
-// the run had when it stopped.
+// passedAtStop explains a passed run that a cap, the clock or the engine ended: the server grades
+// the patch the run had when it stopped.
 const passedAtStop = "the patch it had when it stopped still passed every test"
 
 // endReasonShort and endReasonText say in words why a bench run ended (benchEndReasons).

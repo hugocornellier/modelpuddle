@@ -28,8 +28,8 @@ import (
 // freestyle_closed); admin demo-submit still stores runs on the "freestyle" track.
 
 // endRepeatAbort is the end reason of a run whose last reply the engine stopped because the model
-// repeated one token (the CLI's ollama.RepeatAbort). Such a run never counts as solved, whatever
-// its patch does in grading.
+// repeated one token (the CLI's ollama.RepeatAbort). It is graded like a timeout:
+// on the patch the run had then, with no repair round.
 const endRepeatAbort = "repeat_abort"
 
 var benchEndReasons = map[string]bool{"done": true, "cap_hit": true, "timeout": true, endRepeatAbort: true}

@@ -552,7 +552,7 @@ func (g *grader) processNext(ctx context.Context) (bool, error) {
 			// the solve rate's denominator instead of disappearing from it.
 			status = "failed"
 		}
-	} else if result.passed() && !(job.track == "benchmark" && job.endReason.String == endRepeatAbort) {
+	} else if result.passed() {
 		status = "passed"
 	} else if result.NotLoaded > 0 {
 		log.Printf("grading run %s: %d test file(s) loaded no tests, counted as failed tests", job.id, result.NotLoaded)

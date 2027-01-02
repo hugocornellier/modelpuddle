@@ -14,10 +14,10 @@ import (
 // Why a failed benchmark run failed, in plain words. A run fails either because its fix was
 // wrong (the first try ended on its own and its patch failed the tests) or because it ran out
 // of budget first (time, the context window, or another of the bench's caps), or because the
-// engine stopped a reply that repeated one token (repeat_abort, which never counts as solved,
-// even when the patch passes every test). The label goes
-// by the first try: a run whose first try ended on its own with a wrong patch is a wrong fix
-// whatever its repair round did, and the detail says how the repair round ended.
+// engine stopped a reply that repeated one token (repeat_abort, graded like a run that ran out of
+// time: solved when the patch it had passes every test). The label goes by the first try: a run
+// whose first try ended on its own with a wrong patch is a wrong fix whatever its repair round
+// did, and the detail says how the repair round ended.
 
 // The failure kinds, in the order the challenge page lists them.
 const (
@@ -137,7 +137,7 @@ func failReasonOf(f failFacts) failReason {
 		if noPatch {
 			return of(failRepeat, repeatStopped+" before it had a patch.")
 		}
-		return of(failRepeat, repeatStopped+". A run that ends this way counts as not solved, whatever its patch does.")
+		return of(failRepeat, repeatStopped+", and the patch it had then failed the tests.")
 	case "cap_hit":
 		kind := capKinds[f.FirstCap]
 		if kind == "" {
@@ -161,6 +161,10 @@ func failReasonOf(f failFacts) failReason {
 // repeatStopped is how a repeat_abort run ended. The engine's limit is 100 (Ollama's token repeat
 // limit).
 const repeatStopped = "The engine stopped the reply because the model repeated the same token more than 100 times in a row"
+
+// repeatSolved is what the run page says above a solved repeat_abort run. It has no Kind, so the
+// run is in no count of failures.
+var repeatSolved = failReason{Label: failLabels[failRepeat], Detail: repeatStopped + ", but the patch it had then passed every test."}
 
 // wrongFixDetail says how a wrong fix failed, and for a run sent back, how the repair round
 // ended. Only a run whose included tests passed and hidden tests failed is sent back.

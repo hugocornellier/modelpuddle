@@ -11,7 +11,7 @@ import (
 const (
 	engineRepeatText = "prediction aborted, token repeat limit reached"
 	// stoppedLine is what the run page's conversation says after the stopped reply.
-	stoppedLine = "The engine stopped this reply because the model repeated the same token more than 100 times in a row: the run ended here and counts as not solved"
+	stoppedLine = "The engine stopped this reply because the model repeated the same token more than 100 times in a row: the run ended here, and the patch it had was graded"
 )
 
 // stoppedReply is the reply the engine stopped for repetition, as the CLI writes it: no counts, no
@@ -40,26 +40,45 @@ func (env *benchEnv) stored(id string) storedRun {
 	return r
 }
 
-// A run the engine stopped for repetition is taken, graded and never solved, even when its patch
-// passes every test; it is not sent back. A timed-out run with the same patch still passes.
-func TestRepeatAbortIsNeverSolved(t *testing.T) {
+// A run the engine stopped for repetition is graded like a run that ran out of time: on the patch it
+// had then, solved when every test passes, and with a timed-out run's partial credit when not. Only
+// its end reason and its time (the stopped reply's 300 ms) differ.
+func TestRepeatAbortIsGradedLikeATimeout(t *testing.T) {
 	env := newRepairEnv(t)
+	t.Cleanup(func() { benchPartialCredit = false })
+	benchPartialCredit = true
+	env.storeBaselineOf("abc-001", 2, 6)
 	for _, tc := range []struct {
 		name, patch string
 		want        storedRun
+		credit      float64
 	}{
-		{"every test passes", fixPatch, storedRun{"failed", "", endRepeatAbort, "none", 6, 6, 2300, 1000}},
-		{"hidden tests fail", almostPatch, storedRun{"failed", "", endRepeatAbort, "none", 4, 6, 2300, 1000}},
-		{"no patch", "", storedRun{"failed", "no_patch", endRepeatAbort, "", -1, -1, 2300, 1000}},
+		{"every test passes", fixPatch, storedRun{"passed", "", endRepeatAbort, "none", 6, 6, 2300, 1000}, 0},
+		{"hidden tests fail", almostPatch, storedRun{"failed", "", endRepeatAbort, "none", 4, 6, 2300, 1000}, partialCreditMax / 2},
+		{"included tests fail", rejectPatch, storedRun{"failed", "", endRepeatAbort, "none", 2, 6, 2300, 1000}, 0},
+		{"no patch", "", storedRun{"failed", "no_patch", endRepeatAbort, "", -1, -1, 2300, 1000}, 0},
 	} {
-		if got := env.stored(env.bench(env.alice, stoppedRun(tc.patch))); got != tc.want {
+		stopped := env.bench(env.alice, stoppedRun(tc.patch))
+		timedOut := env.bench(env.alice, on030(benchOpts{model: "slow", patch: []byte(tc.patch), reason: "timeout"}))
+		got, timeout := env.stored(stopped), env.stored(timedOut)
+		if got != tc.want {
 			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
 		}
+		timeout.reason, timeout.ms = endRepeatAbort, timeout.ms+300
+		if got != timeout {
+			t.Errorf("%s: %+v, but a timed-out run is %+v", tc.name, got, timeout)
+		}
+		credit, e := runPartialCredit(env.db, stopped)
+		timeoutCredit, e2 := runPartialCredit(env.db, timedOut)
+		if e != nil || e2 != nil || credit != tc.credit || credit != timeoutCredit {
+			t.Errorf("%s: partial credit %v (%v), a timed-out run's %v (%v), want %v", tc.name, credit, e, timeoutCredit, e2, tc.credit)
+		}
 	}
-	timeout := env.stored(env.bench(env.alice, on030(benchOpts{model: "stuck", patch: []byte(fixPatch), reason: "timeout"})))
-	done := env.stored(env.bench(env.alice, on030(benchOpts{model: "stuck", patch: []byte(fixPatch)})))
-	if timeout.status != "passed" || done.status != "passed" {
-		t.Errorf("a timed-out run is %s and a finished one %s, want passed", timeout.status, done.status)
+	// The home board counts the two models the same.
+	in := env.overallOf(t)
+	stuck, slow := rowOf(t, in, "stuck"), rowOf(t, in, "slow")
+	if stuck.Solved != 1 || stuck.Graded != 4 || stuck.Solved != slow.Solved || stuck.Graded != slow.Graded || stuck.SolveRate != slow.SolveRate {
+		t.Errorf("the board has %+v for the stopped runs and %+v for the timed-out ones", stuck, slow)
 	}
 }
 
@@ -121,52 +140,77 @@ func TestRepeatAbortOnTheFirstReply(t *testing.T) {
 	}
 }
 
-// A stop in the repair round leaves the run failed, even when the round's patch passes.
+// A stop in the repair round ends the round, and the patch it had then is graded, as when the round
+// runs out of time: a passing one is a repaired solve, a failing one is not solved.
 func TestRepeatAbortInTheRepairRound(t *testing.T) {
 	env := newRepairEnv(t)
-	id, attempt1, repairID, report := env.offered(benchOpts{model: "stuck"})
-	lines := bytes.Split(bytes.TrimSpace(repairTrace(attempt1, id, repairID, report, []byte(fixPatch))), []byte("\n"))
-	stopped, _ := json.Marshal(stoppedReply(300))
-	end := bytes.Replace(lines[len(lines)-1], []byte(`"reason":"done"`), []byte(`"reason":"repeat_abort"`), 1)
-	end = bytes.Replace(end, []byte(`"inference_ms":3000`), []byte(`"inference_ms":3300`), 1)
-	trace := append(bytes.Join(append(lines[:len(lines)-1:len(lines)-1], stopped, end), []byte("\n")), '\n')
-	if status, v := env.post(env.alice, "abc-001", trace, []byte(fixPatch), "bench", "1", "repair_of", id, "repair_id", repairID); status != 202 {
-		t.Fatalf("repair upload: %d %v", status, v)
-	}
-	env.drain()
-	if got, want := env.stored(id), (storedRun{"failed", "", endRepeatAbort, "graded", 6, 6, 3300, 1500}); got != want {
-		t.Fatalf("%+v, want %+v", got, want)
-	}
-	if page := env.get("/r/" + id); !strings.Contains(page, "in the repair round the model got stuck repeating one token, so the engine stopped it.") || strings.Contains(page, "PASSED · ") {
-		t.Fatal("the run page does not say how the repair round ended")
+	for _, tc := range []struct {
+		patch string
+		want  storedRun
+		page  string
+	}{
+		{fixPatch, storedRun{"passed", "", endRepeatAbort, "graded", 6, 6, 3300, 1500}, "PASSED · Got stuck repeating · All tests passed · " + repairedSolveText},
+		{almostPatch, storedRun{"failed", "", endRepeatAbort, "graded", 4, 6, 3300, 1500}, "in the repair round the model got stuck repeating one token, so the engine stopped it."},
+	} {
+		id, attempt1, repairID, report := env.offered(benchOpts{model: "stuck"})
+		lines := bytes.Split(bytes.TrimSpace(repairTrace(attempt1, id, repairID, report, []byte(tc.patch))), []byte("\n"))
+		stopped, _ := json.Marshal(stoppedReply(300))
+		end := bytes.Replace(lines[len(lines)-1], []byte(`"reason":"done"`), []byte(`"reason":"repeat_abort"`), 1)
+		end = bytes.Replace(end, []byte(`"inference_ms":3000`), []byte(`"inference_ms":3300`), 1)
+		trace := append(bytes.Join(append(lines[:len(lines)-1:len(lines)-1], stopped, end), []byte("\n")), '\n')
+		if status, v := env.post(env.alice, "abc-001", trace, []byte(tc.patch), "bench", "1", "repair_of", id, "repair_id", repairID); status != 202 {
+			t.Fatalf("repair upload: %d %v", status, v)
+		}
+		env.drain()
+		if got := env.stored(id); got != tc.want {
+			t.Errorf("%+v, want %+v", got, tc.want)
+		}
+		if page := env.get("/r/" + id); !strings.Contains(page, tc.page) {
+			t.Errorf("the run page lacks %q", tc.page)
+		}
 	}
 }
 
 // The run page, the model page and the About page say what happened in plain words.
 func TestRepeatAbortOnPages(t *testing.T) {
 	env := newRepairEnv(t)
-	id := env.bench(env.alice, stoppedRun(fixPatch))
-	page := env.get("/r/" + id)
-	for _, want := range []string{
-		"FAILED · Got stuck repeating · 6 of 6 tests passed",
-		"<small>" + repeatStopped + ". A run that ends this way counts as not solved, whatever its patch does.</small>",
+	both := []string{
 		`<dd class="big">stuck repeating</dd><dd>the engine stopped a reply that repeated the same token more than 100 times in a row</dd>`,
 		`<p class="test-line">` + stoppedLine + `</p>`,
+	}
+	for _, tc := range []struct {
+		patch     string
+		want, not []string
+	}{
+		{fixPatch, []string{"PASSED · Got stuck repeating · All tests passed", "<small>" + repeatStopped + ", but the patch it had then passed every test.</small>", passedAtStop}, []string{"FAILED · ", "not solved"}},
+		{almostPatch, []string{"FAILED · Got stuck repeating · 4 of 6 tests passed", "<small>" + repeatStopped + ", and the patch it had then failed the tests.</small>"}, []string{"PASSED · ", passedAtStop}},
 	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the run page lacks %q", want)
+		page := env.get("/r/" + env.bench(env.alice, stoppedRun(tc.patch)))
+		for _, want := range append(tc.want, both...) {
+			if !strings.Contains(page, want) {
+				t.Errorf("the run page lacks %q", want)
+			}
+		}
+		for _, not := range tc.not {
+			if strings.Contains(page, not) {
+				t.Errorf("the run page says %q", not)
+			}
 		}
 	}
-	for _, not := range []string{"PASSED · ", "but not the full suite", passedAtStop} {
-		if strings.Contains(page, not) {
-			t.Errorf("the run page says %q", not)
+	model := env.get("/model/stuck")
+	for _, want := range []string{">Got stuck repeating</small>", `stuck repeating<small class="end-note">` + passedAtStop + `</small>`} {
+		if !strings.Contains(model, want) {
+			t.Errorf("the model page's run history lacks %q", want)
 		}
 	}
-	if model := env.get("/model/stuck"); !strings.Contains(model, ">Got stuck repeating</small>") {
-		t.Error("the model page's run history has no reason")
+	about := env.get("/about")
+	for _, want := range []string{`<div id="stuck"><dt>Stuck repeating</dt>`, "the code it had is graded, just like a run that reaches the time limit", "timed out or stuck repeating) as soon as it ends", "hit a cap, got stuck repeating, ended in an error"} {
+		if !strings.Contains(about, want) {
+			t.Errorf("the About page lacks %q", want)
+		}
 	}
-	if about := env.get("/about"); !strings.Contains(about, `id="stuck"`) || !strings.Contains(about, "Stuck repeating") {
-		t.Error("the About page does not explain it")
+	if strings.Contains(about, "even if the code it had passes every test") {
+		t.Error("the About page still says such a run is never solved")
 	}
 	done := env.get("/r/" + env.bench(env.alice, on030(benchOpts{model: "stuck", patch: []byte(fixPatch)})))
 	if strings.Contains(done, stoppedLine) || strings.Contains(done, "stuck repeating") {
@@ -180,7 +224,7 @@ func TestRepeatAbortFailReason(t *testing.T) {
 		f            failFacts
 		kind, detail string
 	}{
-		{"with a patch", withFirstTry(failRun(endRepeatAbort, ""), "none"), failRepeat, repeatStopped + ". A run that ends this way counts as not solved, whatever its patch does."},
+		{"with a patch", withFirstTry(failRun(endRepeatAbort, ""), "none"), failRepeat, repeatStopped + ", and the patch it had then failed the tests."},
 		{"no patch", failRun(endRepeatAbort, "no_patch"), failRepeat, repeatStopped + " before it had a patch."},
 		{"in the repair round", repairedTo(failRun("done", ""), endRepeatAbort, ""), failWrongFix, "It stopped on its own, but its patch failed the hidden tests, and in the repair round the model got stuck repeating one token, so the engine stopped it."},
 	} {
@@ -197,9 +241,11 @@ func TestRepeatAbortFailReason(t *testing.T) {
 	if s := (failSplit{failRepeat: 2, failTime: 1}).String(); s != "1 ran out of time, 2 got stuck repeating" {
 		t.Errorf("split: %s", s)
 	}
-	// With every hidden test passed it earns what any failed run can at most.
-	if c := partialCredit(ni(6), ni(6), ni(2)); c != partialCreditMax {
-		t.Errorf("partial credit %v, want %v", c, partialCreditMax)
+	// A solved one is in no count of failures.
+	solved := failRun(endRepeatAbort, "")
+	solved.Status = "passed"
+	if got := failReasonOf(solved); got != (failReason{}) || repeatSolved.Kind != "" {
+		t.Errorf("a solved run has the fail reason %+v", got)
 	}
 }
 
