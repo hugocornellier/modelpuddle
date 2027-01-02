@@ -66,8 +66,17 @@ Standard output is exactly one line of JSON of at most 2,000 bytes; progress goe
 | `limit` | 3 | The time ran out first |
 | `busy` | 4 | Another edit job, or another Puddle, is using the local model. This comes back at once; try again later |
 | `partial` | 5 | The check passes, but `--verify` still fails after the repair round |
+| `bad_check` | 6 | The check cannot pass whatever the model writes, so the model was not started. `error` and `preflight` say why: correct the check and start again |
 
 - `check_before` is the check before the model started, `check_after` and `verify_after` are the runs on the final change. They are `null` when there was no such run. An `exit_code` of -1 means that the command was stopped at its time limit.
+- `preflight` is there when the check's run before the model started showed something other than an ordinary failure. `kind` names it, `reason` says it in one line and `output` has the first lines that the check printed. With the status `bad_check` it is why the job ended. With any other status it is a warning: the job went on, and the model was told the reason too. A job ends only when it is certain that no change to the code can help:
+  - `missing_program`: the check's first program, or pytest for `python -m pytest`, is not installed.
+  - `not_executable`: the check starts a file of the repository that may not be executed.
+  - `wrong_folder`: go, cargo, npm, pnpm, yarn, dart or flutter finds no project where the check runs, and a path, package or test that the check names is in a project further down. A brief that mentions the project file (such as `go.mod`) or asks to rearrange projects turns this into a warning.
+  - `other_folder`: the check starts with a `cd` into your own repository instead of the copy.
+  - `missing_folder`: the check starts with a `cd` into a folder outside the copy that does not exist.
+
+  A check that uses more of the shell than words, quotes and `&&` never ends a job. The same kinds can come as warnings when the proof is not complete. Four others are always warnings: `no_manifest` (no project file where the check runs), `missing_target` (a file, package, test target or script that the check names does not exist, and the model may be about to add it), `no_tests` (no test ran) and `already_passes` (the check passes before any change, so a pass at the end does not prove that the task is done; this can be right, for example when code is only rearranged).
 - `retried` and `repaired` say that the extra round was used, not that it helped.
 - `files` lists the changed files with the lines added and removed, read from the patch. `files_left_out` counts those that did not fit in the line. `patch` is missing when there is no change to offer. With `fail`, `partial` and `limit`, the patch is what the model had: read it as a start, not as a result.
 - `check_command_changed_files` is true when running the check changed tracked files. New files that the check wrote stay in the copy and are not in the patch, so run the check again after you apply it.

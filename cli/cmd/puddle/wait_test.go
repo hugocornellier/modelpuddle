@@ -321,6 +321,22 @@ func TestWorkWaitSeveralJobs(t *testing.T) {
 	}
 }
 
+// A check that cannot work ends the job before the model is asked, with an exit code of its own.
+func TestWorkWaitBadCheck(t *testing.T) {
+	home, dir := jobsHome(t), newAnswerRepo(t)
+	url := editEngine(t)
+	job := detach(t, home, dir, url, "--check", "puddle-no-such-tool")
+	waited := puddle(t, dir, "", "wait", job.ID)
+	front := puddle(t, dir, "Make it 42.", "work", "--brief", "-", "--check", "puddle-no-such-tool", "--ollama-url", url)
+	for name, r := range map[string]ran{"waited": waited, "in the foreground": front} {
+		f := r.fields(t)
+		preflight, _ := f["preflight"].(map[string]any)
+		if r.code != 6 || f["status"] != "bad_check" || preflight["kind"] != "missing_program" || preflight["reason"] == "" || f["local_tokens"] != 0.0 || f["check_after"] != nil {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+}
+
 func TestWorkWaitStop(t *testing.T) {
 	home, dir := jobsHome(t), newAnswerRepo(t)
 	g := newGate()

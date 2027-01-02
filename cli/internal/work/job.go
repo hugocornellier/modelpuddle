@@ -354,7 +354,19 @@ func (r *jobRun) run(ctx context.Context, root string) error {
 	r.res.CheckBefore = r.res.CheckAfter
 	r.logf("check before: %s", passText(before.ok, before.code))
 
-	passed, err := r.work(ctx, "Do the task. The tests were run once before you started. "+before.text(r.CheckLimit))
+	task := "Do the task. The tests were run once before you started. " + before.text(r.CheckLimit)
+	fault, end := r.preflight(before)
+	if r.res.Preflight = fault; fault != nil {
+		r.logf("preflight: %s: %s", fault.Kind, fault.Reason)
+		if end {
+			r.res.CheckAfter = nil // there is no change that it could have run on
+			r.res.Error = "the check cannot pass, so the model was not started: " + fault.Reason
+			return errBadCheck
+		}
+		task += "\nNote on this run: " + fault.Reason + "."
+	}
+
+	passed, err := r.work(ctx, task)
 	if err == nil && !passed && !r.stuck() && timeLeft(ctx) >= retryTime {
 		r.res.Retried = true
 		r.logf("retry: the check still fails")
@@ -964,6 +976,8 @@ func (r *jobRun) finish(ctx, limited context.Context, err error) {
 	switch {
 	case ctx.Err() != nil:
 		fail(errors.New("interrupted"))
+	case errors.Is(err, errBadCheck):
+		r.res.Status = StatusBadCheck
 	case limited.Err() != nil && !(r.passing() && r.verified()):
 		r.res.Status = StatusLimit
 	case err != nil && limited.Err() == nil:

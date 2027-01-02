@@ -66,7 +66,7 @@ func TestEditResultLineIsCapped(t *testing.T) {
 
 func TestEditExitCodes(t *testing.T) {
 	seen := map[int]string{}
-	for status, want := range map[string]int{StatusPass: 0, StatusFail: 1, StatusError: 2, StatusLimit: 3, StatusBusy: 4, StatusPartial: 5} {
+	for status, want := range map[string]int{StatusPass: 0, StatusFail: 1, StatusError: 2, StatusLimit: 3, StatusBusy: 4, StatusPartial: 5, StatusBadCheck: 6} {
 		if got := ExitCode(status); got != want || seen[got] != "" {
 			t.Errorf("%s: exit code %d, want %d", status, got, want)
 		}

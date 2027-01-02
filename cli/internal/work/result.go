@@ -15,6 +15,9 @@ const (
 	StatusLimit   = "limit"   // the time ran out first
 	StatusBusy    = "busy"    // another job is using the local model
 	StatusError   = "error"   // the job could not run or finish
+	// StatusBadCheck is a check that cannot pass whatever the model does, for example one that
+	// runs in the wrong folder; the model was not asked for anything.
+	StatusBadCheck = "bad_check"
 )
 
 // ExitCode is the exit code of puddle work --brief for a status.
@@ -30,6 +33,8 @@ func ExitCode(status string) int {
 		return 4
 	case StatusPartial:
 		return 5
+	case StatusBadCheck:
+		return 6
 	}
 	return 2
 }
@@ -103,17 +108,24 @@ type Result struct {
 	Seconds         int      `json:"seconds"`
 	LocalTokens     int      `json:"local_tokens"`
 	Log             string   `json:"log,omitempty"`
-	Error           string   `json:"error,omitempty"`
+	// Preflight says what is wrong or odd with the check itself, from its run before the model
+	// started; it is missing when that run was an ordinary failure.
+	Preflight *Preflight `json:"preflight,omitempty"`
+	Error     string     `json:"error,omitempty"`
 }
 
 // lineBytes is the most a result line takes, its line break included: an agent reads it.
 const lineBytes = 2000
 
 // Line is the result as one line of JSON, without a line break and small enough: long texts
-// are cut, then compactions, claims and files are left out, until it fits.
+// are cut, then compactions, the output of the preflight, claims and files are left out, until it fits.
 func (r Result) Line() string {
 	r.Files, r.Claims = append([]Change{}, r.Files...), append([]Claim(nil), r.Claims...)
 	r.Error, r.Model = cutText(r.Error, 400), cutText(r.Model, 200)
+	if r.Preflight != nil {
+		p := *r.Preflight
+		r.Preflight = &p
+	}
 	for {
 		line := r.json()
 		if len(line) < lineBytes {
@@ -122,6 +134,8 @@ func (r Result) Line() string {
 		switch n := len(r.Files); {
 		case len(r.Compactions) > 0:
 			r.Compactions, r.MoreCompactions = r.Compactions[1:], r.MoreCompactions+1
+		case r.Preflight != nil && r.Preflight.Output != "":
+			r.Preflight.Output = cutWhole(r.Preflight.Output, len(r.Preflight.Output)/2)
 		case len(r.Claims) > 0 && len(r.Claims[0].ModelSays) > 60:
 			for i := range r.Claims {
 				r.Claims[i].ModelSays = cutText(r.Claims[i].ModelSays, 60)
@@ -134,6 +148,8 @@ func (r Result) Line() string {
 			r.Log = ""
 		case len(r.Error) > 80:
 			r.Error = cutText(r.Error, 80)
+		case r.Preflight != nil && len(r.Preflight.Reason) > 80:
+			r.Preflight.Reason = cutText(r.Preflight.Reason, 80)
 		default:
 			return Result{Status: StatusError, Seconds: r.Seconds, LocalTokens: r.LocalTokens, Error: "the path of the patch is too long for the result; set PUDDLE_HOME to a shorter one"}.json()
 		}
