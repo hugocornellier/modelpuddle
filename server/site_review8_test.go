@@ -57,7 +57,7 @@ func TestAboutUploadsSeedsAndGlossary(t *testing.T) {
 		"fixed seeds: at least 3 runs per challenge (seeds 1, 2 and 3 by default)",
 		`<h2 id="uploads">Who runs the benchmark</h2>`,
 		"So far every run on the boards was run and uploaded by Hugo",
-		"<code>puddle bench --submit</code> uploads every run that finishes (solved, failed, cap hit or timed out)",
+		"<code>puddle bench --submit</code> uploads every run that finishes (solved, failed, cap hit, timed out or stuck repeating)",
 		"<code>puddle submit --bench</code>, so uploading only some runs is possible",
 		`<div id="tokens"><dt>Tokens in / out</dt>`,
 		`<div id="active-params"><dt>Active parameters</dt>`,
