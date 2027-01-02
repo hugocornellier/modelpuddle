@@ -31,10 +31,11 @@ func stoppedReplies(evs []map[string]any) []map[string]any {
 	return out
 }
 
-// A reply the engine stops because the model repeated one token ends the run as repeat_abort:
-// not solved even though the tests pass by then, with the tests, the time up to the stop and the
-// engine's message kept, no further request, and an upload allowed.
-func TestRepeatAbortEndsTheRunAsNotSolved(t *testing.T) {
+// A reply the engine stops because the model repeated one token ends the run as repeat_abort, with
+// the patch and the tests it had, the time up to the stop and the engine's message kept, no further
+// request, and an upload allowed. The server grades the patch. The local record calls only a run
+// that ended done solved, so here it does not, as after a time limit.
+func TestRepeatAbortEndsTheRun(t *testing.T) {
 	const wait = 300 * time.Millisecond
 	f := newFakeOllama(t, func(i int) string {
 		if i >= 4 {
@@ -142,8 +143,8 @@ func TestNoRepairRoundAfterARepeatAbort(t *testing.T) {
 	}
 }
 
-// A stop in the repair round ends attempt 2 the same way: the run is not solved and attempt 2 is
-// marked for upload.
+// A stop in the repair round ends attempt 2 the same way: attempt 2 is marked for upload, and the
+// server grades its patch.
 func TestRepeatAbortInTheRepairRound(t *testing.T) {
 	f := newFakeOllama(t, func(i int) string {
 		return []string{readCall, fixCall, testCall, stopReply, malformedStream("", repeatAbort)}[min(i, 5)-1]
