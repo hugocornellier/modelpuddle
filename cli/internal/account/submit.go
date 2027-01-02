@@ -130,7 +130,7 @@ func SubmitBench(ctx context.Context, server, runDir string) (Verdict, error) {
 
 // BenchEndReasons are the end reasons of benchmark runs that can be submitted; a run that
 // ended on an infrastructure error is not the model's result and is rerun instead.
-var BenchEndReasons = map[string]bool{"done": true, "cap_hit": true, "timeout": true}
+var BenchEndReasons = map[string]bool{"done": true, "cap_hit": true, "timeout": true, "repeat_abort": true}
 
 // SelectRun chooses an explicit local run ID, or the newest run when last is true.
 func SelectRun(home, runID string, last bool) (string, error) {

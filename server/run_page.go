@@ -116,6 +116,9 @@ func traceBlocks(b []byte, showReport bool) []traceBlock {
 				fullBlock = len(blocks)
 				blocks = append(blocks, traceBlock{Kind: "CONTEXT WINDOW FULL", Text: "The context window is full: the run ended here, and this reply's tool calls were not run", Test: true})
 			}
+			if string(v["repeat_abort"]) == "true" {
+				blocks = append(blocks, traceBlock{Kind: "REPLY STOPPED", Text: "The engine stopped this reply because the model repeated the same token more than 100 times in a row: the run ended here and counts as not solved", Test: true})
+			}
 		case "context.compact":
 			if field(v, "trigger") == "context_full" && fullBlock >= 0 {
 				blocks[fullBlock].Text = "The context window is full: this reply was dropped and its tool calls were not run"
@@ -431,8 +434,8 @@ const passedAtStop = "the patch it had when it stopped still passed every test"
 
 // endReasonShort and endReasonText say in words why a bench run ended (benchEndReasons).
 var (
-	endReasonShort = map[string]string{"done": "finished", "cap_hit": "cap hit", "timeout": "timed out"}
-	endReasonText  = map[string]string{"done": "the model stopped on its own", "cap_hit": "it reached a turn, request or token cap", "timeout": "it ran out of time"}
+	endReasonShort = map[string]string{"done": "finished", "cap_hit": "cap hit", "timeout": "timed out", endRepeatAbort: "stuck repeating"}
+	endReasonText  = map[string]string{"done": "the model stopped on its own", "cap_hit": "it reached a turn, request or token cap", "timeout": "it ran out of time", endRepeatAbort: "the engine stopped a reply that repeated the same token more than 100 times in a row"}
 )
 
 // orWords is v, or the words when v is empty.

@@ -22,8 +22,8 @@ import (
 // (passRateScore / 100): a run solved on the first try counts 1, a run solved only after the
 // repair round (harness 0.3.0 on) repairCredit, an unsolved run 0; on an older harness that is
 // the pass rate. Each challenge weighs the same, whatever its seed count. Only graded
-// runs count: passed or failed, which a benchmark run is only when it ended done, cap_hit or
-// timeout (benchEndReasons); a run that ended in an error is never uploaded, and one the grader
+// runs count: passed or failed, which a benchmark run is only when it ended done, cap_hit,
+// timeout or repeat_abort (benchEndReasons); a run that ended in an error is never uploaded, and one the grader
 // could not grade is not passed or failed. E is the efficiency, 0 to 1 (efficiency): the
 // weighted mean of the model's typical time, typical compute and peak memory, the values its
 // row shows, each placed on a log scale between fixed anchors. So efficiency moves a score by at

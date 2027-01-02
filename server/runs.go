@@ -151,7 +151,7 @@ func parseTrace(b []byte, challengeID, patchHash string) (score, error) {
 
 // parseTraceTrack parses a trace for the freestyle track (bench false: the run must end with
 // done, exactly as before benchmarks) or the benchmark track (bench true: run.start must say
-// bench: true, and done, cap_hit and timeout are all accepted end reasons).
+// bench: true, and done, cap_hit, timeout and repeat_abort are all accepted end reasons).
 func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score, error) {
 	if !utf8.Valid(b) || len(b) == 0 {
 		return score{}, errors.New("trace must be UTF-8 JSON Lines")
@@ -239,7 +239,7 @@ func parseTraceTrack(b []byte, challengeID, patchHash string, bench bool) (score
 				return score{}, errors.New("invalid run.end or patch hash")
 			}
 			if bench && !benchEndReasons[result.EndReason] {
-				return score{}, fmt.Errorf("bench run end reason %q is not done, cap_hit or timeout", result.EndReason)
+				return score{}, fmt.Errorf("bench run end reason %q is not done, cap_hit, timeout or repeat_abort", result.EndReason)
 			}
 			if bench {
 				var e error

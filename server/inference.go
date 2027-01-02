@@ -41,11 +41,12 @@ func addDuration(sum, n int64) (int64, error) {
 // every counted reply has them, else the wall-clock latencies. A reply that ended without counts
 // (its tool call was cut off or unreadable) has no durations; newer CLIs send the time it took as
 // inference_wall_ms and count it in run.end's totals.inference_ms, so it is added here too. It is
-// the reply's latency_ms and nothing else, and a reply without it adds nothing, as before.
+// the reply's latency_ms and nothing else, and a reply without it adds nothing, as before. The
+// reply that ended a repeat_abort run carries it too, and may be the run's only reply.
 func timingFromTrace(trace []byte) (inferenceTiming, error) {
 	measured, wall := int64(0), int64(0)
 	counted, latencies := 0, 0
-	allMeasured := true
+	allMeasured, aborted := true, false
 	for _, line := range bytes.Split(trace, []byte("\n")) {
 		if len(line) == 0 {
 			continue
@@ -84,6 +85,7 @@ func timingFromTrace(trace []byte) (inferenceTiming, error) {
 			return inferenceTiming{}, err
 		}
 		if !hasIn || !hasOut {
+			aborted = aborted || hasElapsed && string(v["repeat_abort"]) == "true"
 			// elapsed is 0 when the reply has no inference_wall_ms.
 			if measured, err = addDuration(measured, elapsed); err != nil {
 				return inferenceTiming{}, err
@@ -112,7 +114,7 @@ func timingFromTrace(trace []byte) (inferenceTiming, error) {
 			return inferenceTiming{}, err
 		}
 	}
-	if counted > 0 && allMeasured {
+	if (counted > 0 || aborted) && allMeasured {
 		return inferenceTiming{sql.NullInt64{Int64: measured, Valid: true}, sql.NullString{String: "measured", Valid: true}}, nil
 	}
 	if latencies > 0 {
