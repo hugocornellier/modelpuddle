@@ -243,6 +243,13 @@ func engineMessage(err error) (msg string, streamed, ok bool) {
 	return err.Error(), true, true
 }
 
+// RepeatAborted says the engine stopped a reply because the same token came too many times in a
+// row ("prediction aborted, token repeat limit reached"). The reply is lost.
+func RepeatAborted(err error) bool {
+	msg, _, ok := engineMessage(err)
+	return ok && strings.Contains(msg, "token repeat limit reached")
+}
+
 // PromptTooLong says the engine refused a request because the prompt alone does not fit the
 // context window. With shift:false Ollama answers HTTP 400 "the prompt is longer than the
 // context length currently available to the model; ..." (llm/llama_server.go, v0.40.18, v0.40.21

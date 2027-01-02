@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,10 @@ import (
 //     whole thinking, and the compaction right after such a reply waits while there is room.
 //   - The reminder to write a first version, or to run the tests, is given again: it went with
 //     the tool result it was attached to.
+//   - The record ends with what is finished: the edits that are in the files and the tests that
+//     passed in the last run, so that the model does not do them again.
+//   - The threshold can be set (CompactAt), and with FitReply a reply that needs more than the room
+//     left is dropped and asked for again after a compaction.
 //   - A job has no limit on its compactions.
 
 // The numbers of an edit job's compaction. Percentages are of the window.
@@ -57,6 +62,12 @@ const (
 	longReply     = 4000 // tokens that make a reply long
 	longReplyEnd  = 4000 // the bytes of it that are carried over, and of any thinking that stays
 	longReplyRoom = 8192 // tokens that must be free for the compaction after it to wait
+
+	compactGap = 15 // percent between the threshold and the most that files given again fill
+
+	finishedFiles = 20   // files named as finished
+	finishedTests = 30   // tests named as finished
+	finishedBytes = 1500 // and the most bytes of their names
 )
 
 // summaryPrompt asks for the summary. What the message after the compaction says anyway is
@@ -64,8 +75,14 @@ const (
 // 400 words, two held the model's next tool call instead and two reached the limit.
 const summaryPrompt = "The conversation is close to filling the context window, so its older part will be replaced by your summary, and you will go on from that summary. Write at most 400 words. Do not repeat the task and do not copy code: you get the task, the list of the files you changed, the files you need most, and the last test output again. Write the most important first, with exact names and values:\n1. What to do next, and how.\n2. What you found out: files, functions, causes, decisions.\n3. Which parts of the change are written, and which are still missing.\n4. What you tried that did not work.\nAnswer now with the summary as plain text and nothing else. Do not plan or think further first. Do not call a tool: a reply with a tool call is thrown away."
 
-// jobCompaction is the benchmark's compaction rules with an edit job's numbers.
-func jobCompaction(rules harness.CompactionRules) *harness.CompactionRules {
+// jobCompaction is the benchmark's compaction rules with an edit job's numbers. at is the job's
+// threshold, 0 for the benchmark's. With a lower one the files given again fill less of the
+// window, or the conversation would be over the threshold right after a compaction.
+func jobCompaction(rules harness.CompactionRules, at int) *harness.CompactionRules {
+	if at > 0 {
+		rules.ThresholdPercent = at
+		rules.RefreshCeilingPercent = min(rules.RefreshCeilingPercent, at-compactGap)
+	}
 	rules.TargetPercent = restartTarget
 	rules.SummaryPrompt, rules.SummaryReplyCap = summaryPrompt, summaryReply
 	return &rules
@@ -258,6 +275,7 @@ func (r *jobRun) compact(ctx context.Context, trigger string, before, base int) 
 		changed = changed || stubbed+thinking > 0
 	}
 	r.win.compacted = true
+	r.same = sameCall{}
 	if !changed {
 		return false, nil
 	}
@@ -292,9 +310,14 @@ func (r *jobRun) compact(ctx context.Context, trigger string, before, base int) 
 	s.Compactions = append(s.Compactions, record)
 	r.res.Compactions = append(r.res.Compactions, [4]int{before, est, len(given.files), len(given.leftOut)})
 	// The estimate stands in for the next reply's counts, at the same rate.
-	s.Context = &compaction.Counts{Prompt: est, Bytes: max(1, int(float64(est)/rate)), ReplyAt: len(s.Messages)}
+	s.Context = estimated(est, rate, len(s.Messages))
 	r.logf("compaction (%s): from about %d to %d tokens; given again: %s", step, before, est, given.line)
 	return true, nil
+}
+
+// estimated stands in for a reply's counts: est tokens at this rate for the first n messages.
+func estimated(est int, rate float64, n int) *compaction.Counts {
+	return &compaction.Counts{Prompt: est, Bytes: max(1, int(float64(est)/rate)), ReplyAt: n}
 }
 
 // summarize asks the model for a summary of the conversation between the first message and
@@ -480,11 +503,12 @@ type givenAgain struct {
 func (r *jobRun) record(ctx context.Context) string {
 	m := &r.memory
 	files := "You have not changed any file yet."
+	var written, deleted []string
 	if edited := latest(m.edited); len(edited) > 0 {
 		var list []string
 		for _, p := range edited {
 			if m.deleted[p] {
-				list = append(list, p+" (deleted)")
+				list, deleted = append(list, p+" (deleted)"), append(deleted, p)
 				continue
 			}
 			before, _ := git(ctx, r.w.dir, r.w.env, nil, "cat-file", "blob", r.w.tree+":"+p) // a new file has none
@@ -495,6 +519,7 @@ func (r *jobRun) record(ctx context.Context) string {
 			case string(before) == string(after):
 				list = append(list, p+" (the same as at the start again)")
 			default:
+				written = append(written, p)
 				now := strings.Split(strings.TrimSuffix(string(after), "\n"), "\n")
 				list = append(list, fmt.Sprintf("%s (%s now, %d new or changed)", p, plural(len(now), "line"), newLines(strings.Split(string(before), "\n"), now)))
 			}
@@ -514,7 +539,79 @@ func (r *jobRun) record(ctx context.Context) string {
 	default:
 		tests += "."
 	}
-	return "This is the harness's own record. It is exact: where your summary or memory says something else, the record is right.\n" + files + "\n" + tests
+	return "This is the harness's own record. It is exact: where your summary or memory says something else, the record is right.\n" + files + "\n" + tests + r.finished(written, deleted)
+}
+
+// finished names what is done already, from the files and the last run of the check alone: a
+// model that lost its older messages wrote the same code and looked at the same tests again.
+// Tests that passed before the model changed anything are not work of its own.
+func (r *jobRun) finished(written, deleted []string) string {
+	var done []string
+	if len(written) > 0 {
+		done = append(done, "- These edits are in the files: "+listed(written, finishedFiles)+". Do not make them again. Change only what is still missing or wrong.")
+	}
+	if len(deleted) > 0 {
+		done = append(done, "- Deleted: "+listed(deleted, finishedFiles)+".")
+	}
+	if r.onEdit {
+		when := ""
+		if r.edited {
+			when = " (you changed files after that run)"
+		}
+		passed := passedTests(r.last.output)
+		switch {
+		case len(passed) > 0:
+			done = append(done, "- Passed in the last run of the tests"+when+": "+listed(passed, finishedTests)+".")
+		case r.last.ok:
+			done = append(done, "- The last run of the tests passed"+when+".")
+		}
+	}
+	if len(done) == 0 {
+		return ""
+	}
+	return "\n\nFinished, do not redo (seen by the harness, not taken from your summary):\n" + strings.Join(done, "\n")
+}
+
+// listed joins names, at most n of them and about finishedBytes, and counts the rest.
+func listed(names []string, n int) string {
+	size, shown := 0, 0
+	for _, name := range names[:min(n, len(names))] {
+		if size += len(name) + 2; size > finishedBytes && shown > 0 {
+			break
+		}
+		shown++
+	}
+	text := strings.Join(names[:shown], ", ")
+	if left := len(names) - shown; left > 0 {
+		text += fmt.Sprintf(" and %d more", left)
+	}
+	return text
+}
+
+// passedTest matches the line of a test that passed, as cargo test and unittest, go test -v,
+// pytest -v, TAP, and the usual JavaScript reporters print it.
+var passedTest = regexp.MustCompile(`^\s*(?:test (.+?) \.\.\. ok|(\S+ \(\S+\)) \.\.\. ok|--- PASS: (\S+)(?: \(.*\))?|(\S+::.+?) PASSED(?:\s+\[.*\])?|ok \d+ - (.+?)|[✓✔] (.+?)(?: \([\d.]+ ?m?s\))?)\s*$`)
+
+// failedLine matches a line that tells of a failure.
+var failedLine = regexp.MustCompile(`FAIL|^\s*not ok |[✕✖✗×]`)
+
+// passedTests are the names of the tests that passed by the output of a run. A name that is
+// also in a line about a failure is left out, and so is a test that was skipped.
+func passedTests(output string) []string {
+	var names, failed []string
+	for _, line := range strings.Split(output, "\n") {
+		if failedLine.MatchString(line) {
+			failed = append(failed, line)
+		} else if m := passedTest.FindStringSubmatch(line); m != nil {
+			name := strings.Join(m[1:], "") // one of them matched
+			if !strings.Contains(name, "# SKIP") && !strings.Contains(name, "# TODO") && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return slices.DeleteFunc(names, func(name string) bool {
+		return slices.ContainsFunc(failed, func(line string) bool { return strings.Contains(line, name) })
+	})
 }
 
 // giveAgain adds the message that follows a compaction and stubs the results it makes

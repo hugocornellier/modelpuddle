@@ -89,6 +89,11 @@ type Result struct {
 	SummariesPartlyKept int `json:"summaries_partly_kept"`
 	SummarySeconds      int `json:"summary_seconds"`
 	FirstReplyStops     int `json:"first_reply_stops"` // replies stopped by FirstReplyTokens
+	FitReplyStops       int `json:"fit_reply_stops"`   // replies asked for again after a compaction (FitReply)
+	// Replies that the engine stopped because they repeated themselves and that were asked for
+	// again, and how often the model was told that it makes the same call over and over.
+	RepeatRecoveries int `json:"repeat_recoveries"`
+	RepeatReminders  int `json:"repeat_reminders"`
 	// Compactions has four numbers for each: the tokens before and after, which are estimates,
 	// the files given again and the files left out.
 	Compactions     [][4]int `json:"compactions"`

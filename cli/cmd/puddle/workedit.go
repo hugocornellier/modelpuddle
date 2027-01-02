@@ -23,7 +23,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
 // workEditFlags are the flags that make puddle work an edit job instead of a chat.
-var workEditFlags = []string{"--brief", "--check", "--check-limit", "--claims", "--detach", "--draft-requests", "--draft-tokens", "--files", "--first-reply-tokens", "--fit", "--hide", "--keep", "--limit", "--no-claims", "--no-summary", "--protect", "--queue", "--stale-requests", "--steps", "--verify"}
+var workEditFlags = []string{"--brief", "--check", "--check-limit", "--claims", "--compact-at", "--detach", "--draft-requests", "--draft-tokens", "--files", "--first-reply-tokens", "--fit", "--fit-reply", "--hide", "--keep", "--limit", "--no-claims", "--no-summary", "--protect", "--queue", "--stale-requests", "--steps", "--verify"}
 
 func isWorkEdit(args []string) bool {
 	return len(args) > 1 && args[0] == "work" && slices.ContainsFunc(args[1:], func(arg string) bool {
@@ -51,8 +51,8 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 	texts := map[string]*string{"--brief": &o.brief, "--check": &o.job.Check, "--verify": &o.job.Verify, "--model": &o.model, "--ollama-url": &o.ollamaURL, "--steps": &o.job.Steps}
 	lists := map[string]*[]string{"--files": &o.job.Files, "--protect": &o.job.Protect, "--hide": &o.job.Hide}
 	limits := map[string]*time.Duration{"--limit": &o.job.Limit, "--check-limit": &o.job.CheckLimit}
-	counts := map[string]*int{"--draft-requests": &o.job.DraftRequests, "--draft-tokens": &o.job.DraftTokens, "--stale-requests": &o.job.StaleRequests, "--first-reply-tokens": &o.job.FirstReplyTokens}
-	switches := map[string]*bool{"--keep": &o.job.Keep, "--claims": &o.job.Claims, "--no-claims": &o.noClaims, "--no-summary": &o.job.NoSummary, "--fit": &o.fit, "--detach": &o.start, "--queue": &o.job.Queue, "--detached": &o.detached, "--help": &o.help, "-h": &o.help}
+	counts := map[string]*int{"--draft-requests": &o.job.DraftRequests, "--draft-tokens": &o.job.DraftTokens, "--stale-requests": &o.job.StaleRequests, "--first-reply-tokens": &o.job.FirstReplyTokens, "--compact-at": &o.job.CompactAt}
+	switches := map[string]*bool{"--keep": &o.job.Keep, "--claims": &o.job.Claims, "--no-claims": &o.noClaims, "--no-summary": &o.job.NoSummary, "--fit-reply": &o.job.FitReply, "--fit": &o.fit, "--detach": &o.start, "--queue": &o.job.Queue, "--detached": &o.detached, "--help": &o.help, "-h": &o.help}
 	for i := 0; i < len(args); i++ {
 		name, value, inline := strings.Cut(args[i], "=")
 		if on := switches[name]; on != nil && !inline {
@@ -95,6 +95,9 @@ func parseWorkEdit(args []string) (workEditOptions, error) {
 	}
 	if s := o.job.Steps; s != "" && s != work.StepsSmall && s != work.StepsOff {
 		return o, fmt.Errorf("--steps is %s or %s", work.StepsSmall, work.StepsOff)
+	}
+	if err := work.CheckCompactAt(o.job.CompactAt); err != nil {
+		return o, err
 	}
 	if o.job.Queue && !o.start {
 		return o, errors.New("--queue needs --detach")

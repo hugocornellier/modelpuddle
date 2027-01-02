@@ -104,7 +104,7 @@ func usage() string {
 		"  puddle work --brief <file or -> --check \"<command>\" [--protect <path or glob>] [--verify \"<command>\"] [--hide <path or glob>]\n" +
 		"               [--files <path>] [--model <name>] [--limit <20m>] [--check-limit <5m>] [--keep] [--ollama-url <url>]\n" +
 		"               [--draft-requests <30>] [--draft-tokens <30000>] [--stale-requests <3>] [--first-reply-tokens <n>]\n" +
-		"               [--steps <small|off>] [--claims] [--no-summary]  (one coding task without a screen: a local model works in a copy of this repository\n" +
+		"               [--steps <small|off>] [--claims] [--no-summary] [--compact-at <50 to 85>] [--fit-reply]  (one coding task without a screen: a local model works in a copy of this repository\n" +
 		"               until the check passes; prints one line of JSON with the path of a patch; the repository itself is not changed)\n" +
 		waitUsage +
 		"  puddle work --fit [--model <name>] [--ollama-url <url>]  (one line of JSON: the local model that would do it and the hardest work to give it)\n" +

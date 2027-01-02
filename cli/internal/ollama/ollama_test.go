@@ -431,6 +431,20 @@ func TestToolCallCut(t *testing.T) {
 	}
 }
 
+func TestRepeatAborted(t *testing.T) {
+	const msg = "prediction aborted, token repeat limit reached"
+	for err, want := range map[error]bool{
+		errors.New(msg): true,
+		api.StatusError{StatusCode: 500, ErrorMessage: msg}: true,
+		errors.New("model runner has unexpectedly stopped"): false,
+		nil: false,
+	} {
+		if got := RepeatAborted(err); got != want {
+			t.Errorf("%v: %v", err, got)
+		}
+	}
+}
+
 // A call cut off by the reply cap, or one these parsers cannot read, is the model's malformed
 // call, as a stream's last line or as an error status; only the parser's whole message counts,
 // never a crashed or overloaded engine.
