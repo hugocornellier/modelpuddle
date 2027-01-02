@@ -76,6 +76,7 @@ type window struct {
 	s         *Session
 	hooks     Hooks
 	compacted bool
+	tools     int // the size of the tools a request sends when they are not work mode's own
 }
 
 func (w *window) numCtx() int { return w.client.Config.NumCtx }
@@ -88,7 +89,13 @@ func (w *window) counts() compaction.Counts {
 }
 
 // now estimates the conversation's size in tokens as the next request would send it.
-func (w *window) now() int { return w.counts().Now(w.s.Messages, toolsBytes()) }
+func (w *window) now() int {
+	size := w.tools
+	if size == 0 {
+		size = toolsBytes()
+	}
+	return w.counts().Now(w.s.Messages, size)
+}
 
 // counted records a reply's counts; appended says whether the reply was added to the
 // conversation (a reply that filled the window is dropped). sent is the bytes its request

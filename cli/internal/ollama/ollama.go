@@ -243,6 +243,13 @@ func engineMessage(err error) (msg string, streamed, ok bool) {
 	return err.Error(), true, true
 }
 
+// RepeatAborted says the engine stopped a reply because the same token came too many times in a
+// row ("prediction aborted, token repeat limit reached"). The reply is lost.
+func RepeatAborted(err error) bool {
+	msg, _, ok := engineMessage(err)
+	return ok && strings.Contains(msg, "token repeat limit reached")
+}
+
 // PromptTooLong says the engine refused a request because the prompt alone does not fit the
 // context window. With shift:false Ollama answers HTTP 400 "the prompt is longer than the
 // context length currently available to the model; ..." (llm/llama_server.go, v0.40.18, v0.40.21
@@ -477,6 +484,13 @@ func (c *Client) Request(messages []api.Message) (*api.ChatRequest, string, erro
 // run's sampler, window and thinking, no tools, and its own reply cap.
 func (c *Client) SummaryRequest(messages []api.Message, replyCap int) (*api.ChatRequest, string, error) {
 	return c.request(messages, nil, replyCap)
+}
+
+// RequestWithCap is Request with a reply cap of its own. Its prompt starts like the one before
+// it, so the engine reads only what is new. The engine puts the tools at the front of the
+// prompt, so a request without them, as SummaryRequest is, has to be read from the start.
+func (c *Client) RequestWithCap(messages []api.Message, replyCap int) (*api.ChatRequest, string, error) {
+	return c.request(messages, c.Config.Tools, replyCap)
 }
 
 func (c *Client) request(messages []api.Message, tools api.Tools, replyCap int) (*api.ChatRequest, string, error) {

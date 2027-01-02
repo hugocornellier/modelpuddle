@@ -29,6 +29,122 @@ Press `w` on the home screen, or run `puddle work`, to open the same full-screen
 
 Work mode can use the web with any model that supports tools, with no account or setup. `web_search` returns titles, URLs and short snippets. `web_fetch` reads one page and answers a question about it: Puddle downloads the page on your computer (public addresses only, at most 10 MB, cached for 15 minutes), converts it to markdown, and the selected model reads it in a separate request, so only its answer enters the conversation. Redirects to another site are reported back instead of followed. Searches run without asking. Before reading a new site, Puddle shows the full URL and asks: `y` allows it once and `a` always allows that site. Common documentation sites are read without asking. Choices are saved in `PUDDLE_HOME/work/web.json`. Search uses DuckDuckGo, which needs no account. If your own Ollama is signed in to an Ollama account, or you save an Ollama API key with `puddle setup --search-key` (macOS Keychain) or set `OLLAMA_API_KEY`, Puddle uses Ollama's web search instead and falls back to DuckDuckGo if it fails. Search queries go to DuckDuckGo or ollama.com. Challenges never get web access.
 
+### Edit jobs: `puddle work --brief`
+
+`puddle work --brief <file or -> --check "<command>"` gives one coding task to a local model, without a screen. It is meant to be called by a stronger agent or a script: the caller writes the task (the brief) and the tests that say when it is done, and the local model finds the code, changes it and runs those tests until they pass. Run it in the top folder of a git repository.
+
+```
+puddle work --brief task.md --check "go test ./internal/parse" --protect "internal/parse/*_test.go"
+```
+
+- **Your files are never changed.** The model works in a copy of the repository under `PUDDLE_HOME/work/edit/<id>/`, with your uncommitted changes, dependencies and build output. The copy is a copy-on-write clone where the disk supports it (APFS on a Mac, Btrfs or XFS on Linux) and a plain copy otherwise. The result is a patch file in that folder, new and deleted files included, for you to read and apply with `git apply <patch>`. The copy is removed afterwards unless you pass `--keep`.
+- **The check** runs with `sh -c` in the copy, once before the model starts and then whenever the model runs the tests. One run may take 5 minutes (`--check-limit`). Tracked files that the check itself changes are put back and are not in the patch.
+- **Protect the tests.** `--protect <path or glob>` (repeatable; `*` stays within one folder, `**` crosses folders, and a folder covers everything in it) names files the model can read but not change, create or delete. **Protect every test file the check uses, and the settings of the test runner**: otherwise a model can make the check pass by changing the test. Nothing is protected by default, because Puddle cannot know which files the check uses; `"protected": 0` in the result says so. The finished patch is checked again: one that touches a protected file gives the status `error` and is not offered. A pattern that matches no file is an error.
+- **Hold tests back.** `--verify "<command>"` is a second check that the model never sees and cannot run. It runs in the copy after the model has stopped with the check passing. If it fails, the model gets one repair round in the same conversation, as in the benchmark: it reads the end of what failed (at most 2 KB), fixes the code, and the command runs once more. `--hide <path or glob>` (repeatable, same patterns) names the files only that command may see: they are kept out of the copy except while it runs, so the model cannot list, read or search them, and they are never in the patch. Hidden files need no `--protect`. Committed hidden files are still in the copy's git history, where a command that the check runs could find them.
+- **The time limit** for the whole job is 20 minutes (`--limit`). A model that stops while the check fails is told to go on, as in the benchmark, and gets one more round with the failing output when there is time. The job ends as soon as the check, which failed before, passes on the model's change.
+- **Reminders.** A model that only reads and plans is told to write a first version: after 30 requests (`--draft-requests`) or 30,000 tokens written (`--draft-tokens`) since the start or its last change, and again after as many more. A first version is 10 new lines of code (comments, imports and blank lines do not count), or a smaller change that the check has run on. Once said, it is also repeated after each compaction until there is a first version or, later, the next change. A model that changed code and then makes 3 requests (`--stale-requests`) without running the check is told once that its last result is out of date, and again after a compaction. No reminder is given while the check passes, and none holds up the end of the job. 0 turns one off. A model that makes the same call with the same arguments 3, 5 and 8 times in a row is told so in the result of that call, whether the call worked or not. No call is refused for it.
+- **A reply that repeats itself.** Ollama stops a reply when the same token comes too many times in a row. Puddle then drops that reply, tells the model so, and asks for one small next step. When the next reply is stopped too, it removes the thinking of all earlier replies from the conversation (the tool calls and results stay) and asks once more. A third one in a row ends the job with the status `error`. Only engine versions that report the stop as an error can be helped this way.
+- **A long conversation** that nears the context window is compacted: the model writes a summary of at most 400 words before anything is dropped, and then gets the task, Puddle's own record (the files it changed with their lines, and how often the check ran and how it ended, which outranks the summary, and after it what is finished: the edits that are in the files and the tests that the last run showed as passed), the current contents of the files it most likely needs and the last output of the check again. Files come back in this order, as far as they fit: those it changed, the visible tests (the files the check command names, and test files its output names), those the brief or `--files` names (protected ones after the others), those the check's output names, and then those it read most. The rest are named. A test file that is too large comes back shortened: its start and the places where tests fail. When the model wrote a reply of 4,000 tokens or more and has not changed a file since, the end of that reply is carried over, and the compaction right after it waits while 8,192 tokens are free. A summary that was cut at its limit is used up to its last full line.
+- **Six settings are off by default.** `--first-reply-tokens <n>` stops a reply at n tokens as long as there is no first version, and tells the model to write one. `--steps small` tells the model at the start to keep each reply under about 4,000 tokens (or under n, when that is lower), to write a skeleton first and to fill it in with small edits. `--claims` asks at the end for the list of `claims` below, which takes about a minute. `--no-summary` compacts without asking for a summary. `--compact-at <50 to 85>` compacts when the conversation reaches that percentage of the context window instead of 80. `--fit-reply` lowers the limit of each reply to the room that is left in the window, less 1,024 tokens; a reply that reaches the lower limit is dropped, the conversation is compacted and the model is asked again. Without it a reply may run until the window is full, and is then handled in the same way.
+- **The tools**: list files, search, read, edit, create, delete, and run the check. There is no shell and no web access. The system prompt names the local model, in the words of the chat mode. A new file is an edit with an empty old text; git-ignored paths, links and nested repositories are refused.
+- `--files <path>` (repeatable) names files for the model to start with. `--model` and `--ollama-url` work as they do for `puddle play`.
+- The model sees the files git would add: not `.git`, git-ignored files or symbolic links. A long list is cut, and the model is told how to see more.
+
+**There is no sandbox.** The check command runs code that the local model edited, as you, on your computer. It starts in the copy, but nothing stops that code from reaching your other files or the network. Use it only where you would run the model's code yourself.
+
+Standard output is exactly one line of JSON of at most 2,000 bytes; progress goes to standard error and to `log.txt` next to the patch. For example:
+
+```
+{"status":"pass","check_before":{"pass":false,"exit_code":1},"check_after":{"pass":true,"exit_code":0},"verify_after":null,"repaired":false,"retried":false,"files":[{"path":"internal/parse/parse.go","added":6,"removed":2}],"patch":"/home/me/.puddle/work/edit/20270104T101500-1a2b3c4d/change.patch","protected":4,"check_command_changed_files":false,"draft_nudges":0,"stale_reminders":0,"first_version_at":9,"stopped_reply":null,"largest_reply":3120,"long_replies":0,"draft_carried":0,"stale_carried":0,"tests_shortened":0,"conclusions_carried":0,"compactions_held":0,"summaries_cut":0,"summaries_partly_kept":0,"summary_seconds":0,"first_reply_stops":0,"fit_reply_stops":0,"repeat_recoveries":0,"repeat_reminders":0,"compactions":[],"model":"qwen4:35b-a3b","seconds":214,"local_tokens":48211,"log":"/home/me/.puddle/work/edit/20270104T101500-1a2b3c4d/log.txt"}
+```
+
+| `status` | Exit code | Meaning |
+|---|---|---|
+| `pass` | 0 | The check passes on the change, and so does `--verify` when it is given |
+| `fail` | 1 | The check still fails, or the model changed nothing |
+| `error` | 2 | The job could not run, or its patch is not offered; `error` says why |
+| `limit` | 3 | The time ran out first |
+| `busy` | 4 | Another edit job, or another Puddle, is using the local model. This comes back at once; try again later |
+| `partial` | 5 | The check passes, but `--verify` still fails after the repair round |
+
+- `check_before` is the check before the model started, `check_after` and `verify_after` are the runs on the final change. They are `null` when there was no such run. An `exit_code` of -1 means that the command was stopped at its time limit.
+- `retried` and `repaired` say that the extra round was used, not that it helped.
+- `files` lists the changed files with the lines added and removed, read from the patch. `files_left_out` counts those that did not fit in the line. `patch` is missing when there is no change to offer. With `fail`, `partial` and `limit`, the patch is what the model had: read it as a start, not as a result.
+- `check_command_changed_files` is true when running the check changed tracked files. New files that the check wrote stay in the copy and are not in the patch, so run the check again after you apply it.
+- `claims` is there with `--claims` when the brief has numbered lines (`1.` or `1)`): for each, the model's own words on what it did. **They are claims. Nothing has verified them.**
+- `draft_nudges` and `stale_reminders` count the two reminders. `draft_carried` and `stale_carried` count the compactions after which each was repeated. `first_version_at` is the number of the model request that gave a first version, 0 when there is none.
+- `largest_reply` is the tokens of the longest reply, thinking included, and `long_replies` counts those over 4,000. Summaries and a reply the time limit stopped are not in them.
+- `compactions` has four numbers for each compaction: the tokens before and after it (estimates), the files given again and the files left out. `tests_shortened` counts the test files that came back shortened. `compactions_left_out` counts the oldest ones that did not fit in the line. The names of the files are in `conversation.json` next to the log.
+- `conclusions_carried` counts the compactions that carried over the end of a long reply, and `compactions_held` the long replies after which a compaction waited.
+- `summaries_cut` counts the summaries that reached their limit, `summaries_partly_kept` those of them that were still used, and `summary_seconds` is the time all summaries took. `first_reply_stops` counts the replies that `--first-reply-tokens` stopped, and `fit_reply_stops` those that `--fit-reply` stopped and that were asked for again.
+- `repeat_recoveries` counts the replies that the engine stopped because they repeated themselves and that were asked for again, and `repeat_reminders` how often the model was told that it makes the same call over and over.
+- `stopped_reply` is the reply that the time limit stopped, `{"tokens":5120,"seconds":362}`, or `null`. Its tokens are counted from the stream, so they are an estimate, and they are not in `local_tokens`. The text so far is in `conversation.json` next to the log.
+- `local_tokens` counts what the local model read and wrote, each prompt token once.
+
+`puddle work --fit` prints one line about the model an edit job would use here: `--model`, else your saved model, else the installed one that did best on the public board.
+
+```
+{"model":"gemma4:26b","level":"easy","tested":true,"easy":[31,33],"medium":[2,3],"board_date":"2026-12-31"}
+```
+
+`level` is the hardest work to give it: `none`, `easy` or `medium`. A model gets a level when it solved at least 85% of that level's runs on the public board on the first try, hidden tests included (`easy` and `medium` are runs solved and runs made). A model that the board does not have gets `none` and `"tested": false`. The results are a copy bundled with this version of Puddle (`internal/work/routing.json`). **`medium` rests on three runs of one challenge so far**: treat it as a hint. The exit code is 0 when there is a model, 4 when Puddle's own engine is in use, and 2 when there is no model or no engine.
+
+#### Starting a job and waiting for it: `--detach` and `puddle wait`
+
+A job takes minutes. An agent that starts it in the foreground and keeps looking at its output pays one turn for each look. **Waiting costs the calling agent one turn per call: use one long wait, not many short ones.**
+
+```
+puddle work --detach --brief task.md --check "go test ./internal/parse"
+puddle wait --timeout 30
+```
+
+`puddle work --detach`, with any of the flags above, starts the job as a process of its own and returns within about a second:
+
+```
+{"job":"20270104T101500-1a2b3c4d","status":"started","log":"/home/me/.puddle/work/edit/20270104T101500-1a2b3c4d/log.txt"}
+```
+
+When the job cannot start, for example because an argument is wrong or another job runs, the line and the exit code are those of a job in the foreground, and nothing is started. What only shows later, such as a model that is not installed, is the job's result.
+
+`puddle wait [<job> ...] [--timeout <minutes>]` prints nothing until the job has ended. Then it prints the job's result line and exits with the job's exit code, both as in the table above. Without a job it takes the newest one that was started from the current repository. Without `--timeout` it waits as long as the job runs; `--timeout 0` looks once. When the time has passed and the job still runs, the exit code is 3 and the line says how far the job is:
+
+```
+{"job":"20270104T101500-1a2b3c4d","status":"running","minutes":10,"files_changed":2,"checks_run":4,"last_check":"fail","limit_minutes":20}
+```
+
+- **Exit code 3 has two meanings**: a job that ran out of time (`"status":"limit"`) and one that still runs (`"status":"running"`). Read `status`.
+- `files_changed` counts the files the model has changed so far. `checks_run` and `last_check` include the check before the model started.
+- With several jobs, it waits until all have ended or the time has passed and prints one line for each, in the order given. The exit code is 3 when one still runs, else that of the first job that did not pass, else 0.
+- `puddle wait --stop [<job> ...]` ends the job as Ctrl+C does in the foreground, and prints its result: `"status":"error","error":"interrupted"`, with the patch so far. A job that has already ended is left as it is.
+- Stopping or killing `puddle wait` does not stop the job (the exit code is 130 after Ctrl+C). Any number of them can wait for the same job, and one that comes after the end prints the same line again.
+- A job whose process was killed gives `"status":"error"` with the reason. A wait never hangs on it.
+- An unknown job, or a wrong argument, gives one line on standard error and exit code 2. Only jobs started with `--detach` can be waited for.
+- The job has its own session and does not end with the shell, the terminal or the process group that started it. A container or a sandbox that kills every process in it when the command ends also ends the job.
+
+##### Several pieces at once: `--queue`
+
+One job runs at a time (see below), and a second `--detach` is refused with `"status":"busy"`. With `--queue` it waits for its turn instead, so several pieces can be handed over in one go:
+
+```
+a=$(puddle work --detach --queue --brief a.md --check "go test ./a" | sed 's/.*"job":"\([^"]*\)".*/\1/')
+b=$(puddle work --detach --queue --brief b.md --check "go test ./b" | sed 's/.*"job":"\([^"]*\)".*/\1/')
+puddle wait "$a" "$b"
+```
+
+When no other job runs, it starts at once and prints the line above. Otherwise it prints this one, also with exit code 0; `position` 1 is the next job to start:
+
+```
+{"job":"20270104T101502-5e6f7a8b","status":"queued","position":1,"log":"/home/me/.puddle/work/edit/20270104T101502-5e6f7a8b/log.txt"}
+```
+
+- The queue is one for each user of a computer, for all repositories. Queued jobs start in the order they were handed over, each with its full time limit from when it starts. A job without `--queue` is not in the queue: it can get in between two queued ones.
+- For `puddle wait` a queued job has not ended. After the timeout it prints the line above with the job's position now, and the exit code is 3.
+- `puddle wait --stop <job>` takes a queued job out: `"status":"error","error":"stopped before it started"`. When the running job is stopped, the next one starts.
+- **Each job copies the repository when it starts, not when it is queued.** Jobs never change the repository, so a second job in the same repository does not see the patch of the first one unless you applied it before the second one started. Queue pieces that do not depend on each other, and leave the repository alone until they have ended.
+- Every queued job is a process that waits by itself. When one is killed, or ends with an error because the engine is gone, those behind it move up. After a restart of the computer the queue is empty, and `puddle wait` reports the jobs that were in it with `"status":"error"`.
+
+One edit job runs at a time for each user of a computer, because two would share one graphics card. A job that was killed does not block the next one, which also removes the copy it left behind. Edit jobs do not wait for `puddle bench`, `puddle play` or a work chat: do not start one while those run.
+
 --plain retains the line REPL. --script <file> always uses that plain path (each nonempty line is one human turn, then automatic /done). --model <name> overrides the saved model. Without a saved model, the TUI picks the first installed model with tool support; script mode asks you to choose one and lists installed models. --ollama-url <url> explicitly selects an Ollama server for that play command. Without it, Puddle uses the saved provider, or `http://127.0.0.1:11434` in noninteractive scripts that have not run setup. By default, puddle lists server challenges and uses ready local copies when offline. `--challenges <dir>` or `PUDDLE_CHALLENGES` instead selects a local development catalog. On first setup, puddle downloads the challenge and its pinned Node runtime under PUDDLE_HOME, then installs dependencies with npm lifecycle scripts disabled. Later starts reuse the ready copy. puddle --help lists commands and flags. Runs go under PUDDLE_HOME/runs/ (default ~/.puddle), each with workspace/, trace.jsonl, and final.patch. The chosen model is saved in PUDDLE_HOME/settings.json and the provider in PUDDLE_HOME/provider.json.
 
 Interactive starts check for a newer CLI release at most once per day. The check is silent on errors and does not run in script mode. Set `PUDDLE_SERVER` or use `--server` to point update checks at a development server. Release builders run `scripts/release.sh MAJOR.MINOR.PATCH`; it produces four compressed binaries, a manifest, and installer metadata under the ignored `dist/` directory.
