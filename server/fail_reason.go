@@ -13,7 +13,9 @@ import (
 
 // Why a failed benchmark run failed, in plain words. A run fails either because its fix was
 // wrong (the first try ended on its own and its patch failed the tests) or because it ran out
-// of budget first (time, the context window, or another of the bench's caps). The label goes
+// of budget first (time, the context window, or another of the bench's caps), or because the
+// engine stopped a reply that repeated one token (repeat_abort, which never counts as solved,
+// even when the patch passes every test). The label goes
 // by the first try: a run whose first try ended on its own with a wrong patch is a wrong fix
 // whatever its repair round did, and the detail says how the repair round ended.
 
@@ -26,10 +28,11 @@ const (
 	failTokens   = "tokens"
 	failTurns    = "turns"
 	failCap      = "cap"
+	failRepeat   = "repeat"
 	failUnknown  = "unknown"
 )
 
-var failKinds = []string{failWrongFix, failTime, failContext, failRequests, failTokens, failTurns, failCap, failUnknown}
+var failKinds = []string{failWrongFix, failTime, failContext, failRequests, failTokens, failTurns, failCap, failRepeat, failUnknown}
 
 // failLabels are the kinds' labels, as the pages show them.
 var failLabels = map[string]string{
@@ -40,6 +43,7 @@ var failLabels = map[string]string{
 	failTokens:   "Hit the token limit",
 	failTurns:    "Hit the turn limit",
 	failCap:      "Hit a limit",
+	failRepeat:   "Got stuck repeating",
 	failUnknown:  "Reason not recorded",
 }
 
@@ -129,6 +133,11 @@ func failReasonOf(f failFacts) failReason {
 			return of(failTime, "It ran out of time before it had a patch.")
 		}
 		return of(failTime, "It ran out of time, and the patch it had then failed the tests.")
+	case endRepeatAbort:
+		if noPatch {
+			return of(failRepeat, repeatStopped+" before it had a patch.")
+		}
+		return of(failRepeat, repeatStopped+". A run that ends this way counts as not solved, whatever its patch does.")
 	case "cap_hit":
 		kind := capKinds[f.FirstCap]
 		if kind == "" {
@@ -149,6 +158,10 @@ func failReasonOf(f failFacts) failReason {
 	return of(failUnknown, "This run's record does not say how its first try ended.")
 }
 
+// repeatStopped is how a repeat_abort run ended. The engine's limit is 100 (Ollama's token repeat
+// limit).
+const repeatStopped = "The engine stopped the reply because the model repeated the same token more than 100 times in a row"
+
 // wrongFixDetail says how a wrong fix failed, and for a run sent back, how the repair round
 // ended. Only a run whose included tests passed and hidden tests failed is sent back.
 func wrongFixDetail(f failFacts, code string) string {
@@ -168,6 +181,8 @@ func wrongFixDetail(f failFacts, code string) string {
 			return first + ", and the repair round's fix failed too."
 		case "timeout":
 			return first + ", and the repair round ran out of time."
+		case endRepeatAbort:
+			return first + ", and in the repair round the model got stuck repeating one token, so the engine stopped it."
 		case "cap_hit":
 			ending, ok := map[string]string{
 				failContext:  "filled the context window",

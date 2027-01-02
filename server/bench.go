@@ -27,7 +27,12 @@ import (
 // "benchmark" track, the only one the site shows. Freestyle uploads are refused (410
 // freestyle_closed); admin demo-submit still stores runs on the "freestyle" track.
 
-var benchEndReasons = map[string]bool{"done": true, "cap_hit": true, "timeout": true}
+// endRepeatAbort is the end reason of a run whose last reply the engine stopped because the model
+// repeated one token (the CLI's ollama.RepeatAbort). Such a run never counts as solved, whatever
+// its patch does in grading.
+const endRepeatAbort = "repeat_abort"
+
+var benchEndReasons = map[string]bool{"done": true, "cap_hit": true, "timeout": true, endRepeatAbort: true}
 var benchPresetIDs = map[string]bool{"minimal": true, "guided": true, "custom": true}
 var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -821,7 +826,8 @@ const maxMachineRecord = 4096
 // replies in exempt (compactionExempt: a full reply the next compaction dropped, and
 // summaries) may fill it too, and so may the last counted reply of a run that ended on a
 // time limit, again with no tool result after it: the CLI dropped that reply and was
-// compacting when time ran out (a summary cut off by the limit has no counts).
+// compacting when time ran out (a summary cut off by the limit has no counts). The same goes for
+// a run that ended repeat_abort: the engine stopped the summary.
 func checkContextWindow(s score, numCtx int64, exempt map[int]bool, compacting bool) error {
 	for i, r := range s.Replies {
 		if r.Prompt+r.Eval <= numCtx || exempt[r.Line] {
@@ -830,7 +836,7 @@ func checkContextWindow(s score, numCtx int64, exempt map[int]bool, compacting b
 		if r.Line == s.LastReply && s.EndReason == "cap_hit" && s.EndCap == contextFullCap && s.LastToolResult < r.Line {
 			continue
 		}
-		if compacting && i == len(s.Replies)-1 && s.EndReason == "timeout" && s.LastToolResult < r.Line {
+		if compacting && i == len(s.Replies)-1 && (s.EndReason == "timeout" || s.EndReason == endRepeatAbort) && s.LastToolResult < r.Line {
 			continue
 		}
 		return fmt.Errorf("bench run: a reply's prompt_eval_count %d plus eval_count %d is over num_ctx %d", r.Prompt, r.Eval, numCtx)
