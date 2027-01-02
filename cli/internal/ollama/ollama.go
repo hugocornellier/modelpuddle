@@ -251,6 +251,17 @@ func PromptTooLong(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "the prompt is longer than the context length")
 }
 
+// repeatAbortMessage is the whole message the engine ends a reply with when the model wrote the
+// same token more than 100 times in a row (v0.40.22 and v0.40.26).
+const repeatAbortMessage = "prediction aborted, token repeat limit reached"
+
+// RepeatAbort says the engine stopped the reply because the model repeated one token over and
+// over. Only the engine's own message counts, and only when it is the whole message.
+func RepeatAbort(err error) bool {
+	msg, _, ok := engineMessage(err)
+	return ok && msg == repeatAbortMessage
+}
+
 type Client struct {
 	API    *api.Client
 	Model  string

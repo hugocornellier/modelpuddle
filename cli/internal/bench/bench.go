@@ -129,7 +129,7 @@ func (l Line) Key() string {
 // Finished reports whether the run is a result of the model (any end reason except an
 // infrastructure error or an abandoned sweep); --resume skips finished combinations.
 func (l Line) Finished() bool {
-	return l.Reason == "done" || l.Reason == "cap_hit" || l.Reason == "timeout"
+	return l.Reason == "done" || l.Reason == "cap_hit" || l.Reason == "timeout" || l.Reason == "repeat_abort"
 }
 
 func Dir(home string) string         { return filepath.Join(home, "bench") }
@@ -484,7 +484,8 @@ func mergeMemory(a, b *EngineMemory) *EngineMemory {
 
 // EndReason maps the conversation's error to the run's end reason and the extra run.end
 // fields: done, cap_hit (with cap), timeout (with timeout: request or run), abandoned
-// (the sweep was interrupted) or error (with error).
+// (the sweep was interrupted), repeat_abort (with error: the engine stopped a reply that
+// repeated one token, the model's own failure) or error (with error).
 func EndReason(sweep context.Context, err error) (string, map[string]any) {
 	var timeout *agent.TimeoutError
 	switch {
@@ -498,6 +499,8 @@ func EndReason(sweep context.Context, err error) (string, map[string]any) {
 		return "cap_hit", map[string]any{"cap": agent.ErrContextFull.Error()}
 	case sweep.Err() != nil || errors.Is(err, context.Canceled):
 		return "abandoned", map[string]any{}
+	case ollama.RepeatAbort(err):
+		return "repeat_abort", map[string]any{"error": err.Error()}
 	}
 	return "error", map[string]any{"error": err.Error()}
 }
