@@ -548,6 +548,14 @@ func (a *Agent) HarnessTurn(ctx context.Context, kind, input string) error {
 	return a.work(ctx)
 }
 
+// repeatAborted is the llm.response of a benchmark reply the engine stopped because the model
+// repeated one token (ollama.RepeatAbort), which ends the run. The engine measured nothing, so
+// the reply has no counts, and the time the request took counts as inference time.
+func (a *Agent) repeatAborted(resp api.ChatResponse, latency time.Duration, chunks int, e error) map[string]any {
+	a.InferenceMS += latency.Milliseconds()
+	return map[string]any{"text": nullableString(resp.Message.Content), "thinking": nullableString(resp.Message.Thinking), "tool_calls": resp.Message.ToolCalls, "prompt_eval_count": nil, "eval_count": nil, "prompt_eval_duration_ms": nil, "eval_duration_ms": nil, "load_duration_ms": nil, "total_duration_ms": nil, "done_reason": nil, "latency_ms": latency.Milliseconds(), "inference_wall_ms": latency.Milliseconds(), "streamed_chunks": chunks, "repeat_abort": true, "engine_error": e.Error()}
+}
+
 // work runs model requests and their tool calls until the model ends its turn.
 func (a *Agent) work(ctx context.Context) error {
 	a.ThinkingCall = false
@@ -611,6 +619,10 @@ func (a *Agent) work(ctx context.Context) error {
 					return e
 				}
 				continue
+			}
+			if a.Bench != nil && ollama.RepeatAbort(e) {
+				a.Trace.Event("llm.response", a.repeatAborted(resp, latency, chunks, e))
+				return e
 			}
 			if !ollama.ToolCallParseError(e) {
 				return e

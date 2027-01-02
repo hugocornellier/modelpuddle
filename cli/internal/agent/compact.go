@@ -226,6 +226,10 @@ func (a *Agent) summarize(ctx context.Context, r *harness.CompactionRules, targe
 			a.Trace.Event("llm.response", cut)
 			event["summary_failed"] = "no room"
 			return false, event, nil
+		case a.Bench != nil && ollama.RepeatAbort(e):
+			cut = a.repeatAborted(resp, latency, chunks, e)
+			cut["summary"] = true
+			a.Trace.Event("llm.response", cut)
 		}
 		return false, event, e
 	}
